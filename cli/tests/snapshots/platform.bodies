@@ -2519,7 +2519,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2998 backend/crates/snapshot-app-api/src/access.rs
+=== 3052 backend/crates/snapshot-app-api/src/access.rs
 //! Who may use which route. Every route of the public API needs a rule here.
 
 use axum::http::Method;
@@ -2561,6 +2561,7 @@ pub const ROUTES: &[Route] = &[
     (Method::PUT, "/me/consents/{purpose}", SessionOnly),
     (Method::GET, "/me/erasures/{operationId}", SessionOnly),
     (Method::GET, "/permissions", SessionOnly),
+    (Method::GET, "/selectable/{type}", SessionOnly),
     (Method::GET, "/api-tokens", SessionOnly),
     (Method::POST, "/api-tokens", SessionOnly),
     (Method::DELETE, "/api-tokens/{id}", SessionOnly),
@@ -5019,7 +5020,26 @@ ALTER TABLE baukit_activity_entries
 ALTER TABLE baukit_activity_entries
     VALIDATE CONSTRAINT baukit_activity_entries_decision_check;
 
-=== 828 backend/migrations/0044_platform.sql
+=== 815 backend/migrations/0044_baukit_auth_chosen_objects.sql
+-- Reference schema for API tokens that are limited to chosen objects, which baukit-auth's
+-- PostgresApiTokenStore reads.
+--
+-- Copy it after 0001_baukit_auth_api_tokens.sql. The table of connected OAuth clients has the column
+-- since 0007_baukit_auth_client_grants.sql.
+--
+-- resources holds the ids of the chosen objects by type, such as {"notebook": ["<uuid>"]}. {} is no
+-- limit, so a token from before this migration reaches what it reached. Write the column only as a whole:
+-- without its last type a token reaches every object again. The service refuses a token whose value has any
+-- other form.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE IF EXISTS api_tokens
+    ADD COLUMN IF NOT EXISTS resources JSONB NOT NULL DEFAULT '{}'
+    CHECK (jsonb_typeof(resources) = 'object');
+
+=== 828 backend/migrations/0045_platform.sql
 -- Independent of peer-link tables. Copy into the product's forward migrations.
 CREATE TABLE platform_inbound_receipts (
     event_id text PRIMARY KEY,
@@ -6735,7 +6755,7 @@ async fn assert_pulls_are_owner_scoped(
     Ok(())
 }
 
-=== 2831 backend/tests/support/permissions.rs
+=== 2887 backend/tests/support/permissions.rs
 use std::error::Error;
 
 use baukit_test::{
@@ -6780,6 +6800,7 @@ pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
         .route("put", "/items/{id}", OWNER_ONLY)
         .route("delete", "/items/{id}", OWNER_ONLY)
         .route("get", "/permissions", SIGNED_IN)
+        .route("get", "/selectable/{type}", UNKNOWN_ID)
         .route("get", "/api-tokens", SIGNED_IN)
         .route("post", "/api-tokens", SIGNED_IN)
         .route("delete", "/api-tokens/{id}", UNKNOWN_ID)
@@ -7101,7 +7122,7 @@ schema = "backend/openapi.json"
 consumers = ["generated/openapi.d.ts"]
 
 [platform]
-migration = "backend/migrations/0044_platform.sql"
+migration = "backend/migrations/0045_platform.sql"
 
 [gitops]
 domain = "lab.example.com"
@@ -10901,7 +10922,7 @@ export function exceptionProblems(
   });
 }
 
-=== 439 web/e2e/explore/permission-stubs.test.ts
+=== 538 web/e2e/explore/permission-stubs.test.ts
 import { expect, it } from 'vitest';
 
 import { EXPLORE_STUBS, findStub } from './stubs.ts';
@@ -10915,6 +10936,9 @@ it.each([
   '/agent-grants/grant-1/reconnect',
   '/api-tokens',
   '/api-tokens/token-1',
+  '/pending-actions',
+  '/pending-actions/action-1/approve',
+  '/pending-actions/action-1/reject',
 ])('answers %s, which the page of the assistants and API tokens calls', (path) => {
   expect(findStub(ORIGIN + path, EXPLORE_STUBS)).toBeDefined();
 });
@@ -11600,130 +11624,6 @@ export const PROTECTED_ACTIVITY: QaProtectedRoute = {
   api: ACTIVITY_URL,
   expiredMessage: 'Sign in to see what happened in your account.',
   privateText: 'Owner item',
-  authenticated: true,
-};
-
-=== 3800 web/e2e/qa-permissions.ts
-import type { QaApiStub, QaOverlay, QaProtectedRoute, QaRoute } from './qa.config';
-
-const DAY_MS = 86_400_000;
-const daysFromNow = (days: number): string => new Date(Date.now() + days * DAY_MS).toISOString();
-
-/** `*://*` matches only the API, because the page has the address `/settings/permissions`. */
-const PERMISSION_LIST_URL = '*://*/permissions';
-export const AGENT_GRANTS_URL = '*://*/agent-grants';
-export const API_TOKENS_URL = '*://*/api-tokens';
-
-export const ACTIVE_AGENT = {
-  id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1a01',
-  clientId: 'https://assistant.example/client.json',
-  label: 'Owner assistant',
-  permissions: ['items:read', 'reports:read'],
-  createdAt: daysFromNow(-20),
-  expiresAt: daysFromNow(70),
-  lastUsedAt: daysFromNow(-1),
-  active: true,
-} as const;
-
-const REVOKED_AGENT = {
-  id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1a02',
-  clientId: 'https://helper.example/client.json',
-  permissions: ['items:read'],
-  createdAt: daysFromNow(-60),
-  expiresAt: daysFromNow(30),
-  revokedAt: daysFromNow(-10),
-  active: false,
-} as const;
-
-export const ACTIVE_TOKEN = {
-  id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1b01',
-  name: 'Owner script',
-  displayPrefix: 'pat_4fQ2',
-  permissions: ['items:read', 'items:write'],
-  createdAt: daysFromNow(-85),
-  expiresAt: daysFromNow(5),
-  active: true,
-} as const;
-
-const PERMISSION_LIST = {
-  version: 1,
-  permissions: [
-    { scope: 'items:delete', action: 'delete', onByDefault: false },
-    { scope: 'items:read', action: 'read', onByDefault: true },
-    { scope: 'items:write', action: 'write', onByDefault: false },
-  ],
-};
-
-function permissionStubs(agents: readonly unknown[]): readonly QaApiStub[] {
-  return [
-    { url: PERMISSION_LIST_URL, status: 200, body: PERMISSION_LIST },
-    { url: AGENT_GRANTS_URL, status: 200, body: agents },
-    { url: API_TOKENS_URL, status: 200, body: [ACTIVE_TOKEN] },
-    { url: `${AGENT_GRANTS_URL}/*`, status: 200, body: ACTIVE_AGENT },
-    { url: `${AGENT_GRANTS_URL}/*/reconnect`, status: 200, body: ACTIVE_AGENT },
-    { url: `${API_TOKENS_URL}/*`, status: 200, body: {} },
-  ];
-}
-
-export const PERMISSION_API_STUBS = permissionStubs([ACTIVE_AGENT, REVOKED_AGENT]);
-
-/** The page of an account whose only assistant has this name. */
-export function assistantStubs(label: string): readonly QaApiStub[] {
-  return permissionStubs([{ ...ACTIVE_AGENT, label }]);
-}
-
-export const PERMISSION_ROUTE: QaRoute = {
-  name: 'permissions',
-  path: '/settings/permissions',
-  heading: 'Assistants and API tokens',
-  focusRingControl: 'New token',
-  screenSelector: '.shell',
-  checkGeometry: false,
-  authenticated: true,
-  silentCalls: [
-    {
-      path: '/me/consents',
-      reason: 'The page shows no analytics choice. The settings page reports this failure.',
-    },
-  ],
-};
-
-export const PERMISSION_OVERLAYS: readonly QaOverlay[] = [
-  {
-    name: 'change-assistant',
-    path: '/settings/permissions',
-    trigger: 'Change: Owner assistant',
-    dialog: 'Change Owner assistant',
-    initialFocus: 'Your name for this assistant',
-    dismiss: 'Cancel',
-    authenticated: true,
-  },
-  {
-    name: 'revoke-assistant',
-    path: '/settings/permissions',
-    trigger: 'Revoke: Owner assistant',
-    dialog: 'Revoke access of Owner assistant?',
-    initialFocus: 'Cancel',
-    dismiss: 'Cancel',
-    authenticated: true,
-  },
-  {
-    name: 'new-token',
-    path: '/settings/permissions',
-    trigger: 'New token',
-    dialog: 'Create an API token',
-    initialFocus: 'Token name',
-    dismiss: 'Cancel',
-    authenticated: true,
-  },
-];
-
-export const PROTECTED_PERMISSIONS: QaProtectedRoute = {
-  name: 'permissions',
-  path: '/settings/permissions',
-  api: AGENT_GRANTS_URL,
-  expiredMessage: 'Sign in to see your assistants and API tokens.',
-  privateText: 'Owner assistant',
   authenticated: true,
 };
 
@@ -13122,6 +13022,102 @@ test.describe('submit guards', () => {
   }
 });
 
+=== 4074 web/e2e/tests/questions.spec.ts
+import { expect, test, type Browser, type Page } from '@playwright/test';
+
+import { qaConfig } from '../qa.config';
+import { ACTIVE_AGENT, OPEN_QUESTION, PENDING_ACTIONS_URL } from '../qa-permissions';
+import { expectNoAxeViolations, openRoute, stubApi } from './qa';
+
+const PATH = '/settings/permissions';
+const NAME = `Delete an item, "${OPEN_QUESTION.target.name}"`;
+const STATES = { approve: 'done', reject: 'rejected' } as const;
+
+/** Answers like the API for every device of one account: the first answer to the question wins. */
+class SharedQuestion {
+  readonly wins: string[] = [];
+  #state: 'pending' | 'done' | 'rejected' = 'pending';
+
+  #question(): object {
+    if (this.#state === 'pending') return OPEN_QUESTION;
+    const decidedAt = new Date().toISOString();
+    return { ...OPEN_QUESTION, target: undefined, state: this.#state, decidedAt };
+  }
+
+  async serve(page: Page): Promise<void> {
+    await page.route(PENDING_ACTIONS_URL, (route) => route.fulfill({ json: [this.#question()] }));
+    for (const verb of ['approve', 'reject'] as const) {
+      await page.route(`${PENDING_ACTIONS_URL}/*/${verb}`, (route) => {
+        if (this.#state !== 'pending') {
+          const details = { state: this.#state };
+          const error = { code: 'action_decided', message: 'Decided.', requestId: 'r', details };
+          return route.fulfill({ status: 409, json: { error } });
+        }
+        this.#state = STATES[verb];
+        this.wins.push(verb);
+        return route.fulfill({ json: this.#question() });
+      });
+    }
+  }
+}
+
+const questions = (page: Page) => page.getByRole('region', { name: 'Questions for you' });
+
+async function openDevice(browser: Browser, shared: SharedQuestion): Promise<Page> {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await stubApi(page, qaConfig.apiStubs);
+  await shared.serve(page);
+  await openRoute(page, PATH, true);
+  await expect(questions(page).getByText(`Asked by ${ACTIVE_AGENT.label}`)).toBeVisible();
+  return page;
+}
+
+async function approve(page: Page): Promise<void> {
+  await page.getByRole('button', { name: `Approve: ${NAME}` }).click();
+  const dialog = page.getByRole('dialog', { name: 'Approve this?' });
+  await dialog.getByRole('button', { name: 'Approve' }).click();
+}
+
+test.describe('questions of assistants and API tokens', () => {
+  test('two devices approve and the second hears that it happened', async ({
+    browser,
+  }, testInfo) => {
+    const shared = new SharedQuestion();
+    const first = await openDevice(browser, shared);
+    const second = await openDevice(browser, shared);
+    await expectNoAxeViolations(first, testInfo, 'open question');
+
+    await approve(first);
+    await expect(first.getByText(`Approved: ${NAME}.`)).toBeVisible();
+    await expect(questions(first).getByText(/^You approved it on /u)).toBeVisible();
+    await expect(questions(first).getByRole('heading', { level: 2 })).toBeFocused();
+
+    await approve(second);
+    await expect(questions(second).getByRole('alert')).toContainText('You already approved this');
+    await expect(second.getByRole('dialog')).toHaveCount(0);
+    await expect(questions(second).getByText(/^You approved it on /u)).toBeVisible();
+    expect(shared.wins).toEqual(['approve']);
+    await first.context().close();
+    await second.context().close();
+  });
+
+  test('a rejection on one device ends the question on the other', async ({ browser }) => {
+    const shared = new SharedQuestion();
+    const first = await openDevice(browser, shared);
+    const second = await openDevice(browser, shared);
+
+    await first.getByRole('button', { name: `Reject: ${NAME}` }).click();
+    await expect(first.getByText(`Rejected: ${NAME}. Nothing was changed.`)).toBeVisible();
+    await approve(second);
+    await expect(questions(second).getByRole('alert')).toContainText('You already rejected this');
+    await expect(questions(second).getByRole('button')).toHaveCount(0);
+    expect(shared.wins).toEqual(['reject']);
+    await first.context().close();
+    await second.context().close();
+  });
+});
+
 === 1414 web/e2e/tests/stored.ts
 import type { Page } from '@playwright/test';
 
@@ -13806,7 +13802,7 @@ export function knownActions(language: Language): readonly ActivityAction[] {
   }));
 }
 
-=== 2886 web/src/activity/activity-page.tsx
+=== 3117 web/src/activity/activity-page.tsx
 import { useMemo, useRef, useState, type ReactElement } from 'react';
 import {
   EMPTY_ACTIVITY_FORM,
@@ -13819,15 +13815,17 @@ import { useLanguage } from '../localization/language';
 import { AccountPage, type AccountPageSession } from '../permissions/account-page';
 import { useAccountLoad } from '../permissions/use-account-load';
 import { knownActions } from './action-labels';
+import { Archive } from './archive';
 import { loadActivityCredentials } from './client';
 import { activityCopy } from './copy';
 import { Feed, NoMatch } from './feed';
 import { Filters } from './filters';
+import { ACTIVITY_PAGE } from './options';
 import { useActivityTexts } from './texts';
 import { useSettledText } from './use-settled-text';
 import './activity.css';
 
-function AccountActivity(): ReactElement {
+function AccountActivity({ signIn }: Pick<AccountPageSession, 'signIn'>): ReactElement {
   const [timeZone] = useState(resolvedTimeZone);
   const texts = useActivityTexts(timeZone);
   const { copy, language } = texts;
@@ -13879,6 +13877,7 @@ function AccountActivity(): ReactElement {
           />
         ) : null}
       </section>
+      {ACTIVITY_PAGE.archive ? <Archive signIn={signIn} texts={texts} /> : null}
     </>
   );
 }
@@ -13888,7 +13887,7 @@ export function ActivityPage({ session }: { readonly session: AccountPageSession
   const copy = activityCopy[useLanguage()];
   return (
     <AccountPage copy={copy} session={session}>
-      <AccountActivity />
+      <AccountActivity signIn={session.signIn} />
     </AccountPage>
   );
 }
@@ -13949,10 +13948,11 @@ export function ActivityPage({ session }: { readonly session: AccountPageSession
   overflow-wrap: anywhere;
 }
 
-=== 636 web/src/activity/client.ts
+=== 735 web/src/activity/client.ts
 import type { ApiRequestInit } from '@baukit/api-runtime';
 import {
   activityCredentials,
+  createActivityArchiveClient,
   createActivityClient,
   type ActivityCredential,
 } from '@baukit/api-runtime/activity';
@@ -13961,6 +13961,7 @@ import { apiFetch } from '../api';
 import { permissionsClient } from '../permissions/client';
 
 export const activityClient = createActivityClient(apiFetch);
+export const archiveClient = createActivityArchiveClient(apiFetch);
 
 export async function loadActivityCredentials(
   init: ApiRequestInit,
@@ -13971,6 +13972,17 @@ export async function loadActivityCredentials(
   ]);
   return activityCredentials(tokens, agents);
 }
+
+=== 301 web/src/activity/options.ts
+interface ActivityPageOptions {
+  /**
+   * Whether the end of the list offers to ask for archived entries. Turn it on when the backend has the
+   * audit archive and mounts its request routes.
+   */
+  readonly archive: boolean;
+}
+
+export const ACTIVITY_PAGE: ActivityPageOptions = { archive: false };
 
 === 1586 web/src/activity/test-feed.ts
 import { FakeApi } from '../permissions/test-api';
@@ -14030,8 +14042,15 @@ export function apiWithFeed(items: readonly Entry[], nextCursor: string | null =
   return api;
 }
 
-=== 2269 web/src/activity/texts.ts
-import { activityParts, type ActivityDoer, type ActivityEntry } from '@baukit/api-runtime/activity';
+=== 4029 web/src/activity/texts.ts
+import {
+  activityParts,
+  archiveRequestState,
+  type ActivityDoer,
+  type ActivityEntry,
+  type ArchiveRequest,
+  type ArchiveRequestFailure,
+} from '@baukit/api-runtime/activity';
 import { addCivilDays, civilToday } from '@baukit/localization-core';
 
 import { fillText } from '../fill-text';
@@ -14073,12 +14092,13 @@ export function entryText(
   entry: ActivityEntry,
 ): { readonly what: string; readonly when: string } {
   const { copy, language, timeZone } = texts;
-  const { action, count, denied, doer, occurredAt, target } = activityParts(entry);
+  const { action, answer, count, denied, doer, occurredAt, target } = activityParts(entry);
   const what = [
     ACTION_LABELS[action]?.[language] ?? copy.otherAction,
     ...(target === undefined ? [] : [fillText(copy.target, { name: target })]),
     ...(count === 1 ? [] : [fillText(copy.times, { count: String(count) })]),
-    ...(denied ? [copy.denied] : []),
+    ...(denied && answer === undefined ? [copy.denied] : []),
+    ...(answer === undefined ? [] : [copy.answer[answer]]),
   ];
   const time = new Intl.DateTimeFormat(currentLocale(), {
     hour: 'numeric',
@@ -14091,13 +14111,139 @@ export function entryText(
   };
 }
 
-=== 2582 web/src/activity/use-feed.ts
+function momentText({ timeZone }: ActivityTexts, moment: number): string {
+  return new Intl.DateTimeFormat(currentLocale(), {
+    dateStyle: 'long',
+    timeStyle: 'short',
+    timeZone,
+  }).format(moment);
+}
+
+/** The first and the last day of a request. The server names the first moment after it. */
+export function archivePeriodText(
+  { copy, timeZone }: ActivityTexts,
+  request: ArchiveRequest,
+): string {
+  const day = new Intl.DateTimeFormat(currentLocale(), { dateStyle: 'long', timeZone });
+  return fillText(copy.archive.period, {
+    from: day.format(Date.parse(request.from)),
+    to: day.format(Date.parse(request.to) - 1),
+  });
+}
+
+export function archiveStateText(texts: ActivityTexts, request: ArchiveRequest): string {
+  const { state } = texts.copy.archive;
+  const known = archiveRequestState(request);
+  if (known !== 'ready') return state[known];
+  const { expiresAt } = request;
+  return expiresAt === undefined
+    ? state.other
+    : fillText(state.ready, { time: momentText(texts, Date.parse(expiresAt)) });
+}
+
+export function archiveFailureText(texts: ActivityTexts, failure: ArchiveRequestFailure): string {
+  const { archive, failure: general } = texts.copy;
+  if (failure.code === 'limit') {
+    return failure.retryAt === undefined
+      ? archive.failure.limit_unknown
+      : fillText(archive.failure.limit, { time: momentText(texts, failure.retryAt) });
+  }
+  if (failure.code === 'later') {
+    return fillText(archive.failure.later, { time: momentText(texts, failure.retryAt) });
+  }
+  return { ...general, ...archive.failure }[failure.code];
+}
+
+=== 2719 web/src/activity/use-archive.ts
+import { useEffect, useState } from 'react';
+import type { ApiRequestInit } from '@baukit/api-runtime';
+import {
+  archiveRequestFailure,
+  nextArchiveCheck,
+  type ArchivePeriod,
+  type ArchiveRequest,
+  type ArchiveRequestFailure,
+} from '@baukit/api-runtime/activity';
+import { useAsyncAction } from '@baukit/async/react';
+
+import { useAccountLoad, type AccountLoad } from '../permissions/use-account-load';
+import { archiveClient } from './client';
+
+const loadRequests = (init: ApiRequestInit): Promise<readonly ArchiveRequest[]> =>
+  archiveClient.requests(init);
+
+/** Loads the list again when a state changes, but only while the person sees the page. */
+function useCurrentRequests(): AccountLoad<readonly ArchiveRequest[]> {
+  const requests = useAccountLoad(loadRequests);
+  const { latest, reload, state } = requests;
+  useEffect(() => {
+    if (latest === undefined || state.status === 'running') return undefined;
+    const wait = nextArchiveCheck(latest);
+    if (wait === undefined) return undefined;
+    const timer = setTimeout(() => {
+      if (document.visibilityState === 'visible') reload();
+    }, wait);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [latest, reload, state]);
+  useEffect(() => {
+    const reloadWhenSeen = (): void => {
+      if (document.visibilityState === 'visible') reload();
+    };
+    document.addEventListener('visibilitychange', reloadWhenSeen);
+    return () => {
+      document.removeEventListener('visibilitychange', reloadWhenSeen);
+    };
+  }, [reload]);
+  return requests;
+}
+
+export interface ArchiveRequests {
+  readonly requests: AccountLoad<readonly ArchiveRequest[]>;
+  readonly asking: boolean;
+  /** Whether the server took the last request. */
+  readonly asked: boolean;
+  readonly failure: ArchiveRequestFailure | undefined;
+  readonly ask: (period: ArchivePeriod) => void;
+}
+
+export function useArchiveRequests(): ArchiveRequests {
+  const requests = useCurrentRequests();
+  const { reload } = requests;
+  const [closedUntil, setClosedUntil] = useState(0);
+  const { run, state } = useAsyncAction(async (period: ArchivePeriod) => {
+    try {
+      await archiveClient.request(period, { passNetworkHold: true });
+      return undefined;
+    } catch (error) {
+      const failure = archiveRequestFailure(error);
+      if (failure.code === 'limit') setClosedUntil(failure.retryAt ?? 0);
+      return failure;
+    } finally {
+      reload();
+    }
+  });
+  const failure = state.status === 'done' ? state.value : undefined;
+  return {
+    requests,
+    asking: state.status === 'running',
+    asked: state.status === 'done' && failure === undefined,
+    failure,
+    ask: (period) => {
+      if (Date.now() >= closedUntil) run(period);
+    },
+  };
+}
+
+=== 3590 web/src/activity/use-feed.ts
 import { useCallback, useState } from 'react';
 import type { ApiRequestInit } from '@baukit/api-runtime';
 import {
   activityFailure,
   firstActivityPosition,
   readActivity,
+  readArchiveResult,
   type ActivityEntry,
   type ActivityFailure,
   type ActivityPosition,
@@ -14105,10 +14251,23 @@ import {
 } from '@baukit/api-runtime/activity';
 
 import { useAccountLoad } from '../permissions/use-account-load';
-import { activityClient } from './client';
+import { activityClient, archiveClient } from './client';
 
-interface Request {
-  readonly position: ActivityPosition;
+/** A list of entries that arrives in parts. */
+interface EntrySource<Position> {
+  readonly start: Position;
+  readonly read: (
+    position: Position,
+    init: ApiRequestInit,
+  ) => Promise<{
+    readonly entries: readonly ActivityEntry[];
+    /** `undefined` at the end of the list. */
+    readonly next: Position | undefined;
+  }>;
+}
+
+interface Request<Position> {
+  readonly position: Position;
   /** The entries before the ones that this request reads. */
   readonly shown: readonly ActivityEntry[];
   readonly pressed: boolean;
@@ -14122,30 +14281,28 @@ export interface ActivityFeed {
   readonly shownBefore: number | undefined;
   readonly loading: boolean;
   readonly failure: ActivityFailure | undefined;
+  /** What `failure` sorts. */
+  readonly error: unknown;
   /** Reads the next entries, or again what failed. */
   readonly load: () => void;
 }
 
-/** The entries of one search. Render another search with another `key`. */
-export function useFeed(search: ActivitySearch, timeZone: string): ActivityFeed {
-  const [fixed] = useState(search);
-  const [request, setRequest] = useState<Request>(() => ({
-    position: firstActivityPosition(search, timeZone),
+function useEntries<Position>(source: () => EntrySource<Position>): ActivityFeed {
+  const [{ start, read }] = useState(source);
+  const [request, setRequest] = useState<Request<Position>>({
+    position: start,
     shown: [],
     pressed: false,
-  }));
+  });
   const { latest, retry, state } = useAccountLoad(
     useCallback(
       async (init: ApiRequestInit) => {
         const { position, pressed, shown } = request;
         const passNetworkHold = pressed || init.passNetworkHold === true;
-        const part = await readActivity(activityClient, fixed, position, {
-          ...init,
-          passNetworkHold,
-        });
+        const part = await read(position, { ...init, passNetworkHold });
         return { entries: [...shown, ...part.entries], next: part.next };
       },
-      [fixed, request],
+      [read, request],
     ),
   );
   const loading = state.status === 'running';
@@ -14157,14 +14314,32 @@ export function useFeed(search: ActivitySearch, timeZone: string): ActivityFeed 
       setRequest({ position: next, shown: latest.entries, pressed: true });
     }
   };
+  const error = state.status === 'failed' ? state.error : undefined;
   return {
     entries: latest?.entries ?? (request.pressed ? request.shown : undefined),
     hasMore: latest === undefined || next !== undefined,
     shownBefore: request.pressed && latest !== undefined ? request.shown.length : undefined,
     loading,
-    failure: state.status === 'failed' ? activityFailure(state.error) : undefined,
+    failure: state.status === 'failed' ? activityFailure(error) : undefined,
+    error,
     load,
   };
+}
+
+/** The entries of one search. Render another search with another `key`. */
+export function useFeed(search: ActivitySearch, timeZone: string): ActivityFeed {
+  return useEntries<ActivityPosition>(() => ({
+    start: firstActivityPosition(search, timeZone),
+    read: (position, init) => readActivity(activityClient, search, position, init),
+  }));
+}
+
+/** The entries of one ready result. Render another result with another `key`. */
+export function useArchiveResult(id: string): ActivityFeed {
+  return useEntries<string | undefined>(() => ({
+    start: undefined,
+    read: (cursor, init) => readArchiveResult(archiveClient, id, cursor, init),
+  }));
 }
 
 === 519 web/src/activity/use-settled-text.ts
@@ -15713,7 +15888,7 @@ import { ErasedProfileReports } from '@baukit/data-contracts';
 /** Tells the local data which profiles were erased while they may not be signed in. */
 export const otherErasures = new ErasedProfileReports();
 
-=== 1544 web/src/erasure-marker.test.ts
+=== 1571 web/src/erasure-marker.test.ts
 // @vitest-environment jsdom
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15727,8 +15902,8 @@ beforeEach(() => {
 });
 
 describe('profile erasure marker', () => {
-  it('finishes an interrupted local wipe on the next selection instead of opening', async () => {
-    await profileErasureMarker.mark('account-e');
+  it('finishes a confirmed local wipe on the next selection instead of opening', async () => {
+    await profileErasureMarker.mark('account-e', 'confirmed');
     const open = vi.fn(() => Promise.resolve({ close: () => Promise.resolve() }));
     const erase = vi.fn(() => Promise.resolve());
     const lifecycle = createProductPersistenceLifecycle({
@@ -15745,36 +15920,36 @@ describe('profile erasure marker', () => {
     expect(open).not.toHaveBeenCalled();
     expect(erase).toHaveBeenCalledOnce();
     expect(lifecycle.state).toMatchObject({ status: 'blocked', reason: 'profile-erased' });
-    await expect(profileErasureMarker.isMarked('account-e')).resolves.toBe(false);
+    await expect(profileErasureMarker.stageOf('account-e')).resolves.toBeUndefined();
   });
 
   it('keeps markers per subject', async () => {
-    await profileErasureMarker.mark('u1');
-    await expect(profileErasureMarker.isMarked('u10')).resolves.toBe(false);
-    await expect(profileErasureMarker.isMarked('u1')).resolves.toBe(true);
+    await profileErasureMarker.mark('u1', 'asked');
+    await expect(profileErasureMarker.stageOf('u10')).resolves.toBeUndefined();
+    await expect(profileErasureMarker.stageOf('u1')).resolves.toBe('asked');
   });
 });
 
-=== 708 web/src/erasure-marker.ts
-import type { ProfileErasureMarkerStore } from '@baukit/data-contracts';
+=== 648 web/src/erasure-marker.ts
+import { StoredProfileErasureMarkers } from '@baukit/data-contracts';
 
 import { PRODUCT_NAME } from './product';
 
-const markerKey = (subject: string): string =>
-  `${PRODUCT_NAME}.profile-erasure-marker.v1\u001f${subject}`;
-
-/** Survives a crash between the server erase and the local wipe; the lifecycle finishes the wipe. */
-export const profileErasureMarker: ProfileErasureMarkerStore = {
-  mark: (subject) => {
-    localStorage.setItem(markerKey(subject), '1');
-    return Promise.resolve();
+/** Survives a crash during an account deletion. Only a mark with a receipt deletes data at the next start. */
+export const profileErasureMarker = new StoredProfileErasureMarkers(
+  {
+    get: (key) => Promise.resolve(localStorage.getItem(key)),
+    set: (key, value) => {
+      localStorage.setItem(key, value);
+      return Promise.resolve();
+    },
+    delete: (key) => {
+      localStorage.removeItem(key);
+      return Promise.resolve();
+    },
   },
-  isMarked: (subject) => Promise.resolve(localStorage.getItem(markerKey(subject)) !== null),
-  clear: (subject) => {
-    localStorage.removeItem(markerKey(subject));
-    return Promise.resolve();
-  },
-};
+  (subject) => `${PRODUCT_NAME}.profile-erasure-marker.v1\u001f${subject}`,
+);
 
 === 1797 web/src/erasure-request.ts
 import type { IdempotencyKeyStorage, StoredIdempotencyKey } from '@baukit/api-runtime/idempotency';
@@ -15886,7 +16061,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 2933 web/src/identity-panel.tsx
+=== 3037 web/src/identity-panel.tsx
 import type { ReactElement } from 'react';
 
 import { DELETE_PROFILE_HREF } from './account-deletion-link';
@@ -15900,6 +16075,7 @@ import { useLanguage } from './localization/language';
 import type { AuthError } from './session-failure';
 import { settingsCopy } from './settings/copy';
 import { SignInChoice } from './sign-in-choice';
+import { UnansweredErasure } from './unanswered-erasure';
 
 function SignedInIdentity({ session }: { readonly session: AuthSession }): ReactElement {
   const { user, localData, signInSession } = session;
@@ -15973,6 +16149,7 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
       <LocalDataBlocked localData={session.localData} />
       {session.authenticated ? <SignedInIdentity session={session} /> : null}
       <SignInChoice session={session} />
+      <UnansweredErasure session={session} />
     </section>
   );
 }
@@ -16537,7 +16714,7 @@ export function AgentDialog({
   );
 }
 
-=== 3948 web/src/permissions/agents-section.tsx
+=== 3949 web/src/permissions/agents-section.tsx
 import { useRef, type ReactElement } from 'react';
 import { agentName, type AgentGrant, type Permission } from '@baukit/api-runtime/permissions';
 
@@ -16547,7 +16724,7 @@ import { permissionsClient } from './client';
 import { CredentialRow, CredentialSection, RowButton } from './credential-list';
 import { ConfirmDialog, type DialogState } from './dialog-parts';
 import { useTexts } from './texts';
-import { useAccountLoad } from './use-account-load';
+import type { AccountLoad } from './use-account-load';
 import { useSection, type Section } from './use-section';
 
 interface AgentDialogRequest {
@@ -16618,11 +16795,12 @@ function OpenDialog({
 
 export function AgentsSection({
   known,
+  load,
 }: {
   readonly known: readonly Permission[] | undefined;
+  readonly load: AccountLoad<readonly AgentGrant[]>;
 }): ReactElement {
   const { copy } = useTexts();
-  const load = useAccountLoad(permissionsClient.agentGrants);
   const heading = useRef<HTMLHeadingElement>(null);
   const section = useSection<AgentDialogRequest>(load.reload, heading);
   const { dialog, close, failure, open, run, saving } = section;
@@ -16675,12 +16853,14 @@ export function AgentsSection({
   );
 }
 
-=== 180 web/src/permissions/client.ts
+=== 336 web/src/permissions/client.ts
+import { createPendingActionsClient } from '@baukit/api-runtime/pending-actions';
 import { createPermissionsClient } from '@baukit/api-runtime/permissions';
 
 import { apiFetch } from '../api';
 
 export const permissionsClient = createPermissionsClient(apiFetch);
+export const pendingActionsClient = createPendingActionsClient(apiFetch);
 
 === 793 web/src/permissions/connections-settings.tsx
 import type { ReactElement } from 'react';
@@ -17196,13 +17376,14 @@ export function permissionLabel(language: Language, scope: string): string {
     .replaceAll(/[_-]/gu, ' ');
 }
 
-=== 1183 web/src/permissions/permissions-page.tsx
+=== 1466 web/src/permissions/permissions-page.tsx
 import type { ReactElement } from 'react';
 
 import { LoadFailure } from '../app-panels';
 import { AccountPage, type AccountPageSession } from './account-page';
 import { AgentsSection } from './agents-section';
 import { permissionsClient } from './client';
+import { QuestionsSection } from './questions-section';
 import { useTexts } from './texts';
 import { TokensSection } from './tokens-section';
 import { useAccountLoad } from './use-account-load';
@@ -17211,13 +17392,16 @@ import './permissions.css';
 function AccountPermissions(): ReactElement {
   const { copy } = useTexts();
   const { latest, retry, state } = useAccountLoad(permissionsClient.permissions);
+  const agents = useAccountLoad(permissionsClient.agentGrants);
+  const tokens = useAccountLoad(permissionsClient.apiTokens);
   return (
     <>
       {state.status === 'failed' ? (
         <LoadFailure onRetry={retry}>{copy.loadFailed.permissions}</LoadFailure>
       ) : null}
-      <AgentsSection known={latest} />
-      <TokensSection known={latest} />
+      <QuestionsSection agents={agents.latest} tokens={tokens.latest} />
+      <AgentsSection known={latest} load={agents} />
+      <TokensSection known={latest} load={tokens} />
     </>
   );
 }
@@ -17323,7 +17507,7 @@ it.each([
   });
 });
 
-=== 1691 web/src/permissions/permissions.css
+=== 1878 web/src/permissions/permissions.css
 .credentials {
   display: grid;
   gap: calc(var(--bk-space-medium) * 1px);
@@ -17346,6 +17530,14 @@ it.each([
 .credential h3,
 .credential p {
   margin: 0 0 8px;
+}
+
+.credential blockquote {
+  margin: 0 0 8px;
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--app-color-border);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .credential ul {
@@ -17421,7 +17613,273 @@ it.each([
   line-height: var(--bk-typography-line-height-body);
 }
 
-=== 3141 web/src/permissions/texts.ts
+=== 2638 web/src/permissions/question-copy.ts
+export const englishQuestions = {
+  title: 'Questions for you',
+  text: 'An assistant or API token that may not do something alone asks here first. Nothing happens until you approve it.',
+  empty: 'No assistant and no API token waits for an answer.',
+  loading: 'Loading the questions…',
+  loadFailed: 'Could not load the questions for you.',
+  unknownKind: 'Something that this version of the app does not know',
+  asked: 'Asked by {name} on {time}.',
+  someAgent: 'an assistant',
+  someToken: 'an API token',
+  targetChanged:
+    'This changed after the question, so you can no longer approve it. The assistant or token can ask again.',
+  targetGone: 'This no longer exists, so there is nothing left to approve.',
+  state: {
+    pending: 'Waits for your answer until {time}.',
+    done: 'You approved it on {time}.',
+    rejected: 'You rejected it on {time}.',
+    cancelled: 'Ended without an answer on {time}.',
+  },
+  notSent: 'It was not sent, because the assistant or token had lost its access on {time}.',
+  approve: 'Approve',
+  reject: 'Reject',
+  confirmTitle: 'Approve this?',
+  confirmText: '{what}. It happens as soon as you approve it.',
+  answered: {
+    approve: 'Approved: {what}.',
+    reject: 'Rejected: {what}. Nothing was changed.',
+  },
+};
+
+export const germanQuestions: typeof englishQuestions = {
+  title: 'Fragen an dich',
+  text: 'Ein Assistent oder API-Token, der etwas nicht allein tun darf, fragt hier zuerst. Bis du zustimmst, passiert nichts.',
+  empty: 'Kein Assistent und kein API-Token wartet auf eine Antwort.',
+  loading: 'Die Fragen werden geladen…',
+  loadFailed: 'Die Fragen an dich konnten nicht geladen werden.',
+  unknownKind: 'Etwas, das diese Version der App nicht kennt',
+  asked: 'Gefragt von {name} am {time}.',
+  someAgent: 'einem Assistenten',
+  someToken: 'einem API-Token',
+  targetChanged:
+    'Das hat sich nach der Frage geändert, deshalb kannst du nicht mehr zustimmen. Der Assistent oder das Token kann neu fragen.',
+  targetGone: 'Das gibt es nicht mehr, deshalb kannst du nicht mehr zustimmen.',
+  state: {
+    pending: 'Wartet bis {time} auf deine Antwort.',
+    done: 'Du hast am {time} zugestimmt.',
+    rejected: 'Du hast am {time} abgelehnt.',
+    cancelled: 'Ohne Antwort beendet am {time}.',
+  },
+  notSent:
+    'Es wurde nicht gesendet, weil der Assistent oder das Token am {time} keinen Zugriff mehr hatte.',
+  approve: 'Zustimmen',
+  reject: 'Ablehnen',
+  confirmTitle: 'Dem zustimmen?',
+  confirmText: '{what}. Es passiert, sobald du zustimmst.',
+  answered: {
+    approve: 'Zugestimmt: {what}.',
+    reject: 'Abgelehnt: {what}. Nichts wurde geändert.',
+  },
+};
+
+=== 439 web/src/permissions/question-labels.ts
+import type { Language } from '../localization/language';
+
+/**
+ * What an assistant or API token can ask, by the `kind` of the pending action in the backend. A kind
+ * without a text here can only be rejected, because nobody can approve what the page cannot name.
+ */
+export const QUESTION_LABELS: Readonly<Record<string, Readonly<Record<Language, string>>>> = {
+  'item.delete': { en: 'Delete an item', de: 'Einen Eintrag löschen' },
+};
+
+=== 2525 web/src/permissions/question-row.tsx
+import type { ReactElement, ReactNode } from 'react';
+import { pendingActionState, type PendingAction } from '@baukit/api-runtime/pending-actions';
+
+import { fillText } from '../fill-text';
+import { permissionLabel } from './permission-labels';
+import { questionLabel } from './question-texts';
+import { formatTime, useTexts } from './texts';
+
+function Answer({ action }: { readonly action: PendingAction }): ReactElement {
+  const { questions } = useTexts().copy;
+  const { decidedAt, expiresAt, refusedSend } = action;
+  const state = pendingActionState(action);
+  const time = formatTime(state === 'pending' ? expiresAt : (decidedAt ?? expiresAt));
+  return (
+    <>
+      <p>{fillText(questions.state[state], { time })}</p>
+      {refusedSend === undefined ? null : (
+        <p>{fillText(questions.notSent, { time: formatTime(refusedSend.at) })}</p>
+      )}
+    </>
+  );
+}
+
+function Target({ action }: { readonly action: PendingAction }): ReactElement {
+  const { questions } = useTexts().copy;
+  const { outdated = false, target } = action;
+  return (
+    <>
+      {target?.name === undefined ? null : <blockquote>{target.name}</blockquote>}
+      {outdated ? (
+        <p>{target?.name === undefined ? questions.targetGone : questions.targetChanged}</p>
+      ) : null}
+    </>
+  );
+}
+
+/** One question: what, who asked, until when it waits or how it ended, and its buttons. */
+export function QuestionRow({
+  action,
+  asker,
+  children,
+}: {
+  readonly action: PendingAction;
+  readonly asker: string | undefined;
+  readonly children: ReactNode;
+}): ReactElement {
+  const texts = useTexts();
+  const { copy, language } = texts;
+  const { questions } = copy;
+  const isWaiting = pendingActionState(action) === 'pending';
+  const label = questionLabel(texts, action.kind);
+  const unnamed = action.via === 'api_token' ? questions.someToken : questions.someAgent;
+  return (
+    <li className="credential">
+      <h3>{label ?? questions.unknownKind}</h3>
+      {label === undefined ? (
+        <ul>
+          {action.permissions.map((scope) => (
+            <li key={scope}>{permissionLabel(language, scope)}</li>
+          ))}
+        </ul>
+      ) : null}
+      {isWaiting ? <Target action={action} /> : null}
+      <p className="muted credential-detail">
+        {fillText(questions.asked, {
+          name: asker ?? unnamed,
+          time: formatTime(action.createdAt),
+        })}
+      </p>
+      <Answer action={action} />
+      {isWaiting ? <div className="actions">{children}</div> : null}
+    </li>
+  );
+}
+
+=== 701 web/src/permissions/question-texts.ts
+import type { PendingAction } from '@baukit/api-runtime/pending-actions';
+
+import { QUESTION_LABELS } from './question-labels';
+import type { Texts } from './texts';
+
+/** What the action does, or `undefined` for a kind that this version does not know. */
+export function questionLabel({ language }: Texts, kind: string): string | undefined {
+  return QUESTION_LABELS[kind]?.[language];
+}
+
+/** The name of a question for a button and for the status line. */
+export function questionName(texts: Texts, { kind, target }: PendingAction): string {
+  const label = questionLabel(texts, kind) ?? texts.copy.questions.unknownKind;
+  return target?.name === undefined ? label : `${label}, "${target.name}"`;
+}
+
+=== 3304 web/src/permissions/questions-section.tsx
+import { useMemo, useRef, type ReactElement } from 'react';
+import {
+  askedBy,
+  pendingActionFailure,
+  shownPendingActions,
+  type PendingAction,
+} from '@baukit/api-runtime/pending-actions';
+import type { AgentGrant, ApiToken } from '@baukit/api-runtime/permissions';
+
+import { fillText } from '../fill-text';
+import { pendingActionsClient } from './client';
+import { CredentialSection, RowButton } from './credential-list';
+import { ConfirmDialog } from './dialog-parts';
+import { QuestionRow } from './question-row';
+import { questionLabel, questionName } from './question-texts';
+import { useTexts } from './texts';
+import { useAccountLoad } from './use-account-load';
+import { useSection } from './use-section';
+
+const NO_TOKENS: readonly ApiToken[] = [];
+const NO_AGENTS: readonly AgentGrant[] = [];
+
+/** What assistants and API tokens asked the person first, with the buttons to answer. */
+export function QuestionsSection({
+  tokens = NO_TOKENS,
+  agents = NO_AGENTS,
+}: {
+  readonly tokens: readonly ApiToken[] | undefined;
+  readonly agents: readonly AgentGrant[] | undefined;
+}): ReactElement {
+  const texts = useTexts();
+  const { questions } = texts.copy;
+  const load = useAccountLoad(pendingActionsClient.list);
+  const { latest } = load;
+  const shown = useMemo(
+    () => (latest === undefined ? undefined : shownPendingActions(latest)),
+    [latest],
+  );
+  const heading = useRef<HTMLHeadingElement>(null);
+  const section = useSection<PendingAction>(load.reload, heading);
+  const { close, dialog, failure, open, run, saving } = section;
+  const answer = (verb: 'approve' | 'reject', action: PendingAction): void => {
+    run(
+      () => pendingActionsClient[verb](action.id),
+      () => fillText(questions.answered[verb], { what: questionName(texts, action) }),
+      pendingActionFailure,
+    );
+  };
+  return (
+    <>
+      <CredentialSection
+        empty={questions.empty}
+        failed={questions.loadFailed}
+        heading={heading}
+        id="questions-title"
+        load={{ ...load, latest: shown }}
+        loading={questions.loading}
+        row={(action) => (
+          <QuestionRow action={action} asker={askedBy(action, tokens, agents)} key={action.id}>
+            {action.outdated === true || questionLabel(texts, action.kind) === undefined ? null : (
+              <RowButton
+                name={questionName(texts, action)}
+                onClick={() => {
+                  open(action);
+                }}
+                text={questions.approve}
+              />
+            )}
+            <RowButton
+              name={questionName(texts, action)}
+              onClick={() => {
+                answer('reject', action);
+              }}
+              text={questions.reject}
+            />
+          </QuestionRow>
+        )}
+        section={section}
+        text={questions.text}
+        title={questions.title}
+      />
+      {dialog === undefined ? null : (
+        <ConfirmDialog
+          confirm={questions.approve}
+          failure={failure}
+          onClose={close}
+          onConfirm={() => {
+            answer('approve', dialog);
+          }}
+          saving={saving}
+          text={fillText(questions.confirmText, { what: questionName(texts, dialog) })}
+          title={questions.confirmTitle}
+        />
+      )}
+    </>
+  );
+}
+
+=== 3490 web/src/permissions/texts.ts
+import type { PendingActionFailure } from '@baukit/api-runtime/pending-actions';
 import {
   credentialState,
   limitFields,
@@ -17439,7 +17897,8 @@ import { permissionsCopy, type PermissionsCopy } from './copy';
 import { permissionLabel } from './permission-labels';
 
 /** A failed change. `token_may_exist`: a token was perhaps made, and nobody saw its secret. */
-export type SectionFailure = PermissionFailure | { readonly code: 'token_may_exist' };
+export type SectionFailure =
+  PermissionFailure | PendingActionFailure | { readonly code: 'token_may_exist' };
 
 export interface Texts {
   readonly copy: PermissionsCopy;
@@ -17453,6 +17912,14 @@ export function useTexts(): Texts {
 
 export function formatDay(time: string): string {
   return new Intl.DateTimeFormat(currentLocale(), { dateStyle: 'medium' }).format(new Date(time));
+}
+
+/** Day and time of day in the time zone of the device. */
+export function formatTime(time: string): string {
+  return new Intl.DateTimeFormat(currentLocale(), {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(time));
 }
 
 const formatNumber = (value: number): string =>
@@ -17774,10 +18241,11 @@ export function useObjectList(type: string, search: string): ObjectList {
   };
 }
 
-=== 2692 web/src/permissions/use-section.ts
+=== 3088 web/src/permissions/use-section.ts
 import { useCallback, useEffect, useState, type RefObject } from 'react';
 import { permissionFailure } from '@baukit/api-runtime/permissions';
 import { useAsyncAction } from '@baukit/async/react';
+import { isOneOf } from '@baukit/type-guards';
 
 import type { SectionFailure } from './texts';
 
@@ -17785,13 +18253,18 @@ import type { SectionFailure } from './texts';
 type Run = <T>(
   change: () => Promise<T>,
   done: (answer: T) => string | undefined,
-  createsToken?: boolean,
+  failureOf?: (error: unknown) => SectionFailure,
 ) => void;
 
-function sectionFailure(error: unknown, createsToken: boolean): SectionFailure {
-  const failure = permissionFailure(error);
-  return createsToken && failure.code === 'no_answer' ? { code: 'token_may_exist' } : failure;
-}
+type FailureOf = (error: unknown) => SectionFailure;
+
+/** After these the same change can never work. */
+const isFinal = isOneOf<SectionFailure['code']>([
+  'action_outdated',
+  'already_approved',
+  'already_rejected',
+  'no_longer_waits',
+]);
 
 const perform = (work: () => Promise<void>): Promise<void> => work();
 
@@ -17807,8 +18280,9 @@ export interface Section<Dialog> {
 
 /**
  * One list with its dialog and the change it makes. After a change the list loads again, also after
- * a failure, because a lost answer can hide a change that worked. After a change with a message the
- * `heading` of the list gets the focus, because the pressed button can be gone.
+ * a failure, because a lost answer can hide a change that worked. The `heading` of the list gets the
+ * focus after a change with a message and after a failure that no other try can mend, because the
+ * pressed button can be gone.
  */
 export function useSection<Dialog>(
   reload: () => void,
@@ -17816,7 +18290,7 @@ export function useSection<Dialog>(
 ): Section<Dialog> {
   const [dialog, setDialog] = useState<Dialog>();
   const [message, setMessage] = useState('');
-  const [creatingToken, setCreatingToken] = useState(false);
+  const [failureOf, setFailureOf] = useState<FailureOf>(() => permissionFailure);
   const [finished, setFinished] = useState(0);
   const action = useAsyncAction(perform);
   const saving = action.state.status === 'running';
@@ -17835,16 +18309,26 @@ export function useSection<Dialog>(
     setDialog(next);
   };
 
-  const run: Run = (change, done, createsToken = false) => {
+  const run: Run = (change, done, sortFailure = permissionFailure) => {
+    const closeDialog = (): void => {
+      setDialog((current) => (current === dialog ? undefined : current));
+    };
     action.run(async () => {
-      setCreatingToken(createsToken);
+      setFailureOf(() => sortFailure);
+      setMessage('');
       try {
         const text = done(await change());
-        setDialog((current) => (current === dialog ? undefined : current));
+        closeDialog();
         if (text !== undefined) {
           setMessage(text);
           setFinished((count) => count + 1);
         }
+      } catch (error) {
+        if (isFinal(sortFailure(error).code)) {
+          closeDialog();
+          setFinished((count) => count + 1);
+        }
+        throw error;
       } finally {
         reload();
       }
@@ -17857,10 +18341,7 @@ export function useSection<Dialog>(
     close,
     run,
     saving,
-    failure:
-      action.state.status === 'failed'
-        ? sectionFailure(action.state.error, creatingToken)
-        : undefined,
+    failure: action.state.status === 'failed' ? failureOf(action.state.error) : undefined,
     message,
   };
 }
@@ -18267,7 +18748,7 @@ function ExitControl({ status, onExit }: ExitControlProps): ReactElement | null 
   );
 }
 
-=== 762 web/src/routes.test.ts
+=== 979 web/src/routes.test.ts
 import { expect, it } from 'vitest';
 
 import { parseHeldPage, parseSignInReturn } from './routes';
@@ -18287,6 +18768,11 @@ it.each(['/settings/activity', '/settings/permissions'])(
   },
 );
 
+it('keeps the chosen period of the activity page and nothing else', () => {
+  const period = '/settings/activity?from=2026-01-01&to=2026-01-31';
+  expect(parseSignInReturn(`${period}&text=secret`)).toBe(period);
+});
+
 it.each([
   'https://evil.example',
   '//evil.example',
@@ -18299,7 +18785,7 @@ it.each([
   expect(parseSignInReturn(value)).toBeNull();
 });
 
-=== 1636 web/src/routes.ts
+=== 1676 web/src/routes.ts
 import {
   createHeldRouteGuard,
   createRouteGuard,
@@ -18320,6 +18806,7 @@ export type AppRoute = RouteOf<(typeof STATIC_ROUTES)[number]>;
  */
 const SIGN_IN_QUERY = {
   '/': ['page', 'item'],
+  '/settings/activity': ['from', 'to'],
 } as const satisfies RouteQuery<(typeof STATIC_ROUTES)[number]>;
 
 /**
@@ -18988,7 +19475,7 @@ it('opens the sign-in page of the next visit in the last used mode', async () =>
   await expect(sentState(nextVisit.createSignInPort)).resolves.toMatch(/^ap1\.d\./u);
 });
 
-=== 1770 web/src/sign-in/port.ts
+=== 1811 web/src/sign-in/port.ts
 import type { SignInSession } from '@baukit/api-runtime';
 import type {
   BrowserLoginOptions,
@@ -19010,9 +19497,11 @@ export interface SignInPort {
   readonly handleCallback: () => Promise<boolean>;
   /**
    * `entry: 'register'` opens the registration form. The vendor SDKs open their sign-in page for both, and
-   * they ignore `returnRoute`.
+   * they ignore `returnRoute` and `freshLogin`.
    */
-  readonly signIn: (options?: Pick<BrowserLoginOptions, 'entry' | 'returnRoute'>) => Promise<void>;
+  readonly signIn: (
+    options?: Pick<BrowserLoginOptions, 'entry' | 'freshLogin' | 'returnRoute'>,
+  ) => Promise<void>;
   /** Returns the `returnRoute` of a finished sign-in once. Open it only through `parseHeldPage`. */
   readonly takeReturnRoute?: () => string | undefined;
   /** Rejects while the account is still signed in. Close its local data in `onSignedOut`, not before. */
@@ -19611,7 +20100,7 @@ export function untranslated(names: readonly string[] = []): string[] {
   );
 }
 
-=== 1351 web/src/text-field.tsx
+=== 1405 web/src/text-field.tsx
 import { useId, type ReactElement, type RefObject } from 'react';
 
 import { validationAccessibilityProps } from './validation';
@@ -19626,6 +20115,7 @@ interface TextFieldProps {
   readonly error: string | undefined;
   readonly autoComplete?: 'off';
   readonly inputMode?: 'numeric';
+  readonly type?: 'date';
 }
 
 /** A labelled text input that links its help text and its error for screen readers. */
@@ -19638,6 +20128,7 @@ export function TextField({
   error,
   autoComplete,
   inputMode,
+  type,
 }: TextFieldProps): ReactElement {
   const id = useId();
   return (
@@ -19648,6 +20139,7 @@ export function TextField({
         id={id}
         inputMode={inputMode}
         ref={inputRef}
+        type={type}
         value={value}
         onChange={(event) => {
           onChange(event.currentTarget.value);
@@ -19695,6 +20187,98 @@ export function TextField({
   --bk-color-background-primary: #111111;
   --bk-color-text-on-accent: #111111;
   --bk-color-text-primary: #ffffff;
+}
+
+=== 1732 web/src/unanswered-erasure.test.tsx
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import type { AuthSession } from './auth-session';
+import { englishErasureCopy as copy } from './delete-profile-copy';
+import { UnansweredErasure } from './unanswered-erasure';
+
+type NoticeSession = Parameters<typeof UnansweredErasure>[0]['session'];
+
+function session(
+  deleteUnansweredErasures: () => Promise<void>,
+  overrides: Partial<Pick<AuthSession, 'authenticated'>> = {},
+): NoticeSession {
+  return {
+    authenticated: false,
+    finishingSignIn: false,
+    localData: {
+      state: { status: 'signed-out' },
+      clear: () => Promise.resolve(),
+      erase: () => Promise.resolve(),
+      blockIdentityMismatch: () => Promise.resolve(),
+      retry: () => undefined,
+      hasUnansweredErasure: true,
+      deleteUnansweredErasures,
+    },
+    ...overrides,
+  };
+}
+
+afterEach(cleanup);
+
+it('deletes the data only after a press, and says so when that failed', async () => {
+  const deleteData = vi.fn(() => Promise.reject(new Error('locked')));
+  render(<UnansweredErasure session={session(deleteData)} />);
+  screen.getByText(copy.unanswered);
+  expect(deleteData).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', { name: copy.deleteFromDevice }));
+
+  await waitFor(() => {
+    expect(screen.getByRole('alert').textContent).toBe(copy.deleteFromDeviceFailed);
+  });
+  expect(deleteData).toHaveBeenCalledOnce();
+});
+
+it('is not shown to a signed-in person', () => {
+  render(<UnansweredErasure session={session(() => Promise.resolve(), { authenticated: true })} />);
+  expect(screen.queryByText(copy.unanswered)).toBeNull();
+});
+
+=== 1257 web/src/unanswered-erasure.tsx
+import type { ReactElement } from 'react';
+import { useAsyncAction } from '@baukit/async/react';
+
+import type { AuthSession } from './auth-session';
+import { deleteProfileCopy } from './delete-profile-copy';
+import { useLanguage } from './localization/language';
+
+/** For a signed-out person: data of an account whose deletion got no answer is still on this device. */
+export function UnansweredErasure({
+  session: { authenticated, finishingSignIn, localData },
+}: {
+  readonly session: Pick<AuthSession, 'authenticated' | 'finishingSignIn' | 'localData'>;
+}): ReactElement | null {
+  const copy = deleteProfileCopy(useLanguage());
+  const { state, run } = useAsyncAction(localData.deleteUnansweredErasures);
+  if (authenticated || finishingSignIn || !localData.hasUnansweredErasure) return null;
+  return (
+    <>
+      <p className="muted">{copy.unanswered}</p>
+      {state.status === 'failed' ? (
+        <p className="error" role="alert">
+          {copy.deleteFromDeviceFailed}
+        </p>
+      ) : null}
+      <button
+        className="action secondary"
+        type="button"
+        disabled={state.status === 'running'}
+        onClick={() => {
+          run();
+        }}
+      >
+        {copy.deleteFromDevice}
+      </button>
+    </>
+  );
 }
 
 === 352 web/src/validation-error.tsx

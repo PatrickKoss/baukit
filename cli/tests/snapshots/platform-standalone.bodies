@@ -3720,7 +3720,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
 
 REVOKE ALL ON _sqlx_migrations FROM snapshot_app_app;
 
-=== 828 backend/migrations/0044_platform.sql
+=== 828 backend/migrations/0045_platform.sql
 -- Independent of peer-link tables. Copy into the product's forward migrations.
 CREATE TABLE platform_inbound_receipts (
     event_id text PRIMARY KEY,
@@ -5025,7 +5025,7 @@ schema = "backend/openapi.json"
 consumers = ["generated/openapi.d.ts"]
 
 [platform]
-migration = "backend/migrations/0044_platform.sql"
+migration = "backend/migrations/0045_platform.sql"
 
 [gitops]
 domain = "lab.example.com"
@@ -12446,7 +12446,7 @@ export function untranslated(names: readonly string[] = []): string[] {
   );
 }
 
-=== 1351 web/src/text-field.tsx
+=== 1405 web/src/text-field.tsx
 import { useId, type ReactElement, type RefObject } from 'react';
 
 import { validationAccessibilityProps } from './validation';
@@ -12461,6 +12461,7 @@ interface TextFieldProps {
   readonly error: string | undefined;
   readonly autoComplete?: 'off';
   readonly inputMode?: 'numeric';
+  readonly type?: 'date';
 }
 
 /** A labelled text input that links its help text and its error for screen readers. */
@@ -12473,6 +12474,7 @@ export function TextField({
   error,
   autoComplete,
   inputMode,
+  type,
 }: TextFieldProps): ReactElement {
   const id = useId();
   return (
@@ -12483,6 +12485,7 @@ export function TextField({
         id={id}
         inputMode={inputMode}
         ref={inputRef}
+        type={type}
         value={value}
         onChange={(event) => {
           onChange(event.currentTarget.value);
