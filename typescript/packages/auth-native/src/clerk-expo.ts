@@ -10,11 +10,15 @@ import {
 import { ClerkProvider, getClerkInstance, useAuth, useClerk } from '@clerk/expo';
 import { useHostedAuth } from '@clerk/expo/hosted-auth';
 import { fullJitterBackoffMs } from '@baukit/api-runtime/backoff';
-import { ignoreFailure, withTimeLimit } from '@baukit/async';
+import {
+  createStuckWorkWatch,
+  ignoreFailure,
+  withTimeLimit,
+  type StuckWorkWatch,
+} from '@baukit/async';
 import { isRecord } from '@baukit/type-guards';
 import type { SecureStoragePort } from './index.js';
 import { ClerkNativeClient, type ClerkNativePort } from './clerk.js';
-import { PROVIDER_TIMEOUT_MS } from './provider-deadline.js';
 import { isClerkSignedOutError } from '@baukit/api-runtime/clerk-refusal';
 
 /** A load that takes longer than this gets a second attempt beside it. */
@@ -24,6 +28,7 @@ const LOAD_PATIENCE_MS = 10_000;
  * keep the next load from starting.
  */
 const LOAD_STEP_MS = 45_000;
+const TOKEN_STUCK_MS = 45_000;
 /** Half of the wait is fixed and half is random, so the waits grow from 1 s to 30 s. */
 const HALF_WAIT = { baseDelayMs: 1_000, maxDelayMs: 15_000 };
 /** The SDK takes over a finished load only on a new mount, and only after it cleaned up the old one. */
@@ -111,22 +116,25 @@ interface HeldSession {
 }
 
 /**
- * The SDK shares a running token request with every later call, so one that never ends has to leave its
- * cache.
+ * The SDK shares a running token request with every later call and drops the late answer of one that left
+ * its cache. So a request leaves the cache only when it gets no answer at all.
  */
 function clerkPort(
   clerk: Clerk,
   startHostedAuth: ReturnType<typeof useHostedAuth>['startHostedAuth'],
   held: HeldSession,
+  watchToken: StuckWorkWatch,
 ): ClerkNativePort {
   return {
     subject: () => clerk.user?.id ?? held.session?.user.id,
     getToken: async (skipCache) => {
       const session = clerk.session ?? held.session;
       if (!session) return null;
-      return withTimeLimit(session.getToken({ skipCache }), PROVIDER_TIMEOUT_MS, () => {
+      const token = session.getToken({ skipCache });
+      watchToken(token, () => {
         session.clearCache();
       });
+      return token;
     },
     signIn: async () => {
       const signedIn = (await startHostedAuth()).createdSessionId !== null;
@@ -265,6 +273,7 @@ export function createClerkExpoClient(
   });
   const tokenCache = createTokenCache(storage);
   const held: HeldSession = {};
+  const watchToken = createStuckWorkWatch(TOKEN_STUCK_MS);
 
   function Bridge({ remount }: { readonly remount: () => void }) {
     useState(() => {
@@ -279,7 +288,7 @@ export function createClerkExpoClient(
     useEffect(() => {
       if (!isAnswered) return;
       reloaded.delete(getClerkInstance());
-      client.bind(clerkPort(clerk, startHostedAuth, held));
+      client.bind(clerkPort(clerk, startHostedAuth, held, watchToken));
     }, [isAnswered, clerk, startHostedAuth]);
     useEffect(() => {
       if (isAnswered) return undefined;

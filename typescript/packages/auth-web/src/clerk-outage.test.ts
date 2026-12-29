@@ -268,6 +268,24 @@ it.each([
   },
 );
 
+it.each([16_000, 20_000, 40_000])(
+  'gets a token although each answer for one takes %i ms',
+  async (delayMs) => {
+    const online = signedIn('alice', 'active', false);
+    const { client, reasons } = await openAsAlice(async (path) => {
+      if (path.endsWith('/tokens')) await after(delayMs);
+      return online(path);
+    });
+
+    const ANSWER_MS = 15_000;
+    for (let waited = ANSWER_MS; waited < delayMs; waited += ANSWER_MS) {
+      await expect(settled(client.accessToken())).rejects.toMatchObject({ retryable: true });
+    }
+    await expect(settled(client.accessToken())).resolves.toEqual(expect.any(String));
+    expect(reasons).toEqual([]);
+  },
+);
+
 it('tells when Clerk answers with another account', async () => {
   const { client, reasons } = await openAsAlice(unreachable);
   await expect(settled(client.handleCallback())).rejects.toMatchObject({ retryable: true });

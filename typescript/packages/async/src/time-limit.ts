@@ -20,3 +20,21 @@ export async function withTimeLimit<T>(
     clearTimeout(timer);
   }
 }
+
+/**
+ * Watches work that an SDK shares with every later caller, such as a running request. `onStuck` runs when
+ * the work of the first call has not settled after `milliseconds`. Until then, further calls join it.
+ */
+export type StuckWorkWatch = (work: Promise<unknown>, onStuck: () => void) => void;
+
+export function createStuckWorkWatch(milliseconds: number): StuckWorkWatch {
+  let isWatching = false;
+  return (work, onStuck) => {
+    if (isWatching) return;
+    isWatching = true;
+    const end = () => {
+      isWatching = false;
+    };
+    withTimeLimit(work, milliseconds, onStuck).then(end, end);
+  };
+}

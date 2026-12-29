@@ -1,6 +1,6 @@
 import { isClerkSessionRefusal, isClerkSignedOutError } from '@baukit/api-runtime/clerk-refusal';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
-import { retryableOnce, withTimeLimit } from '@baukit/async';
+import { createStuckWorkWatch, retryableOnce, withTimeLimit } from '@baukit/async';
 import { Clerk } from '@clerk/clerk-js';
 import type { LogoutOptions } from './session-events.js';
 import { refreshFailed, VENDOR_ANSWER_MS, VENDOR_STEP_MS, VendorClient } from './vendor-session.js';
@@ -21,6 +21,7 @@ export interface ClerkWebConfig {
 export class ClerkWebClient extends VendorClient {
   private readonly sdk: Clerk;
   private readonly loaded = retryableOnce(() => this.load());
+  private readonly watchToken = createStuckWorkWatch(VENDOR_STEP_MS);
   /** Whether Clerk said who is signed in. An SDK that started without its answer reports nobody. */
   private answer: 'awaited' | 'missing' | 'given' = 'awaited';
 
@@ -148,7 +149,8 @@ export class ClerkWebClient extends VendorClient {
 
   /**
    * Resolves `undefined` when Clerk refuses the session or the account changed meanwhile. The SDK shares
-   * a running request with every later call, so one that never ends has to leave its cache.
+   * a running request with every later call and drops the late answer of one that left its cache. So a
+   * request leaves the cache only when it gets no answer at all.
    */
   private async requestToken(
     skipCache: boolean,
@@ -160,11 +162,12 @@ export class ClerkWebClient extends VendorClient {
       skipCache,
       ...(template === undefined ? {} : { template }),
     });
+    if (token === undefined) return undefined;
+    this.watchToken(token, () => {
+      session?.clearCache();
+    });
     try {
-      return await (token &&
-        withTimeLimit(token, VENDOR_ANSWER_MS, () => {
-          session?.clearCache();
-        }));
+      return await withTimeLimit(token, VENDOR_ANSWER_MS);
     } catch (cause) {
       if (!isCurrent() || isClerkSessionRefusal(cause)) return undefined;
       throw refreshFailed();

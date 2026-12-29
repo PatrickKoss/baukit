@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  createStuckWorkWatch,
   ignoreFailure,
   reportIgnoredFailures,
   retryableOnce,
@@ -118,6 +119,33 @@ describe('retryableOnce', () => {
     await expect(stale).rejects.toBe(failure);
     await expect(once()).resolves.toBe('new');
     expect(load).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('createStuckWorkWatch', () => {
+  it('has one limit for all calls that join the running work', async () => {
+    vi.useFakeTimers();
+    try {
+      const never = new Promise<never>(() => undefined);
+      const onStuck = vi.fn();
+      const watch = createStuckWorkWatch(1000);
+      watch(Promise.reject(failure), onStuck);
+      await vi.advanceTimersByTimeAsync(0);
+      watch(never, onStuck);
+      await vi.advanceTimersByTimeAsync(900);
+      watch(never, onStuck);
+      expect(onStuck).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(onStuck).toHaveBeenCalledOnce();
+
+      watch(never, onStuck);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(onStuck).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onStuck).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
