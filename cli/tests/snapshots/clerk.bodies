@@ -2962,100 +2962,6 @@ mod tests {
     }
 }
 
-=== 3809 backend/crates/snapshot-app-bin/src/credentials.rs
-use std::{error::Error, num::NonZeroU32, sync::Arc};
-
-use baukit_auth::{
-    ApiTokenFormat, ApiTokenPolicyRejection, ApiTokenService, ApiTokenStore, PostgresApiTokenStore,
-    access::Permission,
-    client_grant::{ClientGrantService, ClientGrantStore, ManageUrl, PostgresClientGrantStore},
-};
-use baukit_config::{BaukitConfig, Environment};
-
-use snapshot_app_api::CredentialApi;
-use snapshot_app_postgres::FeedClientGrants;
-use snapshot_app_postgres::PostgresUserRepository;
-
-use crate::{ProductAuditEvents, ProductConfig, audit_events, permissions::permissions};
-
-/// Every API token starts with it, so a secret scanner and the verifier know one.
-const TOKEN_MARKER: &str = "snapshotapp_";
-const MAX_ACTIVE_TOKENS: u32 = 20;
-/// The code of the answer to a token beyond [`MAX_ACTIVE_TOKENS`].
-const TOKEN_LIMIT_REACHED: &str = "api_token_limit_reached";
-
-/// Tokens in PostgreSQL. Each change commits together with its audit entry.
-pub type ProductApiTokenStore = PostgresApiTokenStore<ProductAuditEvents, PostgresUserRepository>;
-/// Client grants in PostgreSQL. Each change commits together with its audit entry.
-pub type ProductClientGrantStore =
-    FeedClientGrants<PostgresClientGrantStore<ProductAuditEvents, PostgresUserRepository>>;
-
-/// The credentials that the binary serves.
-///
-/// # Errors
-///
-/// The errors of [`credential_api`] and of the audit log.
-pub fn product_credentials(
-    pool: &sqlx::PgPool,
-    users: &PostgresUserRepository,
-) -> Result<CredentialApi<ProductApiTokenStore, ProductClientGrantStore>, Box<dyn Error>> {
-    let limit = ApiTokenPolicyRejection::new(TOKEN_LIMIT_REACHED)?
-        .with_detail("limit", MAX_ACTIVE_TOKENS)?;
-    let audit = audit_events(pool.clone())?;
-    let tokens = PostgresApiTokenStore::new(pool.clone())
-        .with_active_token_limit(NonZeroU32::try_from(MAX_ACTIVE_TOKENS)?, limit)
-        .with_audit_events(audit.clone())
-        .with_audit_account(users.clone());
-    let grants = PostgresClientGrantStore::new(pool.clone())
-        .with_audit_events(audit)
-        .with_audit_account(users.clone());
-    credential_api(tokens, FeedClientGrants::new(grants, users.clone()))
-}
-
-/// API tokens and client grants over any stores. A new OAuth client starts with the permissions that
-/// are on by default.
-///
-/// # Errors
-///
-/// Returns an error when the access rules cannot hold or a permission that is on by default does
-/// more than read.
-pub fn credential_api<T: ApiTokenStore, G: ClientGrantStore>(
-    tokens: T,
-    grants: G,
-) -> Result<CredentialApi<T, G>, Box<dyn Error>> {
-    let permissions = permissions()?;
-    let defaults: Vec<Permission> = permissions
-        .iter()
-        .copied()
-        .filter(|permission| permission.is_on_by_default())
-        .collect();
-    let format = ApiTokenFormat::new(TOKEN_MARKER)?;
-    Ok(CredentialApi {
-        tokens: ApiTokenService::with_format(Arc::new(tokens), format),
-        grants: ClientGrantService::new(Arc::new(grants), &defaults)?,
-        permissions: permissions.into(),
-    })
-}
-
-/// The page on which a person changes what an OAuth client may do: `auth.manage_url`, or the local
-/// web app in the local environment.
-///
-/// # Errors
-///
-/// Returns an error for an address that is no absolute HTTP(S) URL and for a missing one outside the
-/// local environment.
-pub fn manage_url(config: &BaukitConfig<ProductConfig>) -> Result<ManageUrl, Box<dyn Error>> {
-    if let Some(address) = &config.product.auth.manage_url {
-        return ManageUrl::new(address).map_err(|error| format!("auth.manage_url: {error}").into());
-    }
-    if config.environment != Environment::Local {
-        return Err("auth.manage_url is required outside the local environment".into());
-    }
-    Ok(ManageUrl::new(
-        "http://localhost:5173/settings/permissions",
-    )?)
-}
-
 === 2276 backend/crates/snapshot-app-bin/src/flags.rs
 use std::error::Error;
 
@@ -6300,9 +6206,10 @@ async fn connect(url: &str) -> Result<PgPool, PostgresTestError> {
         .map_err(PostgresTestError::Connect)
 }
 
-=== 1690 backend/tests/support/erasure.rs
+=== 1835 backend/tests/support/erasure.rs
 use std::{error::Error, sync::Arc, time::Duration};
 
+use baukit_audit::NoAuditEvents;
 use baukit_erasure::{
     ErasureHashKeys, ErasureService, IdentityRetention, PostgresErasureStore,
     test_support::{started_hash_keys, test_root_key},
@@ -6310,13 +6217,14 @@ use baukit_erasure::{
 use baukit_test::{FakeIdentityAccountDeleter, PostgresTestContainer};
 use sqlx::PgPool;
 
-use crate::support::database;
+use crate::support::{database, ports::TestAuditEvents};
 
 use snapshot_app_api::ErasureApi;
 use snapshot_app_bin::profile_erasure;
 use snapshot_app_postgres::PostgresProfileErasure;
 
-pub type FixtureErasureApi = ErasureApi<Arc<FakeIdentityAccountDeleter>, PostgresProfileErasure>;
+pub type FixtureErasureApi =
+    ErasureApi<Arc<FakeIdentityAccountDeleter>, PostgresProfileErasure, TestAuditEvents>;
 
 pub struct ErasureFixture {
     pub erasure: FixtureErasureApi,
@@ -6346,12 +6254,14 @@ pub fn erasure_api(pool: PgPool) -> Result<FixtureErasureApi, Box<dyn Error>> {
                 inline_timeout: Duration::from_secs(1),
                 max_attempts: 3,
             },
-        )?,
+        )?
+        .with_audit_events(TestAuditEvents::None(NoAuditEvents)),
         product: Arc::new(profile_erasure(pool)?),
     })
 }
 
-=== 216 backend/tests/support/mod.rs
+=== 239 backend/tests/support/mod.rs
+pub mod account_ports;
 pub mod browser_sessions;
 pub mod database;
 pub mod erasure;
@@ -6623,101 +6533,6 @@ pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
             "/me/activity",
             "needs a period in its query; activity.rs proves who gets which entries",
         )
-}
-
-=== 3074 backend/tests/support/ports.rs
-use std::{error::Error, sync::Arc};
-
-use baukit_audit::{ActivityError, MemoryActivityLog};
-use baukit_data_subject::activity::{ActivityLabels, LabelSet, WantedLabels};
-use baukit_test::{FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryClientGrantStore};
-
-use baukit_test::{SeededSecretRng, SimClock};
-
-use snapshot_app_api::ActivityApi;
-use snapshot_app_api::ApiPorts;
-use snapshot_app_api::CredentialApi;
-use snapshot_app_bin::InMemoryItemRepository;
-use snapshot_app_bin::InMemoryUserRepository;
-use snapshot_app_bin::credential_api;
-use snapshot_app_ports::ItemRepository;
-use snapshot_app_postgres::PostgresProfileErasure;
-use snapshot_app_services::ItemService;
-
-/// In-memory repositories and a fake identity deleter for API tests.
-pub enum InMemoryPorts {}
-
-/// Seed for the test clock and generators, so item ids repeat across runs.
-pub const TEST_SEED: u64 = 7;
-
-/// An item service on a simulated clock and a seeded generator.
-pub fn sim_item_service<R: ItemRepository>(
-    repository: std::sync::Arc<R>,
-) -> ItemService<R, SimClock, SeededSecretRng> {
-    ItemService::new(
-        repository,
-        SimClock::from_seed(TEST_SEED),
-        SeededSecretRng::with_seed(TEST_SEED),
-    )
-}
-
-impl ApiPorts for InMemoryPorts {
-    type Items = InMemoryItemRepository;
-    type Clock = SimClock;
-    type SecretRng = SeededSecretRng;
-    type Users = InMemoryUserRepository;
-    type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
-    type ProductErasure = PostgresProfileErasure;
-    type AuditEvents = baukit_audit::NoAuditEvents;
-    type Consent = baukit_data_subject::consent::InMemoryConsentStore;
-    type ApiTokens = InMemoryApiTokenStore;
-    type ClientGrants = InMemoryClientGrantStore;
-    type Activity = MemoryActivityLog;
-    type ActivityLabels = NoLabels;
-}
-
-/// Consent over an in-memory store with the default policy.
-pub fn test_consent() -> Result<
-    baukit_data_subject::consent::ConsentService<
-        baukit_data_subject::consent::InMemoryConsentStore,
-    >,
-    baukit_data_subject::consent::ConsentError,
-> {
-    Ok(baukit_data_subject::consent::ConsentService::new(
-        baukit_data_subject::consent::InMemoryConsentStore::default(),
-        snapshot_app_bin::ConsentConfig::default().policy()?,
-    ))
-}
-
-/// API tokens and client grants over in-memory stores.
-pub fn test_credentials()
--> Result<CredentialApi<InMemoryApiTokenStore, InMemoryClientGrantStore>, Box<dyn Error>> {
-    credential_api(
-        InMemoryApiTokenStore::new(),
-        InMemoryClientGrantStore::new(),
-    )
-}
-
-/// Names nothing, so every entry of a feed shows its ids only.
-#[derive(Clone, Copy, Debug)]
-pub struct NoLabels;
-
-impl ActivityLabels for NoLabels {
-    async fn labels(
-        &self,
-        _owner: uuid::Uuid,
-        _wanted: &WantedLabels,
-    ) -> Result<LabelSet, ActivityError> {
-        Ok(LabelSet::default())
-    }
-}
-
-/// An empty activity feed in memory.
-pub fn test_activity() -> ActivityApi<MemoryActivityLog, NoLabels> {
-    ActivityApi {
-        log: MemoryActivityLog::new(),
-        labels: NoLabels,
-    }
 }
 
 === 2192 backend/tests/support/sessions.rs

@@ -266,21 +266,21 @@ the Prometheus handle from `support::telemetry` instead of a second `TelemetryBu
 `test-programs` rule of `baukit check` prints a note when a crate links more than ten test programs. It fails on a
 test or source file without a `mod` line, because Cargo would never compile it.
 
-### Build the router once per port set
+### Build the router on one port set
 
 The API is generic over `ApiPorts`, so rustc compiles every route again for each type that a test passes as
 the ports. Much of that work runs on one core, so a machine with more cores doesn't shorten it. Follow two rules
 to keep the test build short:
 
-- **One function per port set.** Put a plain function without type parameters into `backend/tests/support/`. It
-  takes the state and returns the `Router`. Every test with these ports calls it. A generic
+- **One function that builds the router.** Put a plain function without type parameters into `backend/tests/support/`. It
+  takes the state and returns the `Router`. Every test calls it. A generic
   `fn router<P: ApiPorts>(...)` compiles the whole API again for each `P`.
-- **A new port set needs a reason.** `InMemoryPorts` in `support/ports.rs` serves most tests, and `FailingPorts`
-  in `support/failing.rs` the ones that need broken repositories. A test that only needs another clock or another
-  answer sets it as a value in one of them. Write a further `impl ApiPorts` only for a type that a value can't
-  replace, such as the PostgreSQL adapter.
+- **One port set per test program.** `TestPorts` in `support/ports.rs` serves every test. Each port that tests
+  swap is an enum with one variant per adapter, such as `TestItems::InMemory`, `TestItems::Postgres` and
+  `TestItems::Failing`, and implements the port by matching. For a new fake add a variant, not a second
+  `impl ApiPorts`. The `test-programs` rule of `baukit check` fails on a test program with more than one.
 
-If a port set has a fixed clock by default, a test that needs the system clock asks for it by name. Otherwise a
+`TestPorts` has a fixed clock by default, so a test that needs the system clock asks for `TestClock::System`. Otherwise a
 test passes on a time that its author didn't expect.
 
 ### Hide the type of each handler
