@@ -1,5 +1,5 @@
 aff1525940e886527e5a87b99c31382cd23ff99b2e7f0ccb24fd319951359c88  .agents/skills/baukit-add-endpoint/SKILL.md
-cccab511f31e6a12ea3bea64710c531411d12a2a3fb3263ed8b6c59addb16dce  .agents/skills/baukit-add-integration/SKILL.md
+7c227af315e4eaea70637a90415ef14c34543b56874c82fe66cb79df348d9b02  .agents/skills/baukit-add-integration/SKILL.md
 03958d838ba9df3ff404118ed576df71b48ceb265f6d3f2ed823d73ee95b263e  .agents/skills/baukit-alert-triage/SKILL.md
 3f190ec835f35a01f323929c4bd3467b9b8401644270796b91d0d95de82ee7ff  .agents/skills/baukit-backend/SKILL.md
 fb89cc56ab894d69c9e11d8d23201bbb3a62a2e80f25e5836501ca583b4953e6  .agents/skills/baukit-code-conformance/SKILL.md
@@ -35,10 +35,10 @@ ed463c414033aabf92bbcb2aae153fb5e5ba62854fb43829f8e4df4132b3ff29  .agents/skills
 d9cb796230476ff762aa88499d3426d6c6517bd7c22844a1b902580592f74cb7  .agents/skills/baukit-simulation/SKILL.md
 86b70e848846c9bb14487d6b46ea0777262c7beb54e9b2c3aeb4ac14f8907df3  .agents/skills/baukit-threat-model/SKILL.md
 de2ca1525b6ac94fe6b15bec2ac89db772d9d17941171525ae41307c8cb638fe  .agents/skills/baukit-upgrade/SKILL.md
-4b6f262e4ef99ad9f1878d7ee39938962d0f36bc8ce0cf58df9016d6aa7a2745  .baukit/template-files.toml
+a7e9daddb55d14f9600eafed49c1a946256e3e9fcfb43a2771910a7e2e2450be  .baukit/template-files.toml
 b25e4a2d0a7562470f166e8082f1ff2ee01bcd01cc222935e4fcffb15febfc4f  .cargo/config.toml
 aff1525940e886527e5a87b99c31382cd23ff99b2e7f0ccb24fd319951359c88  .claude/skills/baukit-add-endpoint/SKILL.md
-cccab511f31e6a12ea3bea64710c531411d12a2a3fb3263ed8b6c59addb16dce  .claude/skills/baukit-add-integration/SKILL.md
+7c227af315e4eaea70637a90415ef14c34543b56874c82fe66cb79df348d9b02  .claude/skills/baukit-add-integration/SKILL.md
 03958d838ba9df3ff404118ed576df71b48ceb265f6d3f2ed823d73ee95b263e  .claude/skills/baukit-alert-triage/SKILL.md
 3f190ec835f35a01f323929c4bd3467b9b8401644270796b91d0d95de82ee7ff  .claude/skills/baukit-backend/SKILL.md
 fb89cc56ab894d69c9e11d8d23201bbb3a62a2e80f25e5836501ca583b4953e6  .claude/skills/baukit-code-conformance/SKILL.md
