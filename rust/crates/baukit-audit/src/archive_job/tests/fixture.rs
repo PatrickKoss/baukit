@@ -34,6 +34,20 @@ pub(super) type TestResult = Result<(), Box<dyn Error>>;
 
 pub(super) const OLD_DAYS: i64 = 120;
 
+const JOB_MIGRATIONS: [&str; 11] = [
+    baukit_jobs::POSTGRES_MIGRATION_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0002_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0003_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0004_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0005_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0006_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0007_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0008_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0009_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0011_SQL,
+];
+
 pub(super) struct Fixture {
     container: PostgresTestContainer,
     pub(super) pool: PgPool,
@@ -54,6 +68,14 @@ impl Fixture {
             pool,
             now: Timestamp::from_second(Timestamp::now().as_second())?,
         })
+    }
+
+    /// Adds the tables of `baukit-jobs`.
+    pub(super) async fn add_jobs(&self) -> Result<(), sqlx::Error> {
+        for migration in JOB_MIGRATIONS {
+            sqlx::raw_sql(migration).execute(&self.pool).await?;
+        }
+        Ok(())
     }
 
     pub(super) fn url(&self) -> &str {

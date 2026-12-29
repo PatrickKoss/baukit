@@ -361,6 +361,14 @@ mod tests {
                 "fn p() { baukit_audit::activity_purges(log); }",
             ),
             (
+                "baukit_activity_requests",
+                "fn p() { baukit_audit::activity_request_purges(pool); }",
+            ),
+            (
+                "baukit_activity_request_parts",
+                "fn p() { baukit_audit::activity_request_purges(pool); }",
+            ),
+            (
                 "notes",
                 "const N: TombstoneTable = TombstoneTable::new(\n    \"notes\", a, b);\nfn p() { baukit_sync::purge::tombstone_purges(pool, &[N], d); }",
             ),

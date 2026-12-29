@@ -8,7 +8,9 @@ use crate::{
     MemoryArchiveStore, NewActivity, Outcome, RecordedActor, Via,
     archive_job::{
         ArchivedActivity, ArchivedActor, ArchivedFeeds,
-        activity_fixture::{ActivityFixture, Edited, OTHER, OWNER, ring_of},
+        activity_fixture::{
+            ActivityFixture, Edited, OTHER, OWNER, everything, ring_of, targets_in, whole_feed,
+        },
         activity_service::ActivityArchive,
         fixture::{Fixture, OLD_DAYS, TestResult, objects, one, two},
         limits::BATCH_ROWS,
@@ -366,9 +368,9 @@ async fn a_reader_that_saw_the_rows_before_the_move_gets_each_entry_once() -> Te
         assert_eq!(archive.archive_feeds().await?.entries, 1);
         Ok(())
     };
-    let read = archive.entries_of(feed, moved).await?;
+    let read = archive.stretch(feed, everything(10), moved).await?;
 
-    assert_eq!(targets(&read), [2, 1]);
+    assert_eq!(targets_in(&read), [2, 1]);
     assert_eq!(fixture.hot().await?, 1);
     Ok(())
 }
@@ -530,7 +532,7 @@ async fn a_lost_first_store_leaves_the_second_copy_readable() -> TestResult {
 
     first.set_reachable(false);
 
-    assert_eq!(targets(&archive.entries(OWNER).await?), [1]);
+    assert_eq!(targets(&whole_feed(&archive, OWNER).await?), [1]);
     Ok(())
 }
 

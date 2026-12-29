@@ -1,7 +1,8 @@
 //! Every statement of the archive on the activity log and its blocks.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, ops::Range};
 
+use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlxTimestamp, ToSqlx as _};
 use sqlx::{PgConnection, PgPool, Row as _, postgres::PgRow};
 use uuid::Uuid;
@@ -12,8 +13,8 @@ use super::{
     postgres::{ArchiveTables, Committed, ObjectFacts, lock_row, record_objects, require_rights},
 };
 use crate::{
-    ACTIVITY_RETENTION, AuditError, FeedOwner,
-    activity::{EntryColumns, UNKNOWN_ACTOR},
+    ACTIVITY_RETENTION, ActivityEntry, AuditError, FeedOwner, RecordedActor,
+    activity::{EntryColumns, UNKNOWN_ACTOR, time_of},
     postgres::to_i64,
     retention::count,
 };
@@ -45,6 +46,8 @@ pub(super) struct StoredBlock {
     pub(super) segment: Uuid,
     /// The ids of the stores with its copies.
     pub(super) stores: Vec<String>,
+    /// The time of the newest entry in the segment, of any feed.
+    pub(super) last_at: Timestamp,
     pub(super) block: ActivityBlock,
 }
 
@@ -211,34 +214,48 @@ impl ActivityTables {
         .await?)
     }
 
-    /// The entries of `feed` that are still rows.
-    pub(super) async fn rows_of(
+    /// The newest `limit` entries of `feed` with these ids that are still rows, newest first.
+    pub(super) async fn rows_within(
         &self,
         feed: Uuid,
+        ids: &Range<Uuid>,
+        limit: usize,
     ) -> Result<Vec<ArchivedActivity>, AuditArchiveError> {
-        let rows = sqlx::query("SELECT * FROM baukit_activity_entries WHERE feed = $1")
-            .bind(feed)
-            .fetch_all(self.tables.pool())
-            .await?;
+        let rows = sqlx::query(
+            "SELECT * FROM baukit_activity_entries \
+             WHERE feed = $1 AND id >= $2 AND id < $3 ORDER BY id DESC LIMIT $4",
+        )
+        .bind(feed)
+        .bind(ids.start)
+        .bind(ids.end)
+        .bind(to_i64(count(limit))?)
+        .fetch_all(self.tables.pool())
+        .await?;
         rows.iter().map(entry_from_row).collect()
     }
 
-    /// The segments that hold entries of `feed`, with the place of its block.
-    pub(super) async fn blocks_of(
+    /// The segments that hold entries of `feed` and reach into the time of `ids`, with the place of its block.
+    /// The one with the newest entry comes first.
+    pub(super) async fn blocks_within(
         &self,
         feed: Uuid,
+        ids: &Range<Uuid>,
     ) -> Result<Vec<StoredBlock>, AuditArchiveError> {
-        let rows: Vec<(Uuid, Vec<String>, i64, i64)> = sqlx::query_as(
-            "SELECT block.segment, segment.stores, block.first_byte, block.end_byte \
+        let rows: Vec<(Uuid, Vec<String>, SqlxTimestamp, i64, i64)> = sqlx::query_as(
+            "SELECT block.segment, segment.stores, segment.last_at, block.first_byte, block.end_byte \
              FROM baukit_activity_blocks AS block \
              JOIN baukit_audit_archive_segments AS segment ON segment.id = block.segment \
-             WHERE block.feed = $1 AND segment.status = 'stored'",
+             WHERE block.feed = $1 AND segment.status = 'stored' \
+               AND segment.last_at >= $2 AND segment.first_at <= $3 \
+             ORDER BY segment.last_at DESC, block.segment",
         )
         .bind(feed)
+        .bind(time_of(ids.start).to_sqlx())
+        .bind(time_of(ids.end).to_sqlx())
         .fetch_all(self.tables.pool())
         .await?;
         rows.into_iter()
-            .map(|(segment, stores, first, end)| {
+            .map(|(segment, stores, last_at, first, end)| {
                 let byte = |at: i64| {
                     u64::try_from(at)
                         .map_err(|_| AuditError::Corrupt("the place of a block is negative"))
@@ -247,26 +264,81 @@ impl ActivityTables {
                 Ok(StoredBlock {
                     segment,
                     stores,
+                    last_at: last_at.to_jiff(),
                     block: ActivityBlock { feed, range },
                 })
             })
             .collect()
     }
 
-    /// The accounts that own `feeds`. An erased one has no feed.
-    pub(super) async fn accounts_of(
+    /// All segments that hold entries of `feed`.
+    pub(super) async fn blocks_of(
         &self,
-        feeds: &[Uuid],
-    ) -> Result<BTreeMap<Uuid, Uuid>, AuditArchiveError> {
-        let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
-            "SELECT feed, owner_id FROM baukit_activity_feeds \
-             WHERE feed = ANY ($1) AND owner_kind = 'account'",
-        )
-        .bind(feeds)
-        .fetch_all(self.tables.pool())
-        .await?;
-        Ok(rows.into_iter().collect())
+        feed: Uuid,
+    ) -> Result<Vec<StoredBlock>, AuditArchiveError> {
+        self.blocks_within(feed, &(Uuid::nil()..Uuid::max())).await
     }
+}
+
+/// `entries` as their owner may see them, newest first and without the ones before `oldest`. An erased member
+/// has no feed any more and shows as a former one.
+pub(super) async fn resolve(
+    pool: &PgPool,
+    entries: BTreeMap<Uuid, ArchivedActivity>,
+    oldest: Timestamp,
+) -> Result<Vec<ActivityEntry>, AuditArchiveError> {
+    let mut members: Vec<Uuid> = entries
+        .values()
+        .filter_map(|entry| match entry.actor {
+            ArchivedActor::Member(feed) => Some(feed),
+            ArchivedActor::Owner | ArchivedActor::Support | ArchivedActor::System => None,
+        })
+        .collect();
+    members.sort_unstable();
+    members.dedup();
+    let accounts = accounts_of(pool, &members).await?;
+    Ok(entries
+        .into_values()
+        .rev()
+        .filter(|entry| entry.occurred_at >= oldest)
+        .map(|entry| {
+            let actor = match entry.actor {
+                ArchivedActor::Owner => RecordedActor::Owner,
+                ArchivedActor::Member(feed) => accounts
+                    .get(&feed)
+                    .map_or(RecordedActor::FormerMember, |id| RecordedActor::Member(*id)),
+                ArchivedActor::Support => RecordedActor::Support,
+                ArchivedActor::System => RecordedActor::System,
+            };
+            ActivityEntry {
+                id: entry.id,
+                occurred_at: entry.occurred_at,
+                action: entry.action,
+                outcome: entry.outcome,
+                actor,
+                via: entry.via,
+                target_kind: entry.target_kind,
+                target_id: entry.target_id,
+                count: entry.count,
+                decision: entry.decision,
+            }
+        })
+        .collect())
+}
+
+/// The accounts that own `feeds`. An erased one has no feed.
+async fn accounts_of(
+    pool: &PgPool,
+    feeds: &[Uuid],
+) -> Result<BTreeMap<Uuid, Uuid>, AuditArchiveError> {
+    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT feed, owner_id FROM baukit_activity_feeds \
+         WHERE feed = ANY ($1) AND owner_kind = 'account'",
+    )
+    .bind(feeds)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 fn entry_from_row(row: &PgRow) -> Result<ArchivedActivity, AuditArchiveError> {

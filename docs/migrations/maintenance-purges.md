@@ -26,6 +26,7 @@ reasons.
    | `platform_inbound_receipts` | `baukit_suite::platform::purges(pool)` | 30 days after it was received |
    | `baukit_audit_entries` | `baukit_audit::purges(log, policy)` | after 400 days, consent entries 3 years after the consent ends, billing entries 10 years after the end of their year, with `RetentionPolicy::default()` |
    | `baukit_activity_entries` | `baukit_audit::activity_purges(PostgresActivityLog::new(pool))` | after 400 days |
+   | `baukit_activity_requests`, `baukit_activity_request_parts` | `baukit_audit::activity_request_purges(pool)` | a request 30 days after it was made, its result after 7 days |
    | synced tables with tombstones | `baukit_sync::purge::tombstone_purges(pool, TABLES, retention)` | after `retention`, which the template sets to 90 days |
 
    Before you purge the tombstones of synced tables, make every client rebuild on a 409 `resync_required`, as
