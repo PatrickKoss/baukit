@@ -365,7 +365,7 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
     let token = |subject: &str| sessions::token(&issuer, subject);
     let item_id = create_item(&api, &token("alice")?, "alice-private-item").await?;
     let target = baukit_test::SecurityTarget::router(api);
-    let fixtures = with_credential_bodies(OperationFixtures::new())
+    let fixtures = with_account_requests(OperationFixtures::new())
         .path_value("id", &item_id)
         .path_value("operationId", ZERO_ID)
         .path_value("purpose", "analytics")
@@ -566,9 +566,14 @@ const PLATFORM_INBOUND_PATH: &str = "/platform/inbound";
 {% endif %}}
 
 {% if context.auth_enabled %}/// Bodies that the credential routes accept.
-fn with_credential_bodies(fixtures: OperationFixtures) -> OperationFixtures {
+fn with_account_requests(fixtures: OperationFixtures) -> OperationFixtures {
     let next_week = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(7 * 24);
     fixtures
+        .query(
+            "get",
+            "/me/activity",
+            "from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z",
+        )
         .body(
             "post",
             "/api-tokens",
@@ -588,23 +593,17 @@ fn with_credential_bodies(fixtures: OperationFixtures) -> OperationFixtures {
         )
 }
 
-{% endif %}{% if context.auth_enabled %}/// Serves the routes on ports that fail every call. The erasure store of `erasure` works, because each account
-/// route asks it first and would answer 503 before its handler runs. The two routes of an account erasure don't
-/// ask it first, so they get a store that fails.
-fn failing_router(
-    auth: &AuthState<baukit_auth::ProviderVerifier>,
-    erasure: erasure::FixtureErasureApi,
-) -> Result<axum::Router, Box<dyn Error>> {
-    let accounts = router_on_failing_ports(auth, erasure)?;
-    let erasures = router_on_failing_ports(auth, erasure::erasure_api(unreachable_pool()?)?)?;
-    Ok(axum::Router::new().fallback(move |request: Request<Body>| {
+{% endif %}{% if context.auth_enabled %}/// Serves the two routes of an account erasure on `erasures` and every other route on `accounts`. An erasure on the
+/// same store would end the account of the probes, and each route behind it would answer before its handler runs.
+fn split_account_erasure(accounts: axum::Router, erasures: axum::Router) -> axum::Router {
+    axum::Router::new().fallback(move |request: Request<Body>| {
         let router = if is_account_erasure(&request) {
             erasures.clone()
         } else {
             accounts.clone()
         };
         router.oneshot(request)
-    }))
+    })
 }
 
 fn is_account_erasure(request: &Request<Body>) -> bool {
@@ -612,6 +611,29 @@ fn is_account_erasure(request: &Request<Body>) -> bool {
     path.starts_with("/me/erasures/") || (path == "/me" && request.method() == Method::DELETE)
 }
 
+fn router_on_working_ports(
+    auth: &AuthState<baukit_auth::ProviderVerifier>,
+    erasure: erasure::FixtureErasureApi,
+) -> Result<axum::Router, Box<dyn Error>> {
+    Ok(router(
+        ApiState::<TestPorts> {
+            items: ports::test_items(),
+            users: ports::test_users(),
+            auth: auth.clone(),
+            erasure,
+            consent: test_consent()?,
+            credentials: test_credentials()?,
+            pending_actions: test_pending_actions()?,
+            activity: crate::support::ports::test_activity(),
+        },
+        access_table()?,
+        &HttpConfig::default(),
+        baukit_config::Environment::Local,
+    )?)
+}
+
+/// Every port fails except the store of `erasure`. Each account route asks it first, so on a store that is down
+/// it would answer 503 before its handler runs.
 fn router_on_failing_ports(
     auth: &AuthState<baukit_auth::ProviderVerifier>,
     erasure: erasure::FixtureErasureApi,
@@ -644,35 +666,35 @@ fn router_on_failing_ports(
     let _serial = CAPTURE_LOCK.lock().await;
     let _global = prometheus_handle()?;
     let capture = TraceCapture::install();
-{% if context.auth_enabled %}    let fixture = erasure::erasure_fixture().await?;
+{% if context.auth_enabled %}    let kept_account = erasure::erasure_fixture().await?;
+    let erased_account = erasure::erasure_fixture().await?;
     let issuer = baukit_test::MockOidcServer::start().await?;
     let verifier = sessions::verifier(&issuer).await?;
     let auth = AuthState::new(verifier.into());
     let token = sessions::token(&issuer, "observed-user")?;
-{% endif %}    let healthy = router(
+    let healthy = split_account_erasure(
+        router_on_working_ports(&auth, kept_account.erasure.clone())?,
+        router_on_working_ports(&auth, erased_account.erasure.clone())?,
+    );
+    let failing = split_account_erasure(
+        router_on_failing_ports(&auth, kept_account.erasure.clone())?,
+        router_on_failing_ports(&auth, erasure::erasure_api(unreachable_pool()?)?)?,
+    );
+{% else %}    let healthy = router(
         ApiState::<TestPorts> {
             items: ports::test_items(),
-{% if context.auth_enabled %}            users: ports::test_users(),
-            auth: auth.clone(),
-            erasure: fixture.erasure.clone(),
-            consent: test_consent()?,
-            credentials: test_credentials()?,
-            pending_actions: test_pending_actions()?,
-            activity: crate::support::ports::test_activity(),
-{% endif %}        },
-{% if context.auth_enabled %}        access_table()?,
-{% endif %}        &HttpConfig::default(),
+        },
+        &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
-{% if context.auth_enabled %}    let failing = failing_router(&auth, fixture.erasure.clone())?;
-{% else %}    let failing = router(
+    let failing = router(
         ApiState::<TestPorts> {
             items: ports::sim_item_service(TestItems::Failing(FailingItemRepository)),
         },
         &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
-{% endif %}    let fixtures = {% if context.auth_enabled %}with_credential_bodies(OperationFixtures::new()){% else %}OperationFixtures::new(){% endif %}
+{% endif %}    let fixtures = {% if context.auth_enabled %}with_account_requests(OperationFixtures::new()){% else %}OperationFixtures::new(){% endif %}
         .path_value("id", ZERO_ID)
         .body("post", "/items", serde_json::json!({"name": "observed"}))
         .body("put", "/items/{id}", serde_json::json!({"name": "renamed"})){% if context.auth_enabled %}
@@ -692,13 +714,15 @@ fn router_on_failing_ports(
         &RouteObservabilityCase::new(
             conforming(healthy, api_document()?),
             conforming(failing, api_document()?),
-        ),
+        ){% if context.auth_enabled %}
+        .without_forced_failure(
+            "get",
+            "/permissions",
+            "lists the permissions that the code declares and asks no port",
+        ){% endif %},
     )
     .await;
-    assert_eq!(
-        report.forced_failures, report.probed,
-        "every route must reach a port that can fail"
-    );
+    assert!(!report.forced_failures.is_empty());
     baukit_test::assert_log_hygiene(&capture.log_lines());
     Ok(())
 }

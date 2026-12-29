@@ -3,7 +3,7 @@ use std::fmt;
 use serde_json::Value;
 
 use crate::security_probe::{
-    Operation, OperationFixtures, RouteExclusion, SecurityTarget, bearer, operations, substitute,
+    Operation, OperationFixtures, RouteExclusion, SecurityTarget, bearer, operations,
     validate_exclusions,
 };
 
@@ -273,7 +273,7 @@ async fn probe(
     case: &CrossTenantCase,
 ) -> Option<String> {
     let label = operation.label();
-    let uri = match substitute(&operation.path, &fixtures.path_values(&operation.path)) {
+    let uri = match fixtures.uri(operation) {
         Ok(uri) => uri,
         Err(message) => return Some(format!("{label}: {message}")),
     };
@@ -320,7 +320,7 @@ async fn owner_read(
     violations: &mut Vec<String>,
 ) -> Option<String> {
     let label = read.label();
-    let uri = substitute(&read.path, &fixtures.path_values(&read.path)).ok()?;
+    let uri = fixtures.uri(read).ok()?;
     let authorization = bearer(owner);
     match target
         .send(fixtures.request(read, &uri, &authorization))
