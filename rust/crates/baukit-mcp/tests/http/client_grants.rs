@@ -438,6 +438,49 @@ async fn a_tool_asks_the_user_first_or_refuses() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+#[tokio::test]
+async fn an_api_token_that_must_ask_runs_no_tool_without_a_grant_check()
+-> Result<(), Box<dyn Error>> {
+    use baukit_auth::{ApiTokenService, ApiTokenVerifier};
+
+    let issuer = MockOidcServer::start().await?;
+    let config = config(&issuer);
+    let tokens = ApiTokenService::new(Arc::new(InMemoryApiTokenStore::new()))
+        .with_ask_first(&[ITEMS_DELETE]);
+    let app = router(
+        config.clone(),
+        Arc::new(ApiTokenVerifier::new(
+            tokens.clone(),
+            verifier(&config).await?,
+        )),
+        McpServices::new(Arc::new(DeleteTools)),
+        Arc::new(InMemoryRateLimitStore::default()),
+        Arc::new(JwtOnlyPolicy),
+    )
+    .await?;
+    let owner = API_TOKEN_OWNER.parse()?;
+    let request = api_token_request("script", &["items:delete"]);
+    let asking = request.clone().with_ask_first(["items:delete"]);
+    let asking = tokens.issue(owner, asking).await?.secret;
+    let trusted = request.with_ask_first(Vec::<String>::new());
+    let trusted = tokens.issue(owner, trusted).await?.secret;
+    for name in ["ask_to_delete", "delete_now"] {
+        let run = request_tool(name);
+        let (_, _, body) = send(&app, Some(&asking), run.clone()).await?;
+        assert_eq!(
+            body["result"]["structuredContent"]["code"],
+            "must_ask_first"
+        );
+        let (_, _, body) = send(&app, Some(&trusted), run).await?;
+        assert_eq!(body["result"]["structuredContent"]["code"], "internal");
+    }
+    Ok(())
+}
+
+fn request_tool(name: &str) -> Value {
+    request("tools/call", &json!({"name": name, "arguments": {}}))
+}
+
 const NOTES_READ: Permission = Permission::new("notes:read").within("notebook");
 
 struct NoteTools {

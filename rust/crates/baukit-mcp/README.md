@@ -79,7 +79,9 @@ without a stored grant.
   `Caller::recheck` in the transaction. A `GrantRequired` converts into a `ToolError`.
 - `ScopedTool::asks_first` says that the tool stores a pending action when `Caller::asks_first`. It
   returns the `ApprovalRequired`, which converts into a `ToolError` with the code `approval_required`.
-  On a tool that says `false`, the server refuses such a caller with `must_ask_first`.
+  On a tool that says `false`, the server refuses such a caller with `must_ask_first`. Without
+  `ClientGrantPolicy` a tool has no `Principal::caller()` to ask with, so the server refuses an API token
+  that has to ask on every tool.
 - `ScopedTool::selects` says that every query of the tool takes `Principal::selection`. A tool that says
   `false`, every resource and every prompt is closed to a client that the user limited to chosen objects: the lists
   leave them out, and a call answers `selection_unsupported`. End the writes of a tool that says `true` with

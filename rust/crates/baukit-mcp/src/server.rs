@@ -47,7 +47,8 @@ pub struct ScopedTool {
     /// The tool stores a pending action when
     /// [`Caller::asks_first`](baukit_auth::access::Caller::asks_first), and answers with the
     /// [`ApprovalRequired`](baukit_auth::pending_action::ApprovalRequired) as its error. The server
-    /// refuses such a caller with `must_ask_first` on a tool that says `false`.
+    /// refuses such a caller with `must_ask_first` on a tool that says `false`, and on every tool
+    /// when the policy read no grant, because [`Principal::caller`] is then `None`.
     pub asks_first: bool,
     /// The tool filters its objects by [`Principal::selection`]. The server hides a tool that says
     /// `false` from a credential that the user limited to chosen objects, and refuses it with
@@ -601,8 +602,8 @@ impl<T: ToolService, R: ResourceService, P: PromptService> ServerHandler
             span.in_scope(|| tool_metrics::record(definition, ToolOutcome::Denied, None));
             return Ok(ToolError::from(denial).into_result().into());
         }
-        if !definition.asks_first
-            && let Some(denial) = must_ask_first(principal, &scopes(definition.permissions))
+        let can_ask = definition.asks_first && principal.caller().is_some();
+        if !can_ask && let Some(denial) = must_ask_first(principal, &scopes(definition.permissions))
         {
             span.in_scope(|| tool_metrics::record(definition, ToolOutcome::Denied, None));
             return Ok(ToolError::from(denial).into_result().into());
