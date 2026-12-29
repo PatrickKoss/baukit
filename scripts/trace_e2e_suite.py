@@ -9,7 +9,8 @@ name and a port offset that is free on this host, so two checkouts can run the s
 A scenario passes when trace-e2e.sh exits 0. For a revert that means its model rejected a trace at
 the event the script names for it. The logs land in OUT/<lane>/, and the traces of a run that did
 not pass stay there too. SIGINT and SIGTERM end the running scenarios, which remove their
-containers, and no other starts. A second suite with a lane that runs in the same WORK stops at once.
+containers, and no other starts. A second suite with a lane that already runs in the same WORK
+stops at once.
 """
 
 import argparse
