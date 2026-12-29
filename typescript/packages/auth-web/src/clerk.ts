@@ -3,7 +3,7 @@ import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { retryableOnce, withTimeLimit } from '@baukit/async';
 import { Clerk } from '@clerk/clerk-js';
 import type { LogoutOptions } from './session-events.js';
-import { refreshFailed, VENDOR_ANSWER_MS, VendorClient } from './vendor-session.js';
+import { refreshFailed, VENDOR_ANSWER_MS, VENDOR_STEP_MS, VendorClient } from './vendor-session.js';
 
 /** The client that the SDK makes up when it starts without an answer of Clerk and without a cookie. */
 const UNANSWERED_CLIENT_ID = 'client_init';
@@ -78,7 +78,7 @@ export class ClerkWebClient extends VendorClient {
     );
     if (this.local.user !== user) return undefined;
     if (token == null) {
-      this.local.expire('refresh_rejected');
+      this.local.refuse();
       return undefined;
     }
     return token;
@@ -106,8 +106,11 @@ export class ClerkWebClient extends VendorClient {
 
   /** Offline, the SDK would otherwise report an empty client, or return without being loaded. */
   private async load(): Promise<void> {
-    if (this.answer === 'missing') await this.sdk.__internal_reloadInitialResources();
-    else await this.sdk.load({ experimental: { rethrowOfflineNetworkErrors: true } });
+    const answer =
+      this.answer === 'missing'
+        ? this.sdk.__internal_reloadInitialResources()
+        : this.sdk.load({ experimental: { rethrowOfflineNetworkErrors: true } });
+    await withTimeLimit(answer, VENDOR_STEP_MS);
     const isMadeUp = this.sdk.user == null && this.sdk.client?.id === UNANSWERED_CLIENT_ID;
     if (isMadeUp) this.answer = 'missing';
     if (!this.sdk.loaded || isMadeUp) throw refreshFailed();
@@ -123,7 +126,8 @@ export class ClerkWebClient extends VendorClient {
     const { lastActiveSessionId, signedInSessions } = client;
     const next =
       signedInSessions.find(({ id }) => id === lastActiveSessionId) ?? signedInSessions[0];
-    if (next !== undefined) await this.sdk.setActive({ session: next.id });
+    if (next === undefined) return;
+    await withTimeLimit(this.sdk.setActive({ session: next.id }), VENDOR_STEP_MS);
   }
 
   /** Resolves `false` when Clerk answered that the browser has no session. */

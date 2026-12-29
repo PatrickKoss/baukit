@@ -10,7 +10,7 @@ import {
 import { ClerkProvider, getClerkInstance, useAuth, useClerk } from '@clerk/expo';
 import { useHostedAuth } from '@clerk/expo/hosted-auth';
 import { fullJitterBackoffMs } from '@baukit/api-runtime/backoff';
-import { ignoreFailure } from '@baukit/async';
+import { ignoreFailure, withTimeLimit } from '@baukit/async';
 import { isRecord } from '@baukit/type-guards';
 import type { SecureStoragePort } from './index.js';
 import { ClerkNativeClient, type ClerkNativePort } from './clerk.js';
@@ -18,6 +18,11 @@ import { isClerkSignedOutError } from '@baukit/api-runtime/clerk-refusal';
 
 /** A load that takes longer than this gets a second attempt beside it. */
 const LOAD_PATIENCE_MS = 10_000;
+/**
+ * The SDK repeats a failed request for about 35 seconds, and a request without an answer would otherwise
+ * keep the next load from starting.
+ */
+const LOAD_STEP_MS = 45_000;
 /** Half of the wait is fixed and half is random, so the waits grow from 1 s to 30 s. */
 const HALF_WAIT = { baseDelayMs: 1_000, maxDelayMs: 15_000 };
 /** The SDK takes over a finished load only on a new mount, and only after it cleaned up the old one. */
@@ -80,7 +85,7 @@ async function activateListedSession(sdk: ClerkSdk): Promise<void> {
   const session = reloaded.has(sdk) ? sessionToActivate(sdk) : undefined;
   if (session === undefined) return;
   await ignoreFailure(
-    sdk.setActive({ session }),
+    withTimeLimit(sdk.setActive({ session }), LOAD_STEP_MS),
     'the session stays inactive, and the next load activates it',
   );
 }
@@ -154,8 +159,10 @@ async function reload(
     const sdk = getClerkInstance();
     reloaded.add(sdk);
     if (answersWithoutClient.has(sdk)) answersWithoutClient.set(sdk, false);
-    if (sdk.loaded) await sdk.__internal_reloadInitialResources();
-    else await sdk.load({ standardBrowser: false });
+    const answer = sdk.loaded
+      ? sdk.__internal_reloadInitialResources()
+      : sdk.load({ standardBrowser: false });
+    await withTimeLimit(answer, LOAD_STEP_MS);
     if (isAnsweredByClerk(sdk)) await activateListedSession(sdk);
     if (hasAnswer(sdk)) return true;
   } catch (cause) {
