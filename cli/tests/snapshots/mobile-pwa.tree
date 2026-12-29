@@ -2,7 +2,7 @@
 aff1525940e886527e5a87b99c31382cd23ff99b2e7f0ccb24fd319951359c88  .agents/skills/baukit-add-endpoint/SKILL.md
 7c227af315e4eaea70637a90415ef14c34543b56874c82fe66cb79df348d9b02  .agents/skills/baukit-add-integration/SKILL.md
 03958d838ba9df3ff404118ed576df71b48ceb265f6d3f2ed823d73ee95b263e  .agents/skills/baukit-alert-triage/SKILL.md
-fb89cc56ab894d69c9e11d8d23201bbb3a62a2e80f25e5836501ca583b4953e6  .agents/skills/baukit-code-conformance/SKILL.md
+255ffa48554f059e09b199bd4782befc636e909e14024f66c43b496f490f2876  .agents/skills/baukit-code-conformance/SKILL.md
 afeed82bab356f265ccefeb82448cd8cfaaa07d6dafc9e964f0baaba21b47bf6  .agents/skills/baukit-code-conformance/references/typescript.md
 2aa22a7e8bb352eb62f61ea8554682b52b0c44f14e691ef0e09fb951cea1988e  .agents/skills/baukit-correct/SKILL.md
 50751bbe4dfb643e386a8d5dc72397734f4a45901ddb659c46e9a80478ea73e0  .agents/skills/baukit-correct/sources.md
@@ -40,12 +40,12 @@ d9cb796230476ff762aa88499d3426d6c6517bd7c22844a1b902580592f74cb7  .agents/skills
 de2ca1525b6ac94fe6b15bec2ac89db772d9d17941171525ae41307c8cb638fe  .agents/skills/baukit-upgrade/SKILL.md
 aaab8b5af3f0064d7dd267fb50b9709f351cd072b9f75f66ccb1737eb6489a5a  .agents/skills/qa/SKILL.md
 40f93793e369a5453c6d48e29f80098a8736481e226abbdc1704c0144b5eca4a  .agents/skills/qa/references/native-mobile.md
-047584299cb2bc6b24dff88f7437aa3b3e6211ae479e8bdfdc7c99dfb07ef093  .baukit/template-files.toml
+c2f2df957f32267bdba3cf1e71b4b9a80aff4ac710dbb59ca855a052d9de979b  .baukit/template-files.toml
 4e58ea327dc9b973b2520ba6da352f3341544566135f75cc9cfceb785a3305c3  .claude/skills/baukit-accessibility/SKILL.md
 aff1525940e886527e5a87b99c31382cd23ff99b2e7f0ccb24fd319951359c88  .claude/skills/baukit-add-endpoint/SKILL.md
 7c227af315e4eaea70637a90415ef14c34543b56874c82fe66cb79df348d9b02  .claude/skills/baukit-add-integration/SKILL.md
 03958d838ba9df3ff404118ed576df71b48ceb265f6d3f2ed823d73ee95b263e  .claude/skills/baukit-alert-triage/SKILL.md
-fb89cc56ab894d69c9e11d8d23201bbb3a62a2e80f25e5836501ca583b4953e6  .claude/skills/baukit-code-conformance/SKILL.md
+255ffa48554f059e09b199bd4782befc636e909e14024f66c43b496f490f2876  .claude/skills/baukit-code-conformance/SKILL.md
 afeed82bab356f265ccefeb82448cd8cfaaa07d6dafc9e964f0baaba21b47bf6  .claude/skills/baukit-code-conformance/references/typescript.md
 2aa22a7e8bb352eb62f61ea8554682b52b0c44f14e691ef0e09fb951cea1988e  .claude/skills/baukit-correct/SKILL.md
 50751bbe4dfb643e386a8d5dc72397734f4a45901ddb659c46e9a80478ea73e0  .claude/skills/baukit-correct/sources.md
