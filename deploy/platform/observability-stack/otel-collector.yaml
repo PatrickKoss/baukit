@@ -114,6 +114,69 @@ data:
           receivers: [otlp]
           processors: [memory_limiter, k8sattributes, tail_sampling, batch]
           exporters: [otlp]
+  # Counts the calls between workloads before tail sampling drops a trace. The file only adds to
+  # config.yaml: without its --config argument the collector runs as if this file did not exist.
+  # The service_graph connector is alpha: docs/adr/0029-observability-contract.md.
+  service-graph.yaml: |
+    processors:
+      # k8sattributes keeps a value the pod sent, so the pod's own claims go first.
+      transform/service-graph-claims:
+        error_mode: ignore
+        trace_statements:
+          - context: resource
+            statements:
+              - delete_matching_keys(resource.attributes, ".*")
+      k8sattributes/service-graph:
+        auth_type: serviceAccount
+        extract:
+          metadata:
+            - k8s.namespace.name
+            - k8s.deployment.name
+        pod_association:
+          - sources:
+              - from: connection
+      # The connector labels an arrow with service.name, which a pod can set to anything. The name
+      # becomes <namespace>/<deployment> as the Kubernetes API knows it. Flagger's primary counts as
+      # the deployment it was copied from. A span from an unknown pod has no name and gives no arrow.
+      # The callee of an unanswered client span is server.address, which baukit-egress limits to
+      # hosts the operator listed. Other libraries record any host, so their value is dropped.
+      transform/service-graph-names:
+        error_mode: ignore
+        trace_statements:
+          - context: resource
+            statements:
+              - set(resource.attributes["service.name"], Concat([resource.attributes["k8s.namespace.name"], "other"], "/")) where resource.attributes["k8s.namespace.name"] != nil
+              - set(resource.attributes["service.name"], Concat([resource.attributes["k8s.namespace.name"], resource.attributes["k8s.deployment.name"]], "/")) where resource.attributes["k8s.namespace.name"] != nil and resource.attributes["k8s.deployment.name"] != nil
+              - replace_pattern(resource.attributes["service.name"], "-primary$$", "")
+          - context: span
+            statements:
+              - keep_keys(span.attributes, ["server.address"])
+              - delete_key(span.attributes, "server.address") where span.name != "egress.request" or not IsMatch(span.attributes["server.address"], "^[A-Za-z0-9.:_\\[\\]-]{1,253}$$")
+    connectors:
+      # Both ends of a call arrive up to one export interval of the SDK (5s) apart, so ttl is longer.
+      service_graph:
+        virtual_node_peer_attributes: [server.address]
+        latency_histogram_buckets: [1s]
+        store:
+          ttl: 15s
+          max_items: 10000
+    exporters:
+      prometheus/service-graph:
+        endpoint: 0.0.0.0:8889
+        without_scope_info: true
+    service:
+      pipelines:
+        traces/service-graph:
+          receivers: [otlp]
+          processors:
+            - memory_limiter
+            - transform/service-graph-claims
+            - k8sattributes/service-graph
+            - transform/service-graph-names
+          exporters: [service_graph]
+        metrics/service-graph:
+          receivers: [service_graph]
+          exporters: [prometheus/service-graph]
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -193,6 +256,7 @@ spec:
           imagePullPolicy: IfNotPresent
           args:
             - --config=/etc/otelcol-contrib/config.yaml
+            - --config=/etc/otelcol-contrib/service-graph.yaml
           env:
             - name: GOMEMLIMIT
               value: 400MiB
@@ -205,6 +269,9 @@ spec:
               protocol: TCP
             - name: metrics
               containerPort: 8888
+              protocol: TCP
+            - name: service-graph
+              containerPort: 8889
               protocol: TCP
             - name: health
               containerPort: 13133
