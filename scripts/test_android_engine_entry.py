@@ -21,7 +21,6 @@ QA = "templates/mobile/mobile/scripts/qa"
 SCRIPTS = (
     "android-engine-entry-test.sh",
     "check-gradle-deprecations.py",
-    "docker-retry.sh",
     "engine_entry_server.py",
     "expo-android-conformance.sh",
     "expo-conformance.sh",
@@ -43,7 +42,7 @@ if [[ " ${FAILS:-} " == *" $flow "* ]]; then echo "${FAILS_WITH:-Assertion is fa
 DOCKER = f"""printf 'docker %q' "$1" >> "$ROOT/docker"; printf ' %q' "${{@:2}}" >> "$ROOT/docker"
 echo >> "$ROOT/docker"
 case "$1" in
-  buildx) cat "${{!#}}/Dockerfile" > "$ROOT/Dockerfile" ;;
+  image) [[ -z "${{NO_IMAGE:-}}" ]] ;;
   exec) {RUN_FLOW} ;;
 esac
 """
@@ -143,7 +142,6 @@ class EngineEntryTest(unittest.TestCase):
         (started,) = self.docker_calls("run")
         name = started[started.index("--name") + 1]
         self.assertIn(["rm", "--force", "--volumes", name], self.docker_calls("rm"))
-        self.assertIn(["image", "rm", name], self.docker_calls("image"))
 
     def test_apksim_passes_and_still_names_the_known_failure(self) -> None:
         result = self.run_script(
@@ -167,10 +165,8 @@ class EngineEntryTest(unittest.TestCase):
         result = self.run_script("apksim", str(self.apk))
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertRegex(
-            self.lines("Dockerfile")[0], r"^FROM \S+/apksim:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$"
-        )
         (started,) = self.docker_calls("run")
+        self.assertRegex(started[-2], r"^baukit-apksim:[0-9a-f]{12}$")
         for option, value in (
             ("--network", "none"),
             ("--cgroup-parent", "tests.slice"),
@@ -214,6 +210,13 @@ class EngineEntryTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("BAUKIT_ENGINE_ENTRY_CGROUP_PARENT", result.stderr)
         self.assertEqual(self.lines("docker"), [])
+
+    def test_apksim_without_its_image_names_the_build_command_and_starts_nothing(self) -> None:
+        result = self.run_script("apksim", str(self.apk), NO_IMAGE="1")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("android-apksim-image.sh build", result.stderr)
+        self.assertEqual(self.docker_calls("run"), [])
 
     def test_an_unknown_engine_and_a_missing_apk_start_nothing(self) -> None:
         for arguments in (("gogle",), (), ("apksim", str(self.root / "missing.apk"))):
@@ -273,7 +276,7 @@ class EngineEntryTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 1)
         self.assertIn("no SDK here", result.stderr)
-        self.assertEqual(self.lines("docker"), [])
+        self.assertEqual(self.docker_calls("run"), [])
 
 
 class EngineEntryServerTest(unittest.TestCase):

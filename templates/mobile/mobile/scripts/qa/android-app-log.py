@@ -1,10 +1,12 @@
 """Fail when a saved logcat holds a crash or a JavaScript error of the app under test.
 
 Usage: android-app-log.py LOGCAT APP_ID [PID...]
+       android-app-log.py --apksim LOG APP_ID
 
 LOGCAT is the output of `logcat -v threadtime`. PID names the app's processes that were running
 before the log started. ActivityManager logs every later one. A log that is missing, empty or
-shows no process of the app fails, because it proves nothing.
+shows no process of the app fails, because it proves nothing. LOG is what apksim prints while it
+runs the app. It holds no other process, so its lines name none.
 """
 
 import re
@@ -17,6 +19,8 @@ CRASH = "FATAL EXCEPTION"
 LINE = re.compile(
     r"^\d\d-\d\d [\d:.]+ +(?P<pid>\d+) +\d+ (?P<level>[VDIWEF]) (?P<tag>.*?) *: (?P<message>.*)$"
 )
+APKSIM = "--apksim"
+APKSIM_LINE = re.compile(r"^(?P<level>[VDIWEF])/(?P<tag>.*?) *: (?P<message>.*)$")
 STARTED = re.compile(r"^Start proc (?P<pid>\d+):(?P<process>[^/ ]+)")
 
 
@@ -62,13 +66,26 @@ def app_errors(path: Path, app_id: str, running: set[str]) -> list[str]:
     return errors
 
 
+def apksim_errors(path: Path, app_id: str) -> list[str]:
+    lines = [line for line in map(APKSIM_LINE.match, read_lines(path)) if line is not None]
+    if not lines:
+        raise LogError(f"the device log {path} shows no process of {app_id}")
+    return [line.string for line in lines if is_app_error(line)]
+
+
 def main(arguments: list[str]) -> int:
+    on_apksim = arguments[:1] == [APKSIM]
+    arguments = arguments[on_apksim:]
     if len(arguments) < MIN_ARGUMENTS:
         print(f"usage: {sys.argv[0]} LOGCAT APP_ID [PID...]", file=sys.stderr)
         return USAGE_ERROR
     log, app_id, *running = arguments
     try:
-        errors = app_errors(Path(log), app_id, set(running))
+        errors = (
+            apksim_errors(Path(log), app_id)
+            if on_apksim
+            else app_errors(Path(log), app_id, set(running))
+        )
     except LogError as error:
         print(f"qa: {error}", file=sys.stderr)
         return 1

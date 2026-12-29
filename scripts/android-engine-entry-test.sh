@@ -6,8 +6,6 @@
 # given. apksim needs BAUKIT_ENGINE_ENTRY_CGROUP_PARENT, the slice that its container runs in.
 set -euo pipefail
 
-readonly APKSIM_VERSION=0.109.0
-readonly APKSIM_IMAGE="ghcr.io/aglose/apksim:$APKSIM_VERSION@sha256:ad9f0f5b9ed614f973fedb362cb98e87bb9efb13c47a89011eb89847084b6997"
 readonly CONTAINER_CPUS=4
 readonly CONTAINER_MEMORY=6g
 readonly APP_SERVER_PORT=18080
@@ -33,6 +31,7 @@ readonly SPINNER_ERROR="Maestro instrumentation could not be initialized"
 
 scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$scripts/.." && pwd)"
+apksim_image="$repo/templates/mobile/mobile/scripts/qa/android-apksim-image.sh"
 example="$repo/examples/expo-device-conformance"
 flows="$example/maestro/engine"
 built_apk="$example/artifacts/engine-entry.apk"
@@ -104,30 +103,14 @@ flow_on_google() {
 }
 
 start_apksim() {
-  local maestro_home adb_file
-  maestro_home="$(cd "$(dirname "$(readlink -f "$maestro")")/.." && pwd)"
-  adb_file="$(command -v adb || echo "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}/platform-tools/adb")"
-  adb_file="$(readlink -f "$adb_file")"
-  [[ -x "$adb_file" ]] || fail "adb is required, on PATH or in the Android SDK"
   container="baukit-engine-entry-$$-$(date +%s%N)"
-  mkdir "$results/image"
-  cat > "$results/image/Dockerfile" <<DOCKERFILE
-FROM $APKSIM_IMAGE
-RUN apt-get update && apt-get install -y --no-install-recommends python3-grpcio && rm -rf /var/lib/apt/lists/*
-ENV PATH="/opt/maestro/bin:\${PATH}" MAESTRO_CLI_NO_ANALYTICS=1 MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true
-DOCKERFILE
-  run_stoppable bash "$scripts/docker-retry.sh" docker buildx build --load --quiet --tag "$container" \
-    "$results/image" >/dev/null
   docker run --detach --init --name "$container" --hostname localhost --network none \
     --cgroup-parent "$BAUKIT_ENGINE_ENTRY_CGROUP_PARENT" \
     --cpus "$CONTAINER_CPUS" --memory "$CONTAINER_MEMORY" --memory-swap "$CONTAINER_MEMORY" \
     --volume "$apk:/test/app.apk:ro" \
     --volume "$flows:/test/flows:ro" \
     --volume "$scripts:/test/scripts:ro" \
-    --volume "$maestro_home/bin:/opt/maestro/bin:ro" \
-    --volume "$maestro_home/lib:/opt/maestro/lib:ro" \
-    --volume "$adb_file:/usr/local/bin/adb:ro" \
-    --workdir /tmp --entrypoint sleep "$container" infinity >/dev/null
+    --workdir /tmp --entrypoint sleep "$image" infinity >/dev/null
 }
 
 flow_on_apksim() {
@@ -138,7 +121,6 @@ flow_on_apksim() {
 
 stop_apksim() {
   in_own_session docker rm --force --volumes "$container" >/dev/null 2>&1 || true
-  in_own_session docker image rm "$container" >/dev/null 2>&1 || true
 }
 
 finish() {
@@ -203,18 +185,19 @@ case "$engine:$#" in
   *) usage ;;
 esac
 
-maestro="$(command -v maestro || true)"
-[[ -n "$maestro" ]] || fail "Maestro is required, install it with templates/mobile/mobile/scripts/qa/install-maestro.sh"
 if [[ "$engine" == google ]]; then
+  maestro="$(command -v maestro || true)"
+  [[ -n "$maestro" ]] || fail "Maestro is required, install it with templates/mobile/mobile/scripts/qa/install-maestro.sh"
   export BAUKIT_QA_ANDROID_ENGINE=google
   engine_line="$(bash "$repo/templates/mobile/mobile/scripts/qa/android.sh" version)"
 else
   : "${BAUKIT_ENGINE_ENTRY_CGROUP_PARENT:?names the slice that the apksim container runs in}"
-  engine_line="qa: Android engine apksim $APKSIM_VERSION"
+  engine_line="qa: Android engine apksim $(bash "$apksim_image" version)"
 fi
 apk="${2:-}"
 [[ -z "$apk" || -f "$apk" ]] || fail "there is no APK at $apk" 2
 [[ -z "$apk" ]] || apk="$(readlink -f "$apk")"
+[[ "$engine" == google ]] || image="$(bash "$apksim_image" require)"
 
 echo "$engine_line"
 results="$example/artifacts/engine-entry/$engine"

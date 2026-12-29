@@ -69,7 +69,8 @@ BAUKIT_ENGINE_ENTRY_CGROUP_PARENT=tests.slice scripts/android-engine-entry-test.
 `build` builds only the APK, which you can pass as the last argument on another host. The run prints a `PASS` or
 `FAIL` line per check and keeps them with the logs in `artifacts/engine-entry/<engine>/`. It exits with 1 when a
 check fails. Timers and animation frames decide: without them the mobile tests cannot run on the engine.
-apksim runs in a container without network, with 4 cores and 6 GiB, in the slice you name. It gets the
-Maestro and the `adb` of the host. The spinner check is expected to fail on apksim because of
+apksim runs in a container without network, with 4 cores and 6 GiB, in the slice you name. It uses
+the image that `bash templates/mobile/mobile/scripts/qa/android-apksim-image.sh build` builds once per host,
+with Maestro and `adb` inside. The spinner check is expected to fail on apksim because of
 [issue 1272](https://github.com/aglose/apksim/issues/1272). The run prints it as a known failure and does not
 fail for it. Any other error in that check fails the run.

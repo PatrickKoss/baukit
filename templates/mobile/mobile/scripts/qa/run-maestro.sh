@@ -8,8 +8,8 @@ android_engine=""
 state_dir="${BAUKIT_QA_STATE_DIR:-$mobile_dir/.qa}"
 api_port="${BAUKIT_QA_API_PORT:-{{ context.qa_ports.api }}}"
 {% if context.auth_enabled %}keycloak_port="${BAUKIT_QA_KEYCLOAK_PORT:-{{ context.qa_ports.keycloak }}}"
-{% endif %}maestro_bin="$(command -v maestro || true)"
-[[ -n "$maestro_bin" ]] || {
+{% endif %}android="$mobile_dir/scripts/qa/android.sh"
+[[ "$platform" != ios ]] || command -v maestro >/dev/null || {
   echo "qa: Maestro is required; install it from https://docs.maestro.dev/getting-started/installing-maestro" >&2
   exit 1
 }
@@ -19,7 +19,7 @@ qa_maestro_shards=()
 qa_maestro_left_out=()
 qa_maestro_env() { :; }
 qa_maestro_flows() { :; }
-qa_warm_keyboard() { python3 "$mobile_dir/scripts/qa/android-adb.py" --warm-keyboard "$adb" "$1"; }
+qa_warm_keyboard() { bash "$android" keyboard "$1"; }
 qa_ios_bundle_id="${BAUKIT_QA_IOS_BUNDLE_ID:-dev.baukit.{{ context.app_name }}}"
 qa_app_id="${BAUKIT_QA_APP_ID:-dev.baukit.{{ context.app_crate }}}"
 local_hooks="$mobile_dir/scripts/qa/local.sh"
@@ -43,10 +43,11 @@ export BAUKIT_QA_API_PORT="$api_port"
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Xmx768m -XX:ActiveProcessorCount=2"
 case "$platform" in
   android)
-    state_file="$state_dir/android-serial"
     app_id="$qa_app_id"
     debug_dir="$mobile_dir/maestro-debug"
-    android_engine="$(bash "$mobile_dir/scripts/qa/android.sh" version)"
+    BAUKIT_QA_ANDROID_ENGINE="$(bash "$android" engine)"
+    export BAUKIT_QA_ANDROID_ENGINE
+    android_engine="$(bash "$android" version)"
     echo "$android_engine"
     ;;
   ios)
@@ -89,21 +90,13 @@ deadline_seconds="${BAUKIT_QA_MAESTRO_DEADLINE_SECONDS:-}"
 qa_session_source=none
 {% endif %}qa_bootstrap_args=()
 
-[[ -f "$state_file" ]] || { echo "qa: no live $platform QA environment; start it first" >&2; exit 1; }
-mapfile -t devices < <(grep -v '^$' "$state_file")
-[[ -n "${devices[*]:-}" ]] || { echo "qa: $state_file names no device" >&2; exit 1; }
 if [[ "$platform" == android ]]; then
-  sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-  if [[ -z "$sdk_root" && -f "$state_dir/android-home" ]]; then
-    sdk_root="$(<"$state_dir/android-home")"
-  fi
-  [[ -n "$sdk_root" ]] || { echo "qa: Android SDK location is missing" >&2; exit 1; }
-  adb="$sdk_root/platform-tools/adb"
-  for device in "${devices[@]}"; do
-    python3 "$mobile_dir/scripts/qa/android-adb.py" --check-health "$adb" "$device" "$state_dir/android-health.log"
-  done
+  running_devices="$(bash "$android" devices)"
+  mapfile -t devices <<<"$running_devices"
 else
-  devices=("${devices[0]}")
+  [[ -f "$state_file" ]] || { echo "qa: no live ios QA environment; start it first" >&2; exit 1; }
+  devices=("$(grep -m1 -v '^$' "$state_file" || true)")
+  [[ -n "${devices[0]}" ]] || { echo "qa: $state_file names no device" >&2; exit 1; }
 fi
 cd "$mobile_dir"
 
@@ -186,21 +179,17 @@ start_device_evidence() {
   fi
   evidence_dir="$(mktemp -d "$state_dir/logcat.XXXXXX")"
   for device in "${devices[@]}"; do
-    python3 "$mobile_dir/scripts/qa/android-adb.py" "$adb" -s "$device" shell dumpsys package com.android.chrome \
-      2>&1 | awk -v device="$device" '/versionName=/ {print "chrome " $0; found=1; exit} END {if (!found) print "chrome versionName not found on " device}' \
-      > "$evidence_dir/$device.chrome" || true
-    python3 "$mobile_dir/scripts/qa/android-adb.py" "$adb" -s "$device" logcat -c || true
+    bash "$android" open-log "$device" > "$evidence_dir/$device.chrome" || true
     : > "$evidence_dir/$device.logcat"
-    "$adb" -s "$device" logcat -v threadtime >> "$evidence_dir/$device.logcat" 2>&1 &
-    await_logcat "$device"
-    python3 "$mobile_dir/scripts/qa/android-adb.py" "$adb" -s "$device" shell pidof "$app_id" \
-      > "$evidence_dir/$device.pids" || true
+    bash "$android" follow-log "$device" >> "$evidence_dir/$device.logcat" 2>&1 &
+    await_logcat "$device" "$!"
+    bash "$android" processes "$device" "$app_id" > "$evidence_dir/$device.pids" || true
   done
 }
 
 await_logcat() {
   local deadline=$((SECONDS + logcat_start_seconds))
-  until [[ -s "$evidence_dir/$1.logcat" ]] || ((SECONDS >= deadline)); do sleep 0.1; done
+  until [[ -s "$evidence_dir/$1.logcat" ]] || ((SECONDS >= deadline)) || ! kill -0 "$2" 2>/dev/null; do sleep 0.1; done
 }
 
 mark_devices_used() {
@@ -215,8 +204,7 @@ check_app_logs() {
   for device in "${devices[@]}"; do
     [[ -f "$evidence_dir/$device.used" ]] || continue
     read -ra running < "$evidence_dir/$device.pids" || true
-    python3 "$mobile_dir/scripts/qa/android-app-log.py" \
-      "$evidence_dir/$device.logcat" "$app_id" "${running[@]}" && continue
+    bash "$android" check-log "$device" "$evidence_dir/$device.logcat" "$app_id" "${running[@]}" && continue
     mark_device_failed "$device"
     status=1
   done
@@ -327,7 +315,7 @@ all_attached() {
   local index device
   for index in "$@"; do
     device="$index"
-    if python3 "$mobile_dir/scripts/qa/android-adb.py" --attached "$adb" "$device"; then
+    if bash "$android" attached "$device"; then
       detached_since["$device"]=""
       continue
     fi
@@ -339,25 +327,11 @@ all_attached() {
   done
 }
 
-direct_port_targets() {
-  local serial
-  [[ "$platform" == android && $# -gt 0 ]] || return 1
-  for serial in "$@"; do
-    [[ "$serial" =~ ^emulator-[0-9]+$ ]] || return 1
-  done
-  return 0
-}
-
 await_maestro_devices() {
   local label="$1" status=0
-  local -a extra=()
   shift
   [[ "$platform" == android ]] || return 0
-  if direct_port_targets "$@"; then
-    extra=(--own-only)
-  fi
-  python3 "$mobile_dir/scripts/qa/android-adb.py" --await-devices "${extra[@]}" "$adb" "$detach_grace_seconds" "$@" ||
-    status=$?
+  bash "$android" await "$detach_grace_seconds" "$@" || status=$?
   ((status != 0)) || return 0
   if ((status == foreign_unready_status)); then
     echo "qa: $label did not start; adb is not ready for Maestro" >&2
@@ -369,14 +343,14 @@ await_maestro_devices() {
 
 report_unready_devices() {
   [[ "$platform" == android ]] || return 0
-  python3 "$mobile_dir/scripts/qa/android-adb.py" --report-unready "$adb" "$@"
+  bash "$android" unready "$@"
 }
 
 prepare_flow_device() {
   local device="$1" flow="$2"
   if [[ "$platform" == android ]]; then
     await_maestro_devices "$flow" "$device" || return 1
-    bash "$mobile_dir/scripts/qa/android-env.sh" reverse "$device" || return 1
+    bash "$android" connect "$device" || return 1
   fi
 {% if context.auth_enabled %}  renew_qa_session_bootstrap "$flow"
 {% endif %}}
@@ -466,7 +440,7 @@ start_maestro() {
   exec > >(log_output "$1") 2>&1
   until [[ -e "$maestro_log.ready" ]]; do sleep 0.01; done
   rm -f "$maestro_log.ready"
-  exec "$maestro_bin" "${maestro_command[@]}"
+  exec "${maestro_command[@]}"
 }
 
 run_maestro_once() {
@@ -547,21 +521,15 @@ run_maestro() {
   return "$status"
 }
 
-maestro_driver_host_port() {
-  if [[ "$1" =~ ^emulator-([0-9]+)$ ]]; then
-    echo $((7001 + (BASH_REMATCH[1] - 5554) / 2))
-  else
-    python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
-  fi
+free_port() {
+  python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
 }
 
-maestro_target() {
-  local driver_port
-  driver_port="$(maestro_driver_host_port "$1")"
-  if [[ "$platform" == android && "$1" =~ ^emulator-([0-9]+)$ ]]; then
-    target=(--host localhost --port "$((BASH_REMATCH[1] + 1))" --driver-host-port "$driver_port")
+set_maestro_on() {
+  if [[ "$platform" == android ]]; then
+    maestro_on=(bash "$android" maestro "$1")
   else
-    target=(--device "$1" --driver-host-port "$driver_port")
+    maestro_on=(maestro --device "$1" --driver-host-port "$(free_port)")
   fi
 }
 
@@ -824,8 +792,8 @@ run_declared_shard() {
   window="$(stall_window "${qa_maestro_shards[index]}" "${qa_maestro_shards[index]}")" ||
     fail_device "${devices[index]}" "$?"
   prepare_flow_device "${devices[index]}" "${qa_maestro_shards[index]}" || fail_device "${devices[index]}" "$?"
-  maestro_target "${devices[index]}"
-  run_maestro "${qa_maestro_shards[index]}" "" "$window" "${devices[index]}" "${target[@]}" test \
+  set_maestro_on "${devices[index]}"
+  run_maestro "${qa_maestro_shards[index]}" "" "$window" "${devices[index]}" "${maestro_on[@]}" test \
     --platform "$platform" \
     --env "APP_ID=$app_id" \
     "${shard_env[@]}" \
@@ -866,8 +834,8 @@ run_device_flows() {
   for flow in "${device_flows[@]}"; do
     window="$(stall_window "$flow" "$flow")" || fail_device "${devices[index]}" "$?"
     prepare_flow_device "${devices[index]}" "$flow" || fail_device "${devices[index]}" "$?"
-    maestro_target "${devices[index]}"
-    run_maestro "$flow" "" "$window" "${devices[index]}" "${target[@]}" test \
+    set_maestro_on "${devices[index]}"
+    run_maestro "$flow" "" "$window" "${devices[index]}" "${maestro_on[@]}" test \
       --platform "$platform" \
       --env "APP_ID=$app_id" \
       "${shard_env[@]}" \
@@ -920,9 +888,9 @@ run_flows() {
   for flow in "$@"; do
     window="$(stall_window "${flow#.maestro/}" "$flow")" || return
     prepare_flow_device "$device" "${flow#.maestro/}" || return 1
-    maestro_target "$device"
+    set_maestro_on "$device"
     flow_status=0
-    run_maestro "${flow#.maestro/}" "$check" "$window" "$device" "${target[@]}" test \
+    run_maestro "${flow#.maestro/}" "$check" "$window" "$device" "${maestro_on[@]}" test \
       --platform "$platform" \
       --env "APP_ID=$app_id" \
       "${shard_env[@]}" \

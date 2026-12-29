@@ -166,8 +166,38 @@ class AndroidEngineChoiceTests(AndroidEngineCase):
             self.calls(), ["apksim serial", "apksim logs apksim-device", "apksim install"]
         )
 
+    def test_the_calls_of_run_maestro_reach_the_engine_with_every_argument(self):
+        flow = [f"--env=N{number}=a b" for number in range(12)]
+        calls = (
+            ("devices",),
+            ("keyboard", "one"),
+            ("attached", "one"),
+            ("connect", "one"),
+            ("await", "5", "one", "two"),
+            ("unready", "one", "two"),
+            ("open-log", "one"),
+            ("follow-log", "one"),
+            ("processes", "one", "app"),
+            ("check-log", "one", "log", "app", "41", "42"),
+            ("maestro", "one", "test", *flow, "smoke.yaml"),
+        )
+        for call in calls:
+            with self.subTest(call[0]):
+                result = self.android(*call, BAUKIT_QA_ANDROID_ENGINE="apksim")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.calls(), [f"apksim {' '.join(call)}"])
+
     def test_a_wrong_call_prints_the_usage(self):
-        for arguments in ((), ("restart",), ("logs",), ("start", "now")):
+        for arguments in (
+            (),
+            ("restart",),
+            ("logs",),
+            ("start", "now"),
+            ("await", "5"),
+            ("unready",),
+            ("check-log", "one", "log"),
+            ("maestro", "one", "test"),
+        ):
             result = self.android(*arguments)
             self.assertEqual(result.returncode, 2)
             self.assertIn("usage:", result.stderr)
@@ -336,6 +366,13 @@ class AndroidEngineCallerTests(unittest.TestCase):
                 r"android-(?:env|broker|engine-\w+)\.sh", (REPOSITORY / name).read_text()
             )
             self.assertEqual(found, [], name)
+
+    def test_run_maestro_reaches_android_only_through_the_interface(self):
+        source = (MOBILE / "scripts/qa/run-maestro.sh").read_text()
+        found = re.findall(
+            r"android-(?!engine\.txt)[\w-]+\.\w+|\$adb|sdk_root|platform-tools", source
+        )
+        self.assertEqual(found, [])
 
 
 if __name__ == "__main__":
