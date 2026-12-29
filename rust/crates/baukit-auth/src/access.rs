@@ -51,6 +51,7 @@ mod needed;
 mod permission;
 mod selection;
 mod table;
+#[cfg(feature = "sqlx-postgres")]
 mod touches;
 
 pub use caller::Caller;
@@ -60,6 +61,7 @@ pub use needed::NeededPermissions;
 pub use permission::{Action, MAX_PERMISSION_LENGTH, Permission};
 pub use selection::{ChosenObjects, ChosenObjectsError, MAX_CHOSEN_OBJECTS, Selection};
 pub use table::{Access, AccessTable, AccessTableError, Route};
+#[cfg(feature = "sqlx-postgres")]
 pub use touches::Touches;
 
 pub(crate) use permission::action_of;
