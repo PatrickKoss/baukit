@@ -301,20 +301,22 @@ the anchor past the walk, the walk starts again from the new anchor. It records:
 |---|---|---|
 | `audit_chain_verifications_total` | counter | `outcome`: `intact`, `broken`, `error` |
 | `audit_chain_broken_tenants` | gauge | none |
+| `audit_chain_last_verified_timestamp_seconds` | gauge | none |
 
-Both count tenants. A tenant with a break in any chain counts once as `broken`, and the log line names the
+The first two count tenants. A tenant with a break in any chain counts once as `broken`, and the log line names the
 chain.
 
-It returns an error when it could not read a chain. It verifies the others first, and the gauge does
-not fall to zero in that case.
+It returns an error when it could not read a chain. It verifies the others first, and it sets the two
+gauges only when it found a break in that case. The timestamp is the time at which this process last set
+`audit_chain_broken_tenants`. With several workers, the count of the newest timestamp is the current one.
 
 `AuditMaintenanceJob` is a `baukit-jobs` handler for the daily `audit.maintenance` job. It verifies
 first and applies retention second, so retention never deletes rows before a break in them is
 counted. A tenant whose chain could not be read keeps its rows, and the job fails and tries again.
 Register it with `WorkerRunner::with_recurring(job.recurring())` and call
 `enqueue_initial` at worker start. A product with a `baukit_ops::maintenance::Maintenance` run merges
-`baukit_audit::purges(log, policy)` into it instead, which does the same work. The `BaukitAuditChainBroken` alert fires on the gauge. Its runbook
-is `docs/runbooks/app/audit-chain-broken.md`.
+`baukit_audit::purges(log, policy)` into it instead, which does the same work. The
+`BaukitAuditChainBroken` alert fires on that count. Its runbook is `docs/runbooks/app/audit-chain-broken.md`.
 
 The audit purge uses the pool of its log, not the pool of the maintenance run. To keep `DELETE` and
 `UPDATE (payload)` away from the login of the product, connect with a second one:

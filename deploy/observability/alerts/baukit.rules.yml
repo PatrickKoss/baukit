@@ -294,7 +294,27 @@ groups:
       - alert: BaukitAuditChainBroken
         expr: |
           max by (product, service, environment, namespace) (
-            audit_chain_broken_tenants{service!=""}
+            (
+              last_over_time(audit_chain_broken_tenants{service!=""}[50h])
+              and
+              (
+                last_over_time(audit_chain_last_verified_timestamp_seconds{service!=""}[50h])
+                == on (product, service, environment, namespace) group_left ()
+                max by (product, service, environment, namespace) (last_over_time(audit_chain_last_verified_timestamp_seconds{service!=""}[50h]))
+              )
+            )
+            or
+            (
+              audit_chain_broken_tenants{service!=""}
+              unless
+              audit_chain_last_verified_timestamp_seconds{service!=""}
+            )
+            or
+            (
+              last_over_time(audit_chain_broken_tenants{service!=""}[50h])
+              unless on (product, service, environment, namespace)
+              last_over_time(audit_chain_last_verified_timestamp_seconds{service!=""}[50h])
+            )
           ) > 0
         labels:
           severity: critical

@@ -65,6 +65,7 @@ pub const CATALOG_METRICS: &[&str] = &[
     "readiness_check_status",
     "audit_chain_verifications_total",
     "audit_chain_broken_tenants",
+    "audit_chain_last_verified_timestamp_seconds",
     "audit_archive_runs_total",
     "audit_archive_oldest_due_age_seconds",
     "audit_archive_broken_chains",

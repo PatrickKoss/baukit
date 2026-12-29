@@ -741,3 +741,169 @@ tests:
       - eval_time: 60h
         alertname: BaukitAuditArchiveStale
         exp_alerts: []
+  - name: a broken chain stops firing once another worker finds every chain whole
+    interval: 5m
+    input_series:
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a"}'
+        values: '_x12 2x600'
+      - series: 'audit_chain_last_verified_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a"}'
+        values: '_x12 3600x600'
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b"}'
+        values: '_x300 0x300'
+      - series: 'audit_chain_last_verified_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b"}'
+        values: '_x300 90000x300'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BaukitAuditChainBroken
+        exp_alerts: []
+      - eval_time: 20h
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 30h
+        alertname: BaukitAuditChainBroken
+        exp_alerts: []
+  - name: a broken chain keeps firing after the worker that saw it is replaced
+    interval: 5m
+    input_series:
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a"}'
+        values: '_x12 2x60 stale'
+      - series: 'audit_chain_last_verified_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a"}'
+        values: '_x12 3600x60 stale'
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b"}'
+        values: '_x300 0x300'
+      - series: 'audit_chain_last_verified_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b"}'
+        values: '_x300 90000x300'
+    alert_rule_test:
+      - eval_time: 5h
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 10h
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 24h
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 30h
+        alertname: BaukitAuditChainBroken
+        exp_alerts: []
+  - name: a break that a worker without a verification time saw fires through the upgrade until a new worker finds every chain whole
+    interval: 5m
+    input_series:
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a"}'
+        values: '_x12 2x60 stale'
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b"}'
+        values: '_x300 0x300'
+      - series: 'audit_chain_last_verified_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b"}'
+        values: '_x300 90000x300'
+    alert_rule_test:
+      - eval_time: 5h
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 10h
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 24h
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 30h
+        alertname: BaukitAuditChainBroken
+        exp_alerts: []
+  - name: a worker without a verification time still fires beside one that has it
+    interval: 5m
+    input_series:
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a"}'
+        values: '_x12 0x900'
+      - series: 'audit_chain_last_verified_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="a"}'
+        values: '_x12 3600x900'
+      - series: 'audit_chain_broken_tenants{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="b"}'
+        values: '_x300 2x60 stale'
+    alert_rule_test:
+      - eval_time: 20h
+        alertname: BaukitAuditChainBroken
+        exp_alerts: []
+      - eval_time: 26h
+        alertname: BaukitAuditChainBroken
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: critical
+            exp_annotations:
+              summary: An audit chain is broken
+              description: 2 tenant audit chains in fixture-worker failed verification. Audit entries changed after they were written.
+              runbook_url: RUNBOOK_BASE_URL/audit-chain-broken
+      - eval_time: 31h
+        alertname: BaukitAuditChainBroken
+        exp_alerts: []

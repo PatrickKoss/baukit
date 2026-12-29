@@ -94,8 +94,8 @@ pub use retention::{
 pub use tenant_chain::AuditChain;
 #[cfg(feature = "maintenance")]
 pub use verify::{
-    BROKEN_TENANTS_METRIC, ChainVerification, TenantVerification, VERIFICATIONS_METRIC,
-    VerificationSummary, describe_metrics,
+    BROKEN_TENANTS_METRIC, ChainVerification, LAST_VERIFIED_METRIC, TenantVerification,
+    VERIFICATIONS_METRIC, VerificationSummary, describe_metrics,
 };
 
 /// The schema migration: tables, the append-only triggers and the subject pseudonyms.
