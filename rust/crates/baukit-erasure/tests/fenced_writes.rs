@@ -5,7 +5,7 @@ use baukit_erasure::{
     PostgresErasureStore, ProductErasure, WriteFence, begin_fenced_write,
     internals::REJECTED_SESSION_SQL,
     kernel::{FenceRow, fence_rejects},
-    reject_fenced_subject, with_write_fence,
+    reject_fenced_subject, with_system_writes, with_write_fence,
 };
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
@@ -58,6 +58,16 @@ async fn guarded_note(
     Ok(())
 }
 
+async fn scoped_note(pool: &PgPool, subject: &str) -> Result<(), ErasureError> {
+    let mut transaction = begin_fenced_write(pool).await?;
+    sqlx::query("INSERT INTO notes (subject) VALUES ($1)")
+        .bind(subject)
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
 fn earlier_login() -> Option<Timestamp> {
     Timestamp::now()
         .checked_sub(SignedDuration::from_mins(5))
@@ -87,7 +97,7 @@ async fn write_admitted_before_an_erase_that_commits_first_is_rejected()
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
-async fn a_scoped_write_is_fenced_and_an_unscoped_one_is_not() -> Result<(), Box<dyn Error>> {
+async fn only_a_request_or_system_scope_begins_a_write() -> Result<(), Box<dyn Error>> {
     let (_container, pool, store) = postgres_database::database().await?;
     sqlx::raw_sql(NOTES_TABLE).execute(&pool).await?;
     let service =
@@ -108,7 +118,27 @@ async fn a_scoped_write_is_fenced_and_an_unscoped_one_is_not() -> Result<(), Box
     )
     .await?;
     bob.commit().await?;
-    begin_fenced_write(&pool).await?.commit().await?;
+    let system_in_request = with_write_fence(
+        WriteFence::new(store.clone(), "alice", login),
+        with_system_writes(scoped_note(&pool, "alice")),
+    )
+    .await;
+    assert!(matches!(
+        system_in_request,
+        Err(ErasureError::ProfileErased)
+    ));
+    assert!(matches!(
+        scoped_note(&pool, "alice").await,
+        Err(ErasureError::NoWriteFence)
+    ));
+    let spawned = with_write_fence(WriteFence::new(store.clone(), "alice", login), async {
+        let pool = pool.clone();
+        tokio::spawn(async move { scoped_note(&pool, "alice").await }).await
+    });
+    assert!(matches!(spawned.await?, Err(ErasureError::NoWriteFence)));
+    assert_eq!(notes(&pool, "alice").await?, 0);
+    with_system_writes(scoped_note(&pool, "alice")).await?;
+    assert_eq!(notes(&pool, "alice").await?, 1);
     Ok(())
 }
 

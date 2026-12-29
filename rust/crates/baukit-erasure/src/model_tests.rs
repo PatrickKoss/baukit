@@ -101,6 +101,7 @@ fn a_failure_that_waiting_does_not_repair_is_internal() {
         ErasureError::Database(sqlx::Error::RowNotFound),
         ErasureError::HashKeys(ManagedKeyError::InvalidRootKey),
         ErasureError::Configuration,
+        ErasureError::NoWriteFence,
         ErasureError::OperationFailed,
     ] {
         let name = format!("{error:?}");

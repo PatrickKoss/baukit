@@ -65,36 +65,58 @@ impl WriteFence {
 }
 
 #[derive(Clone)]
-struct Scope {
-    fence: WriteFence,
-    writes: ScopedWrites,
+enum Scope {
+    Fenced {
+        fence: WriteFence,
+        writes: ScopedWrites,
+    },
+    System,
 }
 
 tokio::task_local! {
     static CURRENT_SCOPE: Scope;
 }
 
-/// Runs `future` with `fence` as the fence for [`begin_fenced_write`].
+fn current() -> Option<Scope> {
+    CURRENT_SCOPE.try_with(Clone::clone).ok()
+}
+
+/// Runs `future` with `fence` as the fence for [`begin_fenced_write`], also inside
+/// [`with_system_writes`].
 ///
-/// The scope belongs to the task. A future that the request spawns on another task writes without
-/// the fence, so give it a scope of its own.
+/// The scope belongs to the task. A fenced write of a future that the request spawns on another
+/// task fails with [`ErasureError::NoWriteFence`], so give that future a scope of its own.
 pub async fn with_write_fence<F: Future>(fence: WriteFence, future: F) -> F::Output {
-    let scope = Scope {
+    let scope = Scope::Fenced {
         fence,
         writes: ScopedWrites::default(),
     };
     CURRENT_SCOPE.scope(scope, future).await
 }
 
+/// Runs `future` with plain transactions from [`begin_fenced_write`], for code without an account
+/// session such as a job, a seed, a call from a peer server or a repository test.
+///
+/// Inside [`with_write_fence`] it changes nothing and the fence stays. Never wrap a session route
+/// in it: a route outside the fence then writes for an erased account.
+///
+/// The scope belongs to the task, as the one of [`with_write_fence`] does.
+pub async fn with_system_writes<F: Future>(future: F) -> F::Output {
+    let scope = current().unwrap_or(Scope::System);
+    CURRENT_SCOPE.scope(scope, future).await
+}
+
 /// Records a transaction that holds the subject lock for the current request.
 pub(crate) fn record_in_scope(backend: i32, started: jiff_sqlx::Timestamp) {
-    let _outside_a_scope = CURRENT_SCOPE.try_with(|scope| scope.writes.record(backend, started));
+    if let Some(Scope::Fenced { writes, .. }) = current() {
+        writes.record(backend, started);
+    }
 }
 
 /// Begins a write transaction. Inside [`with_write_fence`] it holds the subject lock and
 /// passed the fence, as [`PostgresErasureStore::begin_guarded_write`] does, and it runs on the
-/// pool of that store. Outside any scope, such as a job or a migration, it is a plain transaction
-/// on `pool`.
+/// pool of that store. Inside [`with_system_writes`] it is a plain transaction on `pool`. Outside
+/// both it fails before any statement runs.
 ///
 /// Open one at a time. The lock belongs to the transaction, so a second fenced write of the same
 /// request waits until the first one ends. A request that awaits the second while it holds the
@@ -104,20 +126,21 @@ pub(crate) fn record_in_scope(backend: i32, started: jiff_sqlx::Timestamp) {
 ///
 /// # Errors
 ///
-/// [`ErasureError::ProfileErased`] when the scoped session is fenced, [`ErasureError::HashKeys`]
-/// when the hash keys do not load, and [`ErasureError::Database`] when the transaction, lock or
-/// fence query fails.
+/// [`ErasureError::NoWriteFence`] outside both scopes, [`ErasureError::ProfileErased`] when the
+/// scoped session is fenced, [`ErasureError::HashKeys`] when the hash keys do not load, and
+/// [`ErasureError::Database`] when the transaction, lock or fence query fails.
 pub async fn begin_fenced_write(
     pool: &PgPool,
 ) -> Result<Transaction<'static, Postgres>, ErasureError> {
-    match CURRENT_SCOPE.try_with(Clone::clone) {
-        Ok(Scope { fence, writes }) => {
+    match current() {
+        Some(Scope::Fenced { fence, writes }) => {
             fence
                 .store
                 .begin_with_warning(&fence.subject, fence.authenticated_at, &writes)
                 .await
         }
-        Err(_) => Ok(pool.begin().await?),
+        Some(Scope::System) => Ok(pool.begin().await?),
+        None => Err(ErasureError::NoWriteFence),
     }
 }
 
@@ -133,24 +156,25 @@ pub async fn begin_fenced_write(
 pub async fn try_begin_fenced_write(
     pool: &PgPool,
 ) -> Result<Option<Transaction<'static, Postgres>>, ErasureError> {
-    match CURRENT_SCOPE.try_with(|scope| scope.fence.clone()) {
-        Ok(fence) => fence.try_begin().await,
-        Err(_) => Ok(Some(pool.begin().await?)),
+    match current() {
+        Some(Scope::Fenced { fence, .. }) => fence.try_begin().await,
+        Some(Scope::System) => Ok(Some(pool.begin().await?)),
+        None => Err(ErasureError::NoWriteFence),
     }
 }
 
-/// [`try_begin_fenced_write`] that uses `fallback` outside [`with_write_fence`], for a write whose
-/// subject is known without a session. With no login time, `fallback` refuses every subject that an
-/// erasure ever fenced.
+/// [`try_begin_fenced_write`] that uses `fallback` outside [`with_write_fence`] and inside
+/// [`with_system_writes`], for a write whose subject is known without a session. With no login
+/// time, `fallback` refuses every subject that an erasure ever fenced.
 ///
 /// # Errors
 ///
-/// As [`begin_fenced_write`].
+/// As [`begin_fenced_write`], but never [`ErasureError::NoWriteFence`].
 pub async fn try_begin_fenced_write_or(
     fallback: &WriteFence,
 ) -> Result<Option<Transaction<'static, Postgres>>, ErasureError> {
-    match CURRENT_SCOPE.try_with(|scope| scope.fence.clone()) {
-        Ok(fence) => fence.try_begin().await,
-        Err(_) => fallback.try_begin().await,
+    match current() {
+        Some(Scope::Fenced { fence, .. }) => fence.try_begin().await,
+        Some(Scope::System) | None => fallback.try_begin().await,
     }
 }
