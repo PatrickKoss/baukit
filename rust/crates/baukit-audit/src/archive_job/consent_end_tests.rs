@@ -1,20 +1,21 @@
 //! Docker-gated tests of how a run ends archived consents: the same ends as the plain rule, and work that
 //! follows the batch and not the size of the tables.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use baukit_core::clock::SystemClock;
 use jiff::SignedDuration;
 use serde_json::Value;
-use sqlx::AssertSqlSafe;
+use sqlx::{AssertSqlSafe, postgres::PgPoolOptions};
 
 use super::*;
 use crate::{
     ConsentChange, MemoryArchiveStore,
     archive_job::{
-        ArchiveStores,
         chain_run::{ChainOutcome, ChainRun},
-        fixture::{Fixture, OLD_DAYS, TestResult, chain_of, consent, erased, key, login, main_of},
+        fixture::{
+            Fixture, OLD_DAYS, TestResult, chain_of, consent, erased, key, login, main_of, one,
+        },
         limits::BATCH_ROWS,
     },
 };
@@ -47,6 +48,8 @@ WHERE entry.tenant_id IN ($1, $2) AND entry.event_type = 'consent_changed' \
                         WHERE tenant_id = $3 AND seq BETWEEN $4 AND $5)";
 
 const PERSONS: i64 = 1_000;
+/// A full batch with consents takes about 0.3 seconds on a workstation.
+const LONGEST_LOCK: Duration = Duration::from_secs(5);
 
 fn person(number: i64) -> u128 {
     u128::from(number.unsigned_abs())
@@ -271,37 +274,83 @@ async fn ending_consents_reads_the_batch_and_not_the_tables() -> TestResult {
     Ok(())
 }
 
+/// Closes `pool`, waits until the server knows the statistics of all its sessions, and returns how many rows
+/// full scans of the tables of the log and the archive have read so far.
+async fn rows_of_full_scans(fixture: &Fixture, pool: &PgPool) -> Result<i64, sqlx::Error> {
+    pool.close().await;
+    let reader = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(fixture.url())
+        .await?;
+    for _ in 0..500 {
+        let others: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE backend_type = 'client backend' \
+               AND datname = current_database() AND pid <> pg_backend_pid())",
+        )
+        .fetch_one(&reader)
+        .await?;
+        if !others {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    sqlx::query_scalar(
+        "SELECT coalesce(sum(seq_tup_read), 0)::bigint FROM pg_stat_user_tables \
+         WHERE relname IN ('baukit_audit_entries', 'baukit_audit_archived_consents')",
+    )
+    .fetch_one(&reader)
+    .await
+}
+
 /// Prints how long appends of a tenant wait while a run records its segment and deletes the entries. Every
-/// case has a database of its own.
+/// case has a database of its own. A full batch has to stay under [`LONGEST_LOCK`] and may read no large table
+/// from end to end.
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn measure_how_long_a_batch_holds_the_chain() -> TestResult {
     let mut cases = Vec::new();
-    for rows in [1_000_i64, 5_000, 20_000, 50_000] {
+    for rows in [1_000_i64, BATCH_ROWS, 20_000, 50_000] {
         cases.extend([(rows, false, false), (rows, true, false)]);
     }
-    cases.extend([(5_000, false, true), (5_000, true, true)]);
+    cases.extend([(BATCH_ROWS, false, true), (BATCH_ROWS, true, true)]);
     for (rows, consents, large) in cases {
         let fixture = Fixture::new().await?;
-        let stores = ArchiveStores::One(MemoryArchiveStore::new());
         let key = main_of("tenant-a")?;
         fill(&fixture, &key, rows, consents).await?;
         if large {
             enlarge(&fixture, "tenant-a").await?;
         }
-        let run = ChainRun::begin(&fixture.tables, &stores, &SystemClock, &key)
-            .await?
-            .ok_or("busy")?;
-        let segment = run.read(rows).await?.ok_or("nothing to archive")?;
-        let objects = segment.encode()?;
-        run.write(&objects).await?;
-        let started = Instant::now();
-        let done = run.commit(&segment, &objects).await?;
-        let locked = started.elapsed();
-        assert_eq!(done, ChainOutcome::Stored(rows.unsigned_abs()));
+        let before = rows_of_full_scans(&fixture, &fixture.pool).await?;
+        let pool = PgPool::connect(fixture.url()).await?;
+        let locked = time_of_commit(&pool, &key, rows).await?;
+        let scanned = rows_of_full_scans(&fixture, &pool).await? - before;
         println!(
-            "{rows} entries, consents {consents}, large tables {large}: the last transaction took {locked:?}"
+            "{rows} entries, consents {consents}, large tables {large}: the last transaction took \
+             {locked:?}, full scans read {scanned} rows"
         );
+        assert!(rows > BATCH_ROWS || locked < LONGEST_LOCK, "{locked:?}");
+        assert!(!large || scanned <= 10 * BATCH_ROWS, "{scanned}");
     }
     Ok(())
+}
+
+/// Archives `rows` entries and returns how long the last transaction took.
+async fn time_of_commit(
+    pool: &PgPool,
+    key: &ChainKey,
+    rows: i64,
+) -> Result<Duration, Box<dyn std::error::Error>> {
+    let tables = ArchiveTables::open(pool.clone()).await?;
+    let stores = one(&MemoryArchiveStore::new());
+    let run = ChainRun::begin(&tables, &stores, &SystemClock, key)
+        .await?
+        .ok_or("busy")?;
+    let segment = run.read(rows).await?.ok_or("nothing to archive")?;
+    let objects = segment.encode()?;
+    run.write(&objects).await?;
+    let started = Instant::now();
+    let done = run.commit(&segment, &objects).await?;
+    let locked = started.elapsed();
+    assert_eq!(done, ChainOutcome::Stored(rows.unsigned_abs()));
+    Ok(locked)
 }

@@ -92,8 +92,8 @@ impl Fixture {
     async fn writing_segment(&self) -> Result<Uuid, sqlx::Error> {
         let segment = Uuid::new_v4();
         self.run(
-            "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, copies, deadline) \
-             VALUES ($1, 'main', 'tenant-a', 'writing', 1, now())",
+            "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, stores, deadline) \
+             VALUES ($1, 'main', 'tenant-a', 'writing', '{first}', now())",
             segment,
         )
         .await?;

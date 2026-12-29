@@ -23,6 +23,23 @@ const MIGRATION: &str = "0004_baukit_activity_archive.sql";
 /// The entries of one run, by feed.
 pub(super) type Feeds = BTreeMap<Uuid, Vec<ArchivedActivity>>;
 
+/// What one read of the activity log found.
+#[derive(Debug, Default)]
+pub(super) struct ReadFeeds {
+    pub(super) feeds: Feeds,
+    /// Feeds with a row that this version cannot read. None of their entries is in `feeds`.
+    pub(super) unreadable: BTreeMap<Uuid, AuditArchiveError>,
+}
+
+/// A segment with entries of a feed, and the place of its block there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct StoredBlock {
+    pub(super) segment: Uuid,
+    /// The ids of the stores with its copies.
+    pub(super) stores: Vec<String>,
+    pub(super) block: ActivityBlock,
+}
+
 /// The object of a run and the place of each feed in it.
 #[derive(Debug)]
 pub(super) struct SealedFeeds {
@@ -52,22 +69,26 @@ impl ActivityTables {
         Ok(Self { tables })
     }
 
-    /// The oldest entry that has not expired, when it is due.
-    pub(super) async fn oldest_due(&self) -> Result<Option<SqlxTimestamp>, AuditArchiveError> {
+    /// The oldest entry that has not expired, when it is due and not of a feed in `without`.
+    pub(super) async fn oldest_due(
+        &self,
+        without: &[Uuid],
+    ) -> Result<Option<SqlxTimestamp>, AuditArchiveError> {
         Ok(sqlx::query_scalar(
             "SELECT min(occurred_at) FROM baukit_activity_entries \
              WHERE occurred_at >= now() - make_interval(secs => $1) \
-               AND occurred_at < now() - make_interval(days => $2)",
+               AND occurred_at < now() - make_interval(days => $2) AND feed <> ALL($3)",
         )
         .bind(ACTIVITY_RETENTION.as_secs_f64())
         .bind(DUE_DAYS)
+        .bind(without)
         .fetch_one(self.tables.pool())
         .await?)
     }
 
-    /// The age in seconds of the entry that [`Self::oldest_due`] finds.
+    /// The age in seconds of the oldest entry that is due, of any feed.
     pub(super) async fn oldest_due_age(&self) -> Result<Option<f64>, AuditArchiveError> {
-        let oldest = self.oldest_due().await?;
+        let oldest = self.oldest_due(&[]).await?;
         Ok(
             sqlx::query_scalar("SELECT extract(epoch FROM now() - $1::timestamptz)::float8")
                 .bind(oldest)
@@ -79,10 +100,10 @@ impl ActivityTables {
     pub(super) async fn begin(
         &self,
         segment: Uuid,
-        copies: i64,
+        stores: &[String],
     ) -> Result<bool, AuditArchiveError> {
         self.tables
-            .begin(SegmentKind::Activity, None, segment, copies)
+            .begin(SegmentKind::Activity, None, segment, stores)
             .await
     }
 
@@ -90,30 +111,40 @@ impl ActivityTables {
         self.tables.give_up(segment).await
     }
 
-    /// Reads up to `rows` entries of the days that begin at `start`, one feed after the other.
+    /// Reads up to `rows` entries of the days that begin at `start`, one feed after the other, without the
+    /// feeds in `without`.
     pub(super) async fn read(
         &self,
         start: SqlxTimestamp,
         rows: i64,
-    ) -> Result<Feeds, AuditArchiveError> {
+        without: &[Uuid],
+    ) -> Result<ReadFeeds, AuditArchiveError> {
         let read = sqlx::query(
             "SELECT * FROM baukit_activity_entries \
              WHERE occurred_at >= greatest($1, now() - make_interval(secs => $2)) \
-               AND occurred_at < $1 + make_interval(days => $3) \
+               AND occurred_at < $1 + make_interval(days => $3) AND feed <> ALL($5) \
              ORDER BY feed, id LIMIT $4",
         )
         .bind(start)
         .bind(ACTIVITY_RETENTION.as_secs_f64())
         .bind(SPAN_DAYS)
         .bind(rows)
+        .bind(without)
         .fetch_all(self.tables.pool())
         .await?;
-        let mut feeds = Feeds::new();
+        let mut found = ReadFeeds::default();
         for row in &read {
-            let entries = feeds.entry(row.try_get("feed")?).or_default();
-            entries.push(entry_from_row(row)?);
+            let feed = row.try_get("feed")?;
+            match entry_from_row(row) {
+                Ok(entry) => found.feeds.entry(feed).or_default().push(entry),
+                Err(error) => {
+                    found.unreadable.entry(feed).or_insert(error);
+                }
+            }
         }
-        Ok(feeds)
+        let ReadFeeds { feeds, unreadable } = &mut found;
+        feeds.retain(|feed, _| !unreadable.contains_key(feed));
+        Ok(found)
     }
 
     /// Records the segment and deletes exactly the entries it holds, in one transaction. A feed that was
@@ -183,9 +214,9 @@ impl ActivityTables {
     pub(super) async fn blocks_of(
         &self,
         feed: Uuid,
-    ) -> Result<Vec<(Uuid, ActivityBlock)>, AuditArchiveError> {
-        let rows: Vec<(Uuid, i64, i64)> = sqlx::query_as(
-            "SELECT block.segment, block.first_byte, block.end_byte \
+    ) -> Result<Vec<StoredBlock>, AuditArchiveError> {
+        let rows: Vec<(Uuid, Vec<String>, i64, i64)> = sqlx::query_as(
+            "SELECT block.segment, segment.stores, block.first_byte, block.end_byte \
              FROM baukit_activity_blocks AS block \
              JOIN baukit_audit_archive_segments AS segment ON segment.id = block.segment \
              WHERE block.feed = $1 AND segment.status = 'stored'",
@@ -194,13 +225,17 @@ impl ActivityTables {
         .fetch_all(self.tables.pool())
         .await?;
         rows.into_iter()
-            .map(|(segment, first, end)| {
+            .map(|(segment, stores, first, end)| {
                 let byte = |at: i64| {
                     u64::try_from(at)
                         .map_err(|_| AuditError::Corrupt("the place of a block is negative"))
                 };
                 let range = byte(first)?..byte(end)?;
-                Ok((segment, ActivityBlock { feed, range }))
+                Ok(StoredBlock {
+                    segment,
+                    stores,
+                    block: ActivityBlock { feed, range },
+                })
             })
             .collect()
     }

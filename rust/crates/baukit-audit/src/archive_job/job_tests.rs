@@ -9,7 +9,8 @@ use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use super::*;
 use crate::archive_job::{
     activity_fixture::{ActivityFixture, OWNER},
-    fixture::{OLD_DAYS, TestResult, main_of},
+    fixture::{OLD_DAYS, SlowClock, TestResult, main_of},
+    limits::ARCHIVE_TIME,
 };
 
 const JOB_MIGRATIONS: [&str; 10] = [
@@ -37,13 +38,23 @@ struct Metrics {
 
 /// Runs the job until its first attempt is over.
 async fn run_once(fixture: &ActivityFixture) -> Result<Metrics, Box<dyn std::error::Error>> {
+    run_with(fixture, SystemClock).await
+}
+
+/// Runs the job with `clock` until its first attempt that is not deferred is over.
+async fn run_with(
+    fixture: &ActivityFixture,
+    clock: impl Clock + Clone,
+) -> Result<Metrics, Box<dyn std::error::Error>> {
     let pool = &fixture.base.pool;
     for migration in JOB_MIGRATIONS {
         sqlx::raw_sql(migration).execute(pool).await?;
     }
     let store = PostgresJobStore::new(pool.clone());
     let chains = fixture.base.archive(fixture.stores.clone()).await?;
-    let job = AuditArchiveJob::new(chains, store.clone())?.with_activity(fixture.archive().await?);
+    let job = AuditArchiveJob::new(chains, store.clone())?
+        .with_activity(fixture.archive().await?)
+        .with_clock(clock);
     job.enqueue_initial(Timestamp::now()).await?;
     let recurring = job.recurring();
     let config = WorkerConfig {
@@ -148,5 +159,25 @@ async fn a_broken_archive_is_counted_and_stops_no_other_step() -> TestResult {
     assert_eq!(found.runs, [("completed".to_owned(), 1)]);
     assert_eq!(found.broken, Some(1.0));
     assert_eq!(fixture.base.rows(&main_of("tenant-b")?).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_slot_goes_on_until_no_entry_is_left() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    for tenant in ["tenant-a", "tenant-b", "tenant-c"] {
+        fixture.base.mixed_chain(tenant).await?;
+    }
+
+    let found = run_with(&fixture, SlowClock::new(ARCHIVE_TIME / 6)).await?;
+
+    assert_eq!(found.runs, [("completed".to_owned(), 1)]);
+    assert_eq!((found.broken, found.oldest), (Some(0.0), Some(0.0)));
+    let deferrals: i32 =
+        sqlx::query_scalar("SELECT deferrals FROM job_outbox WHERE status = 'succeeded'")
+            .fetch_one(&fixture.base.pool)
+            .await?;
+    assert!(deferrals > 0, "{deferrals}");
     Ok(())
 }

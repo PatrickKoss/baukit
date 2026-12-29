@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::{
     ActivityArchive, ActivityFeedKeyRows, ArchiveStores, AuditArchiveError,
     activity_run::ActivityRun,
-    fixture::{Fixture, TestResult},
+    fixture::{Fixture, TestResult, one},
     postgres_activity::ActivityTables,
     postgres_feed_keys::FeedKeys,
 };
@@ -91,7 +91,7 @@ impl ActivityFixture {
             log: PostgresActivityLog::new(base.pool.clone()),
             tables: ActivityTables::open(base.pool.clone()).await?,
             keys: FeedKeys::new(base.pool.clone(), ring.clone()),
-            stores: ArchiveStores::One(store.clone()),
+            stores: one(&store),
             ring,
             store,
             base,

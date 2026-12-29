@@ -57,8 +57,8 @@ pub use archive_job::{
     ARCHIVE_BROKEN_CHAINS_METRIC, ARCHIVE_JOB_TYPE, ARCHIVE_OLDEST_DUE_METRIC, ARCHIVE_RUNS_METRIC,
     ActivityArchive, ActivityBlock, ActivityFeedKeyRows, ActivitySegment, ArchiveStores,
     ArchivedActivity, ArchivedActor, ArchivedChains, ArchivedFeeds, AuditArchive,
-    AuditArchiveError, AuditArchiveJob, ChainSegment, RemovedFromArchive, SegmentError,
-    SegmentKind, SegmentObject, SegmentPart, VerifiedArchives, open_activity_block,
+    AuditArchiveError, AuditArchiveJob, ChainSegment, NamedStore, RemovedFromArchive, SegmentError,
+    SegmentKind, SegmentObject, SegmentPart, StoreId, VerifiedArchives, open_activity_block,
 };
 pub use canonical::{
     EntryHeader, GENESIS, Hash, chain_hash, entry_bytes, payload_bytes, payload_digest,

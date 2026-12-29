@@ -22,8 +22,11 @@ pub(super) struct ArchivedChain {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct StoredSegment {
     pub(super) id: Uuid,
-    pub(super) copies: i64,
-    /// The headers come first.
+    /// Its first and last entry, and the hash before the first one.
+    pub(super) bounds: ChainHead,
+    /// The ids of the stores with its copies.
+    pub(super) stores: Vec<String>,
+    /// The headers come first. A payload object that the cleanup deletes is not among them.
     pub(super) objects: Vec<(SegmentPart, ArchiveDigest)>,
 }
 
@@ -76,12 +79,15 @@ impl VerifyTables {
     ) -> Result<Option<ArchivedChain>, AuditArchiveError> {
         let rows = sqlx::query(
             "SELECT chain.first_seq, chain.first_prev_hash, head.anchor_seq, head.anchor_prev_hash, \
-               segment.id, segment.copies, object.part, object.length, object.sha256 \
+               segment.id, segment.stores, segment.first_seq AS segment_first_seq, segment.last_seq, \
+               segment.first_prev_hash AS segment_first_prev_hash, segment.last_hash, \
+               object.part, object.length, object.sha256 \
              FROM baukit_audit_archive_chains AS chain \
              JOIN baukit_audit_heads AS head ON head.tenant_id = chain.tenant_id \
              LEFT JOIN baukit_audit_archive_segments AS segment \
                ON segment.tenant_id = chain.tenant_id AND segment.status = 'stored' \
-             LEFT JOIN baukit_audit_archive_objects AS object ON object.segment = segment.id \
+             LEFT JOIN baukit_audit_archive_objects AS object \
+               ON object.segment = segment.id AND NOT object.removing \
              WHERE chain.tenant_id = $1 AND chain.first_seq IS NOT NULL \
              ORDER BY segment.first_seq, segment.id, object.part <> 'headers', object.part",
         )
@@ -107,7 +113,13 @@ impl VerifyTables {
                 Some(segment) => segment.objects.extend(object),
                 None => segments.push(StoredSegment {
                     id,
-                    copies: row.try_get("copies")?,
+                    bounds: ChainHead {
+                        seq: number(row, "last_seq")?,
+                        hash: hash(row, "last_hash")?,
+                        anchor_seq: number(row, "segment_first_seq")?,
+                        anchor_prev_hash: hash(row, "segment_first_prev_hash")?,
+                    },
+                    stores: row.try_get("stores")?,
                     objects: object.into_iter().collect(),
                 }),
             }

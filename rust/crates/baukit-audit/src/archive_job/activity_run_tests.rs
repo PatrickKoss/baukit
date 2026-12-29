@@ -9,7 +9,7 @@ use crate::{
         ArchivedFeeds,
         activity_fixture::{ActivityFixture, OTHER, OWNER, ring_of},
         activity_service::ActivityArchive,
-        fixture::{Fixture, OLD_DAYS, TestResult},
+        fixture::{Fixture, OLD_DAYS, TestResult, one, two},
         limits::BATCH_ROWS,
         open_activity_block,
     },
@@ -40,12 +40,12 @@ async fn a_run_that_stops_after_any_step_loses_and_doubles_nothing() -> TestResu
         }
         let before = fixture.feed(OWNER).await?;
         assert_eq!(targets(&before), [3, 2, 1]);
-        let start = fixture.tables.oldest_due().await?.ok_or("nothing due")?;
+        let start = fixture.tables.oldest_due(&[]).await?.ok_or("nothing due")?;
 
         let run = fixture.begin().await?;
         assert_eq!(fixture.store.keys(), []);
         if !matches!(crash, CrashAfter::Begin) {
-            let feeds = fixture.tables.read(start, BATCH_ROWS).await?;
+            let feeds = fixture.tables.read(start, BATCH_ROWS, &[]).await?.feeds;
             let sealed = run.seal(&feeds).await?.ok_or("no feed")?;
             if matches!(crash, CrashAfter::Write) {
                 run.write(&sealed).await?;
@@ -74,8 +74,8 @@ async fn a_run_that_stops_after_any_step_loses_and_doubles_nothing() -> TestResu
 async fn a_repeat_between_the_read_and_the_delete_is_not_lost() -> TestResult {
     let fixture = ActivityFixture::new().await?;
     fixture.record(OWNER, 1, OLD_DAYS).await?;
-    let start = fixture.tables.oldest_due().await?.ok_or("nothing due")?;
-    let feeds = fixture.tables.read(start, BATCH_ROWS).await?;
+    let start = fixture.tables.oldest_due(&[]).await?.ok_or("nothing due")?;
+    let feeds = fixture.tables.read(start, BATCH_ROWS, &[]).await?.feeds;
     let run = fixture.begin().await?;
     let sealed = run.seal(&feeds).await?.ok_or("no feed")?;
     run.write(&sealed).await?;
@@ -102,8 +102,8 @@ async fn a_repeat_between_the_read_and_the_delete_is_not_lost() -> TestResult {
 async fn an_entry_that_came_after_the_read_is_not_deleted_with_its_days() -> TestResult {
     let fixture = ActivityFixture::new().await?;
     fixture.record(OWNER, 1, OLD_DAYS).await?;
-    let start = fixture.tables.oldest_due().await?.ok_or("nothing due")?;
-    let feeds = fixture.tables.read(start, BATCH_ROWS).await?;
+    let start = fixture.tables.oldest_due(&[]).await?.ok_or("nothing due")?;
+    let feeds = fixture.tables.read(start, BATCH_ROWS, &[]).await?.feeds;
     let run = fixture.begin().await?;
     let sealed = run.seal(&feeds).await?.ok_or("no feed")?;
     run.write(&sealed).await?;
@@ -125,8 +125,8 @@ async fn an_account_that_is_erased_during_the_run_leaves_nothing_readable() -> T
     fixture.record(OWNER, 1, OLD_DAYS).await?;
     fixture.record(OTHER, 1, OLD_DAYS).await?;
     let erased = fixture.tables.feed_of(OWNER).await?.ok_or("no feed")?;
-    let start = fixture.tables.oldest_due().await?.ok_or("nothing due")?;
-    let feeds = fixture.tables.read(start, BATCH_ROWS).await?;
+    let start = fixture.tables.oldest_due(&[]).await?.ok_or("nothing due")?;
+    let feeds = fixture.tables.read(start, BATCH_ROWS, &[]).await?.feeds;
     let run = fixture.begin().await?;
     let sealed = run.seal(&feeds).await?.ok_or("no feed")?;
     run.write(&sealed).await?;
@@ -146,8 +146,8 @@ async fn an_account_that_is_erased_during_the_run_leaves_nothing_readable() -> T
 async fn a_run_makes_no_new_key_for_an_erased_feed() -> TestResult {
     let fixture = ActivityFixture::new().await?;
     fixture.record(OWNER, 1, OLD_DAYS).await?;
-    let start = fixture.tables.oldest_due().await?.ok_or("nothing due")?;
-    let feeds = fixture.tables.read(start, BATCH_ROWS).await?;
+    let start = fixture.tables.oldest_due(&[]).await?.ok_or("nothing due")?;
+    let feeds = fixture.tables.read(start, BATCH_ROWS, &[]).await?.feeds;
     fixture.log.forget(OWNER).await?;
 
     let run = fixture.begin().await?;
@@ -163,7 +163,7 @@ async fn the_block_of_an_erased_account_does_not_open_with_a_new_key() -> TestRe
     fixture.record(OWNER, 1, OLD_DAYS).await?;
     fixture.archive().await?.archive_feeds().await?;
     let old = fixture.tables.feed_of(OWNER).await?.ok_or("no feed")?;
-    let (segment, block) = fixture
+    let stored = fixture
         .tables
         .blocks_of(old)
         .await?
@@ -171,7 +171,7 @@ async fn the_block_of_an_erased_account_does_not_open_with_a_new_key() -> TestRe
         .ok_or("no block")?;
     let bytes = fixture
         .stores
-        .read_block(segment, block.range.clone())
+        .read_block(stored.segment, stored.block.range.clone(), &stored.stores)
         .await?;
 
     fixture.log.forget(OWNER).await?;
@@ -181,7 +181,7 @@ async fn the_block_of_an_erased_account_does_not_open_with_a_new_key() -> TestRe
 
     assert_eq!(keys.keys().copied().collect::<Vec<_>>(), [new]);
     let key = keys.get(&new).ok_or("no key")?;
-    assert!(open_activity_block(segment, old, key, &bytes).is_err());
+    assert!(open_activity_block(stored.segment, old, key, &bytes).is_err());
     Ok(())
 }
 
@@ -228,15 +228,51 @@ async fn a_reader_that_saw_the_rows_before_the_move_gets_each_entry_once() -> Te
     let fixture = ActivityFixture::new().await?;
     fixture.record(OWNER, 1, OLD_DAYS).await?;
     fixture.record(OWNER, 2, 1).await?;
-    let start = fixture.tables.oldest_due().await?.ok_or("nothing due")?;
     let feed = fixture.tables.feed_of(OWNER).await?.ok_or("no feed")?;
+    let archive = fixture.archive().await?;
 
-    let rows = fixture.tables.rows_of(feed).await?;
-    fixture.begin().await?.finish(start, BATCH_ROWS).await?;
-    let blocks = fixture.tables.blocks_of(feed).await?;
+    let moved = async || {
+        assert_eq!(archive.archive_feeds().await?.entries, 1);
+        Ok(())
+    };
+    let read = archive.entries_of(feed, moved).await?;
 
-    assert_eq!((rows.len(), blocks.len()), (2, 1));
-    assert_eq!(targets(&fixture.feed(OWNER).await?), [2, 1]);
+    assert_eq!(targets(&read), [2, 1]);
+    assert_eq!(fixture.hot().await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_row_that_cannot_be_read_holds_back_only_its_feed() -> TestResult {
+    let fixture = ActivityFixture::new().await?;
+    fixture.record(OWNER, 1, OLD_DAYS + 9).await?;
+    fixture.record(OWNER, 2, OLD_DAYS).await?;
+    fixture.record(OTHER, 3, OLD_DAYS + 9).await?;
+    fixture.record(OTHER, 4, OLD_DAYS).await?;
+    let feed = fixture.tables.feed_of(OWNER).await?.ok_or("no feed")?;
+    sqlx::raw_sql(
+        "ALTER TABLE baukit_activity_entries DROP CONSTRAINT IF EXISTS baukit_activity_entries_via_check",
+    )
+    .execute(&fixture.base.pool)
+    .await?;
+    let changed = sqlx::query(
+        "UPDATE baukit_activity_entries SET via = 'later' WHERE feed = $1 \
+         AND occurred_at = (SELECT min(occurred_at) FROM baukit_activity_entries WHERE feed = $1)",
+    )
+    .bind(feed)
+    .execute(&fixture.base.pool)
+    .await?;
+    assert_eq!(changed.rows_affected(), 1);
+    let archive = fixture.archive().await?;
+
+    let done = archive.archive_feeds().await?;
+
+    assert_eq!((done.segments, done.entries, done.held_back), (2, 2, 1));
+    assert!(!done.unfinished);
+    assert_eq!(fixture.hot().await?, 2);
+    assert_eq!(targets(&fixture.feed(OTHER).await?), [4, 3]);
+    assert!(archive.oldest_due_age().await?.is_some());
     Ok(())
 }
 
@@ -289,7 +325,7 @@ async fn a_full_batch_goes_on_with_the_rest_of_its_days() -> TestResult {
         FeedsOutcome::Nothing,
     ] {
         let run = fixture.begin().await?;
-        assert_eq!(run.finish(start, 2).await?, expected);
+        assert_eq!(run.finish(start, 2, &mut Vec::new()).await?, expected);
     }
     assert_eq!(fixture.feed(OWNER).await?.len(), 5);
     Ok(())
@@ -300,10 +336,7 @@ async fn a_full_batch_goes_on_with_the_rest_of_its_days() -> TestResult {
 async fn two_stores_that_are_one_keep_every_entry() -> TestResult {
     let fixture = ActivityFixture::new().await?;
     fixture.record(OWNER, 1, OLD_DAYS).await?;
-    let same = ArchiveStores::Two {
-        first: fixture.store.clone(),
-        second: fixture.store.clone(),
-    };
+    let same = two(&fixture.store, &fixture.store);
 
     let failed = fixture.archive_with(same).await?.archive_feeds().await;
 
@@ -321,12 +354,7 @@ async fn a_lost_first_store_leaves_the_second_copy_readable() -> TestResult {
     let fixture = ActivityFixture::new().await?;
     fixture.record(OWNER, 1, OLD_DAYS).await?;
     let (first, second) = (MemoryArchiveStore::new(), MemoryArchiveStore::new());
-    let archive = fixture
-        .archive_with(ArchiveStores::Two {
-            first: first.clone(),
-            second,
-        })
-        .await?;
+    let archive = fixture.archive_with(two(&first, &second)).await?;
     archive.archive_feeds().await?;
 
     first.set_reachable(false);
@@ -358,12 +386,10 @@ async fn the_feed_works_without_the_tables_of_its_archive_and_only_the_archive_n
     );
     assert!(log.forget(OWNER).await?);
     base.mixed_chain("tenant-a").await?;
-    let chains = base
-        .archive(ArchiveStores::One(MemoryArchiveStore::new()))
-        .await?;
+    let chains = base.archive(one(&MemoryArchiveStore::new())).await?;
     assert_eq!(chains.archive_chains().await?.segments, 1);
 
-    let stores = ArchiveStores::One(MemoryArchiveStore::new());
+    let stores = one(&MemoryArchiveStore::new());
     let opened = ActivityArchive::open(base.pool.clone(), stores, ring_of(&base)?).await;
 
     let error = opened.err().ok_or("opened without its tables")?;

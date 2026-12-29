@@ -134,7 +134,7 @@ impl ArchiveTables {
         kind: SegmentKind,
         chain: Option<&str>,
         segment: Uuid,
-        copies: i64,
+        stores: &[String],
     ) -> Result<bool, AuditArchiveError> {
         let mut transaction = self.pool.begin().await?;
         sqlx::query(
@@ -147,14 +147,14 @@ impl ArchiveTables {
         .execute(&mut *transaction)
         .await?;
         let inserted = sqlx::query(
-            "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, copies, deadline) \
+            "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, stores, deadline) \
              VALUES ($1, $2, $3, 'writing', $4, now() + make_interval(secs => $5)) \
              ON CONFLICT DO NOTHING",
         )
         .bind(segment)
         .bind(kind.as_str())
         .bind(chain)
-        .bind(copies)
+        .bind(stores)
         .bind(RUN_TIME.as_secs_f64())
         .execute(&mut *transaction)
         .await?

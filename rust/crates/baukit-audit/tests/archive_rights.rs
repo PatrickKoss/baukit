@@ -18,6 +18,19 @@ const AUDIT_RIGHTS: &str = "GRANT USAGE ON SCHEMA public TO audit_app; \
     GRANT UPDATE (payload) ON baukit_audit_entries TO audit_app; \
     GRANT SELECT, INSERT, UPDATE ON baukit_audit_heads TO audit_app; \
     GRANT SELECT, INSERT, DELETE ON baukit_audit_subjects TO audit_app";
+/// What a schema with default privileges gives the login on every table that comes later.
+const DEFAULT_RIGHTS: &str = "ALTER DEFAULT PRIVILEGES IN SCHEMA public \
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO audit_app";
+/// The statement of the README for such a schema.
+const REVOKE_WRITES: &str = "REVOKE INSERT, UPDATE, DELETE ON baukit_audit_archive_chains, \
+    baukit_audit_archive_segments, baukit_audit_archive_objects, baukit_audit_archived_consents \
+    FROM audit_app";
+const ARCHIVE_TABLES: [&str; 4] = [
+    "baukit_audit_archive_chains",
+    "baukit_audit_archive_segments",
+    "baukit_audit_archive_objects",
+    "baukit_audit_archived_consents",
+];
 const INSUFFICIENT_PRIVILEGE: &str = "42501";
 
 struct Fixture {
@@ -98,6 +111,18 @@ impl Fixture {
         Ok(batch.outcome.deleted)
     }
 
+    /// Whether the login has every right to write `table`.
+    async fn writes(&self, table: &str) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT has_table_privilege($1, $2, 'INSERT') AND has_table_privilege($1, $2, 'UPDATE') \
+             AND has_table_privilege($1, $2, 'DELETE')",
+        )
+        .bind(APP_ROLE)
+        .bind(table)
+        .fetch_one(&self.owner)
+        .await
+    }
+
     async fn refusal(&self, sql: &'static str) -> Option<String> {
         let error = sqlx::raw_sql(sql).execute(&self.app).await.err()?;
         error
@@ -113,11 +138,19 @@ fn days(count: i64) -> SignedDuration {
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
-async fn a_login_with_the_rights_of_the_log_still_appends() -> Result<(), Box<dyn Error>> {
+async fn a_login_that_loses_its_default_rights_on_the_archive_still_appends()
+-> Result<(), Box<dyn Error>> {
     let fixture = Fixture::before_the_archive().await?;
     let (old, new) = (TenantId::new("old")?, TenantId::new("new")?);
     fixture.log_in(&old, 0).await?;
+    sqlx::raw_sql(DEFAULT_RIGHTS)
+        .execute(&fixture.owner)
+        .await?;
     fixture.add_the_archive().await?;
+    for table in ARCHIVE_TABLES {
+        assert!(fixture.writes(table).await?, "{table}");
+    }
+    sqlx::raw_sql(REVOKE_WRITES).execute(&fixture.owner).await?;
 
     fixture.log_in(&old, 1).await?;
     fixture.log_in(&new, 1).await?;
@@ -128,9 +161,13 @@ async fn a_login_with_the_rights_of_the_log_still_appends() -> Result<(), Box<dy
         "INSERT INTO baukit_audit_archive_chains (tenant_id, kind) VALUES ('other', 'main')",
         "UPDATE baukit_audit_archive_chains SET oldest_at = now()",
         "DELETE FROM baukit_audit_archive_chains",
-        "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, copies, deadline) \
-         VALUES (gen_random_uuid(), 'main', 'old', 'writing', 1, now())",
+        "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, stores, deadline) \
+         VALUES (gen_random_uuid(), 'main', 'old', 'writing', '{first}', now())",
         "UPDATE baukit_audit_archive_segments SET status = 'stored'",
+        "UPDATE baukit_audit_archive_objects SET removing = true",
+        "DELETE FROM baukit_audit_archive_objects",
+        "UPDATE baukit_audit_archived_consents SET ended_at = now()",
+        "DELETE FROM baukit_audit_archived_consents",
         "SELECT baukit_audit_archive_follow_head()",
     ] {
         assert_eq!(
@@ -179,8 +216,8 @@ async fn a_temporary_table_does_not_stand_in_for_the_archive() -> Result<(), Box
     fixture.log_in(&tenant, 0).await?;
     fixture.log_in(&tenant, 1).await?;
     sqlx::raw_sql(
-        "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, copies, deadline) \
-         VALUES ('00000000-0000-4000-8000-000000000001', 'main', 'tenant-a', 'writing', 1, now()); \
+        "INSERT INTO baukit_audit_archive_segments (id, kind, tenant_id, status, stores, deadline) \
+         VALUES ('00000000-0000-4000-8000-000000000001', 'main', 'tenant-a', 'writing', '{first}', now()); \
          UPDATE baukit_audit_archive_segments SET status = 'stored', first_seq = seq, \
            last_seq = seq, first_prev_hash = prev_hash, last_hash = entry.hash, \
            first_at = occurred_at, last_at = occurred_at \

@@ -6,20 +6,13 @@ use super::*;
 use crate::{
     AuditLog as _, ConsentChange, DataClass, MemoryArchiveStore, RetentionCursor, RetentionPolicy,
     TenantId,
-    archive_job::{
-        ArchiveStores,
-        fixture::{Fixture, OLD_DAYS, TestResult, consent, erased, key, subject},
-    },
+    archive_job::fixture::{Fixture, OLD_DAYS, TestResult, consent, erased, key, one, subject},
     postgres::{append_to, finds_consents, has_archive},
 };
 
 const TENANT: &str = "tenant-a";
 /// The shortest period that the archive accepts.
 const SHORT_DAYS: i64 = 100;
-
-fn one(store: &MemoryArchiveStore) -> ArchiveStores<MemoryArchiveStore> {
-    ArchiveStores::One(store.clone())
-}
 
 fn short() -> Result<RetentionPolicy, AuditError> {
     RetentionPolicy::default().with_days(DataClass::Consent, SHORT_DAYS)

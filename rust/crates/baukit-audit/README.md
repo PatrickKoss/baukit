@@ -470,14 +470,24 @@ The feature `archive-job` adds `AuditArchive`. It moves entries that are older t
 `ArchiveStore`. Nothing runs until a product opens one and calls it.
 
 ```rust
-let archive = AuditArchive::open(pool, ArchiveStores::One(store), &policy).await?;
+let stores = ArchiveStores::One(NamedStore { id: StoreId::new("archive-eu-1")?, store });
+let archive = AuditArchive::open(pool, stores.clone(), &policy).await?;
 let done = archive.archive_chains().await?;
 ```
+
+You choose the `StoreId`, 1 to 32 characters from `a-z`, `0-9` and `-`. Each segment records the ids of the stores that hold
+its copies, so treat an id as data. It names the objects, not the address or the credentials:
+
+- Moving to another bucket keeps the id if you copy every object first.
+- An empty bucket gets a new id. With an old id the archive looks there for objects that it never had, and
+  verification reports broken chains.
+- The order of `first` and `second` has no meaning. You can swap them.
 
 `open` fails without `migrations/0003_baukit_audit_archive.sql`, and when a period of the `RetentionPolicy` is
 99 days or shorter.
 
-`archive_chains` takes the chain with the oldest entry first, up to 200 segments in a call. A segment holds at most
+`archive_chains` takes the chain with the oldest entry first and goes on until nothing is due or 2 minutes have passed.
+Then `unfinished` is true and the next call goes on. A segment holds at most
 7 days, 5,000 entries and 32 MiB of payloads of one chain. A run on a chain goes like this:
 
 1. It commits a row for the segment, with a new random name and a deadline 30 minutes later.
@@ -496,9 +506,12 @@ data class.
 Billing entries leave PostgreSQL only with `ArchiveStores::Two`. Then every object of every chain goes to both stores
 and is read back from both, so main and consent entries have two copies too. Before
 the first write to the second store the run checks that it has no object of this name. If it has one, both stores are the
-same bucket and the run stops with `AuditArchiveError::SameStore`. A product may lock the second bucket on its side.
-Remove the second store from the settings only after its segments expired. The cleanup keeps a segment whose second copy
-it can't reach, and reports it as `out_of_reach`.
+same bucket and the run stops with `AuditArchiveError::SameStore`. Two stores with one id give the same error. A product may lock the second bucket on its side.
+
+If a store leaves the settings, nothing touches the segments that have a copy in it. Their rows and all their objects
+stay. `remove_expired` counts these segments as `out_of_reach` and `verify_chains` counts their chains, from the first run
+on. Payloads in them then outlive their period, so remove a store only after its segments expired. When the store is
+back under its id, the next call deletes them.
 
 ### The purge and expiry
 
@@ -508,11 +521,16 @@ the archive, and `remove_expired` deletes them there:
 - The payload object of a data class goes when its last entry has expired. A consent counts from its end, also when the
   entry that ended it is still in PostgreSQL or in the other chain. So a payload can stay up to 7 days longer than its
   period, the span of a segment.
+- An object that a store refuses to delete stays with its row. The other objects go, `refused` counts it, and the next
+  call tries again. Before the first delete the row is marked, so verification no longer expects the object.
+- Each of the two steps, payloads and segments, ends after 1 minute. Then `unfinished` is true.
 - A segment goes when only its headers are left, and only the first one of its chain, so the rest still links up.
 - What a crashed run left goes 24 hours after its deadline. No write of that run can still arrive then. Every delete of an
   object waits for this time.
 
-An ending whose payload was redacted before the archive took it ends no archived consent.
+A trigger on the entries records the end of an archived consent in the transaction that writes the withdrawal or the
+erasure. That holds for a binary from before the archive too, and the end stays when the purge clears the payload of the
+withdrawal before the archive takes it.
 
 If you turn the archive off, the purge still deletes no entries of an archived chain. Keep the job running
 until the last segment has expired.
@@ -527,10 +545,13 @@ configured. The login of the archive job writes the four archive tables. No othe
 archives only the chains leaves it out, and `ActivityArchive::open` then fails with the name of the file.
 
 ```rust
-let feeds = ActivityArchive::open(pool, ArchiveStores::One(store), keys).await?;
+let feeds = ActivityArchive::open(pool, stores, keys).await?;
 let done = feeds.archive_feeds().await?;
 let everything = feeds.entries(FeedOwner::Account(account)).await?;
 ```
+
+`archive_feeds` has the same limit of 2 minutes. A feed with an entry that can't be read stays in PostgreSQL as a whole,
+`held_back` counts it, and the other feeds go on.
 
 One segment holds a sealed block for each feed. Each feed has its own key, and the key ring of `keys` seals that key in
 PostgreSQL. `forget_in` deletes the feed and with it the key, so an erasure needs no call to the store. The sealed bytes stay
@@ -543,14 +564,17 @@ until the segment expires. Pass `ActivityFeedKeyRows` to the rotation of the rin
 
 `verify_chains` reads every object of every archived chain back, from both stores when there are two, and checks that the
 entries link up from the first archived one to the first entry row. `ChainVerification` checks the chain from that row on.
-A missing or changed object is a broken chain. A store that does not answer is an error.
+A missing or changed object is a broken chain. A store that does not answer is an error. A chain with a segment in a
+store that is not configured counts as `out_of_reach`, not as broken, and its other segments are still read. An expired
+payload object that the cleanup has marked for deletion is not read, whether it is still there or not.
 
 This reads the whole archive each time, so its cost grows with the archive.
 
 ### The job
 
 `AuditArchiveJob` runs all of it once a day: it verifies, archives the chains, archives the activity log and deletes what
-expired. A step that fails does not keep the later ones from their work.
+expired. A step that fails does not keep the later ones from their work. When a step ran out of time, the job goes on
+1 second later, up to 48 times for one day, and does not verify again.
 
 ```rust
 let job = AuditArchiveJob::new(archive, job_store)?.with_activity(feeds);
@@ -560,7 +584,7 @@ let recurring = job.recurring();
 
 | Metric | Meaning |
 | --- | --- |
-| `audit_archive_runs_total{result}` | `completed`, `incomplete` when a chain was held back after an error, `failed` |
+| `audit_archive_runs_total{result}` | `completed`, `failed`, and `incomplete` when it left something out: a chain or a feed that an error held back, a segment in a store that is not configured, a refused delete, or work left after the last of the 48 continuations. A run that only goes on later is not counted |
 | `audit_archive_oldest_due_age_seconds` | The age of the oldest entry that should be in the archive, 0 when there is none |
 | `audit_archive_broken_chains` | Chains whose archive failed the last verification |
 

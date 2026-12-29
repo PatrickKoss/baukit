@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use baukit_core::clock::Clock;
+use baukit_core::{clock::Clock, error_text::error_without_values};
 use baukit_credential_vault::managed::KeyRingStore;
 use baukit_telemetry::tracing;
 use baukit_trace::protocol_event;
@@ -11,7 +11,7 @@ use super::{
     ActivitySegment, ArchiveStores, AuditArchiveError,
     limits::{ACTIVITY, RUN_TIME},
     postgres::Committed,
-    postgres_activity::{ActivityTables, Feeds, SealedFeeds},
+    postgres_activity::{ActivityTables, Feeds, ReadFeeds, SealedFeeds},
     postgres_feed_keys::FeedKeys,
 };
 use crate::ArchiveStore;
@@ -22,7 +22,7 @@ pub(super) enum FeedsOutcome {
     Stored(u64),
     /// Another run works on the activity log or crashed less than its deadline ago.
     Busy,
-    /// No entry is left in these days.
+    /// No entry that can be read is left in these days.
     Nothing,
     /// An erasure, the purge or a repeated action changed the rows after the run read them.
     Changed,
@@ -57,7 +57,7 @@ impl<'a, S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityRun<'a, S
                 .checked_add(RUN_TIME)
                 .ok_or(AuditArchiveError::Overdue)?,
         };
-        let begun = tables.begin(run.id, stores.copies()).await?;
+        let begun = tables.begin(run.id, &stores.ids()).await?;
         if !begun {
             return Ok(None);
         }
@@ -65,13 +65,15 @@ impl<'a, S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityRun<'a, S
         Ok(Some(run))
     }
 
-    /// Archives up to `rows` entries of the days that begin at `start`.
+    /// Archives up to `rows` entries of the days that begin at `start`. A feed with a row that this version
+    /// cannot read goes to `held` and stays, and a feed in `held` is not read.
     pub(super) async fn finish(
         self,
         start: SqlxTimestamp,
         rows: i64,
+        held: &mut Vec<Uuid>,
     ) -> Result<FeedsOutcome, AuditArchiveError> {
-        let result = self.move_batch(start, rows).await;
+        let result = self.move_batch(start, rows, held).await;
         if matches!(result, Ok(FeedsOutcome::Stored(_))) {
             return result;
         }
@@ -94,8 +96,16 @@ impl<'a, S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityRun<'a, S
         &self,
         start: SqlxTimestamp,
         rows: i64,
+        held: &mut Vec<Uuid>,
     ) -> Result<FeedsOutcome, AuditArchiveError> {
-        let feeds = self.tables.read(start, rows).await?;
+        let ReadFeeds { feeds, unreadable } = self.tables.read(start, rows, held).await?;
+        for (feed, error) in unreadable {
+            tracing::error!(
+                message = "a feed of the activity log could not be archived",
+                error = error_without_values(&error)
+            );
+            held.push(feed);
+        }
         if feeds.is_empty() {
             return Ok(FeedsOutcome::Nothing);
         }

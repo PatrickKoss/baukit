@@ -23,12 +23,16 @@ CREATE INDEX IF NOT EXISTS baukit_audit_archive_chains_oldest
 
 -- A run writes its row before its first object. Until the deadline it may still send objects. The
 -- columns after the deadline are NULL until the row is stored, and in a segment of the activity log.
+-- stores holds the ids of the stores with its copies.
 CREATE TABLE IF NOT EXISTS baukit_audit_archive_segments (
     id uuid PRIMARY KEY,
     kind text NOT NULL CHECK (kind IN ('main', 'consent', 'billing', 'activity')),
     tenant_id text NULL REFERENCES baukit_audit_archive_chains (tenant_id),
     status text NOT NULL CHECK (status IN ('writing', 'stored', 'abandoned', 'expiring', 'emptied')),
-    copies bigint NOT NULL CHECK (copies BETWEEN 1 AND 2),
+    stores text[] NOT NULL CHECK (
+        cardinality(stores) BETWEEN 1 AND 2 AND array_position(stores, NULL) IS NULL
+        AND stores[1] IS DISTINCT FROM stores[2]
+    ),
     deadline timestamptz NOT NULL,
     first_seq bigint NULL,
     last_seq bigint NULL,
@@ -58,13 +62,15 @@ CREATE INDEX IF NOT EXISTS baukit_audit_archive_segments_status
     ON baukit_audit_archive_segments (status, deadline);
 
 -- The digest that every copy of an object was read back with. The row of a payload object goes when
--- the object is deleted. last_at is the time of its last entry, NULL for headers, blocks and consents.
+-- the object is deleted, and removing is true from before the first of its copies is. last_at is the time
+-- of its last entry, NULL for headers, blocks and consents.
 CREATE TABLE IF NOT EXISTS baukit_audit_archive_objects (
     segment uuid NOT NULL REFERENCES baukit_audit_archive_segments (id) ON DELETE CASCADE,
     part text NOT NULL,
     length bigint NOT NULL CHECK (length > 0),
     sha256 bytea NOT NULL CHECK (length(sha256) = 32),
     last_at timestamptz NULL,
+    removing boolean NOT NULL DEFAULT false,
     PRIMARY KEY (segment, part),
     CHECK (last_at IS NOT NULL OR part IN ('headers', 'blocks', 'consent'))
 );
@@ -211,8 +217,8 @@ BEGIN
     IF TG_OP = 'DELETE' AND OLD.status = 'emptied' THEN
         RETURN OLD;
     END IF;
-    IF TG_OP = 'UPDATE' AND (NEW.id, NEW.kind, NEW.tenant_id, NEW.copies, NEW.deadline)
-            IS NOT DISTINCT FROM (OLD.id, OLD.kind, OLD.tenant_id, OLD.copies, OLD.deadline) THEN
+    IF TG_OP = 'UPDATE' AND (NEW.id, NEW.kind, NEW.tenant_id, NEW.stores, NEW.deadline)
+            IS NOT DISTINCT FROM (OLD.id, OLD.kind, OLD.tenant_id, OLD.stores, OLD.deadline) THEN
         IF OLD.status = 'writing' AND NEW.status IN ('stored', 'abandoned') THEN
             RETURN NEW;
         END IF;

@@ -4,11 +4,13 @@ use std::{
     error::Error,
     ops::Range,
     sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
+    time::{Duration, Instant},
 };
 
+use baukit_core::clock::{Clock, SystemClock};
 use baukit_test::PostgresTestContainer;
 use bytes::Bytes;
 use jiff::{SignedDuration, Timestamp};
@@ -17,8 +19,8 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{
-    ArchiveStores, AuditArchive, AuditArchiveError, ChainSegment, RemovedFromArchive,
-    chain_run::ChainKey, postgres::ArchiveTables,
+    ArchiveStores, AuditArchive, AuditArchiveError, ChainSegment, NamedStore, RemovedFromArchive,
+    StoreId, chain_run::ChainKey, postgres::ArchiveTables,
 };
 use crate::{
     Actor, ArchiveDigest, ArchiveError, ArchiveKey, ArchivePart, ArchiveStore, AuditChain,
@@ -262,6 +264,76 @@ impl Fixture {
     }
 }
 
+/// A store that deletes no object whose name contains one of the texts.
+#[derive(Clone, Debug, Default)]
+pub(super) struct RefusingStore {
+    pub(super) inner: MemoryArchiveStore,
+    refused: Arc<Mutex<Vec<String>>>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("the object is locked")]
+struct Locked;
+
+impl RefusingStore {
+    pub(super) fn refuse(&self, names: impl IntoIterator<Item = String>) {
+        *self.refused.lock().expect("no test panicked") = names.into_iter().collect();
+    }
+}
+
+impl ArchiveStore for RefusingStore {
+    async fn put(&self, key: &ArchiveKey, body: Bytes) -> Result<(), ArchiveError> {
+        self.inner.put(key, body).await
+    }
+
+    async fn read_range(
+        &self,
+        key: &ArchiveKey,
+        range: Range<u64>,
+    ) -> Result<ArchivePart, ArchiveError> {
+        self.inner.read_range(key, range).await
+    }
+
+    async fn delete(&self, key: &ArchiveKey) -> Result<(), ArchiveError> {
+        let refused = {
+            let names = self.refused.lock().expect("no test panicked");
+            names.iter().any(|name| key.as_str().contains(name))
+        };
+        if refused {
+            return Err(ArchiveError::Unavailable(Box::new(Locked)));
+        }
+        self.inner.delete(key).await
+    }
+}
+
+/// A clock on which every look at the time costs `step`.
+#[derive(Clone, Debug)]
+pub(super) struct SlowClock {
+    step: Duration,
+    looks: Arc<AtomicU32>,
+    start: Instant,
+}
+
+impl SlowClock {
+    pub(super) fn new(step: Duration) -> Self {
+        Self {
+            step,
+            looks: Arc::default(),
+            start: Instant::now(),
+        }
+    }
+}
+
+impl Clock for SlowClock {
+    fn now(&self) -> Timestamp {
+        SystemClock.now()
+    }
+
+    fn instant(&self) -> Instant {
+        self.start + self.step * self.looks.fetch_add(1, Ordering::SeqCst)
+    }
+}
+
 /// A store whose next `put` does not do what it answers.
 #[derive(Clone, Debug, Default)]
 pub(super) struct LyingStore {
@@ -300,6 +372,24 @@ impl ArchiveStore for LyingStore {
 
     async fn delete(&self, key: &ArchiveKey) -> Result<(), ArchiveError> {
         self.inner.delete(key).await
+    }
+}
+
+pub(super) fn named<S>(id: &str, store: S) -> NamedStore<S> {
+    NamedStore {
+        id: StoreId::new(id).expect("a store id"),
+        store,
+    }
+}
+
+pub(super) fn one<S: Clone>(store: &S) -> ArchiveStores<S> {
+    ArchiveStores::One(named("first", store.clone()))
+}
+
+pub(super) fn two<S: Clone>(first: &S, second: &S) -> ArchiveStores<S> {
+    ArchiveStores::Two {
+        first: named("first", first.clone()),
+        second: named("second", second.clone()),
     }
 }
 

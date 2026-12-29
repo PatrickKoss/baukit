@@ -96,7 +96,7 @@ impl<'a, S: ArchiveStore, C: Clock> ChainRun<'a, S, C> {
                 SegmentKind::Chain(key.chain),
                 Some(&key.text()),
                 run.id,
-                stores.copies(),
+                &stores.ids(),
             )
             .await?;
         if !begun {

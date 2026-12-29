@@ -12,7 +12,7 @@ use super::*;
 use crate::{
     MemoryArchiveStore,
     archive_job::{
-        fixture::{Fixture, TestResult, main_of},
+        fixture::{Fixture, TestResult, main_of, one},
         limits::BATCH_ROWS,
     },
 };
@@ -36,7 +36,7 @@ async fn run_into_its_commit(
 ) -> Result<(Run, i32), Box<dyn std::error::Error>> {
     let tables = ArchiveTables::open(pool).await?;
     let run = tokio::spawn(async move {
-        let stores = ArchiveStores::One(store);
+        let stores = one(&store);
         archive_batch(&tables, &stores, &SystemClock, &key, BATCH_ROWS).await
     });
     loop {
@@ -82,7 +82,7 @@ async fn a_commit_that_the_server_ended_leaves_all_entries_for_the_next_run() ->
 
     assert_eq!(fixture.statuses().await?, ["abandoned"]);
     assert_eq!(fixture.assert_all_kept(&key, &store, &all).await?, 0);
-    let stores = ArchiveStores::One(store.clone());
+    let stores = one(&store);
     let next = archive_batch(&fixture.tables, &stores, &SystemClock, &key, BATCH_ROWS).await?;
     assert_eq!(next, ChainOutcome::Stored(4));
     assert_eq!(fixture.assert_all_kept(&key, &store, &all).await?, 4);
@@ -120,7 +120,7 @@ async fn a_commit_whose_answer_got_lost_stored_the_segment_once() -> TestResult 
     run.abort();
 
     assert_eq!(fixture.assert_all_kept(&key, &store, &all).await?, 4);
-    let stores = ArchiveStores::One(store.clone());
+    let stores = one(&store);
     let next = archive_batch(&fixture.tables, &stores, &SystemClock, &key, BATCH_ROWS).await?;
     assert_eq!(next, ChainOutcome::Nothing);
     assert_eq!(fixture.statuses().await?, ["abandoned", "stored"]);

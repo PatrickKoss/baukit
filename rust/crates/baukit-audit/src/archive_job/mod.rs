@@ -6,6 +6,7 @@ mod activity_fixture;
 mod activity_run;
 mod activity_segment;
 mod activity_service;
+mod budget;
 mod chain_run;
 mod chain_segment;
 mod cleanup;
@@ -23,6 +24,7 @@ mod postgres_feed_keys;
 mod postgres_verify;
 mod segment;
 mod service;
+mod store_id;
 mod stores;
 mod verify;
 
@@ -41,5 +43,6 @@ pub use job::{
 pub use postgres_feed_keys::ActivityFeedKeyRows;
 pub use segment::{SegmentError, SegmentKind, SegmentObject, SegmentPart};
 pub use service::{ArchivedChains, AuditArchive};
-pub use stores::ArchiveStores;
+pub use store_id::StoreId;
+pub use stores::{ArchiveStores, NamedStore};
 pub use verify::VerifiedArchives;
