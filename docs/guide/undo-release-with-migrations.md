@@ -19,7 +19,7 @@ column that is nullable or has a default, and a new index are safe. A dropped or
 
 How many processes run each build. More than one `commit` means that the old and the new release run side by side:
 
-```promql triage id=running-commits
+```promql
 count by (version, commit) (build_info{service="<service>", environment="<environment>"})
 ```
 
@@ -54,7 +54,7 @@ If the old code can't use the new schema, don't go back. Fix the new release and
 the database loses every write since the backup, so it is not a way to undo a release.
 
 1. Revert the commit with the image tags and the commit with the settings of the release, without pushing. Leave the
-   chart version. [Going back](../../migrations/release-order.md#going-back) says why these belong together.
+   chart version. [Going back](../migrations/release-order.md#going-back) says why these belong together.
 2. Turn the migrate Job off in `deploy/gitops/<environment>/environment.yaml`, in the same push:
 
    ```yaml
