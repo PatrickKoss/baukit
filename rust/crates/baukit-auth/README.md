@@ -719,7 +719,7 @@ ALTER TABLE pending_actions
 ALTER TABLE pending_actions VALIDATE CONSTRAINT pending_actions_owner_fk;
 ```
 
-`purges` cancels an expired action, which drops its payload, and deletes a decided one after 30 days.
+`purges` calls `purge_pending_actions`, which cancels an expired action, drops its payload, and deletes a decided one after 30 days.
 
 ### Limit a credential to chosen objects
 
@@ -832,7 +832,7 @@ ALTER TABLE credential_usage VALIDATE CONSTRAINT credential_usage_owner_fk;
 Add the same key to `spend_holds`.
 
 `erase_owner_credential_usage` deletes the counts of one account when the owner row stays. `purges`
-deletes a count 30 days after its day.
+calls `purge_credential_usage` to delete a count 30 days after its day.
 
 ### Daily spending limit
 
@@ -855,7 +855,7 @@ The reservation at the credit service is a call to another server, so it comes a
 leaves behind.
 
 `erase_owner_spend_holds` deletes the holds of one account. Call it before `erase_owner_credential_usage`, because a
-spend locks its hold before the count. `purges` deletes a hold 30 days after its day.
+spend locks its hold before the count. `purges` calls `purge_spend_holds` to delete a hold 30 days after its day.
 
 The model [GrantRevoke](../../../models/GrantRevoke/README.md) covers the order of a check, a write, a
 job, a revoke and a reconnect.
