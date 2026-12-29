@@ -58,12 +58,12 @@ export interface NewApiToken {
   readonly expiresInDays: number;
 }
 
-/** Replaces all four values of a grant. `label: null` removes the label. */
+/** Replaces the label, the permissions and the expiry of a grant. `label: null` removes the label. */
 export interface AgentGrantChange {
   readonly label: string | null;
   readonly permissions: readonly string[];
-  /** Without it the grant has no limit. */
-  readonly writeLimitPerDay?: number;
+  /** Without it the limit stays, and `null` removes it. */
+  readonly writeLimitPerDay?: number | null;
   readonly expiresAt: string;
 }
 

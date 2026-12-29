@@ -88,6 +88,17 @@ describe('permissions client', () => {
     ]);
   });
 
+  it.each([
+    ['the old limit', {}],
+    ['no limit', { writeLimitPerDay: null }],
+    ['a new limit', { writeLimitPerDay: 20 }],
+  ])('changes a grant to %s', async (_name, limit) => {
+    const { client, sent } = clientFor(200, GRANT);
+    const change = { label: null, permissions: [], expiresAt: GRANT.expiresAt, ...limit };
+    await client.changeAgentGrant('grant-1', change);
+    expect(sent[0]?.body).toBe(JSON.stringify(change));
+  });
+
   it('counts a token or grant that is already gone as revoked', async () => {
     const tokens = clientFor(404, refusal('api_token_not_found')).client;
     await expect(tokens.revokeApiToken('token-1')).resolves.toBeUndefined();

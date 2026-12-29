@@ -605,8 +605,10 @@ async fn delete_note(
 ### Daily write limit
 
 `write_limit_per_day` on a `ClientGrant` and an `ApiToken` limits how many writes the credential makes
-on one day in UTC. `None` is no limit, and new credentials have none. Set it with `ClientGrantChange`
-or `NewApiToken::with_write_limit_per_day`, only for the user's own session. A reconnect keeps the
+on one day in UTC. `None` is no limit, and new credentials have none. Set it with
+`NewApiToken::with_write_limit_per_day` or with `ClientGrantChange`, only for the user's own session.
+There `LimitChange::Keep` leaves the stored limit, so an app that does not know the field takes no
+limit away. A reconnect keeps the
 limit and starts again at zero writes.
 
 `Caller::recheck` and `recheck_credential` count one write when `needed` has an action other than

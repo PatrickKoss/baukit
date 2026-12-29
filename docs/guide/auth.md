@@ -517,7 +517,7 @@ not sign in again.
 A generated backend has the table, the three places and the routes: `GET /agent-grants`, `PATCH` and
 `DELETE /agent-grants/{id}` and `POST /agent-grants/{id}/reconnect`, for sessions only.
 `GET /permissions` lists what a grant can name. `writeLimitPerDay` in `PATCH /agent-grants/{id}` and in
-`POST /api-tokens` sets the limit. A `PATCH` without it removes the limit. Every write method takes the `Caller` first and
+`POST /api-tokens` sets the limit. A `PATCH` without it keeps the limit, and `null` removes it. Every write method takes the `Caller` first and
 calls `credentials::recheck` in its transaction. `backend/tests/credentials.rs` shows the rules on
 PostgreSQL.
 

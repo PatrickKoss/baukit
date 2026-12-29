@@ -10,8 +10,8 @@ use baukit_auth::{
     ApiTokenService, NewApiToken, PostgresApiTokenStore, Principal,
     access::{Caller, Permission},
     client_grant::{
-        ClientGrantChange, ClientGrantService, OwnTokenRow, PostgresClientGrantStore, RecheckError,
-        erase_owner_client_grants, recheck_credential,
+        ClientGrantChange, ClientGrantService, LimitChange, OwnTokenRow, PostgresClientGrantStore,
+        RecheckError, erase_owner_client_grants, recheck_credential,
     },
     erase_owner_api_tokens,
 };
@@ -135,7 +135,7 @@ fn change(permissions: &[Permission]) -> ClientGrantChange {
             .map(|permission| permission.as_str().to_owned())
             .collect(),
         expires_at: instant() + SignedDuration::from_hours(24),
-        write_limit_per_day: None,
+        write_limit_per_day: LimitChange::Keep,
     }
 }
 

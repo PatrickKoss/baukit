@@ -16,7 +16,9 @@ use axum::{
 use baukit_auth::{
     ApiToken, ApiTokenError, ApiTokenService, MAX_API_TOKEN_LIFETIME, NewApiToken, Principal,
     access::{Permission, permissions_schema},
-    client_grant::{ClientGrant, ClientGrantChange, ClientGrantError, ClientGrantService},
+    client_grant::{
+        ClientGrant, ClientGrantChange, ClientGrantError, ClientGrantService, LimitChange,
+    },
 };
 use baukit_erasure::{ErasureError, is_profile_erased};
 use baukit_http::{ApiError, ApiJson, ApiPath, ErrorEnvelope};
@@ -210,7 +212,7 @@ impl AgentGrantDto {
     }
 }
 
-/// Replaces all four fields. Without `label` the client has no name.
+/// Replaces the label, the permissions and the expiry. Without `label` the client has no name.
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeAgentGrantRequest {
@@ -218,9 +220,10 @@ pub struct ChangeAgentGrantRequest {
     pub label: Option<String>,
     #[schema(max_items = 64)]
     pub permissions: BTreeSet<String>,
-    /// Most writes on one day in UTC. Without it there is no limit.
+    /// Most writes on one day in UTC. Without it the limit stays, and `null` removes it.
+    #[serde(default)]
     #[schema(value_type = Option<u32>, minimum = 1)]
-    pub write_limit_per_day: Option<NonZeroU32>,
+    pub write_limit_per_day: LimitChange,
     /// In the future and at most 365 days away.
     pub expires_at: Timestamp,
 }

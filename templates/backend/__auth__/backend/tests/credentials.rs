@@ -245,6 +245,11 @@ async fn a_client_at_its_daily_limit_reads_on_and_writes_nothing() -> TestResult
     assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
     let listed = world.get(&session, "/agent-grants").await?;
     assert_eq!(listed.body[0]["writeLimitPerDay"], 1);
+    let unaware = change(&["items:read", "items:write"]);
+    let kept = world
+        .send(&session, Method::PATCH, &path, unaware.clone())
+        .await?;
+    assert_eq!(kept.body["writeLimitPerDay"], 1, "{}", kept.body);
 
     let item = json!({ "name": "from the agent" });
     let first = world
@@ -265,6 +270,17 @@ async fn a_client_at_its_daily_limit_reads_on_and_writes_nothing() -> TestResult
     assert!(second.headers.get(header::RETRY_AFTER).is_none());
     assert_eq!(world.count("items").await?, 1);
     assert_eq!(world.get(&agent, "/items").await?.status, StatusCode::OK);
+
+    let mut unlimited = unaware;
+    unlimited["writeLimitPerDay"] = Value::Null;
+    let removed = world
+        .send(&session, Method::PATCH, &path, unlimited)
+        .await?;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    assert!(removed.body.get("writeLimitPerDay").is_none());
+    let item = json!({ "name": "after the limit" });
+    let third = world.send(&agent, Method::POST, "/items", item).await?;
+    assert_eq!(third.status, StatusCode::CREATED, "{}", third.body);
     Ok(())
 }
 

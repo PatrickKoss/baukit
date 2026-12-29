@@ -15,8 +15,8 @@ use baukit_audit::Via;
 use baukit_auth::{
     access::Caller,
     client_grant::{
-        ClientGrantChange, ClientGrantError, ClientGrantService, PostgresClientGrantStore,
-        RecheckError, recheck_credential,
+        ClientGrantChange, ClientGrantError, ClientGrantService, LimitChange,
+        PostgresClientGrantStore, RecheckError, recheck_credential,
     },
 };
 use baukit_core::clock::Clock;
@@ -199,7 +199,7 @@ impl World {
                 .map(|permission| permission.as_str().to_owned())
                 .collect(),
             expires_at: self.clock.now() + SignedDuration::from_hours(1),
-            write_limit_per_day: None,
+            write_limit_per_day: LimitChange::Keep,
         };
         let changed = self
             .grants
