@@ -591,8 +591,11 @@ async fn delete_note(
   4. `erase_owner_spend_holds`, then `erase_owner_credential_usage`
   5. the audit entries and the row that the foreign keys of grants, tokens and counts point at
 
-  Don't lock the row of step 5 first. A reconnect and the first counted write of a day hold their
-  credential and then wait for that row.
+  When the writes lock the row of step 5 first, the erasure does too. An insert into a table with a
+  foreign key to that row locks it, and so does the first counted write of a day. A reconnect holds its
+  grant and then waits for that row, so each change of a grant then has to run in the security feed of
+  `baukit-erasure`, whose store takes the subject lock of the erasure before its first row. Without
+  such a scope, keep the row in step 5. A counted write then holds its credential and waits for the row.
   A cascade from the owner row does not keep that order, so delete the product's rows first.
 - `RecheckError` is an answer: 403 `grant_required`, 401 for an API token that ended, 403
   `permission_denied`, 429 `grant_limit_reached`, or 503 when the row cannot be read.

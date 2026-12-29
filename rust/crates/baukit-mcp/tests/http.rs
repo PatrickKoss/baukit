@@ -933,6 +933,7 @@ mod capabilities;
 mod client_grants;
 mod ids;
 mod initial_scopes;
+mod large_services;
 mod metadata;
 mod policy;
 mod rate_limit_store;
