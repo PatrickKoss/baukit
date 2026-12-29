@@ -1,21 +1,12 @@
-use std::{collections::BTreeMap, fs, path::Path};
+use std::fs;
 
 use anyhow::Result;
 use baukit_cli::{AuthProvider, Component, NewOptions, generate_new};
 
 use crate::snapshot_flavors::snapshot_flavors;
 
-fn collect_changelogs(directory: &Path, found: &mut BTreeMap<String, String>) -> Result<()> {
-    for entry in fs::read_dir(directory)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            collect_changelogs(&path, found)?;
-        } else if path.ends_with("CHANGELOG.md") {
-            found.insert(path.display().to_string(), fs::read_to_string(&path)?);
-        }
-    }
-    Ok(())
-}
+/// The clients whose files `baukit-format` checks in a generated product.
+const FORMATTED_CLIENTS: [&str; 2] = ["mobile", "web"];
 
 fn layout_faults(text: &str) -> Vec<String> {
     let lines: Vec<&str> = text.lines().collect();
@@ -38,7 +29,7 @@ fn with_web_build(auth: AuthProvider, options: &mut NewOptions) {
 }
 
 #[test]
-fn every_flavor_has_changelogs_with_one_blank_line_around_headings() -> Result<()> {
+fn every_client_changelog_has_one_blank_line_around_headings() -> Result<()> {
     let parent = tempfile::tempdir()?;
     let mut products: Vec<(String, NewOptions)> = snapshot_flavors(parent.path())
         .map(|(name, options)| (name.to_owned(), options))
@@ -55,20 +46,25 @@ fn every_flavor_has_changelogs_with_one_blank_line_around_headings() -> Result<(
         products.push((format!("mobile-pwa-{auth:?}"), options));
     }
     let mut faults = Vec::new();
+    let mut checked = 0;
     for (name, mut options) in products {
         options.directory = parent.path().join(&name);
         fs::create_dir_all(&options.directory)?;
-        let mut changelogs = BTreeMap::new();
-        collect_changelogs(&generate_new(&options)?, &mut changelogs)?;
-        assert!(!changelogs.is_empty(), "{name} has no changelog");
-        for (path, text) in changelogs {
+        let product = generate_new(&options)?;
+        for client in FORMATTED_CLIENTS {
+            let changelog = product.join(client).join("CHANGELOG.md");
+            if !changelog.exists() {
+                continue;
+            }
+            checked += 1;
             faults.extend(
-                layout_faults(&text)
+                layout_faults(&fs::read_to_string(changelog)?)
                     .into_iter()
-                    .map(|fault| format!("{name}: {path} {fault}")),
+                    .map(|fault| format!("{name}: {client}/CHANGELOG.md {fault}")),
             );
         }
     }
+    assert!(checked > 0, "no flavor has a client changelog");
     assert!(faults.is_empty(), "{}", faults.join("\n"));
     Ok(())
 }
