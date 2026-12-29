@@ -93,3 +93,4 @@ noticing. It is a candidate for a new check or for the `Proposed` status.
 | 0042 | [Data keys live in PostgreSQL, rotate in the application and are wrapped by one root key](0042-managed-data-keys.md) | Accepted |
 | 0043 | [Each crate exports its purges, and one run per product executes them](0043-maintenance-purges.md) | Accepted |
 | 0044 | [One table per product says who may use each route, and a route without a rule is closed](0044-access-rules-per-route.md) | Accepted |
+| 0045 | [The map of a platform is rendered from its manifests and committed to the GitOps repository](0045-platform-map-from-manifests.md) | Accepted |

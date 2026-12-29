@@ -436,6 +436,8 @@ pub struct QualityManifest {
     pub android_emulators: Option<u8>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub android_wifi: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub android_engine: Option<gate_settings::android_engine::AndroidEngine>,
     #[serde(default)]
     pub gate_budget_minutes: gate_settings::GateBudgetMinutes,
     #[serde(default)]
@@ -508,6 +510,7 @@ impl Default for QualityManifest {
             android_emulator_port: None,
             android_emulators: None,
             android_wifi: false,
+            android_engine: None,
             gate_budget_minutes: gate_settings::GateBudgetMinutes::default(),
             affected: BTreeMap::new(),
             affected_replaces: Vec::new(),

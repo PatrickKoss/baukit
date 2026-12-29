@@ -6,7 +6,7 @@ use clap::{Args, CommandFactory, Parser, Subcommand};
 
 use crate::{
     AuthProvider, Component, Components, QualityProfile, check::rule_names,
-    release_check::RegistryAddress,
+    platform::render::ChartAccess, release_check::RegistryAddress,
 };
 
 /// The full clap command tree, for help output and documentation tests.
@@ -85,9 +85,47 @@ pub enum Commands {
 
 #[derive(Debug, Subcommand)]
 pub enum PlatformCommand {
+    /// Map which app calls which app, platform part and external service, from the manifests of the
+    /// GitOps repository and of every app. Needs flux, helm and kustomize, and no cluster.
+    Architecture(PlatformArchitectureCommand),
     /// Read from the Prometheus of a cluster which calls were seen, write them to `observed.json`
     /// and compare them with the declared calls of the map. Needs kubectl.
     Observe(PlatformObserveCommand),
+}
+
+#[derive(Debug, Args)]
+#[command(group(clap::ArgGroup::new("mode").required(true).args(["write", "check"])))]
+pub struct PlatformArchitectureCommand {
+    /// Root of the GitOps repository.
+    #[arg(long, default_value = ".")]
+    pub root: PathBuf,
+    /// Folder of the cluster in it, such as clusters/example. Default: the only folder in clusters/.
+    #[arg(long)]
+    pub cluster: Option<String>,
+    /// Folder with a checkout of every app, each under the name of its repository. Default: the
+    /// parent of the root.
+    #[arg(long)]
+    pub checkouts: Option<PathBuf>,
+    /// Folder with the downloaded charts, relative to the root.
+    #[arg(long, default_value = ".helm-cache")]
+    pub chart_cache: PathBuf,
+    /// Write the page, its JSON file and the lock.
+    #[arg(long)]
+    pub write: bool,
+    /// With --write: move every app to the newest commit that its checkout has fetched.
+    #[arg(long, conflicts_with = "check")]
+    pub update: bool,
+    /// Compare the committed files with a fresh render of the locked commits and name every arrow
+    /// that changed.
+    #[arg(long)]
+    pub check: bool,
+    /// Whether charts may come from the network. Default: fetch with --write, cached with --check.
+    #[arg(long, value_enum)]
+    pub charts: Option<ChartAccess>,
+    /// Also draw every picture of the page as a PNG file into this folder. Installs the pinned
+    /// merman-cli and font into .tools of the root, or into `BAUKIT_TOOLS_DIR`.
+    #[arg(long, value_name = "DIR")]
+    pub png: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

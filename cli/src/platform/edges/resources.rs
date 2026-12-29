@@ -17,7 +17,6 @@ use crate::{
     platform::{
         graph::{Answer, Direction, Edge, EdgeKind, EvidenceType, ExternalCall, Graph, NodeId},
         object::{group_of, items, labels, reference, text},
-        render::Origin,
     },
     policy::{kind_of, name_of, namespace_of},
 };
@@ -48,7 +47,7 @@ pub fn ensure_known(cluster: &Cluster<'_>, rights: &Rights) -> Result<()> {
             || rights.is_watched(&found.object);
         if !is_known {
             unknown.entry(kind).or_insert_with(|| {
-                format!("{} in {}", reference(&found.object), place(&found.origin))
+                format!("{} in {}", reference(&found.object), found.origin.place())
             });
         }
     }
@@ -63,18 +62,6 @@ pub fn ensure_known(cluster: &Cluster<'_>, rights: &Rights) -> Result<()> {
         lines.join("\n")
     );
     Ok(())
-}
-
-fn place(origin: &Origin) -> String {
-    let path = origin.file.as_deref().unwrap_or(&origin.path);
-    let path = match &origin.repository {
-        Some(repository) => format!("{path} of {repository}"),
-        None => path.to_owned(),
-    };
-    match &origin.release {
-        Some(release) => format!("the chart of HelmRelease {release} in {path}"),
-        None => path,
-    }
 }
 
 pub fn add(cluster: &Cluster<'_>, externals: &Externals, graph: &mut Graph) -> Result<()> {

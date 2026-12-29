@@ -11,6 +11,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use baukit_cli::{
     platform::{
+        architecture::{JSON_PATH, MapRequest, Mode, PAGE_PATH, draw, run},
         edges::{MapConfig, custom_resources, direct_calls},
         graph::{Edge, EdgeKind, EvidenceType, Graph},
         lock::Lock,
@@ -25,7 +26,8 @@ const MARKER: &str = "marker-value-from-a-secret";
 /// Ends in the `cksum` of `https://charts.example/stable`, the URL of the repository.
 const CHART_ARCHIVE: &str = "edge-proxy-1.2.3-1855650962.tgz";
 const MISSING_CHART: &str = "HelmRelease edge-proxy/metrics: chart metrics 4.5.6 of \
-                             oci://registry.example/charts/metrics is not in the chart cache";
+                             oci://registry.example/charts/metrics is not in the chart cache (in \
+                             platform/metrics.yaml)";
 
 /// Runs every program in a network namespace of its own, which has no way out.
 struct OfflineTools {
@@ -250,7 +252,8 @@ fn a_secret_value_appears_nowhere() -> Result<()> {
     replace(&secret, "stringData:\n", "stringData: ")?;
     platform.commit("orders")?;
     let broken = platform.render(&tools, &Lock::default(), Revisions::AddMissing)?;
-    let gap = "flux build failed for Kustomization flux-system/orders";
+    let gap = "flux build failed for Kustomization flux-system/orders (in \
+               apps/testing/orders.yaml)";
     assert!(broken.gaps.contains(gap), "{:?}", broken.gaps);
     assert!(!format!("{broken:?}").contains(MARKER));
     Ok(())
@@ -264,7 +267,7 @@ fn a_push_to_an_app_changes_nothing_until_the_lock_moves() -> Result<()> {
     assert!(
         unlocked.gaps.contains(
             "Kustomization flux-system/orders: git.example/acme/orders at refs/heads/main is not \
-             locked"
+             locked (in apps/testing/orders.yaml)"
         ),
         "{:?}",
         unlocked.gaps
@@ -308,7 +311,8 @@ fn a_missing_checkout_is_a_gap_and_keeps_its_revision() -> Result<()> {
     let rendered = platform.render(&tools, &first.lock, Revisions::Newest)?;
     assert!(
         rendered.gaps.contains(
-            "Kustomization flux-system/billing: git.example/acme/billing has no local checkout"
+            "Kustomization flux-system/billing: git.example/acme/billing has no local checkout \
+             (in apps/testing/billing.yaml)"
         ),
         "{:?}",
         rendered.gaps
@@ -542,5 +546,105 @@ fn an_unknown_kind_fails_and_names_its_file() -> Result<()> {
             .edges()
             .any(|edge| edge.via.contains("widgets.example/Widget"))
     );
+    Ok(())
+}
+
+/// Runs the command on the platform and returns its report and whether the check failed.
+fn architecture(
+    platform: &Platform,
+    tools: &OfflineTools,
+    mode: Mode,
+) -> Result<(Vec<String>, bool)> {
+    let root = platform.path("platform");
+    let request = MapRequest {
+        root: root.clone(),
+        cluster: None,
+        checkouts: None,
+        chart_cache: platform.path("cache"),
+        charts: ChartAccess::Cached,
+        mode,
+    };
+    run(&draw(&request, tools)?, &root, mode)
+}
+
+#[test]
+fn a_changed_peer_address_fails_the_check_and_names_one_new_arrow() -> Result<()> {
+    let tools = OfflineTools::new()?;
+    let platform = Platform::new(&tools)?;
+    let (lines, failed) = architecture(&platform, &tools, Mode::Check)?;
+    assert!(failed);
+    assert!(
+        lines.contains(&format!("{PAGE_PATH} is missing")),
+        "{lines:?}"
+    );
+
+    architecture(&platform, &tools, Mode::Write)?;
+    let current = (vec![format!("{PAGE_PATH} is current")], false);
+    assert_eq!(architecture(&platform, &tools, Mode::Check)?, current);
+
+    let release = platform.path("orders/deploy/gitops/testing/release.yaml");
+    replace(
+        &release,
+        "ORDERS__HUB__URL: http://suite-hub.suite-hub-testing.svc:8080",
+        "ORDERS__HUB__URL: http://billing.billing-testing.svc:8080",
+    )?;
+    let revision = platform.commit("orders")?;
+    assert_eq!(architecture(&platform, &tools, Mode::Check)?, current);
+
+    let lock = platform.path("platform/platform-map.lock");
+    let text = fs::read_to_string(&lock)?;
+    let old = platform.git("orders", &["rev-parse", "HEAD~1"])?;
+    fs::write(&lock, text.replace(&old, &revision))?;
+    let (lines, failed) = architecture(&platform, &tools, Mode::Check)?;
+    assert!(failed);
+    let moved: Vec<_> = lines
+        .iter()
+        .filter(|line| line.starts_with("new arrow") || line.starts_with("arrow gone"))
+        .collect();
+    assert_eq!(moved, ["new arrow: app/orders -> app/billing (http)"]);
+
+    architecture(&platform, &tools, Mode::Update)?;
+    assert_eq!(architecture(&platform, &tools, Mode::Check)?, current);
+    Ok(())
+}
+
+#[test]
+fn the_page_lists_gaps_with_files_and_holds_no_secret_value() -> Result<()> {
+    let tools = OfflineTools::new()?;
+    let platform = Platform::new(&tools)?;
+    let (lines, _) = architecture(&platform, &tools, Mode::Write)?;
+    let page = fs::read_to_string(platform.path("platform").join(PAGE_PATH))?;
+    let json = fs::read_to_string(platform.path("platform").join(JSON_PATH))?;
+    assert!(page.contains(MISSING_CHART), "{page}");
+    assert!(page.contains("```mermaid"));
+    for text in [&page, &json, &lines.join("\n")] {
+        assert!(!text.contains(MARKER));
+        assert!(!text.contains("ENC["));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_job_with_the_time_in_its_name_leaves_the_map_current() -> Result<()> {
+    let tools = OfflineTools::new()?;
+    let platform = Platform::new(&tools)?;
+    let job = |time: &str| {
+        fs::write(
+            platform.path("platform/platform/job.yaml"),
+            format!(
+                "apiVersion: batch/v1\nkind: Job\nmetadata: {{name: warm-up-{time}, namespace: \
+                 edge-proxy}}\nspec: {{template: {{spec: {{containers: [{{name: warm-up, image: \
+                 registry.example/warm-up, env: [{{name: TARGET_URL, value: \
+                 \"http://suite-hub.suite-hub-testing.svc:8080\"}}]}}]}}}}}}\n"
+            ),
+        )
+    };
+    job("1700000000")?;
+    architecture(&platform, &tools, Mode::Write)?;
+    let json = fs::read_to_string(platform.path("platform").join(JSON_PATH))?;
+    assert!(json.contains("TARGET_URL") && !json.contains("1700000000"));
+    job("1700003600")?;
+    let (lines, failed) = architecture(&platform, &tools, Mode::Check)?;
+    assert!(!failed, "{lines:?}");
     Ok(())
 }
