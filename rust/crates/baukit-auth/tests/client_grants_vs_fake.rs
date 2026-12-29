@@ -24,6 +24,7 @@ const CLIENTS: u64 = 2;
 const ISSUERS: u64 = 2;
 const MAX_OFFSET_S: u64 = 6;
 const MAX_LIFETIME_S: u64 = 3;
+const STREAMS: u64 = 64;
 
 #[derive(Clone, Copy, Debug)]
 struct Target {
@@ -67,7 +68,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
         at_s: rng.below(MAX_OFFSET_S),
     };
     let lifetime_s = 1 + rng.below(MAX_LIFETIME_S);
-    match rng.below(9) {
+    match rng.below(10) {
         0 | 1 => Command::Contact {
             target,
             issuer: rng.below(ISSUERS),
@@ -86,7 +87,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
             },
             lifetime_s,
         },
-        4 => Command::Revoke(target),
+        4 | 8 => Command::Revoke(target),
         5 | 6 => Command::Reconnect {
             target,
             new: rng.below(NEW_GRANT_SLOTS),
@@ -178,7 +179,7 @@ impl<S: ClientGrantStore> DifferentialSubject<Command> for Driver<S> {
                         label: labelled.then(|| "Work laptop".to_owned()),
                         permissions: permissions(if writes { &["notes:write"] } else { &[] }),
                         write_limit_per_day: write_limit,
-                        expires_at: instant(target.at_s + lifetime_s),
+                        expires_at: instant(MAX_OFFSET_S + target.at_s + lifetime_s),
                     },
                     instant(target.at_s),
                 )
@@ -238,7 +239,10 @@ async fn memory_store_matches_postgres_on_generated_streams()
     let fixture = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
     let pool = PgPool::connect(fixture.connection_url()).await?;
     assert_differential(
-        DifferentialConfig::default(),
+        DifferentialConfig {
+            seeds: STREAMS,
+            ..DifferentialConfig::default()
+        },
         || generate,
         async || emptied(&pool).await,
         memory,
@@ -251,7 +255,7 @@ async fn memory_store_matches_postgres_on_generated_streams()
 async fn generated_streams_reach_every_outcome() {
     let mut rng = DifferentialRng::new(1);
     let mut outcomes = BTreeSet::new();
-    for _ in 0..20 {
+    for _ in 0..STREAMS {
         let mut driver = memory().await.expect("driver");
         for _ in 0..DifferentialConfig::default().steps {
             let observed = driver.apply(&generate(&mut rng)).await;
