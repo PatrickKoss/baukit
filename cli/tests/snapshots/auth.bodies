@@ -4809,51 +4809,74 @@ CREATE INDEX IF NOT EXISTS baukit_activity_entries_occurred_at
 REVOKE UPDATE ON baukit_activity_feeds, baukit_activity_entries FROM snapshot_app_app;
 GRANT UPDATE (item_count) ON baukit_activity_entries TO snapshot_app_app;
 
-=== 1784 backend/migrations/0036_baukit_auth_credential_limits.sql
--- Reference schema for the daily write limits of API tokens and connected OAuth clients, which
--- baukit-auth's Caller::recheck counts and enforces.
+=== 2795 backend/migrations/0036_baukit_auth_credential_limits.sql
+-- Reference schema for the daily limits of writes and spending of API tokens and connected OAuth
+-- clients, which baukit-auth's Caller::recheck and Caller::reserve_spend count and enforce.
 --
 -- Copy it after 0001_baukit_auth_api_tokens.sql and 0007_baukit_auth_client_grants.sql. It leaves out a
 -- table that the product does not have. A product that adds the second table later applies this file
 -- once more after it.
 --
 -- NULL is no limit. credential_id is the id of a row in api_tokens or client_grants. day is a day in
--- UTC. The daily purge deletes a row after 30 days.
+-- UTC. The daily purge deletes a count and a hold after 30 days. operation_id is the product's id of
+-- the operation that spends, and returned_at is set when its units went back to the day.
 --
 -- Baukit does not own the owner table and cannot name it here. Join ownership in a product migration
--- so erasing an owner erases their counts:
+-- so erasing an owner erases their counts and holds:
 --
 --     ALTER TABLE credential_usage
 --         ADD CONSTRAINT credential_usage_owner_fk
 --         FOREIGN KEY (owner_id) REFERENCES <owner table> (id) ON DELETE CASCADE NOT VALID;
 --     ALTER TABLE credential_usage VALIDATE CONSTRAINT credential_usage_owner_fk;
+--
+-- and the same for spend_holds.
 
 SET lock_timeout = '5s';
 SET statement_timeout = '1min';
 
 ALTER TABLE IF EXISTS api_tokens
     ADD COLUMN IF NOT EXISTS write_limit_per_day BIGINT
-    CHECK (write_limit_per_day BETWEEN 1 AND 4294967295);
+    CHECK (write_limit_per_day BETWEEN 1 AND 4294967295),
+    ADD COLUMN IF NOT EXISTS spend_limit_per_day BIGINT
+    CHECK (spend_limit_per_day BETWEEN 1 AND 4294967295);
 
 ALTER TABLE IF EXISTS client_grants
     ADD COLUMN IF NOT EXISTS write_limit_per_day BIGINT
-    CHECK (write_limit_per_day BETWEEN 1 AND 4294967295);
+    CHECK (write_limit_per_day BETWEEN 1 AND 4294967295),
+    ADD COLUMN IF NOT EXISTS spend_limit_per_day BIGINT
+    CHECK (spend_limit_per_day BETWEEN 1 AND 4294967295);
 
 CREATE TABLE IF NOT EXISTS credential_usage (
     owner_id UUID NOT NULL,
     credential_id UUID NOT NULL,
     day DATE NOT NULL,
     writes BIGINT NOT NULL DEFAULT 0 CHECK (writes >= 0),
+    spent BIGINT NOT NULL DEFAULT 0 CHECK (spent >= 0),
     PRIMARY KEY (owner_id, credential_id, day)
 );
 
 COMMENT ON TABLE credential_usage IS
-    'How often each API token and OAuth client wrote on a day, counted by baukit-auth::access::Caller::recheck';
+    'What each API token and OAuth client wrote and spent on a day, counted by baukit-auth::access::Caller';
 
 CREATE INDEX IF NOT EXISTS credential_usage_day_idx ON credential_usage (day);
 
-=== 368 backend/migrations/0037_credential_usage_owner.sql
--- The daily counts of writes end with the account they belong to.
+CREATE TABLE IF NOT EXISTS spend_holds (
+    owner_id UUID NOT NULL,
+    operation_id UUID NOT NULL,
+    credential_id UUID NOT NULL,
+    day DATE NOT NULL,
+    units BIGINT NOT NULL CHECK (units BETWEEN 1 AND 4294967295),
+    returned_at TIMESTAMPTZ,
+    PRIMARY KEY (owner_id, operation_id)
+);
+
+COMMENT ON TABLE spend_holds IS
+    'The units that one operation counted in credential_usage.spent, so they are returned at most once';
+
+CREATE INDEX IF NOT EXISTS spend_holds_day_idx ON spend_holds (day);
+
+=== 627 backend/migrations/0037_credential_usage_owner.sql
+-- The daily counts of writes and spending, and the spend holds, end with the account they belong to.
 SET lock_timeout = '5s';
 SET statement_timeout = '1min';
 
@@ -4861,6 +4884,11 @@ ALTER TABLE credential_usage
     ADD CONSTRAINT credential_usage_owner_fk
     FOREIGN KEY (owner_id) REFERENCES user_identities (user_id) ON DELETE CASCADE NOT VALID;
 ALTER TABLE credential_usage VALIDATE CONSTRAINT credential_usage_owner_fk;
+
+ALTER TABLE spend_holds
+    ADD CONSTRAINT spend_holds_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES user_identities (user_id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE spend_holds VALIDATE CONSTRAINT spend_holds_owner_fk;
 
 === 326 backend/permissions.json
 {
@@ -8795,8 +8823,10 @@ appId: ${APP_ID}
       true: ${typeof QA_SESSION_BOOTSTRAP === 'undefined' || QA_SESSION_BOOTSTRAP !== '1'}
     file: sign-in-ui.yaml
 
-=== 108 mobile/.maestro/smoke.yaml
+=== 202 mobile/.maestro/smoke.yaml
 appId: ${APP_ID}
+tags:
+  - google-only # The sign-in page opens in the browser, and apksim runs no second app.
 ---
 - launchApp:
     clearState: true
@@ -9023,16 +9053,16 @@ export default function TabLayout(): ReactElement {
   );
 }
 
-=== 1893 mobile/app/(tabs)/profile.tsx
+=== 1764 mobile/app/(tabs)/profile.tsx
 import type { ReactElement } from 'react';
 import { ScrollView, StyleSheet, Text } from 'react-native';
-import { Link } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { ActionButton } from '../../src/action-button';
 import { useAuth } from '../../src/auth';
 import { useSignOut } from '../../src/profile-menu';
 import { titledScreenStyles } from '../../src/screen-styles';
+import { TextLink } from '../../src/text-link';
 import { useTheme, type AppTheme } from '../../src/theme';
 
 export default function ProfileScreen(): ReactElement {
@@ -9052,9 +9082,7 @@ export default function ProfileScreen(): ReactElement {
           {t(auth.error.text)}
         </Text>
       )}
-      <Link href="/delete-profile" accessibilityRole="link" style={styles.link}>
-        {t('deleteProfile')}
-      </Link>
+      <TextLink danger href="/delete-profile" label={t('deleteProfile')} />
       {signOutFailed ? (
         <Text accessibilityRole="alert" style={styles.error}>
           {t('signOutFailed')}
@@ -9073,10 +9101,7 @@ export default function ProfileScreen(): ReactElement {
 function createStyles(theme: AppTheme) {
   return {
     ...titledScreenStyles(theme),
-    ...StyleSheet.create({
-      error: { color: theme.color.error },
-      link: { color: theme.color.error, paddingVertical: theme.space.small + 4 },
-    }),
+    ...StyleSheet.create({ error: { color: theme.color.error } }),
   };
 }
 
@@ -10691,6 +10716,88 @@ export async function writeOrCheckFlow({ file, flow, check, stale }) {
   process.exitCode = 1;
 }
 
+=== 958 mobile/scripts/qa/android-apksim-flow.sh
+#!/usr/bin/env bash
+# Runs in the apksim container, because `docker exec` passes no signal on. `run` starts Maestro on
+# the installed app, `stop` ends such a run with every process that it started.
+set -euo pipefail
+
+app=/qa/app/app.apk
+group_file=/tmp/maestro-group
+apksim_stop_seconds=5
+stop_seconds=$((apksim_stop_seconds + 2))
+
+stop_run() {
+  local group deadline=$((SECONDS + stop_seconds))
+  [[ -f "$group_file" ]] || return 0
+  group="$(<"$group_file")"
+  kill -TERM -- "-$group" 2>/dev/null || true
+  while kill -0 -- "-$group" 2>/dev/null && ((SECONDS < deadline)); do sleep 0.1; done
+  kill -KILL -- "-$group" 2>/dev/null || true
+  rm -f "$group_file"
+}
+
+run() {
+  local status=0
+  stop_run
+  echo "$$" >"$group_file"
+  apksim maestro "$app" "$@" || status=$?
+  rm -f "$group_file"
+  return "$status"
+}
+
+case "${1:-}" in
+  run) run "${@:2}" ;;
+  stop) stop_run ;;
+  *) echo "usage: $0 run FLOW [MAESTRO_TEST_ARGUMENT...]|stop" >&2; exit 2 ;;
+esac
+
+=== 1376 mobile/scripts/qa/android-apksim-image.sh
+#!/usr/bin/env bash
+# The image of the Android engine apksim: the pinned apksim with adb, grpcio and Maestro. Its tag
+# is a hash of the pins, so a checkout with other pins never runs an old image.
+set -euo pipefail
+
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+dockerfile="$scripts/apksim.Dockerfile"
+
+base_image() { sed -n 's/^FROM //p' "$dockerfile"; }
+
+maestro_pin() { bash "$scripts/install-maestro.sh" "$1"; }
+
+image_name() {
+  local maestro key
+  maestro="$(maestro_pin version) $(maestro_pin sha256)"
+  key="$({ cat "$dockerfile"; echo "$maestro"; } | sha256sum | cut -c1-12)"
+  echo "baukit-apksim:$key"
+}
+
+build_image() {
+  local name version sha256
+  name="$(image_name)"
+  version="$(maestro_pin version)"
+  sha256="$(maestro_pin sha256)"
+  docker buildx build --load --tag "$name" --build-arg "MAESTRO_VERSION=$version" \
+    --build-arg "MAESTRO_SHA256=$sha256" - <"$dockerfile"
+  echo "$name"
+}
+
+case "${1:-}" in
+  version) base_image | sed 's/^[^:]*://; s/@.*//' ;;
+  base) base_image ;;
+  name) image_name ;;
+  build) build_image ;;
+  require)
+    name="$(image_name)"
+    docker image inspect "$name" >/dev/null 2>&1 || {
+      echo "qa: docker has no image $name; build it with 'bash $scripts/android-apksim-image.sh build'" >&2
+      exit 1
+    }
+    echo "$name"
+    ;;
+  *) echo "usage: $0 version|base|name|build|require" >&2; exit 2 ;;
+esac
+
 === 2471 mobile/scripts/qa/android-apksim-relay.py
 """Joins a container without a network to the test services on the loopback address of its host.
 
@@ -10762,14 +10869,16 @@ if __name__ == "__main__":
     signal.alarm(int(seconds))
     asyncio.run(main(side, Path(folder), sorted({int(port) for port in ports})))
 
-=== 2747 mobile/scripts/qa/android-app-log.py
+=== 3487 mobile/scripts/qa/android-app-log.py
 """Fail when a saved logcat holds a crash or a JavaScript error of the app under test.
 
 Usage: android-app-log.py LOGCAT APP_ID [PID...]
+       android-app-log.py --apksim LOG APP_ID
 
 LOGCAT is the output of `logcat -v threadtime`. PID names the app's processes that were running
 before the log started. ActivityManager logs every later one. A log that is missing, empty or
-shows no process of the app fails, because it proves nothing.
+shows no process of the app fails, because it proves nothing. LOG is what apksim prints while it
+runs the app. It holds no other process, so its lines name none.
 """
 
 import re
@@ -10782,6 +10891,8 @@ CRASH = "FATAL EXCEPTION"
 LINE = re.compile(
     r"^\d\d-\d\d [\d:.]+ +(?P<pid>\d+) +\d+ (?P<level>[VDIWEF]) (?P<tag>.*?) *: (?P<message>.*)$"
 )
+APKSIM = "--apksim"
+APKSIM_LINE = re.compile(r"^(?P<level>[VDIWEF])/(?P<tag>.*?) *: (?P<message>.*)$")
 STARTED = re.compile(r"^Start proc (?P<pid>\d+):(?P<process>[^/ ]+)")
 
 
@@ -10827,13 +10938,26 @@ def app_errors(path: Path, app_id: str, running: set[str]) -> list[str]:
     return errors
 
 
+def apksim_errors(path: Path, app_id: str) -> list[str]:
+    lines = [line for line in map(APKSIM_LINE.match, read_lines(path)) if line is not None]
+    if not lines:
+        raise LogError(f"the device log {path} shows no process of {app_id}")
+    return [line.string for line in lines if is_app_error(line)]
+
+
 def main(arguments: list[str]) -> int:
+    on_apksim = arguments[:1] == [APKSIM]
+    arguments = arguments[on_apksim:]
     if len(arguments) < MIN_ARGUMENTS:
         print(f"usage: {sys.argv[0]} LOGCAT APP_ID [PID...]", file=sys.stderr)
         return USAGE_ERROR
     log, app_id, *running = arguments
     try:
-        errors = app_errors(Path(log), app_id, set(running))
+        errors = (
+            apksim_errors(Path(log), app_id)
+            if on_apksim
+            else app_errors(Path(log), app_id, set(running))
+        )
     except LogError as error:
         print(f"qa: {error}", file=sys.stderr)
         return 1
@@ -10869,7 +10993,7 @@ command[index + 1]="$console_port,$emulator_adb_port"
 export ANDROID_ADB_SERVER_PORT="$server_port"
 exec "${command[@]}"
 
-=== 1522 mobile/scripts/qa/android-engine-google.sh
+=== 3968 mobile/scripts/qa/android-engine-google.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -10879,6 +11003,7 @@ sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
 if [[ -z "$sdk_root" && -f "$state_dir/android-home" ]]; then
   sdk_root="$(<"$state_dir/android-home")"
 fi
+adb="$sdk_root/platform-tools/adb"
 
 emulator_version() {
   local properties="$sdk_root/emulator/source.properties" revision=""
@@ -10890,15 +11015,73 @@ emulator_version() {
   echo "${revision:-(no emulator package found)}"
 }
 
+require_sdk() { [[ -n "$sdk_root" ]] || { echo "qa: Android SDK location is missing" >&2; exit 1; }; }
+
+run_adb() { python3 "$scripts/android-adb.py" "$@"; }
+
 print_device_log() {
   local device="$1"
   [[ "$device" =~ ^(emulator-[0-9]+|[A-Za-z0-9.-]+:[0-9]+)$ ]] || {
     echo "usage: $0 logs emulator-<port>|<host>:<port>" >&2
     exit 2
   }
-  [[ -n "$sdk_root" ]] || { echo "qa: Android SDK location is missing" >&2; exit 1; }
+  require_sdk
   export ADB_LOCAL_TRANSPORT_MAX_PORT=5699
-  exec python3 "$scripts/android-adb.py" "$sdk_root/platform-tools/adb" -s "$device" logcat -d -v threadtime
+  exec python3 "$scripts/android-adb.py" "$adb" -s "$device" logcat -d -v threadtime
+}
+
+check_devices() {
+  local device
+  local -a devices
+  command -v maestro >/dev/null || {
+    echo "qa: Maestro is required; install it from https://docs.maestro.dev/getting-started/installing-maestro" >&2
+    exit 1
+  }
+  [[ -f "$state_dir/android-serial" ]] || { echo "qa: no live android QA environment; start it first" >&2; exit 1; }
+  mapfile -t devices < <(grep -v '^$' "$state_dir/android-serial")
+  [[ -n "${devices[*]:-}" ]] || { echo "qa: $state_dir/android-serial names no device" >&2; exit 1; }
+  require_sdk
+  for device in "${devices[@]}"; do
+    run_adb --check-health "$adb" "$device" "$state_dir/android-health.log" >&2
+  done
+  printf '%s\n' "${devices[@]}"
+}
+
+print_chrome_version() {
+  run_adb "$adb" -s "$1" shell dumpsys package com.android.chrome 2>&1 |
+    awk -v device="$1" '/versionName=/ {print "chrome " $0; found=1; exit} END {if (!found) print "chrome versionName not found on " device}'
+}
+
+has_direct_ports() {
+  local serial
+  for serial in "$@"; do
+    [[ "$serial" =~ ^emulator-[0-9]+$ ]] || return 1
+  done
+}
+
+await_devices() {
+  local grace_seconds="$1"
+  local -a extra=()
+  shift
+  if has_direct_ports "$@"; then extra=(--own-only); fi
+  run_adb --await-devices "${extra[@]}" "$adb" "$grace_seconds" "$@"
+}
+
+free_port() {
+  python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
+}
+
+run_flow() {
+  local device="$1" console_port
+  local -a target
+  shift
+  if [[ "$device" =~ ^emulator-([0-9]+)$ ]]; then
+    console_port="${BASH_REMATCH[1]}"
+    target=(--host localhost --port "$((console_port + 1))" --driver-host-port "$((7001 + (console_port - 5554) / 2))")
+  else
+    target=(--device "$device" --driver-host-port "$(free_port)")
+  fi
+  exec maestro "${target[@]}" "$@"
 }
 
 case "${1:-}" in
@@ -10910,7 +11093,21 @@ case "${1:-}" in
     ;;
   logs) print_device_log "${2:-}" ;;
   version) emulator_version ;;
-  *) echo "usage: $0 start|boot|install|serial|logs DEVICE|stop|version" >&2; exit 2 ;;
+  devices) check_devices ;;
+  keyboard) run_adb --warm-keyboard "$adb" "$2" ;;
+  attached) run_adb --attached "$adb" "$2" ;;
+  connect) exec bash "$scripts/android-env.sh" reverse "$2" ;;
+  await) await_devices "${@:2}" ;;
+  unready) run_adb --report-unready "$adb" "${@:2}" ;;
+  open-log)
+    print_chrome_version "$2" || true
+    run_adb "$adb" -s "$2" logcat -c || true
+    ;;
+  follow-log) exec "$adb" -s "$2" logcat -v threadtime ;;
+  processes) run_adb "$adb" -s "$2" shell pidof "$3" ;;
+  check-log) python3 "$scripts/android-app-log.py" "${@:3}" ;;
+  maestro) run_flow "${@:2}" ;;
+  *) echo "usage: $0 ACTION; android.sh lists the actions" >&2; exit 2 ;;
 esac
 
 === 2913 mobile/scripts/qa/android-session.py
@@ -11007,7 +11204,7 @@ def main() -> int:
 if __name__ == "__main__":
     sys.exit(main())
 
-=== 2372 mobile/scripts/qa/android.sh
+=== 3202 mobile/scripts/qa/android.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -11017,7 +11214,20 @@ scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 action="${1:-}"
 
 usage() {
-  echo "usage: $0 start|boot|install|serial|stop, $0 logs DEVICE, $0 engine|version [SETTINGS_FILE]" >&2
+  cat >&2 <<USAGE
+usage: $0 start|boot|install|serial|stop
+       $0 logs DEVICE
+       $0 engine|version [SETTINGS_FILE]
+For run-maestro.sh, one engine at a time:
+       $0 devices                               checks the running devices and prints them
+       $0 keyboard|attached|connect DEVICE
+       $0 await SECONDS DEVICE...               ends with 3 when a device of someone else is in the way
+       $0 unready DEVICE...
+       $0 open-log|follow-log DEVICE
+       $0 processes DEVICE APP_ID
+       $0 check-log DEVICE LOG APP_ID [PID...]
+       $0 maestro DEVICE test [ARGUMENT...] FLOW
+USAGE
   exit 2
 }
 
@@ -11072,6 +11282,14 @@ stop_every_engine() {
   exit "$status"
 }
 
+run_engine() {
+  local least="$1"
+  shift
+  (($# >= least)) || usage
+  choose_engine
+  exec bash "$(engine_script "$engine")" "$@"
+}
+
 case "$action:$#" in
   stop:1) stop_every_engine ;;
   engine:[12])
@@ -11087,12 +11305,48 @@ case "$action:$#" in
     print_version
     exec bash "$(engine_script "$engine")" "$action"
     ;;
-  install:1 | serial:1 | logs:2)
-    choose_engine
-    exec bash "$(engine_script "$engine")" "$@"
-    ;;
+  install:1 | serial:1 | devices:1) run_engine 1 "$@" ;;
+  logs:2 | keyboard:2 | attached:2 | connect:2 | open-log:2 | follow-log:2) run_engine 2 "$@" ;;
+  processes:3) run_engine 3 "$@" ;;
+  unready:*) run_engine 2 "$@" ;;
+  await:*) run_engine 3 "$@" ;;
+  check-log:* | maestro:*) run_engine 4 "$@" ;;
   *) usage ;;
 esac
+
+=== 2167 mobile/scripts/qa/apksim.Dockerfile
+FROM ghcr.io/aglose/apksim:0.109.0@sha256:ad9f0f5b9ed614f973fedb362cb98e87bb9efb13c47a89011eb89847084b6997
+ARG MAESTRO_VERSION
+ARG MAESTRO_SHA256
+RUN set -eu; \
+    [ "$(uname -m)" = x86_64 ] || { echo "the files below are for x86_64" >&2; exit 1; }; \
+    mkdir -p /tmp/tools /opt/maestro /usr/local/lib/python3.12/dist-packages; \
+    cd /tmp/tools; \
+    fetch() { wget --quiet --tries=3 --output-document="$1" "$3"; echo "$2  $1" | sha256sum --check --strict -; }; \
+    fetch grpcio.zip 9c0c24336610a4a02607336b73ddd12d8751cbff6fb1d6e3ba937ef30a3bffb5 \
+      https://files.pythonhosted.org/packages/58/8e/c1f39eac3738ac4af0a1de015f29cbd2f2de6deeceea26773e3fe3c05060/grpcio-1.86.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl; \
+    fetch typing-extensions.zip 481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
+      https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl; \
+    fetch platform-tools.zip 214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1 \
+      https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip; \
+    fetch maestro.zip "$MAESTRO_SHA256" \
+      "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-$MAESTRO_VERSION/maestro.zip"; \
+    for wheel in grpcio typing-extensions; do \
+      python3 -m zipfile --extract "$wheel.zip" /usr/local/lib/python3.12/dist-packages; \
+    done; \
+    python3 -m zipfile --extract platform-tools.zip /opt; \
+    python3 -m zipfile --extract maestro.zip /opt; \
+    chmod -R a+rX /opt/maestro /opt/platform-tools /usr/local/lib/python3.12/dist-packages; \
+    chmod 0755 /opt/platform-tools/adb /opt/maestro/bin/maestro; \
+    /opt/platform-tools/adb version; \
+    python3 -c 'import grpc.aio; print("grpcio", grpc.__version__)'; \
+    test -f /opt/maestro/lib/maestro-client.jar; \
+    cd /; \
+    rm -rf /tmp/tools
+ENV PATH="/opt/maestro/bin:/opt/platform-tools:${PATH}" \
+    MAESTRO_CLI_NO_ANALYTICS=1 \
+    MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true \
+    MAESTRO_OPTS="-Xmx768m -XX:ActiveProcessorCount=2 -Duser.home=/tmp"
 
 === 2840 mobile/scripts/qa/build-cache.init.gradle
 // Keep the local build cache in a caller-provided directory, or fall back to a shared
@@ -11243,9 +11497,9 @@ services:
     ports: !override
       - '127.0.0.1:${BAUKIT_QA_KEYCLOAK_PORT:-18081}:8080'
 
-=== 1428 mobile/scripts/qa/install-maestro.sh
+=== 1483 mobile/scripts/qa/install-maestro.sh
 #!/usr/bin/env bash
-# Installs the pinned Maestro for this user. `install-maestro.sh version` prints the pin.
+# Installs the pinned Maestro for this user. `version` and `sha256` print the pin.
 set -euo pipefail
 
 maestro_version=2.14.0
@@ -11257,9 +11511,13 @@ case "${1:-install}" in
     echo "$maestro_version"
     exit 0
     ;;
+  sha256)
+    echo "$maestro_sha256"
+    exit 0
+    ;;
   install) ;;
   *)
-    echo "usage: $0 [install|version]" >&2
+    echo "usage: $0 [install|version|sha256]" >&2
     exit 2
     ;;
 esac
@@ -11940,13 +12198,12 @@ describe('announcements through @baukit/a11y-core', () => {
   );
 });
 
-=== 2000 mobile/src/action-button.tsx
+=== 2021 mobile/src/action-button.tsx
 import type { ReactElement, RefObject } from 'react';
 import { Pressable, StyleSheet, Text, type View } from 'react-native';
 
 import { useTheme, type AppTheme } from './theme';
-
-const TOUCH_TARGET = 44;
+import { TOUCH_TARGET } from './touch-target';
 
 export interface ActionButtonProps {
   readonly buttonRef?: RefObject<View | null>;
@@ -15457,12 +15714,12 @@ import { apiFetch } from '../api';
 
 export const permissionsClient = createPermissionsClient(apiFetch);
 
-=== 953 mobile/src/permissions/connections-settings.tsx
+=== 848 mobile/src/permissions/connections-settings.tsx
 import type { ReactElement } from 'react';
 import { Text } from 'react-native';
-import { Link } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
+import { TextLink } from '../text-link';
 import { usePermissionStyles } from './styles';
 import { useTexts } from './texts';
 
@@ -15474,13 +15731,9 @@ export function ConnectionsSettings(): ReactElement {
   return (
     <>
       <Text style={styles.text}>{t('settings.text')}</Text>
-      <Link accessibilityRole="link" href="/settings/permissions" style={styles.link}>
-        {t('settings.link')}
-      </Link>
+      <TextLink href="/settings/permissions" label={t('settings.link')} />
       <Text style={styles.text}>{activity('settings.text')}</Text>
-      <Link accessibilityRole="link" href="/settings/activity" style={styles.link}>
-        {activity('settings.link')}
-      </Link>
+      <TextLink href="/settings/activity" label={activity('settings.link')} />
     </>
   );
 }
@@ -15793,13 +16046,13 @@ export function PermissionsPage(): ReactElement {
   );
 }
 
-=== 3411 mobile/src/permissions/styles.ts
+=== 3347 mobile/src/permissions/styles.ts
 import { Platform, StyleSheet } from 'react-native';
 
 import { mutedTextStyle, titledScreenStyles } from '../screen-styles';
 import { useTheme, type AppTheme } from '../theme';
+import { TOUCH_TARGET } from '../touch-target';
 
-const TOUCH_TARGET = 44;
 const BOX_SIZE = 24;
 const DIALOG_WIDTH = 560;
 const FIXED_WIDTH_FONT = Platform.select({ ios: 'Menlo', default: 'monospace' });
@@ -15819,7 +16072,6 @@ function createPageStyles(theme: AppTheme) {
       muted: mutedTextStyle(theme),
       error: { color: theme.color.error },
       done: { color: theme.color.accentText, fontWeight: '600' },
-      link: { color: theme.color.accentText, paddingVertical: theme.space.small + 4 },
       section: {
         gap: theme.space.medium,
         padding: theme.space.medium,
@@ -18610,6 +18862,66 @@ export async function untranslated(
   );
 }
 
+=== 684 mobile/src/text-link.test.tsx
+import { render, screen } from '@testing-library/react-native';
+
+import { defaultAppearance } from './settings/appearance';
+import { TextLink } from './text-link';
+import { AppThemeProvider } from './theme';
+import { TOUCH_TARGET } from './touch-target';
+
+it.each([false, true])('is a link as high as a button (danger: %s)', async (danger) => {
+  await render(
+    <AppThemeProvider appearance={defaultAppearance} persistAppearance={jest.fn()}>
+      <TextLink danger={danger} href="/settings" label="Settings" />
+    </AppThemeProvider>,
+  );
+  expect(screen.getByRole('link', { name: 'Settings' })).toHaveStyle({
+    justifyContent: 'center',
+    minHeight: TOUCH_TARGET,
+  });
+});
+
+=== 1114 mobile/src/text-link.tsx
+import type { ReactElement } from 'react';
+import { Pressable, StyleSheet, Text } from 'react-native';
+import { Link, type Href } from 'expo-router';
+
+import { useTheme, type AppTheme } from './theme';
+import { TOUCH_TARGET } from './touch-target';
+
+export interface TextLinkProps {
+  /** For a page where something is deleted. */
+  readonly danger?: boolean;
+  readonly href: Href;
+  readonly label: string;
+}
+
+/** A link on a line of its own. */
+export function TextLink({ danger = false, href, label }: TextLinkProps): ReactElement {
+  const { theme } = useTheme();
+  const styles = createStyles(theme);
+  return (
+    <Link asChild href={href}>
+      <Pressable accessibilityRole="link" style={styles.link}>
+        <Text style={danger ? styles.danger : styles.text}>{label}</Text>
+      </Pressable>
+    </Link>
+  );
+}
+
+function createStyles(theme: AppTheme) {
+  return StyleSheet.create({
+    link: {
+      justifyContent: 'center',
+      minHeight: TOUCH_TARGET,
+      paddingVertical: theme.space.small,
+    },
+    text: { color: theme.color.accentText },
+    danger: { color: theme.color.error },
+  });
+}
+
 === 4063 mobile/src/theme-provider.test.tsx
 import { act, render, screen } from '@testing-library/react-native';
 import { NavigationBar } from 'expo-navigation-bar';
@@ -18886,6 +19198,10 @@ export const tokens = {
 } as const;
 
 export type Tokens = typeof tokens;
+
+=== 89 mobile/src/touch-target.ts
+/** The smallest height and width of a control in dp. */
+export const TOUCH_TARGET = 44;
 
 === 575 mobile/stryker.config.json
 {
