@@ -9713,7 +9713,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2498 web/package.json
+=== 2639 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -9725,13 +9725,13 @@ add_header Referrer-Policy "no-referrer" always;
     "tokens": "node scripts/generate-tokens.mjs",
     "build:sw": "node scripts/build-sw.mjs",
     "build:sw:check": "node scripts/build-sw.mjs --check",
-    "build": "pnpm run tokens && tsc --noEmit && tsc --noEmit -p e2e/tsconfig.json && vite build && node csp/check-build.ts dist",
-    "scripts:inventory": "pnpm run tokens && vite build && node csp/check-build.ts dist --write",
+    "build": "pnpm run tokens && tsc --noEmit && tsc --noEmit -p e2e/tsconfig.json && vite build && node scripts/build-sw.mjs --list-files dist && node csp/check-build.ts dist",
+    "scripts:inventory": "pnpm run tokens && vite build && node scripts/build-sw.mjs --list-files dist && node csp/check-build.ts dist --write",
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run && pnpm run test:scripts",
     "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs scripts/ui-explore.test.mjs scripts/playwright-image.test.mjs scripts/serve-dist.test.mjs",
     "test:coverage": "vitest run --coverage",
-    "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node csp/check-build.ts dist",
+    "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node scripts/build-sw.mjs --list-files dist && node csp/check-build.ts dist",
     "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts",
     "test:screenshots": "pnpm run build:e2e && sh scripts/screenshots.sh",
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
@@ -9811,177 +9811,6 @@ Expires: 2027-01-14T00:00:00Z
 Preferred-Languages: en, de
 # This origin has no host in deploy/gitops yet. Add one `Canonical: https://<host>/.well-known/security.txt`
 # line for every host that serves this file.
-
-=== 3115 web/scripts/build-sw.mjs
-#!/usr/bin/env node
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs } from 'node:util';
-
-const WORKER_FILE = 'baukit-pwa-worker.js';
-
-function pwaEnabled(manifest) {
-  let inCapabilities = false;
-  for (const line of manifest.split('\n')) {
-    const value = line.trim();
-    if (value.startsWith('[') && value.endsWith(']')) {
-      inCapabilities = value === '[capabilities]';
-      continue;
-    }
-    if (inCapabilities && /^pwa\s*=\s*true(?:\s+#.*)?$/.test(value)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-async function readIfPresent(path) {
-  try {
-    return await readFile(path);
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-      return null;
-    }
-    throw error;
-  }
-}
-
-export async function buildWorker({
-  webDirectory,
-  outputDirectory = 'public',
-  check,
-  resolveWorker = () => import.meta.resolve('@baukit/pwa-web/worker'),
-}) {
-  const manifestPath = resolve(webDirectory, '..', 'baukit.toml');
-  const output = join(outputDirectory, WORKER_FILE);
-  const outputPath = join(webDirectory, output);
-  const manifest = await readFile(manifestPath, 'utf8');
-
-  if (!pwaEnabled(manifest)) {
-    const existing = await readIfPresent(outputPath);
-    if (existing !== null) {
-      throw new Error(`${output} exists while capabilities.pwa is false`);
-    }
-    return 'PWA capability is disabled; no worker artifact is expected.';
-  }
-
-  if (
-    outputDirectory !== 'public' &&
-    (await readIfPresent(join(webDirectory, outputDirectory, 'index.html'))) === null
-  ) {
-    throw new Error('Web export is missing. Run: corepack pnpm exec expo export --platform web');
-  }
-
-  const resolvedWorker = resolveWorker();
-  const workerPath = resolvedWorker.startsWith('file:')
-    ? fileURLToPath(resolvedWorker)
-    : resolvedWorker;
-  const expected = await readFile(workerPath);
-
-  if (check) {
-    const actual = await readIfPresent(outputPath);
-    if (actual === null || !actual.equals(expected)) {
-      throw new Error(`Worker artifact is stale. Run: corepack pnpm run build:sw`);
-    }
-    return `Worker artifact is current at ${output}.`;
-  }
-
-  await mkdir(dirname(outputPath), { recursive: true });
-  await writeFile(outputPath, expected);
-  return `Copied @baukit/pwa-web/worker to ${output}.`;
-}
-
-const invokedPath =
-  process.argv[1] === undefined ? null : pathToFileURL(resolve(process.argv[1])).href;
-if (invokedPath === import.meta.url) {
-  const webDirectory = dirname(dirname(fileURLToPath(import.meta.url)));
-  try {
-    const { values } = parseArgs({
-      options: {
-        check: { type: 'boolean', default: false },
-        'output-dir': { type: 'string', default: 'public' },
-      },
-    });
-    console.log(
-      await buildWorker({
-        webDirectory,
-        outputDirectory: values['output-dir'],
-        check: values.check,
-      }),
-    );
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
-  }
-}
-
-=== 2667 web/scripts/build-sw.test.mjs
-import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { test } from 'node:test';
-
-import { buildWorker } from './build-sw.mjs';
-
-async function fixture(t, enabled) {
-  const root = await mkdtemp(join(tmpdir(), 'baukit-worker-template-'));
-  t.after(() => rm(root, { recursive: true }));
-  await mkdir(join(root, 'web', 'scripts'), { recursive: true });
-  await writeFile(
-    join(root, 'baukit.toml'),
-    `[capabilities]\nweb = true\npwa = ${enabled}\n\n[dependencies.baukit]\nsource = "registry"\n`,
-  );
-  return { root, webDirectory: join(root, 'web') };
-}
-
-test('the generated check is a no-op while PWA support is not selected', async (t) => {
-  const { webDirectory } = await fixture(t, false);
-
-  assert.equal(
-    await buildWorker({ webDirectory, check: true }),
-    'PWA capability is disabled; no worker artifact is expected.',
-  );
-});
-
-test('the build copies the published worker and the check detects drift', async (t) => {
-  const { root, webDirectory } = await fixture(t, true);
-  const source = join(root, 'worker.js');
-  const output = join(webDirectory, 'public', 'baukit-pwa-worker.js');
-  await writeFile(source, 'globalThis.BaukitPwa = {};\n');
-  const options = { webDirectory, check: false, resolveWorker: () => source };
-
-  await buildWorker(options);
-  assert.equal(await readFile(output, 'utf8'), 'globalThis.BaukitPwa = {};\n');
-  await assert.doesNotReject(buildWorker({ ...options, check: true }));
-
-  await writeFile(output, 'stale\n');
-  await assert.rejects(buildWorker({ ...options, check: true }), /Worker artifact is stale/);
-});
-
-test('an Expo worker build requires an export and checks the deployed artifact', async (t) => {
-  const { root, webDirectory } = await fixture(t, true);
-  const source = join(root, 'worker.js');
-  const output = join(webDirectory, 'dist', 'baukit-pwa-worker.js');
-  await writeFile(source, 'globalThis.BaukitPwa = {};\n');
-  const options = {
-    webDirectory,
-    outputDirectory: 'dist',
-    check: false,
-    resolveWorker: () => source,
-  };
-
-  await assert.rejects(buildWorker(options), /Web export is missing/);
-  await mkdir(join(webDirectory, 'dist'));
-  await writeFile(join(webDirectory, 'dist', 'index.html'), '<html></html>\n');
-  await buildWorker(options);
-  assert.equal(await readFile(output, 'utf8'), 'globalThis.BaukitPwa = {};\n');
-  await assert.doesNotReject(buildWorker({ ...options, check: true }));
-
-  await writeFile(output, 'stale\n');
-  await assert.rejects(buildWorker({ ...options, check: true }), /Worker artifact is stale/);
-});
 
 === 2172 web/scripts/generate-tokens.mjs
 #!/usr/bin/env node

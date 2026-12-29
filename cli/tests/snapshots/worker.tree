@@ -27,7 +27,7 @@ eb75f21a1deb197592b83e3a387c8522be0ff2bab62b575b18bf4e2148a1a3c0  .agents/skills
 228ff8b158fb5dd98d33bdcae15e797bded3594c7fa8de4fa4f1fb97ea8539c6  .agents/skills/baukit-postmortem/SKILL.md
 b88e2188d6a5189f764c78404f996dff988b1f837dc4e24e50d6c5d949c9e3a1  .agents/skills/baukit-quality-gates/SKILL.md
 06ad2454447b0872ccde8b5c6879acd2bfe0df9914cc9427410a359d0ce1b417  .agents/skills/baukit-review/SKILL.md
-b1510c4025ee710d3c6d10a5ea540cc311bc000688627de8a324d1c58ba33f9e  .agents/skills/baukit-review/adoption-catalog.md
+1145ff6b5e2f66d0ac4d4bbaa3384e477cffae0aef1816c70ec52f10289c765f  .agents/skills/baukit-review/adoption-catalog.md
 ed463c414033aabf92bbcb2aae153fb5e5ba62854fb43829f8e4df4132b3ff29  .agents/skills/baukit-review/lanes.md
 4a21a07690be4c9405e2896d2fb47eeaea4a177f3a8580177e2d64d88f6fb735  .agents/skills/baukit-review/refuter-brief.md
 8eca6733ba8977dd23f2ec41ee385769b33d2524715ef8e8f1c170502cb848bb  .agents/skills/baukit-security-testing/SKILL.md
@@ -35,7 +35,7 @@ ed463c414033aabf92bbcb2aae153fb5e5ba62854fb43829f8e4df4132b3ff29  .agents/skills
 d9cb796230476ff762aa88499d3426d6c6517bd7c22844a1b902580592f74cb7  .agents/skills/baukit-simulation/SKILL.md
 86b70e848846c9bb14487d6b46ea0777262c7beb54e9b2c3aeb4ac14f8907df3  .agents/skills/baukit-threat-model/SKILL.md
 de2ca1525b6ac94fe6b15bec2ac89db772d9d17941171525ae41307c8cb638fe  .agents/skills/baukit-upgrade/SKILL.md
-ffa053023adbd6eb73da65239455a82ae5fd111399f83c084a1504a89ac062b0  .baukit/template-files.toml
+d106a206c06a3135916ebeef876a3fcc5e470e50ea61467b6541ed998d4fc315  .baukit/template-files.toml
 b25e4a2d0a7562470f166e8082f1ff2ee01bcd01cc222935e4fcffb15febfc4f  .cargo/config.toml
 aff1525940e886527e5a87b99c31382cd23ff99b2e7f0ccb24fd319951359c88  .claude/skills/baukit-add-endpoint/SKILL.md
 7c227af315e4eaea70637a90415ef14c34543b56874c82fe66cb79df348d9b02  .claude/skills/baukit-add-integration/SKILL.md
@@ -66,7 +66,7 @@ eb75f21a1deb197592b83e3a387c8522be0ff2bab62b575b18bf4e2148a1a3c0  .claude/skills
 228ff8b158fb5dd98d33bdcae15e797bded3594c7fa8de4fa4f1fb97ea8539c6  .claude/skills/baukit-postmortem/SKILL.md
 b88e2188d6a5189f764c78404f996dff988b1f837dc4e24e50d6c5d949c9e3a1  .claude/skills/baukit-quality-gates/SKILL.md
 06ad2454447b0872ccde8b5c6879acd2bfe0df9914cc9427410a359d0ce1b417  .claude/skills/baukit-review/SKILL.md
-b1510c4025ee710d3c6d10a5ea540cc311bc000688627de8a324d1c58ba33f9e  .claude/skills/baukit-review/adoption-catalog.md
+1145ff6b5e2f66d0ac4d4bbaa3384e477cffae0aef1816c70ec52f10289c765f  .claude/skills/baukit-review/adoption-catalog.md
 ed463c414033aabf92bbcb2aae153fb5e5ba62854fb43829f8e4df4132b3ff29  .claude/skills/baukit-review/lanes.md
 4a21a07690be4c9405e2896d2fb47eeaea4a177f3a8580177e2d64d88f6fb735  .claude/skills/baukit-review/refuter-brief.md
 8eca6733ba8977dd23f2ec41ee385769b33d2524715ef8e8f1c170502cb848bb  .claude/skills/baukit-security-testing/SKILL.md
