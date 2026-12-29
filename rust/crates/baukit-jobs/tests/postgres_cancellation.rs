@@ -78,18 +78,18 @@ async fn work_that_cannot_be_undone_completes_despite_a_cancellation() -> Result
         .expect("job claimed");
     assert!(store.request_cancellation(job.id, now).await?);
     let mut transaction = pool.begin().await?;
-    for (worker, attempt, owned) in [
+    for (worker, claim, owned) in [
         ("worker-b", 1, false),
         ("worker-a", 2, false),
         ("worker-a", 1, true),
     ] {
-        let lease = JobLease::new(job.id, worker, attempt);
+        let lease = JobLease::new(job.id, worker, claim);
         assert_eq!(
             store
                 .complete_lease_despite_cancellation_in_transaction(&mut transaction, &lease, now)
                 .await?,
             owned,
-            "{worker} attempt {attempt}"
+            "{worker} claim {claim}"
         );
     }
     transaction.commit().await?;

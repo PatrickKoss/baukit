@@ -134,8 +134,11 @@ async fn expired_lease_is_reclaimed_and_the_stale_attempt_loses(
     })?;
     let after_expiry = at(now, 31);
     let second = claimed(store, SCENARIO, WORKER_B, &kind, after_expiry).await?;
-    ensure(second.attempt == 2, SCENARIO, || {
-        format!("reclaim attempt {}", second.attempt)
+    ensure(second.claim > first.claim, SCENARIO, || {
+        format!(
+            "claim {} was followed by claim {}",
+            first.claim, second.claim
+        )
     })?;
     let stale = store
         .complete(&first, after_expiry)
@@ -276,9 +279,21 @@ async fn heartbeat_and_release_keep_the_attempt_count(
         SCENARIO,
         || format!("release: {released:?}"),
     )?;
-    let again = claimed(store, SCENARIO, WORKER_B, &kind, at(now, 40)).await?;
-    ensure(again.attempt == 1, SCENARIO, || {
-        format!("a shutdown release used up an attempt: {}", again.attempt)
+    let again = claim(store, SCENARIO, WORKER_A, &kind, at(now, 40), None)
+        .await?
+        .ok_or_else(|| JobStoreConformanceError {
+            scenario: SCENARIO,
+            detail: "a released job was not claimable".to_owned(),
+        })?;
+    ensure(again.attempts == 1, SCENARIO, || {
+        format!("a shutdown release used up an attempt: {}", again.attempts)
+    })?;
+    let late = store
+        .complete(&lease, at(now, 40))
+        .await
+        .map_err(|error| failure(SCENARIO, &error))?;
+    ensure(!late, SCENARIO, || {
+        "a released lease completed the next claim of the same worker".to_owned()
     })
 }
 

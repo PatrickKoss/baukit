@@ -116,10 +116,10 @@ revert_joblease_attempt() {
   local store=$1/crates/baukit-jobs/src/store attempt=$1/crates/baukit-jobs/src/runner/attempt.rs
   sed -i 's/timeout_at(expires_at, renewal)/timeout_at(expires_at + Duration::from_secs(3600), renewal)/' "$attempt"
   grep -qF 'timeout_at(expires_at + Duration::from_secs(3600), renewal)' "$attempt" || return 1
-  grep -q 'attempts = \$' "$store/lease.rs" && grep -q 'attempts = \$' "$store.rs" || return 1
-  sed -i -E "s/attempts = (\\\$[0-9]+)/\\1 = \\1/g; s/AND attempts = \",/AND \",/; s/\\\$attempt\$/\\\$attempt, \" = \", \\\$attempt/" \
+  grep -q 'claims = \$' "$store/lease.rs" && grep -q 'claims = \$' "$store.rs" || return 1
+  sed -i -E "s/claims = (\\\$[0-9]+)/\\1 = \\1/g; s/AND claims = \",/AND \",/; s/\\\$claim\$/\\\$claim, \" = \", \\\$claim/" \
     "$store/lease.rs" "$store.rs"
-  ! grep -q 'attempts = \$' "$store/lease.rs" "$store.rs"
+  ! grep -q 'claims = \$' "$store/lease.rs" "$store.rs"
 }
 
 revert_bff_inline_refresh() {

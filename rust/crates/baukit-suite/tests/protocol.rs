@@ -2227,6 +2227,7 @@ mod common {
             baukit_jobs::POSTGRES_MIGRATION_0008_SQL,
             baukit_jobs::POSTGRES_MIGRATION_0009_SQL,
             baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
+            baukit_jobs::POSTGRES_MIGRATION_0011_SQL,
             SUITE_MIGRATION_SQL,
             SUITE_RUNTIME_MIGRATION_SQL,
         ] {
@@ -2851,21 +2852,21 @@ async fn assert_stale_delivery_attempt_cannot_complete(
         .claim(WORKER, &[KIND], later, lease_for)
         .await?
         .ok_or("reclaim")?;
-    let lease = |attempt| DeliveryLease {
+    let lease = |claim| DeliveryLease {
         job_id: job.id,
         worker_id: WORKER.to_owned(),
-        attempt,
+        claim,
     };
     assert!(
         context
             .store
-            .complete_delivery(owner, link_id, &lease(first.attempts), later)
+            .complete_delivery(owner, link_id, &lease(first.claims), later)
             .await
             .is_err()
     );
     context
         .store
-        .complete_delivery(owner, link_id, &lease(second.attempts), later)
+        .complete_delivery(owner, link_id, &lease(second.claims), later)
         .await?;
     Ok(())
 }

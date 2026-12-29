@@ -441,7 +441,7 @@ async fn run_job<S: ErasureStore, J: JobStore>(
         Ok(Some(job)) => job,
         other => return format!("claim: {}", shown(other.map(|job| job.is_some()))),
     };
-    let lease = JobLease::new(job.id, WORKER, job.attempts);
+    let lease = JobLease::of(&job, WORKER);
     let handled = handler
         .handle(&job, JobCancellation::detached(lease.clone()))
         .await;
@@ -583,7 +583,7 @@ impl ProductErasure for PostgresProfiles {
     }
 }
 
-const MIGRATIONS: [&str; 20] = [
+const MIGRATIONS: [&str; 21] = [
     baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL,
     baukit_jobs::POSTGRES_MIGRATION_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0002_SQL,
@@ -595,6 +595,7 @@ const MIGRATIONS: [&str; 20] = [
     baukit_jobs::POSTGRES_MIGRATION_0008_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0009_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0011_SQL,
     baukit_erasure::POSTGRES_MIGRATION_SQL,
     baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
     baukit_erasure::POSTGRES_OPERATION_ID_GUARD_MIGRATION_SQL,
@@ -804,7 +805,7 @@ async fn assert_failed_operation_never_completes(
         .claim(WORKER, &[IDENTITY_DELETE_JOB_TYPE], now, LEASE)
         .await?
         .ok_or("no identity job to claim")?;
-    let lease = JobLease::new(claimed.id, WORKER, claimed.attempts);
+    let lease = JobLease::of(&claimed, WORKER);
     jobs.record_failure(&lease, false, now, "rejected", now)
         .await?;
 

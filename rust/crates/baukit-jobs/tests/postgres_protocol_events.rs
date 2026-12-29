@@ -4,7 +4,7 @@
 
 use std::{error::Error, path::PathBuf, time::Duration};
 
-use baukit_jobs::{JobLease, JobStore as _, NewJob, PostgresJobStore};
+use baukit_jobs::{JobLease, JobStore as _, NewJob, PostgresJobStore, ReleaseReason};
 use baukit_telemetry::testing::TraceCapture;
 use jiff::SignedDuration;
 use serde_json::json;
@@ -40,6 +40,21 @@ async fn every_lease_step_exports_its_protocol_event() -> Result<(), Box<dyn Err
         event("worker", "Claim", &[("attempt", "2")]),
         event("worker", "Sweep", &[("count", "1")]),
         event("worker", "Cancel", &[("owned", "false")]),
+        event("api", "Enqueue", &[("attempt", "0")]),
+        event("worker", "Claim", &[("attempt", "1")]),
+        event(
+            "worker",
+            "Release",
+            &[("owned", "true"), ("consumed", "false")],
+        ),
+        event(
+            "worker",
+            "Release",
+            &[("owned", "false"), ("consumed", "true")],
+        ),
+        event("worker", "Claim", &[("attempt", "1")]),
+        event("worker", "Fail", &[("owned", "true"), ("retry", "false")]),
+        event("api", "Requeue", &[("count", "1")]),
     ];
     assert_eq!(capture.protocol_events(), expected);
 
@@ -99,6 +114,24 @@ async fn lease_steps(store: &PostgresJobStore) -> Result<(), Box<dyn Error>> {
             .cancel(&JobLease::new(failing.id, "worker-a", 2), later)
             .await?
     );
+
+    let deferred = store
+        .enqueue(NewJob::new("protocol.d", json!({}), 3))
+        .await?
+        .job;
+    let now = deferred.run_after;
+    let claimed = store.claim("worker-a", &["protocol.d"], now, LEASE).await?;
+    assert_eq!(claimed.map(|job| job.id), Some(deferred.id));
+    let lease = JobLease::new(deferred.id, "worker-a", 1);
+    for reason in [ReleaseReason::Deferred, ReleaseReason::DeferredPastCap] {
+        store.release(&lease, now, reason, now).await?;
+    }
+    let claimed = store.claim("worker-a", &["protocol.d"], now, LEASE).await?;
+    let lease = JobLease::of(&claimed.ok_or("no job to claim")?, "worker-a");
+    let failed = store.record_failure(&lease, false, now, "failed", now);
+    assert!(failed.await?.is_some());
+    let requeued = store.requeue_failed("protocol.d", &[deferred.id]).await?;
+    assert_eq!(requeued, [deferred.id]);
     Ok(())
 }
 
