@@ -7,12 +7,13 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL;
 use baukit_data_subject::consent::{
     CONSENT_MIGRATION_SQL, ConsentChange, ConsentDecision, ConsentError, ConsentPolicy,
     ConsentService, ConsentSource, ConsentStore, PolicyVersion, PostgresConsentStore, Purpose,
-    consent_permits, consent_permitted_subjects, erase_consents,
+    consent_permits, consent_permitted_subjects, erase_consents, lock_consents, try_lock_consents,
 };
 use baukit_erasure::{
     ErasureError, PostgresErasureStore, WriteFence, test_support::started_hash_keys,
@@ -21,6 +22,8 @@ use baukit_erasure::{
 use baukit_test::TraceCapture;
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{Connection as _, PgConnection, PgPool};
+
+const LOCK_WAIT: Duration = Duration::from_millis(500);
 
 async fn database() -> Result<(baukit_test::PostgresTestContainer, PgPool), Box<dyn Error>> {
     let container = baukit_test::start_postgres().await?;
@@ -121,6 +124,37 @@ async fn records_cannot_be_updated_or_truncated() -> Result<(), Box<dyn Error>> 
         store.history("alice").await?[0].decision,
         ConsentDecision::Granted
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_product_that_locks_the_consents_holds_back_a_withdrawal() -> Result<(), Box<dyn Error>> {
+    let (_container, pool) = database().await?;
+    let store = PostgresConsentStore::new(pool.clone());
+    let mut holder = pool.begin().await?;
+    lock_consents(&mut holder, "alice").await?;
+
+    let mut other = pool.begin().await?;
+    assert!(!try_lock_consents(&mut other, "alice").await?);
+    assert!(try_lock_consents(&mut other, "bob").await?);
+    other.rollback().await?;
+
+    let withdrawal = [change("analytics", ConsentDecision::Withdrawn)?];
+    let mut recorded = pin!(with_system_writes(store.record(
+        "alice",
+        &withdrawal,
+        at(1)?
+    )));
+    let waited = tokio::time::timeout(LOCK_WAIT, &mut recorded).await;
+    assert!(waited.is_err(), "the withdrawal did not wait: {waited:?}");
+    assert!(store.history("alice").await?.is_empty());
+
+    holder.commit().await?;
+    recorded.await?;
+    assert_eq!(store.history("alice").await?.len(), 1);
+    let mut next = pool.begin().await?;
+    assert!(try_lock_consents(&mut next, "alice").await?);
     Ok(())
 }
 
