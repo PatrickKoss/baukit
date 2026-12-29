@@ -470,6 +470,22 @@ class CiGateTests(unittest.TestCase):
                 with self.subTest(glob=glob):
                     self.assertEqual("platform-e2e" in tokens, "platform-e2e-nodes" in tokens)
 
+    def test_what_the_trace_scenarios_send_and_call_selects_them(self):
+        gate = load_gate()
+        settings = tomllib.loads((ROOT / "scripts/ci-gate.toml").read_text())
+        shared = gate.shared_paths(settings)
+        for path in (
+            "templates/backend/backend/crates/__app__-bin/src/compose.rs",
+            "templates/backend/backend/crates/__app__-ports/src/lib.rs",
+            "templates/backend/__auth__/backend/crates/__app__-api/src/access.rs",
+            "templates/worker/backend/crates/__app__-worker/src/lib.rs",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                selection = gate.select([path], settings["quality"]["affected"], shared)
+                names = {item.step.name for item in gate.plan(listed_steps(), selection)}
+                self.assertGreaterEqual(names, {*TRACE_STEPS, "cli-tests"})
+
     def test_hosted_ci_runs_every_trace_lane(self):
         lanes = re.search(r"^        lane: \[(.+)\]$", workflow_jobs()["trace-e2e"], re.M)
         suite = (ROOT / "scripts/trace_e2e_suite.py").read_text()

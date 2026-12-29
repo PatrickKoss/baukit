@@ -2055,33 +2055,38 @@ class RunnerTests(unittest.TestCase):
             )
             settings = root / "settings.toml"
             settings.write_text(settings_text)
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    str(SCRIPT),
-                    "run",
-                    "--script",
-                    f"sh {script}",
-                    "--settings",
-                    str(settings),
-                    "--log-dir",
-                    str(root / "logs"),
-                    *extra,
-                ],
-                cwd=root,
-                capture_output=True,
-                text=True,
-                check=False,
-                env={
-                    "PATH": "/usr/bin:/bin",
-                    "XDG_CACHE_HOME": str(root / "cache"),
-                    "BAUKIT_GATE_CORES": "4",
-                    "BAUKIT_GATE_DISK_FLOOR_GB": "0",
-                    "BAUKIT_GATE_CACHE": "off",
-                    "BAUKIT_GATE_ADMISSION": "off",
-                    **(env or {}),
-                },
-            )
+            command = [
+                sys.executable,
+                str(SCRIPT),
+                "run",
+                "--script",
+                f"sh {script}",
+                "--settings",
+                str(settings),
+                "--log-dir",
+                str(root / "logs"),
+                *extra,
+            ]
+            output = root / "output"
+            with output.open("w") as file:
+                result = subprocess.run(
+                    command,
+                    cwd=root,
+                    stdout=file,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    check=False,
+                    env={
+                        "PATH": "/usr/bin:/bin",
+                        "XDG_CACHE_HOME": str(root / "cache"),
+                        "BAUKIT_GATE_CORES": "4",
+                        "BAUKIT_GATE_DISK_FLOOR_GB": "0",
+                        "BAUKIT_GATE_CACHE": "off",
+                        "BAUKIT_GATE_ADMISSION": "off",
+                        **(env or {}),
+                    },
+                )
+            result.stdout = output.read_text()
             ran = (root / "ran").read_text().split("\n") if (root / "ran").exists() else []
             timings = (
                 (root / "logs/timings.txt").read_text()
@@ -2362,7 +2367,11 @@ class RunnerTests(unittest.TestCase):
 
     def test_android_e2e_starts_after_the_waited_steps_finish(self):
         body = textwrap.dedent("""\
-            case "$2" in rust-clippy|fuzz) sleep 0.5 ;; esac
+            case "$2" in rust-clippy|fuzz)
+              n=0; until grep -q "android-e2e waits for" "$(dirname "$0")/output"; do
+                n=$((n+1)); [ $n -lt 500 ] || exit 9; sleep 0.1
+              done ;;
+            esac
             echo "end $2" >> "$(dirname "$0")/ran"
         """)
         steps = [

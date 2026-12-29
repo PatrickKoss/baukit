@@ -1,11 +1,15 @@
 import { expect, test, type Page, type Request } from '@playwright/test';
 
+import { ACTIVITY_PAGE } from '../../src/activity/options';
 import { qaConfig } from '../qa.config';
 import { ACTIVITY_URL, stubEntry } from '../qa-activity';
 import { expectNoAxeViolations, openRoute, stubApi } from './qa';
 import { everythingStored } from './stored';
 
 const PATH = '/settings/activity';
+const END_OF_LIST = ACTIVITY_PAGE.archive
+  ? 'Older entries are archived. You can ask for them below.'
+  : 'Entries are kept for 400 days.';
 const FIRST_PAGE = [
   stubEntry(1, { target: { kind: 'item', label: 'Newest plan' } }),
   stubEntry(2, { action: 'item.deleted' }),
@@ -49,7 +53,7 @@ test.describe('activity page', () => {
     await expect(page.getByRole('region', { name: 'Entries' }).getByRole('listitem')).toHaveCount(
       3,
     );
-    await expect(page.getByText('Entries are kept for 400 days.')).toBeVisible();
+    await expect(page.getByText(END_OF_LIST)).toBeVisible();
     await expectNoAxeViolations(page, testInfo, 'whole feed');
   });
 
