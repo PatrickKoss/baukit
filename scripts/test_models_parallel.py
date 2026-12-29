@@ -30,11 +30,18 @@ label="${{spec}}:${{init}}:${{inv}}"
 printf '%s\\t%s\\t%s\\n' "$label" "$out_dir" "$tmp_dir" >> "$FAKE_LOG"
 : > "$FAKE_DIR/$label.started"
 if [ -n "${{HOLD_FILE:-}}" ]; then
-  waited=0
-  while [ -e "$HOLD_FILE" ] && [ "$waited" -lt 100 ]; do
-    sleep 0.05
-    waited=$((waited + 1))
-  done
+  hold_this=yes
+  if [ -n "${{HOLD_CFGS:-}}" ]; then
+    hold_this=no
+    case " $HOLD_CFGS " in *" $cfg "*) hold_this=yes ;; esac
+  fi
+  if [ "$hold_this" = yes ]; then
+    waited=0
+    while [ -e "$HOLD_FILE" ] && [ "$waited" -lt 100 ]; do
+      sleep 0.05
+      waited=$((waited + 1))
+    done
+  fi
 fi
 case " ${{PARTNERS:-}} " in
   *" $label "*)
@@ -86,11 +93,18 @@ printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \\
   "$cfg" "$workers" "$meta_dir" "$tmp_dir" "$tiered" "$xmx" >> "$FAKE_LOG"
 : > "$FAKE_DIR/$cfg.started"
 if [ -n "${{HOLD_FILE:-}}" ]; then
-  waited=0
-  while [ -e "$HOLD_FILE" ] && [ "$waited" -lt 100 ]; do
-    sleep 0.05
-    waited=$((waited + 1))
-  done
+  hold_this=yes
+  if [ -n "${{HOLD_CFGS:-}}" ]; then
+    hold_this=no
+    case " $HOLD_CFGS " in *" $cfg "*) hold_this=yes ;; esac
+  fi
+  if [ "$hold_this" = yes ]; then
+    waited=0
+    while [ -e "$HOLD_FILE" ] && [ "$waited" -lt 100 ]; do
+      sleep 0.05
+      waited=$((waited + 1))
+    done
+  fi
 fi
 case " ${{PARTNERS:-}} " in
   *" $cfg "*)
@@ -419,15 +433,18 @@ class ParallelTlcCheckTests(unittest.TestCase):
             self.assertLessEqual(int(row[1]), 3, calls)
 
         lines = result.stdout.splitlines()
+        self.assertRegex(lines[-1], r"^summary: 5 passed, 0 failed, 5 total \(\d+s\)$")
         self.assertEqual(
-            [re.sub(r":.*", "", line) for line in lines],
-            [
-                "ok    Alpha/Alpha.cfg",
-                "ok    Alpha/Alpha_alt_fixed.cfg",
-                "ok    Zeta/Zeta.cfg",
-                "ok    Alpha/Alpha_current.cfg (expected violation)",
-                "ok    Zeta/Zeta_resync_current.cfg (expected violation)",
-            ],
+            sorted(re.sub(r":.*", "", line) for line in lines[:-1]),
+            sorted(
+                [
+                    "ok    Alpha/Alpha.cfg",
+                    "ok    Alpha/Alpha_alt_fixed.cfg",
+                    "ok    Zeta/Zeta.cfg",
+                    "ok    Alpha/Alpha_current.cfg (expected violation)",
+                    "ok    Zeta/Zeta_resync_current.cfg (expected violation)",
+                ]
+            ),
         )
 
     def test_tlc_workers_override_and_budget_bounds_are_respected(self):
@@ -526,6 +543,131 @@ class ParallelTlcCheckTests(unittest.TestCase):
             hold_file.unlink(missing_ok=True)
             stdout, stderr = proc.communicate(timeout=RENDEZVOUS_SECONDS)
         self.assertEqual(proc.returncode, 0, stdout + stderr)
+
+    def test_streams_result_before_other_runs_finish_and_prints_summary(self):
+        models = {
+            "Fast": {
+                "Fast.tla": "MODULE Fast\n",
+                "Fast.cfg": "INVARIANTS Safety\n",
+            },
+            "Slow": {
+                "Slow.tla": "MODULE Slow\n",
+                "Slow.cfg": "INVARIANTS Safety\n",
+            },
+        }
+        root, jar, fake_dir = self.make_workspace(models)
+        hold_file = fake_dir / "hold"
+        hold_file.write_text("", encoding="utf-8")
+        env = {
+            "PATH": f"{root / 'bin'}:/usr/bin:/bin",
+            "TLA2TOOLS_JAR": str(jar),
+            "FAKE_LOG": str(fake_dir / "calls.tsv"),
+            "FAKE_DIR": str(fake_dir),
+            "BAUKIT_GATE_WORKERS": "2",
+            "TLC_WORKERS": "1",
+            "HOLD_FILE": str(hold_file),
+            "HOLD_CFGS": "Slow.cfg",
+            "TLC_DURATION_CACHE": str(fake_dir / "durations.tsv"),
+        }
+        proc = start_process(
+            ["sh", str(root / "models/check.sh")],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        try:
+            assert proc.stdout is not None
+            first_line = proc.stdout.readline()
+            self.assertRegex(first_line, r"^ok    Fast/Fast\.cfg: \(\d+s\) ")
+            self.assertIsNone(proc.poll(), "check.sh exited while Slow.cfg was still held")
+        finally:
+            hold_file.unlink(missing_ok=True)
+            rest, stderr = proc.communicate(timeout=RENDEZVOUS_SECONDS)
+        self.assertEqual(proc.returncode, 0, first_line + rest + stderr)
+        self.assertRegex(rest, r"(?m)^ok    Slow/Slow\.cfg: \(\d+s\) ")
+        self.assertRegex(rest, r"(?m)^summary: 2 passed, 0 failed, 2 total \(\d+s\)$")
+
+    def test_signal_reports_running_jobs_and_durations(self):
+        models = {
+            "Slow": {
+                "Slow.tla": "MODULE Slow\n",
+                "Slow.cfg": "INVARIANTS Safety\n",
+            },
+        }
+        root, jar, fake_dir = self.make_workspace(models)
+        hold_file = fake_dir / "hold"
+        hold_file.write_text("", encoding="utf-8")
+        env = {
+            "PATH": f"{root / 'bin'}:/usr/bin:/bin",
+            "TLA2TOOLS_JAR": str(jar),
+            "FAKE_LOG": str(fake_dir / "calls.tsv"),
+            "FAKE_DIR": str(fake_dir),
+            "BAUKIT_GATE_WORKERS": "1",
+            "TLC_WORKERS": "1",
+            "HOLD_FILE": str(hold_file),
+            "HOLD_CFGS": "Slow.cfg",
+            "TLC_DURATION_CACHE": str(fake_dir / "durations.tsv"),
+        }
+        proc = start_process(
+            ["sh", str(root / "models/check.sh")],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        try:
+            deadline = time.monotonic() + RENDEZVOUS_SECONDS
+            while not (fake_dir / "Slow.cfg.started").exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue((fake_dir / "Slow.cfg.started").exists())
+            proc.send_signal(signal.SIGTERM)
+            stdout, stderr = proc.communicate(timeout=RENDEZVOUS_SECONDS)
+        finally:
+            hold_file.unlink(missing_ok=True)
+        self.assertEqual(proc.returncode, 128 + signal.SIGTERM, stdout + stderr)
+        self.assertRegex(stdout, r"(?m)^running Slow/Slow\.cfg \(\d+s\)$")
+
+    def test_duration_cache_starts_longest_runs_first_and_updates_cache(self):
+        models = {
+            "Alpha": {
+                "Alpha.tla": "MODULE Alpha\n",
+                "Alpha.cfg": "INVARIANTS Safety\n",
+            },
+            "Beta": {
+                "Beta.tla": "MODULE Beta\n",
+                "Beta.cfg": "INVARIANTS Safety\n",
+            },
+            "Gamma": {
+                "Gamma.tla": "MODULE Gamma\n",
+                "Gamma.cfg": "INVARIANTS Safety\n",
+            },
+        }
+        root, jar, fake_dir = self.make_workspace(models)
+        cache_file = fake_dir / "durations.tsv"
+        cache_file.write_text(
+            "5\tAlpha/Alpha.cfg\n40\tGamma/Gamma.cfg\n15\tBeta/Beta.cfg\n",
+            encoding="utf-8",
+        )
+        result, calls, _ = self.run_check(
+            root,
+            jar,
+            fake_dir,
+            extra_env={
+                "BAUKIT_GATE_WORKERS": "1",
+                "TLC_WORKERS": "1",
+                "TLC_DURATION_CACHE": str(cache_file),
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            [row[0] for row in calls],
+            ["Gamma.cfg", "Beta.cfg", "Alpha.cfg"],
+        )
+        updated = cache_file.read_text(encoding="utf-8")
+        self.assertIn("\tGamma/Gamma.cfg\n", updated)
+        self.assertIn("\tBeta/Beta.cfg\n", updated)
+        self.assertIn("\tAlpha/Alpha.cfg\n", updated)
 
 
 if __name__ == "__main__":
