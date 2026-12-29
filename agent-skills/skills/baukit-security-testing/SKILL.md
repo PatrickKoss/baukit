@@ -73,10 +73,11 @@ seconds=${2:?usage: fuzz.sh TARGET SECONDS}
 case "$seconds" in ''|*[!0-9]*) exit 2 ;; esac
 mkdir -p "backend/fuzz/corpus/$target"
 cp fixtures/import/*.csv "backend/fuzz/corpus/$target/"
-cargo +nightly fuzz run --fuzz-dir backend/fuzz "$target" -- -max_total_time="$seconds" -max_len=16384
+toolchain=$(sed -n 's/^[[:space:]]*fuzz_toolchain=//p' scripts/quality-gate.sh)
+cargo "+$toolchain" fuzz run --fuzz-dir backend/fuzz "$target" -- -max_total_time="$seconds" -max_len=16384
 ```
 
-Run 60 seconds per target locally and in the gate, longer on a schedule. A crash leaves `backend/fuzz/artifacts/<target>/crash-*`: reproduce with `cargo +nightly fuzz run --fuzz-dir backend/fuzz <target> <file>`, copy the input into a regular unit test under the domain crate's fixtures, fix, and keep that test. Never commit the artifacts directory.
+Run 60 seconds per target locally and in the gate, longer on a schedule. A crash leaves `backend/fuzz/artifacts/<target>/crash-*`: reproduce with `cargo +<dated-nightly> fuzz run --fuzz-dir backend/fuzz <target> <file>` using the nightly pinned in `scripts/quality-gate.sh`, copy the input into a regular unit test under the domain crate's fixtures, fix, and keep that test. Never commit the artifacts directory.
 
 Anti-patterns: a target that discards the result without any invariant when one exists, unbounded `-max_len`, a fuzz run with no time limit in the gate, seeding the corpus from production data.
 

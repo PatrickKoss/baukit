@@ -167,7 +167,7 @@ jobs:
             aqua:ast-grep/ast-grep{% if context.backend %} aqua:EmbarkStudios/cargo-deny aqua:astral-sh/uv{% endif %}
 {% if context.backend %}      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: nightly
+          toolchain: nightly-2026-12-28
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.1"

@@ -71,7 +71,8 @@ accepted item name is non-empty and trimmed. `backend/fuzz` is its own workspace
 cargo-fuzz needs nightly. The strict profile's `scripts/quality-gate.sh` runs every target for
 30 seconds, or for its `<target> <seconds>` line in `backend/fuzz/budgets.txt`.
 `BAUKIT_FUZZ_SECONDS` sets every target instead. The standard profile's CI does not run the fuzz targets, so
-run them yourself with `cargo +nightly fuzz run --fuzz-dir backend/fuzz item_body`.
+run them yourself with `cargo +<dated-nightly> fuzz run --fuzz-dir backend/fuzz item_body` using
+the nightly pinned in `.github/workflows/ci.yml`.
 
 ### `baukit check` rules
 

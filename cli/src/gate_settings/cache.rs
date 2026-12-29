@@ -100,7 +100,7 @@ fn probe_known(cache: &CacheSettings, name: &str) -> bool {
 }
 
 /// Probe names `scripts/gate_results.py` runs when `[quality.cache.probes]` is absent.
-const DEFAULT_PROBES: [&str; 8] = [
+const DEFAULT_PROBES: [&str; 7] = [
     "android-sdk",
     "cargo",
     "corepack",
@@ -108,7 +108,6 @@ const DEFAULT_PROBES: [&str; 8] = [
     "node",
     "python",
     "rustc",
-    "rustc-nightly",
 ];
 
 #[cfg(test)]

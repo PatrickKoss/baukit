@@ -87,7 +87,7 @@ On a clean tree the gate skips a step that already passed on the same inputs and
 prints `cached (passed at <sha>, <age>)`. A cached step passed for the same tracked
 files `--affected` would send to it, the same gate scripts and settings, the same
 `BAUKIT_*` run settings and the same host tool versions (`[quality.cache.probes]` in
-`scripts/ci-gate.toml`: rustc and cargo for the stable, MSRV and nightly toolchains,
+`scripts/ci-gate.toml`: rustc and cargo for the stable and MSRV toolchains,
 node, corepack, Docker, the Android SDK). A pass in an affected run
 counts for a full run on the same inputs. Steps that narrow their work in an affected run
 (`rust-tests`, `kani`, `proof-mutants`) also key on the mode, base and packages. Passes do
