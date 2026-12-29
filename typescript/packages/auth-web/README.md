@@ -323,6 +323,8 @@ JWT template can add a REST audience. The adapter uses Clerk's hosted sign-in,
 refresh and sign-out without exposing its SDK to product components. Errors of Clerk become an
 `OidcError`. Without an answer within 15 seconds, `handleCallback()` and `accessToken()` reject with a
 retryable `refresh_failed` and `login()` with a retryable `authorization_failed`. The account stays.
+The same holds when Clerk's SDK starts without an answer and reports an empty client. The next call asks
+Clerk again and goes on with the session it names, or signs out when it names none.
 When Clerk's own error body says that the session is over, `accessToken()` resolves `undefined` and
 emits `refresh_rejected`. A bare 401 is not enough, because a proxy can send one.
 
