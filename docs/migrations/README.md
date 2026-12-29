@@ -213,10 +213,13 @@ crates and packages your product uses.
       `Caller::via` with a job and call `recheck_credential` in the transaction in which the job writes. API tokens need
       this too, because a user can revoke them. `recheck` reads them from `api_tokens`. If you keep tokens in your own
       table, read the row yourself and call `Caller::recheck_own_token`, or `recheck_own_token` in a job.
-    - An account erasure takes its locks in the order of the writes, or an erasure and a write can end in a deadlock.
+    - An account erasure takes its locks in the order of your writes, or an erasure and a write can end in a deadlock.
       First lock the row that your writes lock first, such as the sync counter of the owner. Then delete your own rows,
-      then the grants and API tokens, then the owner row, and write audit entries last. Don't lock the owner row at the
-      start when the grants have a foreign key to it: a reconnect holds its grant and then waits for that row.
+      then the grants and API tokens, then the owner row, and write audit entries last.
+    - If your writes lock the owner row first, so does the erasure. An insert into a table with a foreign key to the
+      owner row locks it too. Every change of a grant must then run in `with_security_feed`, with a grant store that
+      records through `FeedAuditEvents` (step 31). It takes the subject lock of the erasure before its first row.
+      Without that, a reconnect that holds its grant and waits for the owner row can deadlock with the erasure.
     - An exhaustive `match` on `PolicyDenial` needs an arm for `GrantRequired`.
     - Products that ship their own client next to the web and mobile app, such as a browser extension or a command-line
       tool with the device flow: name its client ID and its permissions with `ClientGrantService::with_own_clients`.
@@ -228,6 +231,8 @@ crates and packages your product uses.
       person allowed in the hub answers `grant_required`. The 90 days apply to the hub too. Release the hub that shows
       `manageUrl` for `grant_required` before the first product with client grants. Call `with_own_clients` once per
       list, so a browser extension with a public client ID does not start with the permissions of the hub.
+    - Never list the client ID of the hub in `auth.first_party_clients`. The grant decides what the hub may do for the
+      person. It replaces no consent of your app, so a route that checks a consent keeps that check for the hub.
 23. Backends with sign-in: give every route a rule. A route without one answers 403 to everyone, and a route in the
     OpenAPI document without one stops the start. [ADR 0044](../adr/0044-access-rules-per-route.md) has the reasons.
     - Copy `access.rs` from a fresh render into your API crate and write one line per route: `Granted(&[..])` with a
@@ -483,8 +488,9 @@ crates and packages your product uses.
 56. Backends with sign-in: people can create API tokens and manage connected OAuth clients.
     - If you have your own token table or already an `api_tokens`, keep it and don't copy `0032`.
       `0034_credential_owners.sql` refers to `user_identities` and `api_tokens`, so write your own foreign keys to your
-      owner table. If no OAuth client of others connects to your product, you need neither `0033` nor
-      `auth.manage_url`.
+      owner table. The same holds for an app that has `api_tokens` but no `user_identities`: leave the migration out
+      and add both keys with your owner table and its ID column. If no OAuth client of others connects to your product,
+      you need neither `0033` nor `auth.manage_url`.
     - `0034_credential_owners.sql` fails when a row of `api_tokens` has no expiry. If you keep such tokens for machines,
       leave the constraint `api_tokens_expires_at_set` out.
     - Copy the migrations `0032_baukit_auth_api_tokens.sql`, `0033_baukit_auth_client_grants.sql` and
