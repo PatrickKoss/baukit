@@ -11,7 +11,7 @@ use baukit_sync::{
     hlc::{ClientTimestamp, DEFAULT_MAX_DRIFT_MS, HlcTimestamp, encode},
     trace::SyncTrace,
 };
-use sqlx::{Connection as _, PgPool};
+use sqlx::{Connection as _, PgConnection, PgPool};
 use tokio::sync::Barrier;
 use uuid::Uuid;
 
@@ -337,6 +337,37 @@ async fn assert_owner_cascade_and_revision_check(pool: &PgPool) -> Result<(), Bo
             .execute(pool)
             .await;
     assert!(negative.is_err(), "negative revisions must fail the check");
+    Ok(())
+}
+
+async fn revision_through_a_lent_connection(
+    connection: &mut PgConnection,
+    owner: Uuid,
+) -> Result<(Option<i64>, i64), sqlx::Error> {
+    let locked = baukit_sync::current_revision_for_update(&mut *connection, owner).await?;
+    let allocated = baukit_sync::next_revision(connection, owner).await?;
+    Ok((locked, allocated))
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_lent_connection_allocates_in_the_transaction_of_its_owner() -> Result<(), Box<dyn Error>>
+{
+    let (fixture, pool) = fixture().await?;
+    let owner = owner(&pool).await?;
+
+    let mut transaction = pool.begin().await?;
+    let discarded = revision_through_a_lent_connection(&mut transaction, owner).await?;
+    transaction.rollback().await?;
+    let mut transaction = pool.begin().await?;
+    let kept = revision_through_a_lent_connection(&mut transaction, owner).await?;
+    transaction.commit().await?;
+
+    assert_eq!(discarded, (Some(0), 1));
+    assert_eq!(kept, (Some(0), 1));
+
+    pool.close().await;
+    drop(fixture);
     Ok(())
 }
 
