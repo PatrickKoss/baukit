@@ -72,7 +72,23 @@ const signedOut = (path: string): Promise<Response> =>
 
 let answer: (path: string) => Promise<Response>;
 
-/** Moves the clock of the test until the SDK is through with its own waits. */
+/** The hashes that the SDK asked the browser for. They take real time, on another thread. */
+const hashes = new Set<Promise<ArrayBuffer>>();
+
+function followHashes(): void {
+  hashes.clear();
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, 'digest').mockImplementation((algorithm, data) => {
+    const hash = digest(algorithm, data);
+    hashes.add(hash);
+    return hash;
+  });
+}
+
+/**
+ * Moves the clock of the test until the SDK is through with its own waits. The clock stands still
+ * while a hash is due, because it passes every time limit within a few real milliseconds.
+ */
 async function settled<T>(work: Promise<T>): Promise<T> {
   const progress = { isDone: false };
   const done = (): void => {
@@ -80,6 +96,7 @@ async function settled<T>(work: Promise<T>): Promise<T> {
   };
   work.then(done, done);
   for (let waited = 0; !progress.isDone && waited < LONGEST_WAIT_MS; waited += STEP_MS) {
+    await Promise.all(hashes);
     await vi.advanceTimersByTimeAsync(STEP_MS);
     await new Promise((resolve) => {
       const { port1, port2 } = new MessageChannel();
@@ -120,6 +137,7 @@ beforeEach(() => {
   vi.useFakeTimers({
     toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
   });
+  followHashes();
   localStorage.clear();
   forgetCookies();
   vi.stubGlobal(
@@ -130,6 +148,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
