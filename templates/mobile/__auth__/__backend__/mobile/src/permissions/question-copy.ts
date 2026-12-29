@@ -59,5 +59,4 @@ export const germanQuestions: typeof englishQuestions = {
     approve: 'Zugestimmt: {{what}}.',
     reject: 'Abgelehnt: {{what}}. Nichts wurde geändert.',
   },
-};
-{% endraw %}
+};{% endraw %}
