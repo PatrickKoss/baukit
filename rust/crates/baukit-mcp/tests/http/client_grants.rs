@@ -102,6 +102,7 @@ impl World {
                 .collect(),
             expires_at: grant.expires_at,
             write_limit_per_day: LimitChange::Keep,
+            spend_limit_per_day: LimitChange::Keep,
         };
         self.grants()
             .change(self.owner_id, grant.id, change)

@@ -3,8 +3,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 use super::*;
 use crate::access::MAX_PERMISSION_LENGTH;
-use crate::{AuthState, establish_principal};
-use crate::{IdentityVerifier, Principal, VerificationError};
+use crate::{AuthState, IdentityVerifier, Principal, VerificationError, establish_principal};
 
 #[derive(Default)]
 pub(super) struct MemoryStore {
@@ -30,6 +29,7 @@ impl ApiTokenStore for MemoryStore {
             display_prefix: record.display_prefix,
             grants: record.grants,
             write_limit_per_day: record.write_limit_per_day,
+            spend_limit_per_day: record.spend_limit_per_day,
             created_at: record.created_at,
             expires_at: Some(record.expires_at),
             last_used_at: None,
@@ -752,6 +752,7 @@ async fn a_store_returning_a_mismatched_hash_does_not_authenticate() {
                     display_prefix: "bk_012345".to_owned(),
                     grants: BTreeSet::new(),
                     write_limit_per_day: None,
+                    spend_limit_per_day: None,
                     created_at: instant(),
                     expires_at: None,
                     last_used_at: None,

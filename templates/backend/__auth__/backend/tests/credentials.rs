@@ -241,6 +241,7 @@ async fn a_client_at_its_daily_limit_reads_on_and_writes_nothing() -> TestResult
         .await?;
     assert!(refused.status.is_client_error(), "{}", refused.body);
     limited["writeLimitPerDay"] = json!(1);
+    limited["spendLimitPerDay"] = json!(50);
     let changed = world.send(&session, Method::PATCH, &path, limited).await?;
     assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
     let listed = world.get(&session, "/agent-grants").await?;
@@ -250,6 +251,7 @@ async fn a_client_at_its_daily_limit_reads_on_and_writes_nothing() -> TestResult
         .send(&session, Method::PATCH, &path, unaware.clone())
         .await?;
     assert_eq!(kept.body["writeLimitPerDay"], 1, "{}", kept.body);
+    assert_eq!(kept.body["spendLimitPerDay"], 50, "{}", kept.body);
 
     let item = json!({ "name": "from the agent" });
     let first = world
@@ -273,11 +275,13 @@ async fn a_client_at_its_daily_limit_reads_on_and_writes_nothing() -> TestResult
 
     let mut unlimited = unaware;
     unlimited["writeLimitPerDay"] = Value::Null;
+    unlimited["spendLimitPerDay"] = Value::Null;
     let removed = world
         .send(&session, Method::PATCH, &path, unlimited)
         .await?;
     assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
     assert!(removed.body.get("writeLimitPerDay").is_none());
+    assert!(removed.body.get("spendLimitPerDay").is_none());
     let item = json!({ "name": "after the limit" });
     let third = world.send(&agent, Method::POST, "/items", item).await?;
     assert_eq!(third.status, StatusCode::CREATED, "{}", third.body);
@@ -328,6 +332,7 @@ async fn an_erasure_during_a_write_finishes_and_leaves_no_credential() -> TestRe
         "api_tokens",
         "client_grants",
         "credential_usage",
+        "spend_holds",
         "baukit_activity_feeds",
         "baukit_activity_entries",
         "user_identities",

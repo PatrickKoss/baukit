@@ -2,7 +2,8 @@ use baukit_audit::{
     FeedOwner, PostgresActivityLog, PostgresAuditEvents, TransactionalActivityLog as _,
 };
 use baukit_auth::{
-    client_grant::erase_owner_client_grants, credential_usage::erase_owner_credential_usage,
+    client_grant::erase_owner_client_grants,
+    credential_usage::{erase_owner_credential_usage, erase_owner_spend_holds},
     erase_owner_api_tokens,
 };
 use baukit_core::error_text::{into_sqlx_error, sqlx_error_without_values};
@@ -87,6 +88,7 @@ impl PostgresProfileErasure {
         if let Some(user_id) = credentials::user_id(&mut *connection, subject).await? {
             erase_owner_client_grants(&mut *connection, user_id).await?;
             erase_owner_api_tokens(&mut *connection, user_id).await?;
+            erase_owner_spend_holds(&mut *connection, user_id).await?;
             erase_owner_credential_usage(&mut *connection, user_id).await?;
             self.feed
                 .forget_in(&mut *connection, FeedOwner::Account(user_id))

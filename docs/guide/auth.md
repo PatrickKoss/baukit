@@ -511,13 +511,18 @@ starts again at midnight UTC. Without a limit the user sets, there is none. **A 
 not call the recheck is neither counted nor limited.** The
 [baukit-auth README](../../rust/crates/baukit-auth/README.md#daily-write-limit) has the details.
 
+A method that spends credits calls `Caller::reserve_spend` instead of the recheck. It also counts the
+units against `spend_limit_per_day`, before the hub reserves them. The
+[order of the steps](../platform/platform-receiver.md#a-daily-spending-limit) covers a refusal and a crash.
+
 A client without the needed grant gets `grant_required` with the address of the settings page, and does
 not sign in again.
 
 A generated backend has the table, the three places and the routes: `GET /agent-grants`, `PATCH` and
 `DELETE /agent-grants/{id}` and `POST /agent-grants/{id}/reconnect`, for sessions only.
-`GET /permissions` lists what a grant can name. `writeLimitPerDay` in `PATCH /agent-grants/{id}` and in
-`POST /api-tokens` sets the limit. A `PATCH` without it keeps the limit, and `null` removes it. Every write method takes the `Caller` first and
+`GET /permissions` lists what a grant can name. `writeLimitPerDay` and `spendLimitPerDay` in
+`PATCH /agent-grants/{id}` and in `POST /api-tokens` set the limits. A `PATCH` without one keeps that
+limit, and `null` removes it. Every write method takes the `Caller` first and
 calls `credentials::recheck` in its transaction. `backend/tests/credentials.rs` shows the rules on
 PostgreSQL.
 

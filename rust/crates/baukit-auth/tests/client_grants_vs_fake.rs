@@ -24,7 +24,7 @@ const CLIENTS: u64 = 2;
 const ISSUERS: u64 = 2;
 const MAX_OFFSET_S: u64 = 6;
 const MAX_LIFETIME_S: u64 = 3;
-const STREAMS: u64 = 64;
+const STREAMS: u64 = 256;
 
 #[derive(Clone, Copy, Debug)]
 struct Target {
@@ -47,6 +47,7 @@ enum Command {
         labelled: bool,
         writes: bool,
         write_limit: LimitChange,
+        spend_limit: LimitChange,
         lifetime_s: u64,
     },
     Revoke(Target),
@@ -80,11 +81,8 @@ fn generate(rng: &mut DifferentialRng) -> Command {
             target,
             labelled: rng.below(4) > 0,
             writes: rng.below(2) == 0,
-            write_limit: match rng.below(4) {
-                0 => LimitChange::Keep,
-                1 => LimitChange::Remove,
-                _ => NonZeroU32::new(20).map_or(LimitChange::Remove, LimitChange::Set),
-            },
+            write_limit: limit_change(rng),
+            spend_limit: limit_change(rng),
             lifetime_s,
         },
         4 | 8 => Command::Revoke(target),
@@ -97,6 +95,14 @@ fn generate(rng: &mut DifferentialRng) -> Command {
             owner: target.owner,
             at_s: target.at_s,
         },
+    }
+}
+
+fn limit_change(rng: &mut DifferentialRng) -> LimitChange {
+    match rng.below(4) {
+        0 => LimitChange::Keep,
+        1 => LimitChange::Remove,
+        _ => NonZeroU32::new(20).map_or(LimitChange::Remove, LimitChange::Set),
     }
 }
 
@@ -117,6 +123,15 @@ fn instant(offset_s: u64) -> Timestamp {
 
 fn permissions(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+fn replacement(slot: u64, at_s: u64, lifetime_s: u64) -> ReplacementGrant {
+    ReplacementGrant {
+        id: id(slot),
+        permissions: permissions(&["notes:read"]),
+        created_at: instant(at_s),
+        expires_at: instant(at_s + lifetime_s),
+    }
 }
 
 /// What a caller observes. A failure compares by kind, since its diagnostic is private to each
@@ -170,6 +185,7 @@ impl<S: ClientGrantStore> DifferentialSubject<Command> for Driver<S> {
                 labelled,
                 writes,
                 write_limit,
+                spend_limit,
                 lifetime_s,
             } => store
                 .change(
@@ -179,6 +195,7 @@ impl<S: ClientGrantStore> DifferentialSubject<Command> for Driver<S> {
                         label: labelled.then(|| "Work laptop".to_owned()),
                         permissions: permissions(if writes { &["notes:write"] } else { &[] }),
                         write_limit_per_day: write_limit,
+                        spend_limit_per_day: spend_limit,
                         expires_at: instant(MAX_OFFSET_S + target.at_s + lifetime_s),
                     },
                     instant(target.at_s),
@@ -201,12 +218,7 @@ impl<S: ClientGrantStore> DifferentialSubject<Command> for Driver<S> {
                 .reconnect(
                     owner_id(target.owner),
                     id(target.grant),
-                    ReplacementGrant {
-                        id: id(new),
-                        permissions: permissions(&["notes:read"]),
-                        created_at: instant(target.at_s),
-                        expires_at: instant(target.at_s + lifetime_s),
-                    },
+                    replacement(new, target.at_s, lifetime_s),
                 )
                 .await
                 .map(Observed::Reconnected),
@@ -261,6 +273,7 @@ async fn generated_streams_reach_every_outcome() {
             let observed = driver.apply(&generate(&mut rng)).await;
             if let Observed::Reconnected(Some(grant)) = &observed
                 && grant.write_limit_per_day.is_some()
+                && grant.spend_limit_per_day.is_none()
             {
                 outcomes.insert("kept the limit");
             }

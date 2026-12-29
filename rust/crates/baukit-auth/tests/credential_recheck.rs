@@ -80,6 +80,8 @@ pub async fn fixture() -> Result<(PostgresTestContainer, PgPool), TestError> {
          ALTER TABLE api_tokens ADD CONSTRAINT api_tokens_owner_fk
              FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;
          ALTER TABLE credential_usage ADD CONSTRAINT credential_usage_owner_fk
+             FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;
+         ALTER TABLE spend_holds ADD CONSTRAINT spend_holds_owner_fk
              FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;",
     )
     .execute(&pool)
@@ -136,6 +138,7 @@ fn change(permissions: &[Permission]) -> ClientGrantChange {
             .collect(),
         expires_at: instant() + SignedDuration::from_hours(24),
         write_limit_per_day: LimitChange::Keep,
+        spend_limit_per_day: LimitChange::Keep,
     }
 }
 

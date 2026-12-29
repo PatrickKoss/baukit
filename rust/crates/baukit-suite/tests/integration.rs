@@ -12,6 +12,8 @@ mod system_scope;
 mod automatic_approval;
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
 mod compose;
+#[cfg(feature = "platform")]
+mod credit_daily_limit;
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
 mod database_failure;
 #[cfg(feature = "jobs")]

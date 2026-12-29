@@ -51,6 +51,7 @@ fn token(created: Timestamp, expires_in: Option<i64>, revoked_in: Option<i64>) -
         display_prefix: "bk_0123".to_owned(),
         grants: BTreeSet::new(),
         write_limit_per_day: None,
+        spend_limit_per_day: None,
         created_at: created,
         expires_at: expires_in.map(at),
         last_used_at: None,

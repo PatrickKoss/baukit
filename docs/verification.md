@@ -394,6 +394,7 @@ the matching one.
 | ID | Crate | Harness | Bounds |
 |---|---|---|---|
 | K-07 | baukit-auth | `well_formed_bytes_matches_the_token_shape` | inputs of 0 to 8 bytes, a 4-byte secret, unwind 9. |
+| K-25 | baukit-auth | `a_spend_fits_iff_the_exact_sum_is_within_the_limit` | every `u64` spent, `u32` units and non-zero `u32` limit, no loops. |
 | K-05 | baukit-auth | `refresh_allowed_spaces_attempts_by_the_cooldown` | every non-zero `u64` cooldown, optional `u64` last attempt and `u64` now, no loops. |
 | K-06 | baukit-auth | `claims_time_valid_matches_exact_window` | every `i64` exp, nbf, now and skew, no loops. |
 | K-08 | baukit-auth | `constant_time_eq_matches_equality` | two byte strings of 0 to 8 bytes, unwind 9. |

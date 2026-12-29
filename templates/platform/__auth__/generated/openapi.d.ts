@@ -390,6 +390,11 @@ export interface components {
             revokedAt?: string | null;
             /**
              * Format: int32
+             * @description Most units to spend on one day in UTC. Without it there is no limit.
+             */
+            spendLimitPerDay?: number | null;
+            /**
+             * Format: int32
              * @description Most writes on one day in UTC. Without it there is no limit.
              */
             writeLimitPerDay?: number | null;
@@ -413,6 +418,11 @@ export interface components {
             revokedAt?: string | null;
             /**
              * Format: int32
+             * @description Most units to spend on one day in UTC. Without it there is no limit.
+             */
+            spendLimitPerDay?: number | null;
+            /**
+             * Format: int32
              * @description Most writes on one day in UTC. Without it there is no limit.
              */
             writeLimitPerDay?: number | null;
@@ -426,6 +436,11 @@ export interface components {
             expiresAt: string;
             label?: string | null;
             permissions: string[];
+            /**
+             * Format: int32
+             * @description Most units to spend on one day in UTC. Without it the limit stays, and `null` removes it.
+             */
+            spendLimitPerDay?: number | null;
             /**
              * Format: int32
              * @description Most writes on one day in UTC. Without it the limit stays, and `null` removes it.
@@ -479,6 +494,11 @@ export interface components {
             permissions: string[];
             /**
              * Format: int32
+             * @description Most units to spend on one day in UTC. Without it there is no limit.
+             */
+            spendLimitPerDay?: number | null;
+            /**
+             * Format: int32
              * @description Most writes on one day in UTC. Without it there is no limit.
              */
             writeLimitPerDay?: number | null;
@@ -495,6 +515,11 @@ export interface components {
             id: string;
             name: string;
             permissions: string[];
+            /**
+             * Format: int32
+             * @description Most units to spend on one day in UTC. Without it there is no limit.
+             */
+            spendLimitPerDay?: number | null;
             /** @description The secret. The server keeps only its hash, so show it once. */
             token: string;
             /**

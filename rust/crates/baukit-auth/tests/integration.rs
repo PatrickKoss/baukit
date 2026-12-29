@@ -13,6 +13,7 @@ mod client_auth;
 mod client_grants;
 mod client_grants_vs_fake;
 mod credential_recheck;
+mod credential_spend;
 mod credential_usage;
 mod grant_check;
 #[cfg(feature = "trace-validation")]

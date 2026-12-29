@@ -90,8 +90,8 @@ describe('permissions client', () => {
 
   it.each([
     ['the old limit', {}],
-    ['no limit', { writeLimitPerDay: null }],
-    ['a new limit', { writeLimitPerDay: 20 }],
+    ['no limit', { writeLimitPerDay: null, spendLimitPerDay: null }],
+    ['a new limit', { writeLimitPerDay: 20, spendLimitPerDay: 50 }],
   ])('changes a grant to %s', async (_name, limit) => {
     const { client, sent } = clientFor(200, GRANT);
     const change = { label: null, permissions: [], expiresAt: GRANT.expiresAt, ...limit };
@@ -126,6 +126,7 @@ describe('permissions client', () => {
     ['an expiry that is no time', { expiresAt: 'soon' }],
     ['a revocation that is no time', { revokedAt: null }],
     ['a daily limit of nothing', { writeLimitPerDay: 0 }],
+    ['a daily spending limit of nothing', { spendLimitPerDay: 0 }],
     ['permissions that are no texts', { permissions: [1] }],
   ])('refuses a token and a grant with %s', async (_name, change) => {
     const tokens = clientFor(200, [{ ...TOKEN, ...change }]).client;
