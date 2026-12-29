@@ -12,10 +12,12 @@ use super::{
     SOURCES, Walk,
     charts::{self, RemoteChart},
     objects_in,
-    sources::text,
     step::{Step, below, gap},
 };
-use crate::policy::{Tools, in_namespace, name_of, namespace_of};
+use crate::{
+    platform::object::text,
+    policy::{Tools, in_namespace, name_of, namespace_of},
+};
 
 const DEFAULT_VALUES_KEY: &str = "values.yaml";
 /// What a chart may ask the cluster for before it renders an object of an operator.

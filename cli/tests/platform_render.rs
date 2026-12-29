@@ -1,4 +1,4 @@
-//! The offline render of the platform map with the pinned flux, helm and kustomize from
+//! The offline render of the platform map and the calls read from it, with the pinned flux, helm and kustomize from
 //! `scripts/install-deploy-tools.sh`, on the invented platform in `fixtures/platform-map/tree`.
 #![cfg(test)]
 use std::{
@@ -11,6 +11,8 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use baukit_cli::{
     platform::{
+        edges::{MapConfig, direct_calls},
+        graph::{Edge, EdgeKind, EvidenceType, Graph},
         lock::Lock,
         render::{ChartAccess, RenderRequest, Rendered, RenderedObject, Revisions, render},
     },
@@ -326,5 +328,135 @@ fn a_cluster_that_flux_bootstrap_has_not_touched_renders() -> Result<()> {
     let rendered = platform.render(&tools, &Lock::default(), Revisions::AddMissing)?;
     assert_eq!(rendered.gaps, BTreeSet::from([MISSING_CHART.to_owned()]));
     find(&rendered, "Deployment", "orders-testing", "orders")?;
+    Ok(())
+}
+
+fn calls(rendered: &Rendered) -> Result<Graph> {
+    direct_calls(rendered, &MapConfig::built_in()?, "example")
+}
+
+/// Every pair of nodes with a call that the configuration states.
+fn configured(graph: &Graph) -> BTreeSet<(String, String)> {
+    let is_address = |edge: &&Edge| {
+        edge.evidence
+            .iter()
+            .any(|evidence| evidence.kind == EvidenceType::Address)
+    };
+    graph
+        .edges()
+        .filter(is_address)
+        .map(|edge| (edge.from.to_string(), edge.to.to_string()))
+        .collect()
+}
+
+fn pair(from: &str, to: &str) -> (String, String) {
+    (from.to_owned(), to.to_owned())
+}
+
+#[test]
+fn a_changed_address_is_one_new_arrow_and_a_redirect_is_none() -> Result<()> {
+    let tools = OfflineTools::new()?;
+    let platform = Platform::new(&tools)?;
+    let before = calls(&platform.render(&tools, &Lock::default(), Revisions::AddMissing)?)?;
+    assert_eq!(
+        configured(&before),
+        BTreeSet::from([
+            pair("app/billing", "app/suite-hub"),
+            pair("app/orders", "app/suite-hub"),
+            pair("app/orders", "external/example-mail"),
+        ])
+    );
+
+    let release = platform.path("orders/deploy/gitops/testing/release.yaml");
+    replace(
+        &release,
+        "https://billing.example/return",
+        "https://billing.example/elsewhere",
+    )?;
+    platform.commit("orders")?;
+    let redirected = calls(&platform.render(&tools, &Lock::default(), Revisions::Newest)?)?;
+    assert_eq!(redirected.to_json()?, before.to_json()?);
+
+    replace(
+        &release,
+        "ORDERS__HUB__URL: http://suite-hub.suite-hub-testing.svc:8080",
+        "ORDERS__HUB__URL: http://billing.billing-testing.svc:8080",
+    )?;
+    platform.commit("orders")?;
+    let after = calls(&platform.render(&tools, &Lock::default(), Revisions::Newest)?)?;
+    let (before, after) = (configured(&before), configured(&after));
+    let new: Vec<_> = after.difference(&before).collect();
+    assert_eq!(new, [&pair("app/orders", "app/billing")]);
+    Ok(())
+}
+
+#[test]
+fn an_inventory_adds_what_no_manifest_says_and_never_guesses() -> Result<()> {
+    let tools = OfflineTools::new()?;
+    let platform = Platform::new(&tools)?;
+    let graph = calls(&platform.render(&tools, &Lock::default(), Revisions::AddMissing)?)?;
+    let events: Vec<_> = graph
+        .edges()
+        .filter(|edge| edge.kind == EdgeKind::Event)
+        .map(|edge| (edge.from.to_string(), edge.to.to_string()))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            pair("app/suite-hub", "app/billing"),
+            pair("app/suite-hub", "app/orders")
+        ]
+    );
+    let gaps: Vec<&str> = graph.gaps().collect();
+    for part in [
+        "app/billing: [egress.hub] names no `apps`",
+        "app/billing: a process outside the chart of the app calls [egress.reports]",
+    ] {
+        assert!(
+            gaps.iter().any(|gap| gap.contains(part)),
+            "{part}: {gaps:?}"
+        );
+    }
+    let mail: Vec<_> = graph
+        .edges()
+        .filter(|edge| edge.external.is_some())
+        .map(|edge| (edge.from.to_string(), edge.to.to_string(), edge.port))
+        .collect();
+    assert_eq!(
+        mail,
+        [
+            (
+                "app/orders".to_owned(),
+                "external/example-mail".to_owned(),
+                Some(443)
+            ),
+            (
+                "external/example-mail".to_owned(),
+                "app/orders".to_owned(),
+                None
+            ),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_name_of_a_job_and_a_secret_value_never_reach_the_graph() -> Result<()> {
+    let tools = OfflineTools::new()?;
+    let platform = Platform::new(&tools)?;
+    let mut rendered = platform.render(&tools, &Lock::default(), Revisions::AddMissing)?;
+    let first = calls(&rendered)?.to_json()?;
+    assert!(first.contains("--source"));
+    assert!(!first.contains(MARKER));
+    assert!(!first.contains("ENC["));
+
+    let job = rendered
+        .objects
+        .iter_mut()
+        .find(|found| found.object.pointer("/kind") == Some(&json!("Job")))
+        .and_then(|found| found.object.pointer_mut("/metadata/name"))
+        .context("no Job is rendered")?;
+    *job = json!("orders-import-1700000000");
+    assert_eq!(calls(&rendered)?.to_json()?, first);
     Ok(())
 }

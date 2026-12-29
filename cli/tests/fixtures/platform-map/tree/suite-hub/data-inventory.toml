@@ -1,0 +1,11 @@
+[processing]
+controller = "Acme"
+contact = "privacy@acme.example"
+data_subjects = "customers"
+
+[egress.suite-peer]
+recipient = "the linked apps"
+role = "own-infrastructure"
+purpose = "deliver events"
+location = "EU"
+apps = ["billing", "orders"]

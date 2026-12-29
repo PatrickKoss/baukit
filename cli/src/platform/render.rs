@@ -4,6 +4,7 @@
 //! Secret values never leave this module. It drops them from every object, and it doesn't repeat
 //! what a tool printed, because that text can quote the file the tool stumbled over.
 
+mod app;
 mod charts;
 mod release;
 mod sources;
@@ -17,12 +18,16 @@ use std::{
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use super::lock::Lock;
+use super::{
+    lock::Lock,
+    object::{group_of, text},
+};
 use crate::policy::{
     Tools, documents, in_namespace, kind_of, name_of, namespace_of, redact, unwrap_list,
 };
+pub use app::AppFiles;
 pub use charts::ChartAccess;
-use sources::{SourceFolder, Sources, repository_of, text};
+use sources::{SourceFolder, Sources, repository_of};
 use step::{Step, Stop, below, gap};
 
 /// The namespace and the name that `flux bootstrap` gives the source and the first Kustomization.
@@ -78,6 +83,8 @@ pub struct RenderedObject {
 pub struct Rendered {
     /// Sorted by API group, kind, namespace and name.
     pub objects: Vec<RenderedObject>,
+    /// The files of every other repository at the revision in use, by `host/owner/name`.
+    pub apps: BTreeMap<String, AppFiles>,
     /// What the render could not read, sorted.
     pub gaps: BTreeSet<String>,
     /// The revisions in use. It lacks a repository that no source names any more.
@@ -103,9 +110,8 @@ impl ObjectKey {
     }
 
     fn of(object: &Value) -> Self {
-        let version = text(object, "/apiVersion").unwrap_or_default();
         Self::new(
-            version.split_once('/').map_or("", |(group, _)| group),
+            group_of(object),
             kind_of(object),
             namespace_of(object).unwrap_or_default(),
             name_of(object),
@@ -127,6 +133,7 @@ pub fn render(request: &RenderRequest, tools: &impl Tools) -> Result<Rendered> {
         work: work.path(),
         sources: Sources::new(request, tools, work.path())?,
         objects: BTreeMap::new(),
+        apps: BTreeMap::new(),
         gaps: BTreeSet::new(),
         done: BTreeSet::new(),
     };
@@ -143,6 +150,7 @@ pub fn render(request: &RenderRequest, tools: &impl Tools) -> Result<Rendered> {
     }
     Ok(Rendered {
         objects: walk.objects.into_values().collect(),
+        apps: walk.apps,
         gaps: walk.gaps,
         lock: walk.sources.lock,
     })
@@ -154,6 +162,7 @@ struct Walk<'a, T> {
     work: &'a Path,
     sources: Sources<'a, T>,
     objects: BTreeMap<ObjectKey, RenderedObject>,
+    apps: BTreeMap<String, AppFiles>,
     gaps: BTreeSet<String>,
     done: BTreeSet<ObjectKey>,
 }
@@ -282,7 +291,19 @@ impl<T: Tools> Walk<'_, T> {
             release: None,
         };
         self.add(objects, &origin);
+        self.read_app_files(folder);
         Ok(())
+    }
+
+    fn read_app_files(&mut self, folder: &SourceFolder) {
+        let Some(repository) = &folder.repository else {
+            return;
+        };
+        if !self.apps.contains_key(repository) {
+            let (files, gaps) = AppFiles::read(repository, &folder.path);
+            self.gaps.extend(gaps);
+            self.apps.insert(repository.clone(), files);
+        }
     }
 
     /// The Kustomization without decryption, which needs a key, and with the variables of its
