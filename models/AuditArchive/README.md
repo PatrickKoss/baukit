@@ -97,7 +97,8 @@ after the payload expired.
 
 `AuditArchiveTrace.tla` checks the trace of one stream. `node` is the stream, `chain` or `activity`. The test
 `archive_job/cleanup/trace_tests.rs` drives the steps of two runs and the cleanup in random order against PostgreSQL.
-Lists such as `rows` and `hot` are numbers in order, with a space between them.
+The step that deletes the objects and the step that deletes the rows of emptied segments run apart, as after a cleanup that
+stopped between them. Lists such as `rows` and `hot` are numbers in order, with a space between them.
 
 | Event | When the test logs it | `args` |
 |---|---|---|
@@ -112,6 +113,7 @@ Lists such as `rows` and `hot` are numbers in order, with a space between them.
 
 A line carries the state after the step, read from PostgreSQL and the store: `hot`, `stored`, `objects`, and `anchor` or
 `keyed`. A step of the cleanup changes many segments at once, so only its line with `last` has a state.
+`DeleteObjects` means that the row became `emptied`, and `DeleteRow` that it is gone.
 
 `Put`, `Land` and `Settle` are silent, and `StoreKeys` in a chain. `Silent` steps can explain at any time that a put can no
 longer arrive, so the trace check does not prove that the cleanup waits for the grace period. `cleanup_tests.rs` does.
@@ -121,8 +123,10 @@ Golden traces in `traces/`:
 
 - `chain_takeover_and_late_put`: the second run takes over, and an object of the first one arrives after its crash.
 - `activity_erased_during_a_run`: an account is erased between its key and the commit.
-- The `_rejected_at_` traces commit without a read back, delete an entry that the segment does not hold, delete a payload
-  before it expired or without a mark, and bring the key of an erased account back.
+- `chain_begins_between_objects_and_rows`: a run begins while emptied segments still have their rows.
+- The `_rejected_at_` traces lose objects without a step of the cleanup, commit without a read back, delete an entry that
+  the segment does not hold, delete a payload before it expired or without a mark, and bring the key of an erased account
+  back.
 - `misspelled_state_key_invalid_at_2`: the schema refuses it.
 
 ## Properties
