@@ -240,6 +240,23 @@
             "type": "array",
             "uniqueItems": true
           },
+          "resources": {
+            "additionalProperties": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "The objects that the permissions reach, by type. `null` is every object.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "revokedAt": {
             "format": "date-time",
             "type": [
@@ -323,6 +340,23 @@
             },
             "type": "array",
             "uniqueItems": true
+          },
+          "resources": {
+            "additionalProperties": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "The objects that the permissions reach, by type. `null` is every object.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "revokedAt": {
             "format": "date-time",
@@ -434,6 +468,23 @@
             "maxItems": 64,
             "type": "array",
             "uniqueItems": true
+          },
+          "resources": {
+            "additionalProperties": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "1 to 100 objects for each type that `permissions` can be limited to. Without it the objects stay,\nand `null` removes the limit.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "spendLimitPerDay": {
             "description": "Most units to spend on one day in UTC. Without it the limit stays, and `null` removes it.",
@@ -607,6 +658,23 @@
             "type": "array",
             "uniqueItems": true
           },
+          "resources": {
+            "additionalProperties": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "1 to 100 objects for each type that `permissions` can be limited to. Without it the token reaches\nevery object.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "spendLimitPerDay": {
             "description": "Most units to spend on one day in UTC. Without it there is no limit.",
             "format": "int32",
@@ -671,6 +739,23 @@
             },
             "type": "array",
             "uniqueItems": true
+          },
+          "resources": {
+            "additionalProperties": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "The objects that the permissions reach, by type. `null` is every object.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "spendLimitPerDay": {
             "description": "Most units to spend on one day in UTC. Without it there is no limit.",
@@ -1007,6 +1092,13 @@
           },
           "scope": {
             "type": "string"
+          },
+          "within": {
+            "description": "The type of the objects that the user can limit this permission to. `GET /selectable/{type}`\nlists them. Absent when it always reaches everything.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -1065,6 +1157,46 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "SelectableObjectDto": {
+        "description": "An object that a credential can be limited to.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "SelectableObjectListDto": {
+        "description": "One page of objects, newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SelectableObjectDto"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Pass it as `cursor` for the next page. Absent on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       }
@@ -1544,7 +1676,7 @@
                 }
               }
             },
-            "description": "validation_failed or unknown_permission",
+            "description": "validation_failed, unknown_permission, or invalid_resources when `resources` names no object, too many, one that the account does not have, or a type that no permission of the credential uses",
             "headers": {
               "X-Request-Id": {
                 "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
@@ -2211,7 +2343,7 @@
                 }
               }
             },
-            "description": "validation_failed or unknown_permission",
+            "description": "validation_failed, unknown_permission, or invalid_resources when `resources` names no object, too many, one that the account does not have, or a type that no permission of the credential uses",
             "headers": {
               "X-Request-Id": {
                 "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
@@ -6359,6 +6491,254 @@
               }
             },
             "description": "permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request body is too large; every route caps bodies.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An internal error occurred.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "A dependency is unavailable; retry after Retry-After.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The request deadline passed; a write may have committed.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "permissions"
+        ],
+        "x-access": "sessionOnly"
+      }
+    },
+    "/selectable/{type}": {
+      "get": {
+        "operationId": "list_selectable_objects",
+        "parameters": [
+          {
+            "description": "The `within` of a permission",
+            "in": "path",
+            "name": "type",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A part of the name.",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "description": "At most 100 ids, separated by commas. The answer has the names of those that still exist, on one\npage.",
+            "in": "query",
+            "name": "ids",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `nextCursor` of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelectableObjectListDto"
+                }
+              }
+            },
+            "description": "At most 50 objects, newest first, or the objects of `ids`",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The path is invalid.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "A valid bearer credential is required; profile_erased rejects fenced subjects.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Bearer authentication challenge.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "object_type_not_found: no permission can be limited to this type",
             "headers": {
               "X-Request-Id": {
                 "description": "Request identifier. Error bodies repeat it as `requestId`; quote it when reporting a problem.",
