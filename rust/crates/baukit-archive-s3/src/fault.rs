@@ -59,6 +59,18 @@ impl S3Fault {
         Self::Malformed
     }
 
+    pub(crate) fn from_error_body(status: StatusCode, body: &[u8]) -> Option<Self> {
+        let text = std::str::from_utf8(body).ok()?;
+        if !text.contains("<Error>") {
+            return None;
+        }
+        let code = error_code(body)?;
+        Some(Self::Answer {
+            status,
+            code: Some(code),
+        })
+    }
+
     pub(crate) fn into_archive_error(self) -> ArchiveError {
         match &self {
             Self::Answer { status, code } => match (*status, code.as_deref()) {
