@@ -5,6 +5,8 @@
 mod activity;
 #[cfg(feature = "archive")]
 mod archive;
+#[cfg(feature = "archive-job")]
+mod archive_job;
 mod canonical;
 mod chain;
 mod confidential;
@@ -47,6 +49,11 @@ pub use activity::{PostgresActivityLog, TransactionalActivityLog};
 pub use archive::{ArchiveConformanceError, MemoryArchiveStore, check_archive_store_conformance};
 #[cfg(feature = "archive")]
 pub use archive::{ArchiveDigest, ArchiveError, ArchiveKey, ArchivePart, ArchiveStore};
+#[cfg(feature = "archive-job")]
+pub use archive_job::{
+    ActivityBlock, ActivitySegment, ArchivedActivity, ArchivedActor, ChainSegment, SegmentError,
+    SegmentKind, SegmentObject, SegmentPart, open_activity_block,
+};
 pub use canonical::{
     EntryHeader, GENESIS, Hash, chain_hash, entry_bytes, payload_bytes, payload_digest,
 };

@@ -25,6 +25,8 @@ maintenance = ["baukit-core/sqlx-postgres", "dep:baukit-jobs", "dep:baukit-telem
 activity = ["baukit-core/pagination"]
 # The object storage port for archived entries: `ArchiveStore`, `ArchiveKey` and `ArchiveDigest`.
 archive = ["dep:bytes"]
+# The objects that old entries leave PostgreSQL in: `ChainSegment` and `ActivitySegment`.
+archive-job = ["activity", "archive", "maintenance", "postgres", "dep:baukit-credential-vault"]
 # `RecordingAuditEvents`, an in-memory sink for tests of emitting services, and
 # `MemoryAuditLog`, an in-memory `AuditLog` held equal to PostgreSQL by `tests/adapter_vs_fake.rs`.
 # With `activity` also `MemoryActivityLog`, held equal by `tests/activity/adapter_vs_fake.rs`.
@@ -32,6 +34,7 @@ archive = ["dep:bytes"]
 test-support = []
 
 [dependencies]
+baukit-credential-vault = { workspace = true, features = ["managed-keys"], optional = true }
 baukit-core.workspace = true
 baukit-jobs = { workspace = true, optional = true }
 baukit-telemetry = { workspace = true, optional = true }
@@ -46,7 +49,7 @@ thiserror.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-baukit-audit = { path = ".", features = ["activity", "archive", "test-support"] }
+baukit-audit = { path = ".", features = ["activity", "archive-job", "test-support"] }
 baukit-core = { path = "../baukit-core" }
 baukit-jobs = { path = "../baukit-jobs", features = ["test-support"] }
 baukit-runtime = { path = "../baukit-runtime" }

@@ -329,6 +329,7 @@ version = "0.52.0"
 dependencies = [
  "baukit-audit",
  "baukit-core",
+ "baukit-credential-vault",
  "baukit-jobs",
  "baukit-runtime",
  "baukit-telemetry",
