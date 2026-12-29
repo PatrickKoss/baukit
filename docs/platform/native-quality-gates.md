@@ -176,12 +176,32 @@ choice and stop what any engine left running.
 `apksim` runs the app in a container. It needs Linux and Docker, and neither KVM
 nor the Android SDK. The container has no network. A second container passes
 connections to the ports of the API, of Keycloak and of `qa_reverse_ports` on the
-host's loopback address, and to nothing else. The device gets 4 CPUs and 4 GiB,
+host's loopback address, and to nothing else. The device gets 4 CPUs and 6 GiB,
 the relay 1 CPU and 128 MiB, and `BAUKIT_QA_APKSIM_CGROUP_PARENT` puts both in a
 cgroup. In the gate, `android-boot` and `android-e2e` then take neither the
-emulator host lock nor an `emulator-browser` slot. Maestro does not run on
-`apksim` yet, so `start`, `install`, `logs` and `stop` work and `e2e-android`
-does not.
+emulator host lock nor an `emulator-browser` slot.
+
+Maestro runs in the same container, from an image that you build once per host:
+
+```sh
+bash mobile/scripts/qa/android-apksim-image.sh build
+```
+
+`apksim.Dockerfile` holds the versions and SHA-256 sums of what goes into it. The tag is
+a hash of them, so after a change of a pin `boot` fails and prints the build command.
+To use the image on another host, pipe `docker save` with the name that
+`android-apksim-image.sh name` prints into `docker load` there.
+
+A flow on `apksim` can use only files below `mobile/.maestro`. It cannot use a second
+app, a WebView, Play Services or an Android version other than the one of `apksim`. The
+template marks such flows with the tag `google-only` and the reason. To leave them out,
+set `qa_maestro_args=(--exclude-tags google-only)` and name each one in
+`qa_maestro_left_out` in `local.sh`. With sign-in, the other flows open the app with a
+session token. When Keycloak gives none, they use the sign-in page and fail on `apksim`.
+
+Maestro waits until the screen is at rest. An animation that never ends, such as a
+spinner, keeps `apksim` busy, so the flow fails and the run prints
+[issue 1272](https://github.com/aglose/apksim/issues/1272) as the reason.
 
 Both containers carry the label `dev.baukit.qa.apksim` with a key of the state
 folder. `start`, `boot` and `stop` remove what has that label, so they also find
