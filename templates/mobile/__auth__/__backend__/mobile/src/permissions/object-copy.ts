@@ -87,5 +87,4 @@ export const germanObjects: typeof englishObjects = {
   blocked: 'Mit ausgewählten Objekten nicht verfügbar, daher nicht gespeichert: {{permissions}}.',
   lost: 'Keine Berechtigung nutzt deine Auswahl mehr, daher entfällt sie: {{choice}}.',
   opensAll: 'Die übrigen Berechtigungen gelten dann für alles.',
-};
-{% endraw %}
+};{% endraw %}
