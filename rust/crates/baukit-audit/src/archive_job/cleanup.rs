@@ -4,7 +4,7 @@ use jiff_sqlx::ToSqlx as _;
 
 use super::{
     ArchiveStores, AuditArchiveError, SegmentKind, SegmentPart,
-    limits::{ACTIVITY, CHAIN, MODEL, REMOVAL_ROUNDS},
+    limits::{ACTIVITY, CHAIN, REMOVAL_ROUNDS},
     postgres_cleanup::{CleanupTables, Removal},
 };
 use crate::{ArchiveStore, DataClass, RetentionPolicy, retention::count};
@@ -81,7 +81,7 @@ impl<S: ArchiveStore> Cleanup<'_, S> {
             .delete(removal.kind, removal.segment, part)
             .await?;
         self.tables.forget_object(removal.segment, part).await?;
-        protocol_event!(MODEL, stream(removal.kind), "DeletePayload");
+        protocol_event!("AuditArchive", stream(removal.kind), "DeletePayload");
         Ok(())
     }
 
@@ -94,7 +94,7 @@ impl<S: ArchiveStore> Cleanup<'_, S> {
             }
             for front in fronts {
                 if self.tables.end_front(front).await? {
-                    protocol_event!(MODEL, CHAIN, "EndSegment");
+                    protocol_event!("AuditArchive", CHAIN, "EndSegment");
                 }
             }
         }
@@ -115,7 +115,7 @@ impl<S: ArchiveStore> Cleanup<'_, S> {
                         .await?;
                 }
                 self.tables.mark_emptied(removal.segment).await?;
-                protocol_event!(MODEL, stream(removal.kind), "DeleteObjects");
+                protocol_event!("AuditArchive", stream(removal.kind), "DeleteObjects");
             }
         }
         self.tables.forget_emptied().await

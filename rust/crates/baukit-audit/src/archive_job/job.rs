@@ -138,7 +138,8 @@ where
         if let Some(age) = steps.keep(age) {
             metrics::gauge!(ARCHIVE_OLDEST_DUE_METRIC).set(age);
         }
-        metrics::counter!(ARCHIVE_RUNS_METRIC, "result" => steps.result(archived)).increment(1);
+        let result = steps.result(archived);
+        metrics::counter!(ARCHIVE_RUNS_METRIC, "result" => result.as_str()).increment(1);
         steps.failed.map_or(Ok(()), Err)
     }
 
@@ -185,13 +186,30 @@ impl Steps {
         }
     }
 
-    fn result(&self, archived: Option<ArchivedChains>) -> &'static str {
+    fn result(&self, archived: Option<ArchivedChains>) -> RunResult {
         if self.failed.is_some() {
-            "failed"
+            RunResult::Failed
         } else if archived.is_some_and(|archived| archived.held_back > 0) {
-            "incomplete"
+            RunResult::Incomplete
         } else {
-            "completed"
+            RunResult::Completed
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum RunResult {
+    Completed,
+    Incomplete,
+    Failed,
+}
+
+impl RunResult {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Incomplete => "incomplete",
+            Self::Failed => "failed",
         }
     }
 }

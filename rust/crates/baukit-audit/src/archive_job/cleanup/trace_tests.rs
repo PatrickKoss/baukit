@@ -23,6 +23,7 @@ use crate::{
 
 type Failure = Box<dyn std::error::Error>;
 
+const MODEL: &str = "AuditArchive";
 const SEEDS: u64 = 6;
 const STEPS: usize = 60;
 const ENTRIES: u32 = 6;

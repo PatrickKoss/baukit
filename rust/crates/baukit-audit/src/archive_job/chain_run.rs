@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::{
     ArchiveStores, AuditArchiveError, ChainSegment, SegmentKind, SegmentObject,
-    limits::{CHAIN, MODEL, RUN_TIME},
+    limits::{CHAIN, RUN_TIME},
     postgres::{ArchiveTables, Committed},
 };
 use crate::{ArchiveStore, AuditChain, TenantId};
@@ -102,7 +102,7 @@ impl<'a, S: ArchiveStore, C: Clock> ChainRun<'a, S, C> {
         if !begun {
             return Ok(None);
         }
-        protocol_event!(MODEL, CHAIN, "Begin");
+        protocol_event!("AuditArchive", CHAIN, "Begin");
         Ok(Some(run))
     }
 
@@ -134,7 +134,7 @@ impl<'a, S: ArchiveStore, C: Clock> ChainRun<'a, S, C> {
             return Err(AuditArchiveError::Overdue);
         }
         let committed = self.tables.commit(self.key, segment, objects).await?;
-        protocol_event!(MODEL, CHAIN, "Commit", { stored: matches!(committed, Committed::Stored(_)) });
+        protocol_event!("AuditArchive", CHAIN, "Commit", { stored: matches!(committed, Committed::Stored(_)) });
         match committed {
             Committed::Stored(entries) => Ok(ChainOutcome::Stored(entries)),
             Committed::Changed => Ok(ChainOutcome::Changed),
@@ -144,7 +144,7 @@ impl<'a, S: ArchiveStore, C: Clock> ChainRun<'a, S, C> {
 
     pub(super) async fn give_up(&self) -> Result<(), AuditArchiveError> {
         self.tables.give_up(self.id).await?;
-        protocol_event!(MODEL, CHAIN, "GiveUp");
+        protocol_event!("AuditArchive", CHAIN, "GiveUp");
         Ok(())
     }
 }

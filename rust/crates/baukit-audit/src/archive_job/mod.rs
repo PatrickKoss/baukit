@@ -1,6 +1,7 @@
 //! Moves old entries out of PostgreSQL into an archive store.
 
 #[cfg(test)]
+#[path = "tests/activity_fixture.rs"]
 mod activity_fixture;
 mod activity_run;
 mod activity_segment;
@@ -10,6 +11,7 @@ mod chain_segment;
 mod cleanup;
 mod error;
 #[cfg(test)]
+#[path = "tests/fixture.rs"]
 mod fixture;
 mod job;
 mod limits;

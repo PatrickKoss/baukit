@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::{
     ActivitySegment, ArchiveStores, AuditArchiveError,
-    limits::{ACTIVITY, MODEL, RUN_TIME},
+    limits::{ACTIVITY, RUN_TIME},
     postgres::Committed,
     postgres_activity::{ActivityTables, Feeds, SealedFeeds},
     postgres_feed_keys::FeedKeys,
@@ -61,7 +61,7 @@ impl<'a, S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityRun<'a, S
         if !begun {
             return Ok(None);
         }
-        protocol_event!(MODEL, ACTIVITY, "Begin");
+        protocol_event!("AuditArchive", ACTIVITY, "Begin");
         Ok(Some(run))
     }
 
@@ -86,7 +86,7 @@ impl<'a, S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityRun<'a, S
 
     pub(super) async fn give_up(&self) -> Result<(), AuditArchiveError> {
         self.tables.give_up(self.id).await?;
-        protocol_event!(MODEL, ACTIVITY, "GiveUp");
+        protocol_event!("AuditArchive", ACTIVITY, "GiveUp");
         Ok(())
     }
 
@@ -142,7 +142,7 @@ impl<'a, S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityRun<'a, S
             return Err(AuditArchiveError::Overdue);
         }
         let committed = self.tables.commit(self.id, sealed, feeds).await?;
-        protocol_event!(MODEL, ACTIVITY, "Commit", { stored: matches!(committed, Committed::Stored(_)) });
+        protocol_event!("AuditArchive", ACTIVITY, "Commit", { stored: matches!(committed, Committed::Stored(_)) });
         match committed {
             Committed::Stored(entries) => Ok(FeedsOutcome::Stored(entries)),
             Committed::Changed => Ok(FeedsOutcome::Changed),
