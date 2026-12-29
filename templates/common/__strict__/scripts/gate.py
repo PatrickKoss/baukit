@@ -32,7 +32,7 @@ import time
 import tomllib
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from gate_admission import (
@@ -93,10 +93,13 @@ from gate_remote import (
     SWITCH_PREFER,
     SWITCH_VARIABLE,
     GateFacts,
+    HostQuestion,
+    NoQuestion,
     OpenRequest,
     Remote,
     SlotReturns,
     claimed_hosts,
+    host_question,
     local_pins_error,
     open_remote,
     remote_error,
@@ -809,9 +812,9 @@ class CoreBudget:
                 return self.acquire_from_pool(want, minimum, held_back, ticket, debt)
             with self.condition:
                 self.condition.wait_for(
-                    lambda: (fits() and self.order.turn(ticket)) or self.cancelled.is_set()
+                    lambda: (fits() and self.order.turn(ticket)) or self.stops(ticket)
                 )
-                granted = max(0, min(want, usable()))
+                granted = max(0, min(want, usable())) if fits() else 0
                 if granted == 0:
                     return 0
                 self.free -= granted + debt
@@ -820,6 +823,14 @@ class CoreBudget:
             self.order.leave(ticket)
             with self.condition:
                 self.condition.notify_all()
+
+    def stops(self, ticket: int) -> bool:
+        """Whether the step waits for cores no longer."""
+        return self.cancelled.is_set() or self.order.left(ticket)
+
+    def wake(self) -> None:
+        with self.condition:
+            self.condition.notify_all()
 
     def acquire_from_pool(
         self, want: int, minimum: int, held_back: Callable[[], int], ticket: int, debt: int = 0
@@ -830,7 +841,7 @@ class CoreBudget:
         pool = self.pool
         if pool is None:
             return 0
-        while not self.cancelled.is_set():
+        while not self.stops(ticket):
             with self.condition:
                 held = held_back()
                 free = pool.available() - self.debt
@@ -841,6 +852,8 @@ class CoreBudget:
                         want = min(want, usable)
                     break
                 self.condition.wait(POOL_POLL_SECONDS)
+        else:
+            return 0
         granted = pool.acquire(want, minimum)
         if granted == 0:
             return 0
@@ -1534,7 +1547,22 @@ class Runner:
         seconds = remaining_seconds(step.name, self.before, self.expected)
         return Priority(seconds, list(self.lanes()).index(step.lane))
 
-    def cores_for(self, step: Step) -> tuple[int, bool]:
+    def host_question(self, step: Step) -> HostQuestion:
+        """Asks the hosts of a preferred remote step again while it waits for cores here."""
+        remote = self.context.remote
+        asks = (
+            remote.prefer
+            and remote.gate is not None
+            and step.name in remote.steps
+            and step.name not in self.budget.emulator_steps
+            and not is_light(step, self.light)
+        )
+        if not asks:
+            return NoQuestion()
+        request = request_file(self.log_directory, step.name)
+        return host_question(request, self.budget.wake, self.environment)
+
+    def cores_for(self, step: Step, left: Callable[[], bool] = never) -> tuple[int, bool]:
         """Return the step's cores, its cost included, and whether they came out of the
         shared budget."""
         with self.lock:
@@ -1542,7 +1570,7 @@ class Runner:
         if is_light(step, self.light):
             return share, False
         extra = self.context.costs.get(step.name, StepCost()).cores
-        priority = self.priority(step)
+        priority = replace(self.priority(step), left=left)
         if step.name in self.budget.emulator_steps:
             reserve = self.budget.emulator_cores
             self.ask_for_cores(step.name)
@@ -1560,7 +1588,7 @@ class Runner:
             return cores, True
         minimum = self.budget.minimums.get(step.name)
         if minimum is not None:
-            return self.minimum_cores(step, share, minimum, extra), True
+            return self.minimum_cores(step, max(share, minimum), extra, priority), True
         least = 1
         if step.name in BROWSER_STEPS:
             least = self.budget.capped(step.name, CORES_PER_BROWSER_WORKER)
@@ -1577,18 +1605,19 @@ class Runner:
         """The cores left for the step's own workers once its external work is charged."""
         return max(1, cores - self.context.costs.get(step.name, StepCost()).cores)
 
-    def minimum_cores(self, step: Step, share: int, minimum: int, debt: int) -> int:
+    def minimum_cores(self, step: Step, want: int, debt: int, priority: Priority) -> int:
         self.ask_for_cores(step.name)
         cores = self.budget.acquire(
-            max(share, minimum),
-            minimum,
+            want,
+            self.budget.minimums[step.name],
             debt=debt,
             holds=Holds.ASKED_RESERVE if is_short(step.name, self.expected) else Holds.RESERVE,
-            priority=self.priority(step),
+            priority=priority,
         )
-        with self.lock:
-            self.minimums_waiting.discard(step.name)
-            self.update_reserve()
+        if cores or not priority.left():
+            with self.lock:
+                self.minimums_waiting.discard(step.name)
+                self.update_reserve()
         return cores
 
     def release_cores(self, step: Step, cores: int) -> None:
@@ -1649,13 +1678,23 @@ class Runner:
             return False
 
     def run_somewhere(self, lane: str, step: Step, log: Path) -> bool:
-        passed = self.run_elsewhere(lane, step, log)
-        if passed is not None:
-            return passed
-        self.context.slot_returns.stayed.add(step.name)
+        while True:
+            passed = self.run_elsewhere(lane, step, log)
+            if passed is not None:
+                return passed
+            self.context.slot_returns.stays_here(step.name)
+            passed = self.run_here(lane, step, log)
+            if passed is not None:
+                return passed
+            with self.lock:
+                self.pending.add(step.name)
+            print(f"gate: [{lane}] {step.name} waits for cores, and a host is free", flush=True)
+
+    def run_here(self, lane: str, step: Step, log: Path) -> bool | None:
+        """Run the step on this host; None when it left while it waited for cores."""
         if self.span is None or step.name not in self.span.steps:
             self.boots_outside_span.update({step.name} & TEARDOWNS.keys())
-            return bool(self.run_admitted(lane, step, log, []))
+            return self.run_admitted(lane, step, log, [])
         if self.leases_devices(step):
             self.boots_outside_span.update({step.name} & TEARDOWNS.keys())
             request = self.log_directory / f"{step.name}{HOST_LOCK_REQUEST_SUFFIX}"
@@ -1864,7 +1903,7 @@ class Runner:
 
     def run_admitted(self, lane: str, step: Step, log: Path, waits: list) -> bool | None:
         """Run the step under its slot, locks and cores; None when it asked for the emulator
-        host lock instead."""
+        host lock instead, or when another host got free before its cores."""
         self.records[step.name].admission_wait_s = round(self.admit(lane, step))
         counted = self.step_counted(step)
         if self.leases is None or not counted:
@@ -1919,7 +1958,7 @@ class Runner:
         started = time.monotonic()
         started_at = time.time()
         command = [sys.executable, str(REMOTE_RUNNER), "run", str(request)]
-        self.context.slot_returns.sent.add(step.name)
+        self.context.slot_returns.goes_to_a_host(step.name)
         returncode = self.run_step_process(step, self.environment, log, "another host", command)
         seconds = round(time.monotonic() - started)
         if returncode == NO_HOST_EXIT:
@@ -1947,7 +1986,10 @@ class Runner:
 
     def run_held_step(self, lane: str, step: Step, log: Path, waits: list) -> bool | None:
         asked = time.monotonic()
-        cores, drawn = self.cores_for(step)
+        with self.host_question(step) as question:
+            cores, drawn = self.cores_for(step, question.host_is_free)
+        if not cores and question.host_is_free() and not self.cancelled.is_set():
+            return None
         environment = self.environment_of(step, held_environment(self.environment, waits))
         mode = self.span.modes.get(step.name) if self.span else None
         if mode is not None:

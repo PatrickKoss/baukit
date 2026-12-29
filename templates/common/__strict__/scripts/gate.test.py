@@ -587,6 +587,29 @@ class CoreBudgetTests(unittest.TestCase):
         self.assertEqual(budget.acquire(2), 2)
         released.join()
 
+    def test_a_step_that_left_takes_no_cores_and_counts_no_longer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for pool in (None, gate.CorePool(Path(directory), 4)):
+                with self.subTest(pool=pool is not None):
+                    budget = gate.CoreBudget(4, None, 1024, gate.EmulatorReserve(1), pool)
+                    self.assertEqual(budget.acquire(2), 2)
+                    left = threading.Event()
+                    granted = []
+                    priority = gate.Priority(9, 0, left.is_set)
+                    waiter = threading.Thread(
+                        target=lambda p=priority, b=budget, g=granted: g.append(
+                            b.acquire(4, 4, priority=p)
+                        )
+                    )
+                    waiter.start()
+                    waiter.join(0.1)
+                    self.assertEqual(granted, [])
+                    left.set()
+                    budget.wake()
+                    waiter.join(5)
+                    self.assertEqual(granted, [0])
+                    self.assertEqual(budget.acquire(4), 2)
+
     def test_emulator_steps_wait_for_their_reserve(self):
         budget = gate.CoreBudget(6, None, 1024, gate.EmulatorReserve(4))
         self.assertEqual(budget.acquire(3), 3)

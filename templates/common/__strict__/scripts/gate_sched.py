@@ -25,8 +25,10 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from gate_processes import never
 
 HISTORY_RUNS = 5
 STARVATION_SECONDS = 60
@@ -115,10 +117,12 @@ def is_short(name: str, expected: Mapping[str, int]) -> bool:
 
 @dataclass(frozen=True)
 class Priority:
-    """More expected time left first; among equals, the earlier lane."""
+    """More expected time left first; among equals, the earlier lane. `left` tells whether the
+    step stopped waiting here because it runs on another host."""
 
     seconds: int = 0
     lane_order: int = 0
+    left: Callable[[], bool] = field(default=never, compare=False)
 
     def key(self) -> tuple[int, int]:
         return (self.seconds, -self.lane_order)
@@ -172,6 +176,11 @@ class StartOrder:
                 joined=self.clock(),
             )
             return self.tickets
+
+    def left(self, ticket: int) -> bool:
+        with self.guard:
+            waiter = self.waiters.get(ticket)
+        return waiter is not None and waiter.priority.left()
 
     def leave(self, ticket: int) -> None:
         with self.guard:

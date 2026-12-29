@@ -67,6 +67,7 @@ from process_runner import run_process, start_process
 HOSTS_VARIABLE = "BAUKIT_GATE_HOSTS"
 SWITCH_VARIABLE = "BAUKIT_GATE_REMOTE"
 SILENCE_VARIABLE = "BAUKIT_GATE_REMOTE_SILENCE_SECONDS"
+ASK_VARIABLE = "BAUKIT_GATE_REMOTE_ASK_SECONDS"
 SWITCHED_OFF = "off"
 SWITCH_AUTO = "auto"
 SWITCH_PREFER = "prefer"
@@ -76,10 +77,12 @@ REMOTE_DIRECTORY = "remote"
 DEFAULT_DIRECTORY = ".cache/baukit/gate-remote"
 DEFAULT_SILENCE_SECONDS = 60.0
 BEATS_PER_SILENCE = 12
+DEFAULT_ASK_SECONDS = 60.0
 PREPARE_TIMEOUT_SECONDS = 60
 PUSH_TIMEOUT_SECONDS = 600
 READY_TIMEOUT_SECONDS = 60
 END_TIMEOUT_SECONDS = 120
+ANSWER_POLL_SECONDS = 0.2
 RUN_ID_LENGTH = 12
 STEP_KEYS = frozenset({"memory-gib", "shards", "prepare", "environment", "workers"})
 HOST_KEYS = frozenset(
@@ -939,6 +942,95 @@ def wait_for_ends(connections: list[Connection], ended: Path) -> list[str | None
         return list(pool.map(wait, connections))
 
 
+def ask_hosts(path: Path, parent: int) -> int:
+    """Whether a host would take the step now: 0 or NO_HOST_EXIT. A host that is asked runs nothing
+    and is free again once the connection ends."""
+    request = json.loads(path.read_text(encoding="utf-8"))
+    connections: list[Connection] = []
+    watched(connections, request["silence_seconds"], parent)
+    hosts = [host_from(entry) for entry in request["hosts"]]
+    claim({**request, "shards": 1}, hosts, Run(**request["run"]), connections)
+    for connection in connections:
+        connection.close()
+    return 0 if connections else NO_HOST_EXIT
+
+
+def host_answers(request: Path, ended: threading.Event) -> bool:
+    """Runs `ask_hosts` in its own process, which ends early once the step has `ended` waiting."""
+    process = start_process(
+        [sys.executable, str(Path(__file__)), "ask", str(request)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    while process.poll() is None:
+        if ended.wait(ANSWER_POLL_SECONDS):
+            process.terminate()
+            process.wait()
+            return False
+    return process.returncode == 0
+
+
+class HostQuestion:
+    """Asks the hosts again and again while a step waits for cores here, until one is free or the
+    step got its cores."""
+
+    def __init__(
+        self,
+        ask: Callable[[], bool],
+        tell: Callable[[], None],
+        seconds: float,
+        ended: threading.Event | None = None,
+        pause: Callable[[float], bool] | None = None,
+    ):
+        self.ask = ask
+        self.tell = tell
+        self.seconds = seconds
+        self.ended = ended or threading.Event()
+        self.pause = pause or self.ended.wait
+        self.free = threading.Event()
+
+    def host_is_free(self) -> bool:
+        return self.free.is_set()
+
+    def ask_until_ended(self) -> None:
+        while not self.pause(self.seconds):
+            if self.ask():
+                self.free.set()
+                self.tell()
+                return
+
+    def __enter__(self) -> HostQuestion:
+        self.thread = threading.Thread(target=self.ask_until_ended, daemon=True)
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.ended.set()
+        self.thread.join()
+
+
+class NoQuestion(HostQuestion):
+    """For a step that only starts here."""
+
+    def __init__(self) -> None:
+        super().__init__(lambda: False, lambda: None, 0)
+
+    def __enter__(self) -> NoQuestion:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return
+
+
+def host_question(
+    request: Path, tell: Callable[[], None], environment: Mapping[str, str]
+) -> HostQuestion:
+    ended = threading.Event()
+    seconds = float(environment.get(ASK_VARIABLE) or DEFAULT_ASK_SECONDS)
+    return HostQuestion(lambda: host_answers(request, ended), tell, seconds, ended)
+
+
 def run_request(path: Path, parent: int) -> int:
     request = json.loads(path.read_text(encoding="utf-8"))
     step, log_directory = request["step"], path.parents[1]
@@ -992,6 +1084,24 @@ class SlotReturns:
         self.stayed: set[str] = set()
         self.returns: dict[str, threading.Thread] = {}
         self.returned: set[str] = set()
+        self.guard = threading.Lock()
+
+    def goes_to_a_host(self, step: str) -> None:
+        """The step asks the hosts for its run. A step that waited here first may use a host whose
+        slot went back meanwhile, so that return has to end first and another one follows."""
+        with self.guard:
+            self.sent.add(step)
+            if step not in self.stayed:
+                return
+            self.stayed.discard(step)
+            for thread in self.returns.values():
+                thread.join()
+            self.returns.clear()
+            self.returned.clear()
+
+    def stays_here(self, step: str) -> None:
+        with self.guard:
+            self.stayed.add(step)
 
     def taken(self) -> set[str]:
         """The hosts that took a step and have slots."""
@@ -1013,15 +1123,16 @@ class SlotReturns:
 
     def return_unused(self, can_run: Callable[[str], bool]) -> None:
         """Starts the return of every slot this run is done with, without waiting for it."""
-        candidates = self.taken() - self.returns.keys()
-        if not candidates:
-            return
-        for step in self.remote.steps:
-            candidates -= self.used_by(step, can_run)
-        for name in sorted(candidates):
-            thread = threading.Thread(target=self.give_back, args=(name,), daemon=True)
-            self.returns[name] = thread
-            thread.start()
+        with self.guard:
+            candidates = self.taken() - self.returns.keys()
+            if not candidates:
+                return
+            for step in self.remote.steps:
+                candidates -= self.used_by(step, can_run)
+            for name in sorted(candidates):
+                thread = threading.Thread(target=self.give_back, args=(name,), daemon=True)
+                self.returns[name] = thread
+                thread.start()
 
     def return_rest(self) -> None:
         for thread in self.returns.values():
@@ -1203,4 +1314,5 @@ def run_name(run_id: str, now: float) -> str:
 
 
 if __name__ == "__main__":
-    sys.exit(run_request(Path(sys.argv[2]).resolve(), os.getppid()))
+    action = {"ask": ask_hosts, "run": run_request}[sys.argv[1]]
+    sys.exit(action(Path(sys.argv[2]).resolve(), os.getppid()))

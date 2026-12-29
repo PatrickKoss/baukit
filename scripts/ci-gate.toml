@@ -30,6 +30,23 @@ prepare = []
 memory-gib = 12
 prepare = []
 
+# Java, Kani and nextest are the ones installed on the host. proof-mutants compares with origin/main,
+# which the gate sends along.
+[gate.remote.models]
+memory-gib = 10
+workers = 4
+prepare = []
+
+[gate.remote.model-traces]
+memory-gib = 12
+workers = 4
+prepare = ["fixture-cli"]
+
+[gate.remote.proof-mutants]
+memory-gib = 12
+workers = 4
+prepare = []
+
 [quality]
 # 12 s of preparing work waited for a free core and kept trace-e2e back until 941 s of a 2980 s
 # release run, which ended with trace-e2e. Light steps start at once.
