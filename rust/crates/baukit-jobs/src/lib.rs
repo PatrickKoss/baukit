@@ -11,8 +11,9 @@
 //! [`POSTGRES_MIGRATION_0002_SQL`], [`POSTGRES_MIGRATION_0003_SQL`],
 //! [`POSTGRES_MIGRATION_0004_SQL`], [`POSTGRES_MIGRATION_0005_SQL`],
 //! [`POSTGRES_MIGRATION_0006_SQL`], [`POSTGRES_MIGRATION_0007_SQL`],
-//! [`POSTGRES_MIGRATION_0008_SQL`], [`POSTGRES_MIGRATION_0009_SQL`], and
-//! [`POSTGRES_MIGRATION_0010_SQL`] into their own ordered SQLx migrations.
+//! [`POSTGRES_MIGRATION_0008_SQL`], [`POSTGRES_MIGRATION_0009_SQL`],
+//! [`POSTGRES_MIGRATION_0010_SQL`], and [`POSTGRES_MIGRATION_0011_SQL`]
+//! into their own ordered SQLx migrations.
 //! The crate never runs migrations at process startup. Use
 //! [`PostgresJobStore::enqueue_in_transaction`] when a domain write and its
 //! job need to commit atomically. Likewise, a handler which writes PostgreSQL can
@@ -165,6 +166,14 @@ pub const POSTGRES_MIGRATION_0009_SQL: &str =
 /// [`POSTGRES_MIGRATION_0009_SQL`]. Builds without the feature never use it.
 pub const POSTGRES_MIGRATION_0010_SQL: &str =
     include_str!("../migrations/0010_baukit_jobs_trace_seq.sql");
+
+/// Adds `claims`, the number that ties a [`JobLease`] to one claim of its job.
+///
+/// Apply this SQL as a new product-owned migration after
+/// [`POSTGRES_MIGRATION_0010_SQL`] before running this version. Every claim
+/// raises the column and every write under a lease compares it.
+pub const POSTGRES_MIGRATION_0011_SQL: &str =
+    include_str!("../migrations/0011_baukit_jobs_claims.sql");
 
 // Compiles the README's examples so they cannot drift from the API.
 #[doc = include_str!("../README.md")]

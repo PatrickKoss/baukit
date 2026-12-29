@@ -2,6 +2,7 @@
 use std::{
     collections::BTreeSet,
     error::Error,
+    num::NonZeroU32,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -13,7 +14,7 @@ use baukit_auth::{
     client_grant::{
         CLIENT_GRANT_LIFETIME, ClientGrant, ClientGrantChange, ClientGrantError,
         ClientGrantService, ClientGrantStore, ClientGrantStoreError, DefaultPermissionError,
-        MAX_CLIENT_GRANT_LIFETIME, MAX_CLIENT_ID_LENGTH, MAX_LISTED_CLIENT_GRANTS,
+        LimitChange, MAX_CLIENT_GRANT_LIFETIME, MAX_CLIENT_ID_LENGTH, MAX_LISTED_CLIENT_GRANTS,
         PostgresClientGrantStore, erase_owner_client_grants,
     },
 };
@@ -79,6 +80,8 @@ fn change(permissions: &[Permission], now: Timestamp) -> ClientGrantChange {
             .map(|permission| permission.as_str().to_owned())
             .collect(),
         expires_at: now + SignedDuration::from_hours(24),
+        write_limit_per_day: LimitChange::Keep,
+        spend_limit_per_day: LimitChange::Keep,
     }
 }
 
@@ -118,6 +121,69 @@ async fn a_new_client_gets_only_the_defaults_that_its_token_carries() -> Result<
     let wider = grants.caller(owner_id, &assistant()).await?;
     assert_eq!(grant_id(&wider), grant.id);
     assert!(!wider.may(TAGS_READ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_own_client_starts_with_its_permissions_and_stays_revocable() -> Result<(), TestError> {
+    const OWN: &[Permission] = &[NOTES_READ, NOTES_WRITE, Permission::new("notes:delete")];
+    let store = Arc::new(InMemoryClientGrantStore::new());
+    let grants = ClientGrantService::new(Arc::clone(&store), DEFAULTS)?
+        .with_own_clients(["extension"], OWN)?
+        .with_clock(FixedClock(instant()));
+    let owner_id = Uuid::now_v7();
+    let extension = client("extension");
+
+    let caller = grants.caller(owner_id, &extension).await?;
+    assert!(!caller.is_session());
+    assert!(caller.may(NOTES_READ) && caller.may(NOTES_WRITE));
+    assert!(!caller.may(Permission::new("notes:delete")));
+    assert!(!caller.may(TAGS_READ));
+    let assistant = grants.caller(owner_id, &assistant()).await?;
+    assert!(!assistant.may(NOTES_WRITE));
+
+    let id = grant_id(&caller);
+    grants.revoke(owner_id, id).await?;
+    assert!(matches!(
+        grants.caller(owner_id, &extension).await,
+        Err(ClientGrantError::Revoked)
+    ));
+    grants.reconnect(owner_id, id).await?;
+    let again = grants.caller(owner_id, &extension).await?;
+    assert_ne!(grant_id(&again), id);
+    assert!(again.may(NOTES_WRITE));
+
+    let id = grant_id(&assistant);
+    grants.revoke(owner_id, id).await?;
+    let reconnected = grants.reconnect(owner_id, id).await?;
+    let defaults = ["notes:read", "tags:read"].map(str::to_owned);
+    assert_eq!(reconnected.permissions, BTreeSet::from(defaults));
+    Ok(())
+}
+
+#[tokio::test]
+async fn each_own_client_starts_with_the_list_of_its_call() -> Result<(), TestError> {
+    let grants = ClientGrantService::new(Arc::new(InMemoryClientGrantStore::new()), DEFAULTS)?
+        .with_own_clients(["extension", "hub"], &[NOTES_READ])?
+        .with_own_clients(["hub"], &[NOTES_READ, NOTES_WRITE])?;
+    let owner_id = Uuid::now_v7();
+
+    let extension = grants.caller(owner_id, &client("extension")).await?;
+    assert!(extension.may(NOTES_READ) && !extension.may(NOTES_WRITE));
+    let hub = grants.caller(owner_id, &client("hub")).await?;
+    assert!(hub.may(NOTES_READ) && hub.may(NOTES_WRITE));
+    Ok(())
+}
+
+#[test]
+fn a_malformed_permission_of_an_own_client_is_refused() -> Result<(), TestError> {
+    let malformed = Permission::new("product:library.write");
+    let refused = ClientGrantService::new(Arc::new(InMemoryClientGrantStore::new()), DEFAULTS)?
+        .with_own_clients(["extension"], &[NOTES_WRITE, malformed]);
+    assert_eq!(
+        refused.err(),
+        Some(DefaultPermissionError::Malformed(malformed))
+    );
     Ok(())
 }
 
@@ -219,6 +285,44 @@ async fn a_change_is_checked_and_acts_on_the_next_request() -> Result<(), TestEr
     assert!(caller.may(NOTES_WRITE));
     assert!(!caller.may(NOTES_READ));
     Ok(())
+}
+
+#[tokio::test]
+async fn a_change_keeps_the_limit_unless_it_names_one() -> Result<(), TestError> {
+    let grants = service(InMemoryClientGrantStore::new(), instant());
+    let owner_id = Uuid::now_v7();
+    let id = grant_id(&grants.caller(owner_id, &assistant()).await?);
+    let steps = [
+        (r#"{}"#, None),
+        (r#"{"limit":20}"#, NonZeroU32::new(20)),
+        (r#"{}"#, NonZeroU32::new(20)),
+        (r#"{"limit":5}"#, NonZeroU32::new(5)),
+        (r#"{"limit":null}"#, None),
+    ];
+    for (body, expected) in steps {
+        let request: LimitRequest = serde_json::from_str(body)?;
+        let change = ClientGrantChange {
+            write_limit_per_day: request.limit,
+            spend_limit_per_day: request.limit,
+            ..change(&[NOTES_WRITE], instant())
+        };
+        let changed = grants.change(owner_id, id, change).await?;
+        assert_eq!(changed.write_limit_per_day, expected, "{body}");
+        assert_eq!(changed.spend_limit_per_day, expected, "{body}");
+    }
+    for body in [r#"{"limit":0}"#, r#"{"limit":-1}"#, r#"{"limit":"20"}"#] {
+        assert!(
+            serde_json::from_str::<LimitRequest>(body).is_err(),
+            "{body}"
+        );
+    }
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct LimitRequest {
+    #[serde(default)]
+    limit: LimitChange,
 }
 
 async fn fixture() -> Result<(PostgresTestContainer, PgPool), TestError> {

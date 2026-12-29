@@ -109,6 +109,7 @@ mod route_timeout;
 mod routing;
 mod security_headers;
 mod shedding;
+mod webhook_count;
 
 pub use baukit_openapi::{ErrorBody, ErrorEnvelope, ResponseEnvelope, Rfc3339DateTime};
 pub use client_telemetry::{
@@ -162,6 +163,9 @@ pub use route_timeout::{RouteTimeout, RouteTimeoutLayer, route_timeout};
 pub use routing::finalize;
 pub use security_headers::{SecurityHeaders, SecurityHeadersLayer, X_BAUKIT_SESSION};
 pub use shedding::HTTP_REQUESTS_SHED_TOTAL;
+pub use webhook_count::{
+    WEBHOOK_REQUESTS_TOTAL, WebhookCount, WebhookCountLayer, count_webhooks, count_webhooks_by,
+};
 
 /// The request deadline type returned by [`current_deadline`].
 pub use baukit_resilience::Deadline;

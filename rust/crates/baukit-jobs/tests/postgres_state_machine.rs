@@ -3,12 +3,12 @@
 //! A reference model of `job_outbox` runs beside the real `PostgresJobStore`.
 //! `LIVE` jobs sit in the queue at once and three runner slots act on them:
 //! two share worker id `w1`, one is `w2`, the slots of `models/JobLease`.
-//! Transitions are claim, complete, fail, renew, a clock tick of a second or a
+//! Transitions are claim, complete, fail, renew, release, a clock tick of a second or a
 //! minute (a minute passes every lease), and a cancel of any job. A slot that
 //! never acts on its lease stalls. A terminal job is replaced by a new one, up
 //! to `JOBS` per case. The first case is a fixed sequence in which an earlier
 //! attempt completes too late, the others are random. After every step each
-//! call's result and every row's status, attempts and cancel flag must match
+//! call's result and every row's status, attempts, claims and cancel flag must match
 //! the model. A failure of a random case shrinks to the shortest transition
 //! sequence that still diverges.
 //!
@@ -27,7 +27,9 @@ use std::{
     time::Duration,
 };
 
-use baukit_jobs::{FailureDisposition, JobLease, JobStore as _, NewJob, PostgresJobStore};
+use baukit_jobs::{
+    FailureDisposition, JobLease, JobStore as _, NewJob, PostgresJobStore, ReleaseReason,
+};
 use jiff::{SignedDuration, Timestamp};
 use proptest::{
     prelude::*,
@@ -91,6 +93,7 @@ impl Status {
 struct Job {
     status: Status,
     attempts: u32,
+    claims: u64,
     run_after: i64,
     locked_by: Option<&'static str>,
     locked_until: i64,
@@ -102,6 +105,7 @@ impl Job {
         Self {
             status: Status::Pending,
             attempts: 0,
+            claims: 0,
             run_after: now,
             locked_by: None,
             locked_until: 0,
@@ -115,18 +119,18 @@ impl Job {
         self.cancel_requested = false;
     }
 
-    fn owned_by(&self, worker: &str, attempt: u32, now: i64) -> bool {
+    fn owned_by(&self, worker: &str, claim: u64, now: i64) -> bool {
         self.status == Status::Running
             && self.locked_by == Some(worker)
             && self.locked_until > now
-            && self.attempts == attempt
+            && self.claims == claim
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Lease {
     job: usize,
-    attempt: u32,
+    claim: u64,
 }
 
 /// What the store must answer for the step the model just took.
@@ -159,6 +163,7 @@ enum Transition {
     Tick(i64),
     Cancel(usize),
     Extend(usize),
+    Release { slot: usize, reason: ReleaseReason },
 }
 
 impl Model {
@@ -233,14 +238,12 @@ impl Model {
         };
         job.status = Status::Running;
         job.attempts += 1;
+        job.claims += 1;
         job.locked_by = Some(worker);
         job.locked_until = now + LEASE_MS;
-        let attempt = job.attempts;
+        let claim = job.claims;
         if let Some(held) = self.slots.get_mut(slot) {
-            *held = Some(Lease {
-                job: index,
-                attempt,
-            });
+            *held = Some(Lease { job: index, claim });
         }
         Expected::Claimed(Some(index))
     }
@@ -258,7 +261,7 @@ impl Model {
         let Some(job) = self.jobs.get_mut(lease.job) else {
             return Expected::Nothing;
         };
-        let owned = job.owned_by(worker, lease.attempt, now) && !job.cancel_requested;
+        let owned = job.owned_by(worker, lease.claim, now) && !job.cancel_requested;
         if owned {
             job.release(Status::Succeeded);
         }
@@ -278,7 +281,7 @@ impl Model {
         let Some(job) = self.jobs.get_mut(lease.job) else {
             return Expected::Nothing;
         };
-        let owned = job.owned_by(worker, lease.attempt, now);
+        let owned = job.owned_by(worker, lease.claim, now);
         if owned {
             job.locked_until = now + LEASE_MS;
         } else {
@@ -295,7 +298,7 @@ impl Model {
         let Some(job) = self.jobs.get_mut(lease.job) else {
             return Expected::Nothing;
         };
-        if !job.owned_by(worker, lease.attempt, now) {
+        if !job.owned_by(worker, lease.claim, now) {
             return Expected::Released(None);
         }
         if retryable && job.cancel_requested {
@@ -309,6 +312,28 @@ impl Model {
             job.release(Status::Failed);
             Expected::Released(Some(FailureDisposition::Failed))
         }
+    }
+
+    fn give_back(&mut self, slot: usize, reason: ReleaseReason) -> Expected {
+        let now = self.now;
+        let Some((lease, worker)) = self.take_lease(slot) else {
+            return Expected::Nothing;
+        };
+        let Some(job) = self.jobs.get_mut(lease.job) else {
+            return Expected::Nothing;
+        };
+        if !job.owned_by(worker, lease.claim, now) || job.cancel_requested {
+            return Expected::Released(None);
+        }
+        if reason != ReleaseReason::DeferredPastCap {
+            job.attempts -= 1;
+        } else if job.attempts >= MAX_ATTEMPTS {
+            job.release(Status::Failed);
+            return Expected::Released(Some(FailureDisposition::Failed));
+        }
+        job.release(Status::Pending);
+        job.run_after = now;
+        Expected::Released(Some(FailureDisposition::Retry))
     }
 
     fn request_cancellation(&mut self, index: usize) -> bool {
@@ -345,7 +370,7 @@ impl Model {
         let cancelled = holder.and_then(|slot| {
             let (lease, worker) = self.take_lease(slot)?;
             let job = self.jobs.get_mut(index)?;
-            let owned = job.owned_by(worker, lease.attempt, now);
+            let owned = job.owned_by(worker, lease.claim, now);
             if owned {
                 job.release(Status::Cancelled);
             }
@@ -356,6 +381,14 @@ impl Model {
             cancelled,
         }
     }
+}
+
+fn release_reason() -> impl Strategy<Value = ReleaseReason> {
+    prop_oneof![
+        Just(ReleaseReason::Shutdown),
+        Just(ReleaseReason::Deferred),
+        Just(ReleaseReason::DeferredPastCap),
+    ]
 }
 
 struct JobMachine;
@@ -378,6 +411,8 @@ impl ReferenceStateMachine for JobMachine {
             1 => (0..JOBS).prop_map(Transition::Cancel),
             1 => Just(Transition::Tick(SECOND_MS)),
             1 => (0..SLOTS).prop_map(Transition::Extend),
+            1 => (0..SLOTS, release_reason())
+                .prop_map(|(slot, reason)| Transition::Release { slot, reason }),
         ]
         .boxed()
     }
@@ -394,6 +429,7 @@ impl ReferenceStateMachine for JobMachine {
             }
             Transition::Cancel(pick) => model.cancel(pick),
             Transition::Extend(slot) => model.extend(slot),
+            Transition::Release { slot, reason } => model.give_back(slot, reason),
         };
         model
     }
@@ -408,7 +444,7 @@ struct System {
 
 /// P-10: a job only reaches `succeeded` through a completion by its latest attempt.
 /// Guards: baukit_jobs::store::lease::finish_on
-/// Mutant: crates/baukit-jobs/src/store/lease.rs: `owned_lease_predicate!("$5")` -> `owned_lease_predicate!("GREATEST($5, attempts)")`
+/// Mutant: crates/baukit-jobs/src/store/lease.rs: `owned_lease_predicate!("$5")` -> `owned_lease_predicate!("GREATEST($5, claims)")`
 #[test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 fn succeeded_jobs_were_completed_by_their_latest_attempt() -> Result<(), Box<dyn Error>> {
@@ -528,6 +564,12 @@ async fn apply(
             }
             None => Expected::Nothing,
         },
+        Transition::Release { slot, reason } => match take(system, slot) {
+            Some(lease) => {
+                Expected::Released(system.store.release(&lease, now, reason, now).await?)
+            }
+            None => Expected::Nothing,
+        },
     };
     if found != model.expected {
         return Err(format!("store answered {found:?}, model {:?}", model.expected).into());
@@ -599,22 +641,32 @@ async fn cancel(
 }
 
 async fn assert_rows(pool: &PgPool, ids: &[Uuid], model: &Model) -> Result<(), Box<dyn Error>> {
-    let rows: Vec<(Uuid, String, i32, bool)> = sqlx::query_as(
-        "SELECT id, status, attempts, cancel_requested_at IS NOT NULL FROM job_outbox",
+    let rows: Vec<(Uuid, String, i32, i64, bool)> = sqlx::query_as(
+        "SELECT id, status, attempts, claims, cancel_requested_at IS NOT NULL FROM job_outbox",
     )
     .fetch_all(pool)
     .await?;
     if rows.len() != model.jobs.len() {
         return Err(format!("{} rows, model has {}", rows.len(), model.jobs.len()).into());
     }
-    for (id, status, attempts, cancel_requested) in rows {
+    for (id, status, attempts, claims, cancel_requested) in rows {
         let index = ids
             .iter()
             .position(|known| *known == id)
             .ok_or("unknown row")?;
         let job = model.jobs.get(index).ok_or("job out of range")?;
-        let found = (status.as_str(), u32::try_from(attempts)?, cancel_requested);
-        let expected = (job.status.name(), job.attempts, job.cancel_requested);
+        let found = (
+            status.as_str(),
+            u32::try_from(attempts)?,
+            u64::try_from(claims)?,
+            cancel_requested,
+        );
+        let expected = (
+            job.status.name(),
+            job.attempts,
+            job.claims,
+            job.cancel_requested,
+        );
         if found != expected {
             return Err(format!("job {index}: row {found:?}, model {expected:?}").into());
         }

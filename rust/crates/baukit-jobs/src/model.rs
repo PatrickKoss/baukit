@@ -42,8 +42,12 @@ pub struct Job {
     pub payload: Value,
     /// Current lifecycle state.
     pub status: JobStatus,
-    /// Number of successful claims, including the current attempt.
+    /// Claims that count against `max_attempts`, including the current one. A release that gives
+    /// its attempt back lowers it, and a requeue starts it at zero again.
     pub attempts: u32,
+    /// All claims of this job so far. It only grows, and each [`crate::JobLease`] carries the
+    /// value of its claim.
+    pub claims: u64,
     /// Maximum number of claims before terminal failure.
     pub max_attempts: u32,
     /// Earliest time a pending job may be claimed.

@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     future::Future,
+    num::NonZeroU32,
     sync::Arc,
 };
 
@@ -68,6 +69,10 @@ pub struct ApiToken {
     pub display_prefix: String,
     /// Permissions stored with the token.
     pub grants: BTreeSet<String>,
+    /// Most writes on one day in UTC, or `None` for no limit.
+    pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most units to spend on one day in UTC, or `None` for no limit.
+    pub spend_limit_per_day: Option<NonZeroU32>,
     /// When the token was issued.
     pub created_at: Timestamp,
     /// When the token stops being accepted. The service issues no token without it, but the column
@@ -99,6 +104,10 @@ pub struct NewApiToken {
     /// A token carries 1 to 64, each `<resource>:<action>` as
     /// [`Permission`](crate::access::Permission) describes.
     pub grants: BTreeSet<String>,
+    /// Most writes on one day in UTC, or `None` for no limit.
+    pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most units to spend on one day in UTC, or `None` for no limit.
+    pub spend_limit_per_day: Option<NonZeroU32>,
 }
 
 impl NewApiToken {
@@ -113,7 +122,23 @@ impl NewApiToken {
             name: name.into(),
             expires_at,
             grants: permissions.into_iter().map(Into::into).collect(),
+            write_limit_per_day: None,
+            spend_limit_per_day: None,
         }
+    }
+
+    /// Limits how many writes the token may make on one day in UTC.
+    #[must_use]
+    pub const fn with_write_limit_per_day(mut self, limit: NonZeroU32) -> Self {
+        self.write_limit_per_day = Some(limit);
+        self
+    }
+
+    /// Limits how much the token may spend on one day in UTC.
+    #[must_use]
+    pub const fn with_spend_limit_per_day(mut self, limit: NonZeroU32) -> Self {
+        self.spend_limit_per_day = Some(limit);
+        self
     }
 }
 
@@ -136,6 +161,10 @@ pub struct ApiTokenRecord {
     pub display_prefix: String,
     /// Validated grants to store in the same write as the digest.
     pub grants: BTreeSet<String>,
+    /// Most writes on one day in UTC, or `None` for no limit.
+    pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most units to spend on one day in UTC, or `None` for no limit.
+    pub spend_limit_per_day: Option<NonZeroU32>,
     /// When the token was issued.
     pub created_at: Timestamp,
     /// When the token stops being accepted.
@@ -680,6 +709,8 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount, C: Clock>
                     secret_hash: generated.secret_hash().to_vec(),
                     display_prefix: generated.display_prefix().to_owned(),
                     grants: request.grants,
+                    write_limit_per_day: request.write_limit_per_day,
+                    spend_limit_per_day: request.spend_limit_per_day,
                     created_at: now,
                     expires_at: request.expires_at,
                 },

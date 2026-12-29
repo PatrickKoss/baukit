@@ -2147,7 +2147,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2876 backend/crates/snapshot-app-api/src/access.rs
+=== 2957 backend/crates/snapshot-app-api/src/access.rs
 //! Who may use which route. Every route of the public API needs a rule here.
 
 use axum::http::Method;
@@ -2171,7 +2171,7 @@ const DELETE: Access = Granted(&[ITEMS_DELETE]);
 ///
 /// `Public` also marks the routes that check their caller themselves:
 ///
-/// - `/auth/session/*` checks the session cookie and the origin.
+/// - `/auth/session/*` checks the origin, and `refresh` and `logout` also the session cookie.
 /// - `/mcp` checks an access token of its own audience, and answers 405 to GET and DELETE.
 pub const ROUTES: &[Route] = &[
     (Method::GET, "/items", READ),
@@ -2198,6 +2198,7 @@ pub const ROUTES: &[Route] = &[
     (Method::POST, "/agent-grants/{id}/reconnect", SessionOnly),
     (Method::GET, "/.well-known/security.txt", Public),
     (Method::POST, "/telemetry/v1/logs", Public),
+    (Method::POST, "/auth/session/return", Public),
     (Method::POST, "/auth/session/exchange", Public),
     (Method::POST, "/auth/session/refresh", Public),
     (Method::POST, "/auth/session/logout", Public),
@@ -3357,13 +3358,15 @@ impl ActivityAction for ItemActivity {
     }
 }
 
-=== 3470 backend/crates/snapshot-app-ports/src/lib.rs
+=== 3652 backend/crates/snapshot-app-ports/src/lib.rs
 pub mod activity;
 pub mod permissions;
 
 use std::future::Future;
 
-use baukit_auth::{access::Caller, client_grant::GrantRequired};
+use baukit_auth::{
+    access::Caller, client_grant::GrantRequired, credential_usage::GrantLimitReached,
+};
 
 use snapshot_app_domain::InternalUser;
 use snapshot_app_domain::Item;
@@ -3440,6 +3443,9 @@ pub enum RepositoryError {
     InactiveToken,
     #[error("the caller lacks the permission")]
     PermissionDenied,
+    /// The API token or OAuth client used up its writes of this day.
+    #[error(transparent)]
+    GrantLimitReached(GrantLimitReached),
     #[error("item already exists")]
     Conflict,
     /// The cursor is below the owner's purge horizon or above its counter; pull again from zero.
@@ -4741,6 +4747,103 @@ CREATE INDEX IF NOT EXISTS baukit_activity_entries_occurred_at
 -- The merge of repeated edits raises item_count. Nothing else changes an entry.
 REVOKE UPDATE ON baukit_activity_feeds, baukit_activity_entries FROM snapshot_app_app;
 GRANT UPDATE (item_count) ON baukit_activity_entries TO snapshot_app_app;
+
+=== 2795 backend/migrations/0036_baukit_auth_credential_limits.sql
+-- Reference schema for the daily limits of writes and spending of API tokens and connected OAuth
+-- clients, which baukit-auth's Caller::recheck and Caller::reserve_spend count and enforce.
+--
+-- Copy it after 0001_baukit_auth_api_tokens.sql and 0007_baukit_auth_client_grants.sql. It leaves out a
+-- table that the product does not have. A product that adds the second table later applies this file
+-- once more after it.
+--
+-- NULL is no limit. credential_id is the id of a row in api_tokens or client_grants. day is a day in
+-- UTC. The daily purge deletes a count and a hold after 30 days. operation_id is the product's id of
+-- the operation that spends, and returned_at is set when its units went back to the day.
+--
+-- Baukit does not own the owner table and cannot name it here. Join ownership in a product migration
+-- so erasing an owner erases their counts and holds:
+--
+--     ALTER TABLE credential_usage
+--         ADD CONSTRAINT credential_usage_owner_fk
+--         FOREIGN KEY (owner_id) REFERENCES <owner table> (id) ON DELETE CASCADE NOT VALID;
+--     ALTER TABLE credential_usage VALIDATE CONSTRAINT credential_usage_owner_fk;
+--
+-- and the same for spend_holds.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE IF EXISTS api_tokens
+    ADD COLUMN IF NOT EXISTS write_limit_per_day BIGINT
+    CHECK (write_limit_per_day BETWEEN 1 AND 4294967295),
+    ADD COLUMN IF NOT EXISTS spend_limit_per_day BIGINT
+    CHECK (spend_limit_per_day BETWEEN 1 AND 4294967295);
+
+ALTER TABLE IF EXISTS client_grants
+    ADD COLUMN IF NOT EXISTS write_limit_per_day BIGINT
+    CHECK (write_limit_per_day BETWEEN 1 AND 4294967295),
+    ADD COLUMN IF NOT EXISTS spend_limit_per_day BIGINT
+    CHECK (spend_limit_per_day BETWEEN 1 AND 4294967295);
+
+CREATE TABLE IF NOT EXISTS credential_usage (
+    owner_id UUID NOT NULL,
+    credential_id UUID NOT NULL,
+    day DATE NOT NULL,
+    writes BIGINT NOT NULL DEFAULT 0 CHECK (writes >= 0),
+    spent BIGINT NOT NULL DEFAULT 0 CHECK (spent >= 0),
+    PRIMARY KEY (owner_id, credential_id, day)
+);
+
+COMMENT ON TABLE credential_usage IS
+    'What each API token and OAuth client wrote and spent on a day, counted by baukit-auth::access::Caller';
+
+CREATE INDEX IF NOT EXISTS credential_usage_day_idx ON credential_usage (day);
+
+CREATE TABLE IF NOT EXISTS spend_holds (
+    owner_id UUID NOT NULL,
+    operation_id UUID NOT NULL,
+    credential_id UUID NOT NULL,
+    day DATE NOT NULL,
+    units BIGINT NOT NULL CHECK (units BETWEEN 1 AND 4294967295),
+    returned_at TIMESTAMPTZ,
+    PRIMARY KEY (owner_id, operation_id)
+);
+
+COMMENT ON TABLE spend_holds IS
+    'The units that one operation counted in credential_usage.spent, so they are returned at most once';
+
+CREATE INDEX IF NOT EXISTS spend_holds_day_idx ON spend_holds (day);
+
+=== 627 backend/migrations/0037_credential_usage_owner.sql
+-- The daily counts of writes and spending, and the spend holds, end with the account they belong to.
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE credential_usage
+    ADD CONSTRAINT credential_usage_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES user_identities (user_id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE credential_usage VALIDATE CONSTRAINT credential_usage_owner_fk;
+
+ALTER TABLE spend_holds
+    ADD CONSTRAINT spend_holds_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES user_identities (user_id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE spend_holds VALIDATE CONSTRAINT spend_holds_owner_fk;
+
+=== 615 backend/migrations/0039_baukit_jobs_claims.sql
+-- Count the claims of a job, so that every lease has its own number.
+--
+-- A claim adds one, and no other statement writes the column. `attempts` goes
+-- down when a release gives an attempt back and starts at zero after a requeue,
+-- so the store compares `claims` in every write that needs a lease. Copy this
+-- file after 0010_baukit_jobs_trace_seq.sql and apply it before the first worker
+-- of this version starts.
+--
+-- A constant default does not rewrite the table.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE job_outbox ADD COLUMN IF NOT EXISTS claims BIGINT NOT NULL DEFAULT 0;
 
 === 326 backend/permissions.json
 {

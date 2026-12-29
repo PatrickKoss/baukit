@@ -18,6 +18,7 @@ use crate::{
 };
 
 mod clock;
+mod detached_work;
 mod failure_log;
 mod future_size;
 mod late_claim;
@@ -805,6 +806,7 @@ fn fake_job(sequence: usize) -> Job {
         payload: json!({"sequence": sequence}),
         status: JobStatus::Running,
         attempts: 1,
+        claims: 1,
         max_attempts: 3,
         run_after: now,
         locked_by: Some("test-worker".to_owned()),

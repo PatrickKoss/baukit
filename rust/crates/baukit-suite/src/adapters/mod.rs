@@ -8,6 +8,8 @@ mod http_support;
 pub mod jobs;
 #[cfg(feature = "delivery")]
 pub mod peer;
+#[cfg(feature = "http")]
+mod peer_calls;
 #[cfg(feature = "postgres")]
 pub mod postgres;
 #[cfg(feature = "http")]

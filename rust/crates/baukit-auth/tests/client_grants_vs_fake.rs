@@ -1,11 +1,11 @@
 #![cfg(test)]
 //! Holds `InMemoryClientGrantStore` equal to `PostgresClientGrantStore` on generated command streams.
 
-use std::{collections::BTreeSet, error::Error};
+use std::{collections::BTreeSet, error::Error, num::NonZeroU32};
 
 use baukit_auth::client_grant::{
-    ClientGrant, ClientGrantChange, ClientGrantStore, NewClientGrant, PostgresClientGrantStore,
-    ReplacementGrant,
+    ClientGrant, ClientGrantChange, ClientGrantStore, LimitChange, NewClientGrant,
+    PostgresClientGrantStore, ReplacementGrant,
 };
 use baukit_test::{
     DifferentialConfig, DifferentialRng, DifferentialSubject, InMemoryClientGrantStore,
@@ -24,6 +24,7 @@ const CLIENTS: u64 = 2;
 const ISSUERS: u64 = 2;
 const MAX_OFFSET_S: u64 = 6;
 const MAX_LIFETIME_S: u64 = 3;
+const STREAMS: u64 = 256;
 
 #[derive(Clone, Copy, Debug)]
 struct Target {
@@ -45,6 +46,8 @@ enum Command {
         target: Target,
         labelled: bool,
         writes: bool,
+        write_limit: LimitChange,
+        spend_limit: LimitChange,
         lifetime_s: u64,
     },
     Revoke(Target),
@@ -66,7 +69,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
         at_s: rng.below(MAX_OFFSET_S),
     };
     let lifetime_s = 1 + rng.below(MAX_LIFETIME_S);
-    match rng.below(9) {
+    match rng.below(10) {
         0 | 1 => Command::Contact {
             target,
             issuer: rng.below(ISSUERS),
@@ -78,9 +81,11 @@ fn generate(rng: &mut DifferentialRng) -> Command {
             target,
             labelled: rng.below(4) > 0,
             writes: rng.below(2) == 0,
+            write_limit: limit_change(rng),
+            spend_limit: limit_change(rng),
             lifetime_s,
         },
-        4 => Command::Revoke(target),
+        4 | 8 => Command::Revoke(target),
         5 | 6 => Command::Reconnect {
             target,
             new: rng.below(NEW_GRANT_SLOTS),
@@ -90,6 +95,14 @@ fn generate(rng: &mut DifferentialRng) -> Command {
             owner: target.owner,
             at_s: target.at_s,
         },
+    }
+}
+
+fn limit_change(rng: &mut DifferentialRng) -> LimitChange {
+    match rng.below(4) {
+        0 => LimitChange::Keep,
+        1 => LimitChange::Remove,
+        _ => NonZeroU32::new(20).map_or(LimitChange::Remove, LimitChange::Set),
     }
 }
 
@@ -110,6 +123,15 @@ fn instant(offset_s: u64) -> Timestamp {
 
 fn permissions(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+fn replacement(slot: u64, at_s: u64, lifetime_s: u64) -> ReplacementGrant {
+    ReplacementGrant {
+        id: id(slot),
+        permissions: permissions(&["notes:read"]),
+        created_at: instant(at_s),
+        expires_at: instant(at_s + lifetime_s),
+    }
 }
 
 /// What a caller observes. A failure compares by kind, since its diagnostic is private to each
@@ -162,6 +184,8 @@ impl<S: ClientGrantStore> DifferentialSubject<Command> for Driver<S> {
                 target,
                 labelled,
                 writes,
+                write_limit,
+                spend_limit,
                 lifetime_s,
             } => store
                 .change(
@@ -170,6 +194,8 @@ impl<S: ClientGrantStore> DifferentialSubject<Command> for Driver<S> {
                     ClientGrantChange {
                         label: labelled.then(|| "Work laptop".to_owned()),
                         permissions: permissions(if writes { &["notes:write"] } else { &[] }),
+                        write_limit_per_day: write_limit,
+                        spend_limit_per_day: spend_limit,
                         expires_at: instant(MAX_OFFSET_S + target.at_s + lifetime_s),
                     },
                     instant(target.at_s),
@@ -192,12 +218,7 @@ impl<S: ClientGrantStore> DifferentialSubject<Command> for Driver<S> {
                 .reconnect(
                     owner_id(target.owner),
                     id(target.grant),
-                    ReplacementGrant {
-                        id: id(new),
-                        permissions: permissions(&["notes:read"]),
-                        created_at: instant(target.at_s),
-                        expires_at: instant(target.at_s + lifetime_s),
-                    },
+                    replacement(new, target.at_s, lifetime_s),
                 )
                 .await
                 .map(Observed::Reconnected),
@@ -230,7 +251,10 @@ async fn memory_store_matches_postgres_on_generated_streams()
     let fixture = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
     let pool = PgPool::connect(fixture.connection_url()).await?;
     assert_differential(
-        DifferentialConfig::default(),
+        DifferentialConfig {
+            seeds: STREAMS,
+            ..DifferentialConfig::default()
+        },
         || generate,
         async || emptied(&pool).await,
         memory,
@@ -243,10 +267,16 @@ async fn memory_store_matches_postgres_on_generated_streams()
 async fn generated_streams_reach_every_outcome() {
     let mut rng = DifferentialRng::new(1);
     let mut outcomes = BTreeSet::new();
-    for _ in 0..20 {
+    for _ in 0..STREAMS {
         let mut driver = memory().await.expect("driver");
         for _ in 0..DifferentialConfig::default().steps {
             let observed = driver.apply(&generate(&mut rng)).await;
+            if let Observed::Reconnected(Some(grant)) = &observed
+                && grant.write_limit_per_day.is_some()
+                && grant.spend_limit_per_day.is_none()
+            {
+                outcomes.insert("kept the limit");
+            }
             outcomes.insert(match observed {
                 Observed::Contacted(grant) if grant.revoked_at.is_some() => "contacted revoked",
                 Observed::Contacted(grant) if grant.last_used_at.is_some() => "contacted used",
@@ -265,6 +295,7 @@ async fn generated_streams_reach_every_outcome() {
         "changed",
         "revoked",
         "kept the label",
+        "kept the limit",
         "listed several",
         "failed",
     ] {

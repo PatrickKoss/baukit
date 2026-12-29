@@ -507,7 +507,7 @@ fn rust_files(directory: &Path) -> anyhow::Result<Vec<std::path::PathBuf>> {
 #[test]
 fn crate_destinations_match_the_guarded_clients_in_baukit_crates() -> anyhow::Result<()> {
     let pattern = Regex::new(
-        r#"Guarded(?:Client|Connector|GrpcChannel)::(?:new|with_resolver)\(\s*(?:"([^"]+)"|([A-Z_]+))"#,
+        r#"(?:Guarded(?:Client|Connector|GrpcChannel)|UnguardedCalls)::(?:new|with_resolver)\(\s*(?:"([^"]+)"|([A-Z_]+))"#,
     )?;
     let constant = Regex::new(r#"const ([A-Z_]+): &str = "([^"]+)";"#)?;
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust/crates");

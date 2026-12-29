@@ -163,5 +163,5 @@ Golden traces in `traces/`:
 - A payload outlives its period by up to the time span of its segment, so the job limits that span.
 - The model loses no object after a successful read back. A second copy is a decision for operations.
 - The model also passes when the commit does not compare the anchor of rule 4, with two entries and two faults. The
-  look at the segment row already stops a stale run. The code still compares it, because a second table
-  cannot show that the entries left in order.
+  look at the segment row already stops a stale run. The comparison is a
+  second guard for the order of the chain.

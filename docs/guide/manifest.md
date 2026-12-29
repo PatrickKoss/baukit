@@ -149,6 +149,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `android_emulator_port` | even integer 5556 to 5810 | picked from the name | First emulator console port. Mobile only. |
 | `android_emulators` | integer 1 to 4 | `2` | Emulators the gate boots. Mobile only. |
 | `android_wifi` | bool | `false` | Gives each emulator its own Wi-Fi network. Mobile only. |
+| `android_engine` | `"google"` or `"apksim"` | `"google"` | Program that plays the Android device of the QA targets and the gate. `apksim` runs the app in a container and needs Docker on Linux. Flows with the tag `google-only` still run on Google's emulator. Build its image once per host with `bash mobile/scripts/qa/android-apksim-image.sh build`. `make <target> ANDROID_ENGINE=<name>` and the variable `BAUKIT_QA_ANDROID_ENGINE` win over it, in that order. Mobile only. |
 | `shared` | list of globs | `[]` | Extra paths whose change runs the full gate. |
 | `affected_replaces` | list of globs from `[quality.affected]` | `[]`; `baukit new` writes `mobile/.maestro/**` with mobile | Globs that replace the wider ones instead of adding to them. |
 | `shell_lint_exclude` | list of globs | `[]` | Shell scripts `repo-lint.sh shell-lint` skips in a Git checkout. Applies to both profiles. |
@@ -158,7 +159,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `disk` | table | `floor_gb = 40` | Read by `scripts/gate.py` only. `floor_gb` and `[quality.disk.step_floor_gb]`. |
 | `jobserver` | bool | `false` | Read by `scripts/gate.py` only. Shares one cargo jobserver FIFO across steps; `BAUKIT_GATE_JOBSERVER=on` sets it for one run. |
 | `emulator_steps` | list of step names | `[]` | Read by `scripts/gate.py` only. Steps that boot emulators, on top of `android-boot` and `android-e2e`. Other steps do not get the emulator settings, such as `BAUKIT_QA_ANDROID_EMULATORS`. |
-| `emulator_cores` | integer above 0 | 2 per emulator | Read by `scripts/gate.py` only. Cores an emulator step waits for. `BAUKIT_GATE_EMULATOR_CORES` overrides it. |
+| `emulator_cores` | integer above 0 | 2 per emulator | Read by `scripts/gate.py` only. Cores an emulator step waits for. The gate holds them back as soon as only steps with a median of up to 120 s are left before the emulator step. Until the emulator step asks for them, steps as short may use them. `BAUKIT_GATE_EMULATOR_CORES` overrides it. |
 | `min_cores` | table of step name to integer | `{}` | Read by `scripts/gate.py` only. Cores a step waits for before it starts. |
 | `max_cores` | table of step name to integer | gate default for device and browser steps | Read by `scripts/gate.py` only. Most worker cores a step gets; its `step_costs` cores come on top. Must not be below the step's `min_cores`. `--plan` marks each default. A browser worker takes two cores, so `playwright = 6` starts 3. |
 

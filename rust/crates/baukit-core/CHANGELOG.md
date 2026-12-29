@@ -10,6 +10,10 @@ All notable changes to `baukit-core` are documented here.
 - `error_text::into_sqlx_error` puts an error into a `sqlx::Error` and keeps its cause for the log, without values of a row.
 - `error_text::sqlx_error_without_values` takes the values of a row out of the texts of a `sqlx::Error`. The variant, SQLSTATE, table, constraint and kind stay, so callers match on it as before.
 
+### Changed
+
+- `capture::scope` holds its future once instead of twice. It is a plain function that returns a future now, and calls to it stay the same.
+
 ## [0.52.0] - 2026-12-25
 
 ### Added

@@ -2,10 +2,14 @@
 //! every column of the database for its subject and ids. A product that adds such a table adds a
 //! row to `seed`.
 
-use std::{error::Error, path::PathBuf, sync::Arc};
+use std::{error::Error, num::NonZeroU32, path::PathBuf, sync::Arc};
 
-use baukit_auth::{NewApiToken, Principal};
-use baukit_core::error_text::error_without_values;
+use baukit_auth::{
+    NewApiToken, Principal,
+    access::{Caller, Permission},
+    credential_usage::Spend,
+};
+use baukit_core::{clock::SystemClock, error_text::error_without_values};
 use baukit_data_subject::consent::{
     ConsentChange, ConsentDecision, ConsentSource, ConsentStore as _, PolicyVersion, Purpose,
 };
@@ -126,8 +130,11 @@ async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
     let accounts = PostgresUserRepository::new(pool.clone(), store.clone());
     let credentials = product_credentials(pool, &accounts)?;
     let expires_at = Timestamp::now() + SignedDuration::from_hours(24);
-    let token = NewApiToken::new("script", ["items:read"], expires_at);
-    credentials.tokens.issue(user.id, token).await?;
+    let token = NewApiToken::new("script", ["items:write"], expires_at)
+        .with_write_limit_per_day(NonZeroU32::MAX)
+        .with_spend_limit_per_day(NonZeroU32::MAX);
+    let token = credentials.tokens.issue(user.id, token).await?.token;
+    let script = Caller::from_principal(&Principal::from_api_token(SUBJECT, token));
     let agent = Principal::new(SUBJECT)
         .with_scopes(["items:read"])
         .with_client(
@@ -137,7 +144,23 @@ async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
     credentials.grants.caller(user.id, &agent).await?;
     let items = PostgresItemRepository::new(pool.clone());
     let item = Item::new(Uuid::now_v7(), SUBJECT, "item")?;
-    sessions::system_writes(items.create(&sessions::caller(), item)).await?;
+    let created = sessions::system_writes(items.create(&sessions::caller(), item)).await?;
+    let item = Item {
+        name: "renamed by the script".to_owned(),
+        ..created
+    };
+    let renamed = sessions::system_writes(items.update(&script, item)).await?;
+    renamed.ok_or("the script renames the item")?;
+    let spend = Spend {
+        operation_id: Uuid::now_v7(),
+        units: 1,
+    };
+    let needed = [Permission::new("items:write")];
+    let mut transaction = pool.begin().await?;
+    script
+        .reserve_spend(&mut transaction, user.id, &needed, spend, &SystemClock)
+        .await?;
+    transaction.commit().await?;
     let consent = ConsentChange {
         purpose: Purpose::new("analytics")?,
         decision: ConsentDecision::Granted,

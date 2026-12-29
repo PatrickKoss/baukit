@@ -485,7 +485,7 @@ try {
 - `token` is the secret, and only this answer holds it. Keep it in the state of the page that shows it. Never put it into storage, a query cache, a URL, a log or an analytics event.
 - `groupPermissions(known, held)` puts a scope that the server no longer lists into the group `unknown`. Show it, so that a person can remove it.
 - `addedRisks(known, before, selected)` names the added scopes that delete, send, spend or fetch.
-- `grantChange(grant, form)` builds the whole body of a change, with the old value where the person changed nothing.
+- `grantChange(grant, form)` builds the whole body of a change, with the old value where the person changed nothing. It leaves `writeLimitPerDay` and `spendLimitPerDay` out, and the server then keeps the limits. `null` removes one.
 - `credentialState` tells `active`, `expires_soon`, `expired` and `revoked` apart. `expires_soon` starts 7 days before the expiry.
 - After the failure `no_answer` the server may have done the change. Load the list again before another try.
 

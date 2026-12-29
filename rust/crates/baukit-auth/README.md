@@ -425,6 +425,13 @@ match grants.caller(owner_id, principal).await {
   Call these and `reconnect` only for the user's own session.
 - A revoked or expired grant keeps the client out, also when it signs in again. `reconnect` gives it a
   new grant with a new id and the default permissions. The old id never works again.
+- `with_own_clients(["shop-extension"], &[NOTES_READ, NOTES_WRITE])` names clients that the product
+  ships and that are no session, such as a browser extension, a command-line tool with the device flow
+  or a hub that signs in to the products it connects. Their grant starts with these permissions, cut
+  to the scopes of the token. Call it once per list, so a public browser extension does not start with
+  the permissions of a hub. Without it they can only read until the user allows more. The user can
+  limit and revoke them like any other client. Never put them into `with_first_party_clients`, which
+  gives every right of the user, also to delete the account.
 - A token without an issuer or a client id is refused. Name the claim that holds the client with
   `PrincipalClaimMapping`.
 - When the store fails, `caller` returns `ClientGrantError::Storage`. Refuse the request.
@@ -441,6 +448,8 @@ ALTER TABLE client_grants
     FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE NOT VALID;
 ALTER TABLE client_grants VALIDATE CONSTRAINT client_grants_owner_fk;
 ```
+
+The store also needs the columns of [the daily write limit](#daily-write-limit).
 
 `erase_owner_client_grants` deletes the grants of one account when the owner row stays. Never purge a
 revoked or expired grant that has no `replaced_at`. Without its row the client counts as new and gets
@@ -570,21 +579,106 @@ async fn delete_note(
 - A revoke waits until the transaction ends, so keep that time short, and never call another service
   while you hold the row.
 - It covers API tokens too, for their revoke and their expiry. A session passes without a query.
+- It reads the tokens from `api_tokens`. A product with its own token table reads the row itself, with
+  `FOR SHARE` and the owner or tenant in the `WHERE` clause, and passes it as `OwnTokenRow` to
+  `Caller::recheck_own_token`, or to `recheck_own_token` in a job. The docs of the method have the
+  code.
 - An account erasure takes its locks in the order of the writes, or the two can deadlock:
   1. the row that the product's writes lock first, such as the sync counter of the owner, with
      `SELECT ... FOR UPDATE`
   2. the product's own rows
   3. `erase_owner_client_grants` and `erase_owner_api_tokens`
-  4. the audit entries and the row that the foreign keys of grants and tokens point at
+  4. `erase_owner_spend_holds`, then `erase_owner_credential_usage`
+  5. the audit entries and the row that the foreign keys of grants, tokens and counts point at
 
-  Don't lock the row of step 4 first. A reconnect holds its grant and then waits for that row.
+  When the writes lock the row of step 5 first, the erasure does too. An insert into a table with a
+  foreign key to that row locks it, and so does the first counted write of a day. A reconnect holds its
+  grant and then waits for that row, so each change of a grant then has to run in the security feed of
+  `baukit-erasure`, whose store takes the subject lock of the erasure before its first row. Without
+  such a scope, keep the row in step 5. A counted write then holds its credential and waits for the row.
   A cascade from the owner row does not keep that order, so delete the product's rows first.
 - `RecheckError` is an answer: 403 `grant_required`, 401 for an API token that ended, 403
-  `permission_denied`, or 503 when the row cannot be read.
+  `permission_denied`, 429 `grant_limit_reached`, or 503 when the row cannot be read.
 - A job stores `Caller::via` in its payload and calls `recheck_credential` in the transaction that does
-  its work. End the job as cancelled when that fails with anything but `RecheckError::Database`.
+  its work. End the job as cancelled when that fails with anything but `RecheckError::Database` and
+  `RecheckError::LimitReached`. After `LimitReached`, run the job again from `resets_at`.
 - For a mail or a call to another service, check in the transaction that claims the send. A revoke
   stops new actions at once. It does not undo what was sent.
+
+### Daily write limit
+
+`write_limit_per_day` on a `ClientGrant` and an `ApiToken` limits how many writes the credential makes
+on one day in UTC. `None` is no limit, and new credentials have none. Set it with
+`NewApiToken::with_write_limit_per_day` or with `ClientGrantChange`, only for the user's own session.
+There `LimitChange::Keep` leaves the stored limit, so an app that does not know the field takes no
+limit away. A reconnect keeps the
+limit and starts again at zero writes.
+
+Both limits of a credential need the tables of this crate, `client_grants` and `api_tokens`. A
+product that keeps API tokens in a table of its own has neither limit for them.
+
+`Caller::recheck` and `recheck_credential` count one write when `needed` has an action other than
+`read`, in the transaction of the write. A rollback takes the count back. **A write that never calls
+them is not counted and has no limit.** One transaction that calls them twice counts two writes. A
+session is never counted.
+
+At the limit the write gets 429 with the code `grant_limit_reached`:
+
+```json
+{
+  "error": {
+    "code": "grant_limit_reached",
+    "message": "The daily limit of 20 writes is reached. The next write is possible at 2027-01-01T00:00:00Z.",
+    "details": {
+      "limit": 20,
+      "resetsAt": "2027-01-01T00:00:00Z",
+      "manageUrl": "https://app.example/settings/agents"
+    }
+  }
+}
+```
+
+The answer has no `Retry-After` header, so a client that waits and repeats on its own does not try
+again. Reads go on. The rate limiter answers another code.
+
+On PostgreSQL, copy `POSTGRES_CREDENTIAL_LIMITS_MIGRATION_SQL`
+(`migrations/0008_baukit_auth_credential_limits.sql`) after the migrations of the tokens and the
+grants, and add the owner key:
+
+```sql
+ALTER TABLE credential_usage
+    ADD CONSTRAINT credential_usage_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE credential_usage VALIDATE CONSTRAINT credential_usage_owner_fk;
+```
+
+Add the same key to `spend_holds`.
+
+`erase_owner_credential_usage` deletes the counts of one account when the owner row stays. `purges`
+deletes a count 30 days after its day.
+
+### Daily spending limit
+
+`spend_limit_per_day` limits what the credential spends on one day in UTC, in credits or another unit of the
+product. `None` is no limit. Set it like the write limit.
+
+Call `Caller::reserve_spend` instead of `Caller::recheck` in the transaction that writes the operation. It checks
+the permissions, counts one write and adds the units under the limit. **A spend that never calls it has no limit.**
+
+- `Spend::operation_id` is the product's ID of the operation, the same in every retry. A repeat answers
+  `SpendHold::Repeated` and counts nothing. The ID of another spend or of a returned one gets 409
+  `operation_id_reused`.
+- Above the limit the call answers `grant_limit_reached` like a write. Roll the transaction back.
+- `return_spend` gives the units back to the day on which they were counted, at most once. Call it when the
+  operation spends nothing in the end.
+- Count the units that you reserve, not the ones that you settle.
+
+The reservation at the credit service is a call to another server, so it comes after the commit. The
+[platform guide](../../../docs/platform/platform-receiver.md#a-daily-spending-limit) has the order and what a crash
+leaves behind.
+
+`erase_owner_spend_holds` deletes the holds of one account. Call it before `erase_owner_credential_usage`, because a
+spend locks its hold before the count. `purges` deletes a hold 30 days after its day.
 
 The model [GrantRevoke](../../../models/GrantRevoke/README.md) covers the order of a check, a write, a
 job, a revoke and a reconnect.
@@ -753,6 +847,8 @@ Without this key, a token created by a request that ends after the erasure stays
 Without the key, call `insert_api_token` on the connection of a `baukit_erasure::begin_fenced_write`
 transaction.
 
+The store also needs the columns of [the daily write limit](#daily-write-limit).
+
 A product that wants the database to reject unknown grants adds its own `CHECK` on `grants`.
 
 ```rust,no_run
@@ -916,11 +1012,12 @@ code and verifier to the backend, and keeps only the short-lived access token
 in memory. Setup in a generated backend is in the
 [auth guide](../../../docs/guide/auth.md).
 
-`router(state)` builds three routes under `BROWSER_SESSION_PATH_PREFIX`
+`router(state)` builds four routes under `BROWSER_SESSION_PATH_PREFIX`
 (`/auth/session`):
 
 | Route | Does |
 |---|---|
+| `POST /auth/session/return` | Keeps the page `route`, whose address holds a one-time code, for the tab with `returnKey` in an encrypted cookie for 30 minutes. It needs no session. An exchange with the same `returnKey` answers it as `returnRoute`. |
 | `POST /auth/session/exchange` | Redeems `code`, `codeVerifier` and `redirectUri` at the IdP, stores the session and sets the cookie. |
 | `POST /auth/session/refresh` | Rotates the cookie and returns a new access token. A `401` leaves the cookie as it is, because a sign-in in another tab may have replaced it by the time the answer arrives. |
 | `POST /auth/session/logout` | Deletes the family, revokes the refresh token at the IdP, clears the cookie, and returns `endSessionUrl` when the IdP has one, or `204` otherwise. A replaced cookie that a refresh would treat as reuse revokes the family and answers `204`. |

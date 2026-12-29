@@ -1,11 +1,12 @@
 import { expect, it } from 'vitest';
 
-import { parseSignInReturn } from './routes';
+import { parseHeldPage, parseSignInReturn } from './routes';
 
 it.each(['/', '/?page=delete-profile', '/?page=settings', '/?item=item-1'])(
   'opens the page %s after the sign-in',
   (route) => {
     expect(parseSignInReturn(route)).toBe(route);
+    expect(parseHeldPage(route)).toBeNull();
   },
 );
 

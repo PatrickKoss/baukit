@@ -81,6 +81,7 @@ async fn database() -> TestResult<(baukit_test::PostgresTestContainer, PgPool)> 
         baukit_jobs::POSTGRES_MIGRATION_0008_SQL,
         baukit_jobs::POSTGRES_MIGRATION_0009_SQL,
         baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
+        baukit_jobs::POSTGRES_MIGRATION_0011_SQL,
         SUITE_MIGRATION_SQL,
         SUITE_RUNTIME_MIGRATION_SQL,
         SUITE_LOCK_ORDER_MIGRATION_SQL,

@@ -9,16 +9,19 @@ use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Row as _, Transaction, po
 use uuid::Uuid;
 
 use super::{
-    ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError,
+    ClientGrant, ClientGrantChange, ClientGrantStore, ClientGrantStoreError, LimitChange,
     MAX_LISTED_CLIENT_GRANTS, NewClientGrant, ReplacementGrant,
 };
 use crate::{
-    ApiTokenAuditAccount, OwnerIdIsSubject, api_token::permission_codes, store_audit::StoreAudit,
+    ApiTokenAuditAccount, OwnerIdIsSubject,
+    api_token::permission_codes,
+    credential_usage::{limit_from_sql, limit_to_sql},
+    store_audit::StoreAudit,
 };
 
 macro_rules! grant_columns {
     () => {
-        "id, owner_id, issuer, client_id, label, permissions, resources <> '{}'::jsonb AS narrowed,
+        "id, owner_id, issuer, client_id, label, permissions, write_limit_per_day, spend_limit_per_day, resources <> '{}'::jsonb AS narrowed,
          created_at, expires_at, last_used_at, revoked_at"
     };
 }
@@ -217,7 +220,9 @@ where
         let account = self.account_of(owner_id).await?;
         let mut transaction = self.begin().await?;
         let row = sqlx::query(concat!(
-            "UPDATE client_grants SET label = $3, permissions = $4, expires_at = $5
+            "UPDATE client_grants SET label = $3, permissions = $4, expires_at = $5,
+                 write_limit_per_day = CASE WHEN $7 THEN write_limit_per_day ELSE $8 END,
+                 spend_limit_per_day = CASE WHEN $9 THEN spend_limit_per_day ELSE $10 END
              WHERE owner_id = $1 AND id = $2 AND replaced_at IS NULL
                AND revoked_at IS NULL AND expires_at > $6
              RETURNING ",
@@ -229,6 +234,20 @@ where
         .bind(change.permissions.iter().collect::<Vec<_>>())
         .bind(change.expires_at.to_sqlx())
         .bind(now.to_sqlx())
+        .bind(change.write_limit_per_day == LimitChange::Keep)
+        .bind(
+            change
+                .write_limit_per_day
+                .applied_to(None)
+                .map(limit_to_sql),
+        )
+        .bind(change.spend_limit_per_day == LimitChange::Keep)
+        .bind(
+            change
+                .spend_limit_per_day
+                .applied_to(None)
+                .map(limit_to_sql),
+        )
         .fetch_optional(&mut *transaction)
         .await
         .map_err(ClientGrantStoreError::new)?;
@@ -291,11 +310,15 @@ where
                  UPDATE client_grants SET replaced_at = $5
                  WHERE owner_id = $1 AND id = $2 AND replaced_at IS NULL
                    AND (revoked_at IS NOT NULL OR expires_at <= $5)
-                 RETURNING owner_id, issuer, client_id, label
+                 RETURNING owner_id, issuer, client_id, label, write_limit_per_day,
+                           spend_limit_per_day
              )
              INSERT INTO client_grants
-                 (id, owner_id, issuer, client_id, label, permissions, created_at, expires_at)
-             SELECT $3, owner_id, issuer, client_id, label, $4, $5, $6 FROM replaced
+                 (id, owner_id, issuer, client_id, label, permissions, created_at, expires_at,
+                  write_limit_per_day, spend_limit_per_day)
+             SELECT $3, owner_id, issuer, client_id, label, $4, $5, $6, write_limit_per_day,
+                    spend_limit_per_day
+             FROM replaced
              RETURNING ",
             grant_columns!()
         ))
@@ -415,6 +438,8 @@ fn client_grant(row: &PgRow) -> Result<ClientGrant, sqlx::Error> {
         client_id: row.try_get("client_id")?,
         label: row.try_get("label")?,
         permissions: permissions.into_iter().collect(),
+        write_limit_per_day: limit_from_sql(row.try_get("write_limit_per_day")?)?,
+        spend_limit_per_day: limit_from_sql(row.try_get("spend_limit_per_day")?)?,
         created_at: row.try_get::<SqlTimestamp, _>("created_at")?.to_jiff(),
         expires_at: row.try_get::<SqlTimestamp, _>("expires_at")?.to_jiff(),
         last_used_at: row

@@ -76,6 +76,7 @@ pub(crate) async fn recheck(
             RecheckError::GrantRequired(denial) => RepositoryError::GrantRequired(denial),
             RecheckError::InactiveToken => RepositoryError::InactiveToken,
             RecheckError::PermissionDenied => RepositoryError::PermissionDenied,
+            RecheckError::LimitReached(denial) => RepositoryError::GrantLimitReached(denial),
             error => RepositoryError::unavailable(error),
         })
 }

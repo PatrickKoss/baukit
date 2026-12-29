@@ -7,7 +7,9 @@ pub mod permissions;
 {% endif %}use std::future::Future;
 
 {% if context.auth_enabled %}{% if context.worker %}use baukit_audit::Via;
-{% endif %}use baukit_auth::{access::Caller, client_grant::GrantRequired};
+{% endif %}use baukit_auth::{
+    access::Caller, client_grant::GrantRequired, credential_usage::GrantLimitReached,
+};
 {% endif %}{% if context.worker %}use serde::{Deserialize, Serialize};
 {% endif %}{% if context.auth_enabled or context.worker %}
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_domain::InternalUser;
@@ -107,6 +109,9 @@ pub enum RepositoryError {
     InactiveToken,
     #[error("the caller lacks the permission")]
     PermissionDenied,
+    /// The API token or OAuth client used up its writes of this day.
+    #[error(transparent)]
+    GrantLimitReached(GrantLimitReached),
 {% endif %}    #[error("item already exists")]
     Conflict,
     /// The cursor is below the owner's purge horizon or above its counter; pull again from zero.

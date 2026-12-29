@@ -15,7 +15,7 @@ use baukit_auth::{
     access::{Access, AccessTable, Caller, enforce_access},
     client_grant::{
         ClientGrantChange, ClientGrantService, ClientGrantStoreError, GrantCheck, GrantDenial,
-        GrantOwner, GrantOwnerError, ManageUrl, check_client_grant,
+        GrantOwner, GrantOwnerError, LimitChange, ManageUrl, check_client_grant,
     },
 };
 use baukit_core::clock::{Clock as _, SystemClock};
@@ -177,6 +177,8 @@ async fn a_permission_that_only_the_token_has_needs_the_user() -> Result<(), Tes
             .map(|permission| permission.as_str().to_owned())
             .into(),
         expires_at: SystemClock.now() + SignedDuration::from_hours(1),
+        write_limit_per_day: LimitChange::Keep,
+        spend_limit_per_day: LimitChange::Keep,
     };
     world
         .grants()

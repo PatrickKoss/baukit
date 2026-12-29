@@ -77,7 +77,7 @@ async fn stale_attempt_of_the_same_worker_loses_the_lease() -> Result<(), Box<dy
 /// K-17 pairing: the SQL predicate and [`lease_predicate_holds`] agree on every
 /// generated row and caller.
 /// Guards: baukit_jobs::lease::lease_predicate_holds
-/// Mutant: crates/baukit-jobs/src/lease.rs: `row.attempts == attempt` -> `row.attempts >= attempt`
+/// Mutant: crates/baukit-jobs/src/lease.rs: `row.claims == claim` -> `row.claims >= claim`
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn sql_lease_predicate_agrees_with_the_mirror() -> Result<(), Box<dyn Error>> {
@@ -92,7 +92,7 @@ async fn sql_lease_predicate_agrees_with_the_mirror() -> Result<(), Box<dyn Erro
     let mut rows = Vec::new();
     for status in [JobStatus::Pending, JobStatus::Running, JobStatus::Succeeded] {
         for locked_by in [None, Some("worker-a"), Some("worker-b")] {
-            for attempts in [1_u32, 2] {
+            for claims in [1_u64, 2] {
                 for locked_until in times {
                     for cancel_requested in [false, true] {
                         let running = status == JobStatus::Running;
@@ -107,7 +107,7 @@ async fn sql_lease_predicate_agrees_with_the_mirror() -> Result<(), Box<dyn Erro
                         let row = LeaseRow {
                             status,
                             locked_by,
-                            attempts,
+                            claims,
                             locked_until,
                             cancel_requested,
                         };
@@ -118,18 +118,14 @@ async fn sql_lease_predicate_agrees_with_the_mirror() -> Result<(), Box<dyn Erro
         }
     }
     for worker in ["worker-a", "worker-b"] {
-        for attempt in [1_u32, 2, 3] {
+        for claim in [1_u64, 2, 3] {
             for allow_cancellation in [false, true] {
                 for row in &rows {
                     let id = insert_row(&pool, row, now).await?;
                     let sql =
-                        sql_predicate(&pool, id, worker, attempt, now, allow_cancellation).await?;
-                    let mirror =
-                        lease_predicate_holds(row, worker, attempt, now, allow_cancellation);
-                    assert_eq!(
-                        sql, mirror,
-                        "{row:?} {worker} {attempt} {allow_cancellation}"
-                    );
+                        sql_predicate(&pool, id, worker, claim, now, allow_cancellation).await?;
+                    let mirror = lease_predicate_holds(row, worker, claim, now, allow_cancellation);
+                    assert_eq!(sql, mirror, "{row:?} {worker} {claim} {allow_cancellation}");
                 }
             }
         }
@@ -152,11 +148,11 @@ async fn insert_row(
         _ => "succeeded",
     };
     sqlx::query(
-        "INSERT INTO job_outbox (id, job_type, payload, status, attempts, max_attempts, run_after, locked_by, locked_until, cancel_requested_at, created_at, updated_at) VALUES ($1, 'mirror', '{}', $2, $3, 5, $4, $5, $6, CASE WHEN $7 THEN $4 ELSE NULL END, $4, $4)",
+        "INSERT INTO job_outbox (id, job_type, payload, status, claims, max_attempts, run_after, locked_by, locked_until, cancel_requested_at, created_at, updated_at) VALUES ($1, 'mirror', '{}', $2, $3, 5, $4, $5, $6, CASE WHEN $7 THEN $4 ELSE NULL END, $4, $4)",
     )
     .bind(id)
     .bind(status)
-    .bind(i32::try_from(row.attempts).unwrap_or(i32::MAX))
+    .bind(i64::try_from(row.claims).unwrap_or(i64::MAX))
     .bind(now.to_sqlx())
     .bind(row.locked_by)
     .bind(row.locked_until.map(|until| until.to_sqlx()))
@@ -171,12 +167,12 @@ async fn sql_predicate(
     pool: &PgPool,
     id: Uuid,
     worker: &str,
-    attempt: u32,
+    claim: u64,
     now: Timestamp,
     allow_cancellation: bool,
 ) -> Result<bool, Box<dyn Error>> {
     let store = PostgresJobStore::new(pool.clone());
-    let lease = JobLease::new(id, worker, attempt);
+    let lease = JobLease::new(id, worker, claim);
     let mut transaction = pool.begin().await?;
     let holds = if allow_cancellation {
         store.cancel(&lease, now).await?

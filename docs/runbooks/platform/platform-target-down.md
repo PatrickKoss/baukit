@@ -61,6 +61,9 @@ flux get helmreleases -A --status-selector ready=false
 - The pod crashes: fix it from its previous logs, or revert the change of its HelmRelease in Git.
 - `lastError` is a timeout or connection refused while the pod is healthy: add a NetworkPolicy
   that admits ingress from the `observability` namespace on the metrics port.
+- `lastError` is `sample limit exceeded` and the job is `observability/service-graph`: one workload
+  reports too many hosts. Find it with the command in
+  [Service graph](../../../deploy/platform/observability-stack/README.md#service-graph).
 - The metrics port moved after a chart upgrade: update the ServiceMonitor or PodMonitor port name.
 
 ## Escalation

@@ -4,13 +4,14 @@ use baukit_core::{
 };
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Row as _, postgres::PgRow};
 use uuid::Uuid;
 
 use crate::StoreError;
 
 use super::{
-    MAX_JOB_TYPE_LENGTH, PostgresJobStore, listener::notify_enqueued, validation::validate_text,
+    MAX_JOB_TYPE_LENGTH, PostgresJobStore, listener::notify_enqueued, trace::lease_state_columns,
+    validation::validate_text,
 };
 
 /// Largest number of ids one [`PostgresJobStore::requeue_failed`](super::PostgresJobStore::requeue_failed) call accepts.
@@ -24,7 +25,10 @@ const ACTIVE_DEDUPE_INDEX: &str = "job_outbox_active_dedupe_idx";
 /// held by a pending or running row stays failed, and of several failed rows
 /// sharing a dedupe key only the newest is requeued. The rows are locked in
 /// the order of their ids, as every other statement does that locks several jobs.
-const REQUEUE_SQL: &str = "WITH candidates AS (SELECT DISTINCT ON (COALESCE(f.dedupe_key, f.id::text)) f.id FROM job_outbox AS f WHERE f.job_type = $1 AND f.id = ANY($2) AND f.status = 'failed' AND NOT EXISTS (SELECT 1 FROM job_outbox AS a WHERE a.job_type = f.job_type AND a.dedupe_key = f.dedupe_key AND a.status IN ('pending', 'running')) ORDER BY COALESCE(f.dedupe_key, f.id::text), f.updated_at DESC, f.id) UPDATE job_outbox AS job SET status = 'pending', attempts = 0, deferrals = 0, run_after = $3, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = NULL, failure_reason = NULL, updated_at = GREATEST($3, job.created_at) WHERE job.id = ANY(ARRAY(SELECT chosen.id FROM job_outbox AS chosen WHERE chosen.id IN (SELECT id FROM candidates) AND chosen.status = 'failed' ORDER BY chosen.id FOR UPDATE)) RETURNING job.id";
+const REQUEUE_SQL: &str = concat!(
+    "WITH candidates AS (SELECT DISTINCT ON (COALESCE(f.dedupe_key, f.id::text)) f.id FROM job_outbox AS f WHERE f.job_type = $1 AND f.id = ANY($2) AND f.status = 'failed' AND NOT EXISTS (SELECT 1 FROM job_outbox AS a WHERE a.job_type = f.job_type AND a.dedupe_key = f.dedupe_key AND a.status IN ('pending', 'running')) ORDER BY COALESCE(f.dedupe_key, f.id::text), f.updated_at DESC, f.id) UPDATE job_outbox AS job SET status = 'pending', attempts = 0, deferrals = 0, run_after = $3, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = NULL, failure_reason = NULL, updated_at = GREATEST($3, job.created_at) WHERE job.id = ANY(ARRAY(SELECT chosen.id FROM job_outbox AS chosen WHERE chosen.id IN (SELECT id FROM candidates) AND chosen.status = 'failed' ORDER BY chosen.id FOR UPDATE)) RETURNING ",
+    lease_state_columns!()
+);
 
 pub(super) fn validate_requeue(job_type: &str, ids: &[Uuid]) -> Result<(), StoreError> {
     validate_text("job_type", job_type, MAX_JOB_TYPE_LENGTH)?;
@@ -60,12 +64,12 @@ async fn requeue_failed_on(
     job_type: &str,
     ids: &[Uuid],
     now: Timestamp,
-) -> Result<Vec<Uuid>, StoreError> {
+) -> Result<Vec<PgRow>, StoreError> {
     lock_type(connection, job_type).await?;
     let mut repeats = 0..ids.len();
     let requeued = loop {
         let mut savepoint = Savepoint::open(connection).await?;
-        let requeued: Result<Vec<Uuid>, sqlx::Error> = sqlx::query_scalar(REQUEUE_SQL)
+        let requeued: Result<Vec<PgRow>, sqlx::Error> = sqlx::query(REQUEUE_SQL)
             .bind(job_type)
             .bind(ids)
             .bind(now.to_sqlx())
@@ -86,10 +90,11 @@ impl PostgresJobStore {
     /// Returns failed jobs of `job_type` among `ids` to pending, ready now.
     ///
     /// Requeued rows restart with zero attempts and deferrals and no failure
-    /// reason or last error. Ids of other types or statuses are ignored. A
-    /// failed row whose active dedupe key a pending or running row holds stays
-    /// failed, and of several failed rows sharing one key only the newest is
-    /// requeued. Returns the requeued ids and notifies
+    /// reason or last error. `claims` keeps its value, so a worker that still
+    /// holds an old lease of the job cannot write it. Ids of other types or
+    /// statuses are ignored. A failed row whose active dedupe key a pending or
+    /// running row holds stays failed, and of several failed rows sharing one
+    /// key only the newest is requeued. Returns the requeued ids and notifies
     /// [`JOB_ENQUEUED_CHANNEL`](super::JOB_ENQUEUED_CHANNEL) when there is at least one.
     ///
     /// # Errors
@@ -121,8 +126,13 @@ impl PostgresJobStore {
         now: Timestamp,
     ) -> Result<Vec<Uuid>, StoreError> {
         validate_requeue(job_type, ids)?;
+        self.answers.prepare(&self.tracer).await?;
         self.answers
-            .of(async |connection| requeue_failed_on(connection, job_type, ids, now).await)
+            .of(async |connection| {
+                let rows = requeue_failed_on(&mut *connection, job_type, ids, now).await?;
+                self.tracer.requeues(&mut *connection, &rows).await?;
+                rows.iter().map(|row| Ok(row.try_get("id")?)).collect()
+            })
             .await
     }
 }

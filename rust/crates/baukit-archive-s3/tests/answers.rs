@@ -164,6 +164,43 @@ async fn a_put_without_an_answer_is_sent_once() {
 }
 
 #[test]
+fn a_refused_request_counts_with_its_outcome() {
+    let recorder = DebuggingRecorder::new();
+    metrics::with_local_recorder(&recorder, || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let refused = runtime.block_on(put(s3_error("403 Forbidden", "AccessDenied")));
+        assert!(refused.is_err());
+    });
+    let counted: Vec<_> = recorder
+        .snapshotter()
+        .snapshot()
+        .into_vec()
+        .into_iter()
+        .filter(|(key, .., value)| {
+            key.key().name() == "egress_requests_total" && *value == DebugValue::Counter(1)
+        })
+        .map(|(key, ..)| {
+            let labels = key.key().labels();
+            labels
+                .map(|label| (label.key().to_owned(), label.value().to_owned()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let labels = [
+        ("destination", ARCHIVE_DESTINATION),
+        ("status", "403"),
+        ("outcome", "revoked"),
+    ];
+    assert_eq!(
+        counted,
+        [labels.map(|(name, value)| (name.to_owned(), value.to_owned()))]
+    );
+}
+
+#[test]
 fn requests_go_through_egress() {
     let recorder = DebuggingRecorder::new();
     metrics::with_local_recorder(&recorder, || {

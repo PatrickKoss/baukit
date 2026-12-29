@@ -182,6 +182,36 @@ the record. A guard without options stays the one to open a route with.
 `remember` forgets the kept route when `parse` rejects the new one, and `take` checks the stored value again. Name only
 parameters that are no secret.
 
+### A page with a one-time code
+
+A `memory` route can name `opensAt`, a listed route without a placeholder. `createHeldRouteGuard` then splits the link
+into the address to open and the secrets. `secretQuery` does the same for secrets in a query. Declare both query lists
+`as const`: a name in both is a type error.
+
+```ts
+import {
+  createHeldRouteGuard,
+  dropHeldParams,
+  holdParams,
+  useHeldParams,
+} from '@baukit/navigation';
+
+const parseHeldPage = createHeldRouteGuard(['/', '/invite', '/invite/[token]'], {
+  storage: { '/invite/[token]': { memory: true, opensAt: '/invite' } },
+  keepQuery: { '/': ['page'] },
+  secretQuery: { '/': ['code'] },
+});
+
+const page = parseHeldPage('/invite/one-time');
+// { pattern: '/invite/[token]', route: '/invite/one-time', opensAt: '/invite', params: { token: 'one-time' } }
+```
+
+Give `route` to `BrowserSessionClient.login({ returnRoute })` of `@baukit/auth-web`. After the sign-in, pass the route
+that comes back through the guard again, call `holdParams(page)` and open `page.opensAt`. The screen there reads the
+secrets with `useHeldParams('/invite/[token]')`. It gets them once, keeps them while it is mounted, and gets `null`
+after a reload. `dropHeldParams()` forgets them, so call it when the account changes or ends. Redeem a code only after a
+press, never when the screen loads.
+
 ## Layout
 
 Below 1024 pixels the component renders a bottom bar with icons above labels.

@@ -2,8 +2,7 @@ import type { ReactElement, RefObject } from 'react';
 import { Pressable, StyleSheet, Text, type View } from 'react-native';
 
 import { useTheme, type AppTheme } from './theme';
-
-const TOUCH_TARGET = 44;
+import { TOUCH_TARGET } from './touch-target';
 
 export interface ActionButtonProps {
   readonly buttonRef?: RefObject<View | null>;

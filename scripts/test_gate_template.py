@@ -111,11 +111,16 @@ class EmulatorSettingTests(unittest.TestCase):
 
     EMULATOR_FILES = frozenset(
         {
+            "android.sh",
             "android-adb.py",
             "android-broker.sh",
+            "android-engine-apksim.sh",
+            "android-engine-google.sh",
             "android-env.sh",
             "android-host-lock.py",
             "local.sh.example",
+            "run-maestro-split.sh",
+            "run-maestro.sh",
             "test_android.py",
         }
     )
@@ -132,6 +137,8 @@ class EmulatorSettingTests(unittest.TestCase):
             words = set(re.findall(r"\bBAUKIT_QA_\w+", path.read_text(errors="replace")))
             if path.name == "quality-gate.sh":
                 words.discard("BAUKIT_QA_HEADLESS")
+            if path.name == "Makefile":
+                words.discard("BAUKIT_QA_ANDROID_ENGINE")
             readers.extend(f"{path.name}: {name}" for name in sorted(words & variables))
         self.assertEqual(readers, [])
 
@@ -163,7 +170,9 @@ class BaukitCountedResourceTests(unittest.TestCase):
             "ts-browser": "emulator-browser",
             "keycloak-browser": "emulator-browser",
             "platform-e2e": "docker-heavy",
-            "trace-e2e": "docker-heavy",
+            "trace-suite-link": "docker-heavy",
+            "trace-web": "docker-heavy",
+            "trace-platform": "docker-heavy",
         }
         for step, resource in expected.items():
             with self.subTest(step=step):

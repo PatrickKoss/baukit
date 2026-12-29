@@ -42,6 +42,56 @@ it after the sign-in as long as the process lives. When Android ends the process
 load of the sign-in, the start screen opens and the person taps the link again. In the web build, don't write such a
 route into `returnTo` yourself, because the address then shows it.
 
+### A page with a one-time code that opens after the sign-in
+
+With OIDC sign-in, the web app and the web build of the mobile app can open such a page again. The route names the
+address that shows the page without its code:
+
+```ts
+const ROUTE_STORAGE: RouteStorage<(typeof LINKABLE_ROUTES)[number]> = {
+  '/items/[id]': 'stored',
+  '/invite/[token]': { memory: true, opensAt: '/invite' },
+};
+```
+
+1. Add the address in `opensAt` to `LINKABLE_ROUTES` and as a screen, here `app/(tabs)/invite/index.tsx`.
+2. Read the code with `useHeldParams` in that screen. `[token]` arrives as `token`. In the screen with the code in its
+   address, the parameter of the address goes first, so both screens can share one component.
+3. Show a text that asks for the link again when there is no code. That is the case after a reload.
+4. Redeem the code only after a press. A page load must not redeem it.
+
+```tsx
+const { token: own } = useLocalSearchParams<{ token?: string }>();
+const held = useHeldParams('/invite/[token]');
+const token = own ?? held?.['token'];
+```
+
+When the person signs in from the page, the browser sends the route to `POST /auth/session/return`. The backend
+encrypts it into an `HttpOnly` cookie for 30 minutes with a random key that only the tab has. After the sign-in the
+backend returns the route, and the page keeps the code in memory. The code is never in `sessionStorage`, in
+`localStorage` or in an address that the app builds. If the backend doesn't answer within 2 seconds, the sign-in goes on
+and the start page opens.
+
+- Only a page that somebody opened signed out comes back. A page on which the session expired does not.
+- With sign-ins in two tabs, the last one keeps its page. The other tab opens the start page.
+- After a cancel at the provider, a new sign-in from the start page of the same tab still opens the page. A sign-in
+  from another page forgets it.
+- Clerk and WorkOS don't hold a page. There the start page opens, as with plain `'memory'`.
+- The native app also opens such a page at `opensAt` after a sign-in.
+
+The web app declares a code in the query with `SIGN_IN_SECRETS` in `web/src/routes.ts`, because every page of the
+template is `/`:
+
+```ts
+const SIGN_IN_SECRETS = { '/': ['invite'] } as const satisfies RouteQuery<(typeof STATIC_ROUTES)[number]>;
+```
+
+`/?invite=CODE&item=1` then opens as `/?item=1`, and `useHeldParams('/')` returns `invite`. The mobile app has
+the same list in `mobile/src/routes.ts`. A name in both `SIGN_IN_QUERY` and `SIGN_IN_SECRETS` fails the typecheck. A held
+page keeps only parameters that one of the two lists names.
+
+### Links while nobody is signed in
+
 The native app keeps a link that arrives while nobody is signed in and opens it after the next sign-in, once. It
 drops the link when a session ends, and when the user goes to another screen that needs no session.
 When Android ends the process during the sign-in, the user signs in again and the link still opens. For that the app
@@ -69,16 +119,17 @@ the next sign-in opens the start screen.
 A page that needs a query parameter after the sign-in names it in `SIGN_IN_QUERY` in `mobile/src/routes.ts`:
 
 ```ts
-const SIGN_IN_QUERY: RouteQuery<(typeof LINKABLE_ROUTES)[number]> = {
+const SIGN_IN_QUERY = {
   '/reports': ['reportId'],
   '/items/[id]': ['tab'],
-};
+} as const satisfies RouteQuery<(typeof LINKABLE_ROUTES)[number]>;
 ```
 
 This applies to an opened link, to the page of an expired session and to every `returnTo`. A parameter without an
 entry is gone after the sign-in, and nothing reports it. Name no parameter that holds a secret, because `sessionStorage`
-keeps it until the sign-in ends. A `memory` route keeps none. The native app does not read the list. It keeps the whole
-query in memory and never stores it.
+keeps it until the sign-in ends. Put a secret into `SIGN_IN_SECRETS` instead. A plain `'memory'` route keeps none. The
+native app reads the lists only for a page with a one-time code. For any other link it keeps the whole query in memory
+and never stores it.
 
 The web app does the same for the page on which the user presses the sign-in button. Its `SIGN_IN_QUERY` is in
 `web/src/routes.ts` and starts with `'/': ['page', 'item']`, because every page of the template is `/` with a query. Take

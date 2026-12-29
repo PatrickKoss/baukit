@@ -72,7 +72,7 @@ impl PostgresSuiteLinkStore {
             ELSE last_delivery_at END,
             last_failure_at=CASE
             WHEN $7::text IS NOT NULL
-            THEN $6
+            THEN GREATEST(last_failure_at, $6)
             ELSE last_failure_at END,
             last_failure_code=COALESCE($7,
             last_failure_code),

@@ -9,7 +9,7 @@ use std::{
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use super::lease::{attempt_param, lease_deadline};
+use super::lease::{claim_param, lease_deadline};
 use super::requeue::validate_requeue;
 use super::validation::{bound_error, validate_job_types, validate_new_job, validate_worker_id};
 use crate::failure_log::{DEFERRAL_LIMIT_REACHED, FailedAttempt};
@@ -89,7 +89,7 @@ impl MemoryJobStore {
 
     /// Returns failed jobs of `job_type` among `ids` to pending, ready at `now`, like
     /// [`crate::PostgresJobStore::requeue_failed_at`]. Ids of other types or statuses are
-    /// ignored. Returns the requeued ids in insertion order.
+    /// ignored, and `claims` keeps its value. Returns the requeued ids in insertion order.
     ///
     /// # Errors
     ///
@@ -212,6 +212,7 @@ impl MemoryJobStore {
         row.status = JobStatus::Running;
         row.pending_dedupe_key = None;
         row.attempts = row.attempts.saturating_add(1);
+        row.claims = row.claims.saturating_add(1);
         row.locked_by = Some(worker_id.to_owned());
         row.locked_until = Some(locked_until);
         row.last_error = None;
@@ -254,7 +255,7 @@ impl MemoryJobStore {
         write: impl FnOnce(&mut Job) -> T,
     ) -> Result<Option<T>, StoreError> {
         validate_worker_id(&lease.worker_id)?;
-        attempt_param(lease.attempt)?;
+        claim_param(lease.claim)?;
         let mut rows = self.rows();
         Ok(rows
             .iter_mut()
@@ -434,6 +435,7 @@ fn new_row(job: NewJob) -> Job {
         payload: job.payload,
         status: JobStatus::Pending,
         attempts: 0,
+        claims: 0,
         max_attempts: job.max_attempts,
         run_after: job.run_after,
         locked_by: None,
@@ -490,7 +492,7 @@ fn lease_expired(row: &Job, now: Timestamp) -> bool {
 fn owns(row: &Job, lease: &JobLease, now: Timestamp, allow_cancellation: bool) -> bool {
     lease_live(row, now)
         && row.locked_by.as_deref() == Some(lease.worker_id.as_str())
-        && row.attempts == lease.attempt
+        && row.claims == lease.claim
         && (allow_cancellation || row.cancel_requested_at.is_none())
 }
 
@@ -572,7 +574,7 @@ impl JobStore for MemoryJobStore {
         Ok(self.rows().iter().any(|row| {
             row.id == lease.job_id
                 && row.status == JobStatus::Succeeded
-                && row.attempts == lease.attempt
+                && row.claims == lease.claim
         }))
     }
 
@@ -628,6 +630,51 @@ mod tests {
     use super::*;
 
     const LEASE: Duration = Duration::from_secs(60);
+
+    #[tokio::test]
+    async fn a_lease_is_over_once_its_job_was_released_and_claimed_again() {
+        let store = MemoryJobStore::new();
+        let now = Timestamp::now();
+        let (job, first) = claimed_again_after(&store, now, async |lease| {
+            let released = store.release(lease, now, ReleaseReason::Deferred, now);
+            released.await.expect("released");
+        })
+        .await;
+        assert_eq!((job.attempts, job.claims), (1, 2));
+        assert!(!store.complete(&first, now).await.expect("answered"));
+    }
+
+    #[tokio::test]
+    async fn a_lease_is_over_once_its_job_was_requeued_and_claimed_again() {
+        let store = MemoryJobStore::new();
+        let now = Timestamp::now();
+        let (job, first) = claimed_again_after(&store, now, async |lease| {
+            let failed = store.record_failure(lease, false, now, "failed", now);
+            failed.await.expect("failed");
+            let ids = [lease.job_id];
+            let requeued = store.requeue_failed_at("lease.job", &ids, now);
+            assert_eq!(requeued.expect("requeued"), ids);
+        })
+        .await;
+        assert_eq!((job.attempts, job.claims), (1, 2));
+        assert!(!store.complete(&first, now).await.expect("answered"));
+    }
+
+    async fn claimed_again_after(
+        store: &MemoryJobStore,
+        now: Timestamp,
+        end: impl AsyncFnOnce(&JobLease),
+    ) -> (ClaimedJob, JobLease) {
+        let job = NewJob::new_at("lease.job", json!({}), 3, now);
+        store.enqueue(job).await.expect("enqueued");
+        let claim = async || {
+            let claimed = store.claim("worker-a", &["lease.job"], now, LEASE).await;
+            claimed.expect("answered").expect("claimed")
+        };
+        let first = JobLease::of(&claim().await, "worker-a");
+        end(&first).await;
+        (claim().await, first)
+    }
 
     #[tokio::test]
     async fn an_expired_last_lease_is_logged_as_such_when_the_row_has_an_earlier_error() {

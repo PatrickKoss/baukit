@@ -133,6 +133,14 @@ describe('a changed grant', () => {
     });
   });
 
+  it('leaves out the daily limits that the form does not show, so the server keeps them', () => {
+    const limited = { ...GRANT, writeLimitPerDay: 20, spendLimitPerDay: 50 };
+    const form = { ...grantForm(limited), label: 'Phone' };
+    const change = grantChange(limited, form, NOW);
+    expect(change).not.toHaveProperty('writeLimitPerDay');
+    expect(change).not.toHaveProperty('spendLimitPerDay');
+  });
+
   it('is not changed by a scope that was unchecked and checked again', () => {
     const permissions = ['old:read', 'items:read'];
     expect(isGrantChanged(GRANT, { ...grantForm(GRANT), permissions })).toBe(false);

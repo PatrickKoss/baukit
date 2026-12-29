@@ -1,0 +1,37 @@
+---
+source: src/platform/architecture/tests.rs
+expression: destinations_rule(&map).unwrap()
+---
+# Written by `baukit platform architecture --write`. Do not edit.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+  name: baukit-declared-destinations
+  namespace: observability
+spec:
+  groups:
+  - interval: 5m
+    name: baukit-declared-destinations
+    rules:
+    - expr: vector(1)
+      labels:
+        destination: mail
+        namespace: orders-production
+      record: baukit:egress_destination_declared:info
+    - expr: vector(1)
+      labels:
+        destination: without-an-arrow
+        namespace: orders-production
+      record: baukit:egress_destination_declared:info
+    - expr: vector(1)
+      labels:
+        destination: mail
+        namespace: orders-testing
+      record: baukit:egress_destination_declared:info
+    - expr: vector(1)
+      labels:
+        destination: without-an-arrow
+        namespace: orders-testing
+      record: baukit:egress_destination_declared:info

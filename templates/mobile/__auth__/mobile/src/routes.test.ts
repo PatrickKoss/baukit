@@ -1,4 +1,4 @@
-import { parseAppRoute } from './routes';
+import { parseAppRoute, parseHeldPage } from './routes';
 
 it.each(['/', '/workspace/items', '/settings', '/workspace/privacy?from=reminder'])(
   'opens the screen %s',
@@ -18,3 +18,10 @@ it.each([
 ])('opens nothing for %s', (value) => {
   expect(parseAppRoute(value)).toBeNull();
 });
+
+it.each(['/', '/settings?tab=a', '/delete-profile?code=one-time'])(
+  'carries nothing of %s through a sign-in without a declared secret',
+  (route) => {
+    expect(parseHeldPage(route)).toBeNull();
+  },
+);

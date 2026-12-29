@@ -5,16 +5,16 @@ use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Vector {
-    secret: String,
-    timestamp: i64,
+pub(crate) struct Vector {
+    pub(crate) secret: String,
+    pub(crate) timestamp: i64,
     delivery_id: String,
     body: String,
-    headers: BTreeMap<String, String>,
+    pub(crate) headers: BTreeMap<String, String>,
 }
 #[derive(Deserialize)]
-struct Vectors {
-    vectors: Vec<Vector>,
+pub(crate) struct Vectors {
+    pub(crate) vectors: Vec<Vector>,
 }
 
 #[test]
@@ -62,7 +62,7 @@ use jiff::Timestamp;
 use std::sync::Arc;
 use tower::ServiceExt;
 
-struct FixedClock(i64);
+pub(crate) struct FixedClock(pub(crate) i64);
 impl Clock for FixedClock {
     fn now(&self) -> Timestamp {
         jiff::Timestamp::from_second(self.0).expect("time")
@@ -71,7 +71,7 @@ impl Clock for FixedClock {
         std::time::Instant::now()
     }
 }
-struct Handler;
+pub(crate) struct Handler;
 impl PlatformEventHandler for Handler {
     type Prepared = baukit_suite::platform::Unprepared;
     async fn handle(
@@ -82,7 +82,7 @@ impl PlatformEventHandler for Handler {
         Ok(())
     }
 }
-fn fixture_request(vector: &Vector) -> Request<Body> {
+pub(crate) fn fixture_request(vector: &Vector) -> Request<Body> {
     let mut request = Request::post("/platform/inbound");
     for (name, value) in &vector.headers {
         request = request.header(name, value);

@@ -13,6 +13,8 @@ reasons.
    | Table | Purges | A row goes |
    |---|---|---|
    | `api_tokens` | `baukit_auth::purges(pool)` | 30 days after the token expired or was revoked |
+   | `credential_usage` | `baukit_auth::purges(pool)` | 30 days after the day it counts |
+   | `spend_holds` | `baukit_auth::purges(pool)` | 30 days after the day it counts for |
    | `baukit_auth_browser_sessions` | `baukit_auth::purges(pool)` | 24 hours after the session expired or was revoked |
    | `job_outbox` | `PostgresJobStore::purges(FINISHED_JOB_RETENTION)` on a store with your retained kinds | 30 days after the job succeeded or was cancelled |
    | `data_subject_operations` | `baukit_data_subject::purges(pool)` | at its `purge_after`, never while pending |

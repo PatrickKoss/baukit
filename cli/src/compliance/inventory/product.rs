@@ -18,14 +18,19 @@ use crate::manifest::read_manifest;
 const DEFAULT_MIGRATIONS: &str = "backend/migrations";
 const DEFAULT_OPENAPI: &str = "backend/openapi.json";
 pub(crate) const BACKEND: &str = "backend";
-/// The `baukit-egress` types that open a connection under a destination name.
-pub(crate) const EGRESS_CLIENTS: [&str; 3] =
-    ["GuardedClient", "GuardedConnector", "GuardedGrpcChannel"];
+/// The `baukit-egress` types that open or count a connection under a destination name.
+pub(crate) const EGRESS_CLIENTS: [&str; 4] = [
+    "GuardedClient",
+    "GuardedConnector",
+    "GuardedGrpcChannel",
+    "UnguardedCalls",
+];
 const HTTP_METHODS: [&str; 7] = ["get", "put", "post", "delete", "patch", "head", "options"];
 
 /// Egress destinations that baukit crates open on the product's behalf: crate, the feature that
 /// compiles the client in (`None` when the crate always does), and the destination name.
-pub const CRATE_DESTINATIONS: [(&str, Option<&str>, &str); 7] = [
+pub const CRATE_DESTINATIONS: [(&str, Option<&str>, &str); 8] = [
+    ("baukit-archive-s3", None, "audit-archive"),
     ("baukit-auth", None, "oidc"),
     ("baukit-auth", Some("browser-session"), "idp"),
     ("baukit-erasure", None, "keycloak-admin"),

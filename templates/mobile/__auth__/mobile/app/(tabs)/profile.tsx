@@ -1,12 +1,12 @@
 import type { ReactElement } from 'react';
 import { ScrollView, StyleSheet, Text } from 'react-native';
-import { Link } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { ActionButton } from '../../src/action-button';
 import { useAuth } from '../../src/auth';
 import { useSignOut } from '../../src/profile-menu';
 import { titledScreenStyles } from '../../src/screen-styles';
+import { TextLink } from '../../src/text-link';
 import { useTheme, type AppTheme } from '../../src/theme';
 
 export default function ProfileScreen(): ReactElement {
@@ -26,9 +26,7 @@ export default function ProfileScreen(): ReactElement {
           {t(auth.error.text)}
         </Text>
       )}
-      <Link href="/delete-profile" accessibilityRole="link" style={styles.link}>
-        {t('deleteProfile')}
-      </Link>
+      <TextLink danger href="/delete-profile" label={t('deleteProfile')} />
       {signOutFailed ? (
         <Text accessibilityRole="alert" style={styles.error}>
           {t('signOutFailed')}
@@ -47,9 +45,6 @@ export default function ProfileScreen(): ReactElement {
 function createStyles(theme: AppTheme) {
   return {
     ...titledScreenStyles(theme),
-    ...StyleSheet.create({
-      error: { color: theme.color.error },
-      link: { color: theme.color.error, paddingVertical: theme.space.small + 4 },
-    }),
+    ...StyleSheet.create({ error: { color: theme.color.error } }),
   };
 }

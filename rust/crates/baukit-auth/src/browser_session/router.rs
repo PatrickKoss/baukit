@@ -3,7 +3,7 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{ConnectInfo, FromRequestParts, State},
+    extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, State, rejection::BytesRejection},
     http::{
         HeaderMap, HeaderName, HeaderValue, StatusCode,
         header::{CACHE_CONTROL, ORIGIN, SET_COOKIE, WWW_AUTHENTICATE},
@@ -28,6 +28,7 @@ use super::{
         BrowserSessionRateLimit, BrowserSessionRateLimiter, BrowserSessionRateLimits,
         RateLimitOutcome, RateLimitSubject,
     },
+    return_page::{HOLD_BODY_LIMIT, HeldRoute, HoldRequest, ReturnKey, ReturnPage, ReturnPages},
     service::{
         Clock, Issued, PendingRotations, SessionError, SessionService, SessionSettings, SystemClock,
     },
@@ -116,6 +117,7 @@ impl<L, S, P, C, A> BrowserSessionState<L, S, P, C, A> {
 struct StateInner<L, S, P, C> {
     service: Arc<SessionService<S, P, C>>,
     cookie: CookieSettings,
+    return_pages: ReturnPages,
     allowed_origins: Vec<String>,
     rate_limiter: L,
     rate_limits: BrowserSessionRateLimits,
@@ -215,7 +217,9 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
             .collect();
         let rate_limits = config.rate_limits;
         let limits = ConnectionLimits::new(config.max_concurrent_refreshes, store.connections())?;
-        let cookie = CookieSettings::new(config.cookie_name(), !config.insecure_local_cookie);
+        let secure = !config.insecure_local_cookie;
+        let cookie = CookieSettings::new(config.cookie_name(), secure);
+        let return_cookie = CookieSettings::new(config.return_cookie_name(), secure);
         let settings = SessionSettings {
             redirect_uris: config.redirect_uris,
             idle_timeout: config.idle_timeout,
@@ -226,6 +230,7 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
             inner: Arc::new(StateInner {
                 service: Arc::new(SessionService::new(settings, store, idp, clock, limits)),
                 cookie,
+                return_pages: ReturnPages::new(return_cookie),
                 allowed_origins,
                 rate_limiter,
                 rate_limits,
@@ -235,7 +240,7 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
     }
 }
 
-/// Builds `POST /auth/session/{exchange,refresh,logout}`.
+/// Builds `POST /auth/session/{return,exchange,refresh,logout}`.
 ///
 /// Merge the result into the product router. Every response carries
 /// `Cache-Control: no-store`.
@@ -249,6 +254,10 @@ where
     A: AuditEvents + 'static,
 {
     Router::new()
+        .route(
+            &format!("{BROWSER_SESSION_PATH_PREFIX}/return"),
+            post(hold::<L, S, P, C, A>).layer(DefaultBodyLimit::max(HOLD_BODY_LIMIT)),
+        )
         .route(
             &format!("{BROWSER_SESSION_PATH_PREFIX}/exchange"),
             post(exchange::<L, S, P, C, A>),
@@ -303,12 +312,52 @@ struct SessionResponse {
     expires_at: i64,
     expires_in: u64,
     subject: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    return_route: Option<String>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LogoutResponse {
     end_session_url: String,
+}
+
+/// Keeps a page with a one-time code in an encrypted cookie. It needs no session and no store.
+async fn hold<
+    L: BrowserSessionRateLimiter,
+    S: SessionStore,
+    P: IdentityProvider,
+    C: Clock,
+    A: AuditEvents + 'static,
+>(
+    State(state): State<BrowserSessionState<L, S, P, C, A>>,
+    Peer(peer): Peer,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    if let Some(response) = state.rejection(&headers, peer, None).await {
+        return response;
+    }
+    let body = match body {
+        Ok(body) => body,
+        Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            return problem(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload_too_large",
+                "The request body is too large.",
+            );
+        }
+        Err(_) => return ApiError::bad_request("The request body is incomplete.").into_response(),
+    };
+    let request = match HoldRequest::parse(&body) {
+        Ok(request) => request,
+        Err(invalid) => return ApiError::bad_request(invalid.message()).into_response(),
+    };
+    let now = state.inner.service.clock().now();
+    match state.inner.return_pages.hold(&request, now) {
+        Ok(cookie) => (StatusCode::NO_CONTENT, [(SET_COOKIE, cookie)]).into_response(),
+        Err(error) => ApiError::internal(error).into_response(),
+    }
 }
 
 async fn exchange<
@@ -356,7 +405,20 @@ async fn exchange<
         .with_cause(error)
         .into_response();
     }
-    state.issued_response(issued)
+    let page = match (&issued, ReturnKey::of_exchange(&body)) {
+        (Ok(_), Some(key)) => {
+            let now = state.inner.service.clock().now();
+            state.inner.return_pages.find(&headers, &key, now)
+        }
+        _ => ReturnPage::Foreign,
+    };
+    match page {
+        ReturnPage::Foreign => state.issued_response(issued, None),
+        ReturnPage::Expired => state.with_cleared_return_page(state.issued_response(issued, None)),
+        ReturnPage::Held(route) => {
+            state.with_cleared_return_page(state.issued_response(issued, Some(&route)))
+        }
+    }
 }
 
 async fn refresh<
@@ -382,7 +444,7 @@ async fn refresh<
         return session_expired();
     };
     let issued = state.inner.service.refresh(&credential, arrived).await;
-    state.issued_response(issued)
+    state.issued_response(issued, None)
 }
 
 async fn logout<
@@ -406,7 +468,7 @@ async fn logout<
         Ok(None) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => return state.error_response(error),
     };
-    state.with_cleared_cookie(response)
+    state.with_cleared_return_page(state.with_cleared_cookie(response))
 }
 
 impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Clock, A>
@@ -479,7 +541,11 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
         }
     }
 
-    fn issued_response(&self, issued: Result<Issued, SessionError>) -> Response {
+    fn issued_response(
+        &self,
+        issued: Result<Issued, SessionError>,
+        return_route: Option<&HeldRoute>,
+    ) -> Response {
         let issued = match issued {
             Ok(issued) => issued,
             Err(SessionError::SessionExpired) => return session_expired(),
@@ -490,6 +556,7 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
             expires_at: issued.expires_at.as_millisecond(),
             expires_in: issued.expires_in.as_secs(),
             subject: issued.subject,
+            return_route: return_route.map(|route| route.as_str().to_owned()),
         };
         let mut response = Json(body).into_response();
         if let Some((credential, max_age)) = &issued.cookie {
@@ -507,6 +574,16 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
 
     fn with_cleared_cookie(&self, mut response: Response) -> Response {
         if let Some(cookie) = self.inner.cookie.clear() {
+            response.headers_mut().append(SET_COOKIE, cookie);
+        }
+        response
+    }
+
+    /// Clears the return cookie with a successful answer only, so that a new try can use the page.
+    fn with_cleared_return_page(&self, mut response: Response) -> Response {
+        if response.status().is_success()
+            && let Some(cookie) = self.inner.return_pages.clear()
+        {
             response.headers_mut().append(SET_COOKIE, cookie);
         }
         response

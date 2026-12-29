@@ -12,7 +12,7 @@ use std::error::Error;
 const TEMPLATE_NAME: &str = "baukit_tpl_erasure_v1";
 const TEMPLATE_LOCK_KEY: i64 = 0x6572_6173_7572_6531;
 
-const MIGRATIONS: [&str; 21] = [
+const MIGRATIONS: [&str; 22] = [
     baukit_jobs::POSTGRES_MIGRATION_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0002_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0003_SQL,
@@ -23,6 +23,7 @@ const MIGRATIONS: [&str; 21] = [
     baukit_jobs::POSTGRES_MIGRATION_0008_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0009_SQL,
     baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
+    baukit_jobs::POSTGRES_MIGRATION_0011_SQL,
     DATA_KEYS_MIGRATION_SQL,
     POSTGRES_MIGRATION_SQL,
     baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,

@@ -61,7 +61,7 @@ page named in each row shows how to wire the unit.
 | `@baukit/navigation` | Collapsible navigation for React DOM and React Native with product-owned routes and tokens. | Frontend |
 | `@baukit/localization-core` | Locale resolution, formatting policy and time-zone-safe civil-date math. | Frontend |
 | `@baukit/preferences-core` | Identity-guarded preference controller. | Frontend |
-| `@baukit/pwa-web` | Request classification and cache strategies for a service worker you own. | Frontend |
+| `@baukit/pwa-web` | Request classification, cache strategies and the files of each build for a service worker you own. | Frontend |
 | `@baukit/csp` | Content Security Policy builder and security headers for web builds. | Frontend |
 | `@baukit/type-guards` | Runtime type guards for parsing unknown JSON, and errors with a typed code. | Frontend |
 | `@baukit/async` | Background promises, retryable one-time loads and React hooks for async state. | Frontend |

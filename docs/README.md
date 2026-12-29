@@ -35,6 +35,7 @@ The [guide index](guide/README.md) also lists every crate and package.
 - [Flip a feature flag](guide/feature-flag-flip.md)
 - [Deploying](guide/deploying.md)
 - [Promote a canary by hand](guide/canary-manual-promotion.md)
+- [Undo a release with migrations](guide/undo-release-with-migrations.md)
 - [Local platform](guide/local-platform.md)
 - [Quality gates](guide/quality-gates.md)
 - [Settings of `baukit check`](guide/check-settings.md)

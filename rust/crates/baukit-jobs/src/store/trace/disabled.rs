@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool, postgres::PgRow};
 
 use super::{LeaseWrite, protocol};
-use crate::{Job, JobLease, NewJob, StoreError};
+use crate::{Job, JobLease, NewJob, ReleaseReason, StoreError};
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::store) struct Tracer;
@@ -90,6 +90,26 @@ impl Tracer {
         row: Option<&PgRow>,
     ) -> impl Future<Output = Result<(), StoreError>> + Send {
         protocol::failure(row.is_some(), retry);
+        ready(Ok(()))
+    }
+
+    pub(in crate::store) fn release(
+        &self,
+        _conn: &mut PgConnection,
+        _lease: &JobLease,
+        reason: ReleaseReason,
+        row: Option<&PgRow>,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        protocol::release(row.is_some(), reason.consumes_attempt());
+        ready(Ok(()))
+    }
+
+    pub(in crate::store) fn requeues(
+        &self,
+        _conn: &mut PgConnection,
+        rows: &[PgRow],
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        protocol::requeues(rows.len());
         ready(Ok(()))
     }
 

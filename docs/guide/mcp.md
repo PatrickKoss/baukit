@@ -251,6 +251,9 @@ fn policy(
   answer a JSON-RPC error with the same data.
 - A revoked, expired or unnamed client gets HTTP 403 `{"error":"grant_required"}` with `message` and
   `manageUrl`. Neither answer has a `WWW-Authenticate` header, because a new sign-in does not help.
+- A write above the daily limit of the client answers a tool error with the code `grant_limit_reached`,
+  the `limit`, `resetsAt` and `manageUrl`. Its text tells the model that a retry before then does not
+  help. Reads go on.
 - A scope that only the token lacks still answers 403 `insufficient_scope`.
 
 `Principal::caller` returns the caller for `Caller::recheck`, which a tool calls before its write

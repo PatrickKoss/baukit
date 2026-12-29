@@ -14,16 +14,16 @@ use jiff::civil::Date;
 use thiserror::Error;
 use uuid::Uuid;
 
-/// The claimed job attempt a delivery completes. Completion fails once
-/// another attempt of the same job holds the lease.
+/// The claimed job attempt a delivery completes. Completion fails once the job
+/// was claimed again.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DeliveryLease {
     /// Claimed job id.
     pub job_id: Uuid,
     /// Lease owner.
     pub worker_id: String,
-    /// Attempt number the claim returned.
-    pub attempt: u32,
+    /// Claim number of the job lease, `JobLease::claim`.
+    pub claim: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

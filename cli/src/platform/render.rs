@@ -4,25 +4,32 @@
 //! Secret values never leave this module. It drops them from every object, and it doesn't repeat
 //! what a tool printed, because that text can quote the file the tool stumbled over.
 
+mod app;
 mod charts;
+mod files;
 mod release;
 mod sources;
 mod step;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use super::lock::Lock;
+use super::{
+    lock::Lock,
+    object::{group_of, text},
+};
 use crate::policy::{
     Tools, documents, in_namespace, kind_of, name_of, namespace_of, redact, unwrap_list,
 };
+pub use app::AppFiles;
 pub use charts::ChartAccess;
-use sources::{SourceFolder, Sources, repository_of, text};
+use files::Files;
+use sources::{SourceFolder, Sources, repository_of};
 use step::{Step, Stop, below, gap};
 
 /// The namespace and the name that `flux bootstrap` gives the source and the first Kustomization.
@@ -64,8 +71,27 @@ pub struct Origin {
     pub repository: Option<String>,
     /// The folder of the Flux Kustomization, relative to the root of the repository.
     pub path: String,
+    /// The file that holds the object, or the `HelmRelease` that wrote it. `None` when no file or
+    /// several hold one of that kind and name.
+    pub file: Option<String>,
     /// `<namespace>/<name>` of the `HelmRelease` whose chart wrote the object.
     pub release: Option<String>,
+}
+
+impl Origin {
+    /// The file for a person who looks for it, and the release whose chart wrote the object.
+    #[must_use]
+    pub fn place(&self) -> String {
+        let path = self.file.as_deref().unwrap_or(&self.path);
+        let path = match &self.repository {
+            Some(repository) => format!("{path} of {repository}"),
+            None => path.to_owned(),
+        };
+        match &self.release {
+            Some(release) => format!("the chart of HelmRelease {release} in {path}"),
+            None => path,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -78,7 +104,9 @@ pub struct RenderedObject {
 pub struct Rendered {
     /// Sorted by API group, kind, namespace and name.
     pub objects: Vec<RenderedObject>,
-    /// What the render could not read, sorted.
+    /// The files of every other repository at the revision in use, by `host/owner/name`.
+    pub apps: BTreeMap<String, AppFiles>,
+    /// What the render could not read and the file that asks for it, sorted.
     pub gaps: BTreeSet<String>,
     /// The revisions in use. It lacks a repository that no source names any more.
     pub lock: Lock,
@@ -103,9 +131,8 @@ impl ObjectKey {
     }
 
     fn of(object: &Value) -> Self {
-        let version = text(object, "/apiVersion").unwrap_or_default();
         Self::new(
-            version.split_once('/').map_or("", |(group, _)| group),
+            group_of(object),
             kind_of(object),
             namespace_of(object).unwrap_or_default(),
             name_of(object),
@@ -127,22 +154,23 @@ pub fn render(request: &RenderRequest, tools: &impl Tools) -> Result<Rendered> {
         work: work.path(),
         sources: Sources::new(request, tools, work.path())?,
         objects: BTreeMap::new(),
+        apps: BTreeMap::new(),
         gaps: BTreeSet::new(),
         done: BTreeSet::new(),
+        files: BTreeMap::new(),
     };
     walk.bootstrap()?;
     while let Some(key) = walk.next() {
         walk.done.insert(key.clone());
         match walk.expand(&key) {
             Ok(()) => {}
-            Err(Stop::Gap(text)) => {
-                walk.gaps.insert(text);
-            }
+            Err(Stop::Gap(text)) => walk.add_gap(&key, &text),
             Err(Stop::Failed(error)) => return Err(error),
         }
     }
     Ok(Rendered {
         objects: walk.objects.into_values().collect(),
+        apps: walk.apps,
         gaps: walk.gaps,
         lock: walk.sources.lock,
     })
@@ -154,8 +182,11 @@ struct Walk<'a, T> {
     work: &'a Path,
     sources: Sources<'a, T>,
     objects: BTreeMap<ObjectKey, RenderedObject>,
+    apps: BTreeMap<String, AppFiles>,
     gaps: BTreeSet<String>,
     done: BTreeSet<ObjectKey>,
+    /// By the folder of the source.
+    files: BTreeMap<PathBuf, Files>,
 }
 
 impl<T: Tools> Walk<'_, T> {
@@ -215,7 +246,10 @@ impl<T: Tools> Walk<'_, T> {
                 release: Some(format!("{}/{}", key.namespace, key.name)),
                 ..origin
             };
-            self.add(objects, &origin);
+            self.add(objects.into_iter().map(|object| RenderedObject {
+                object,
+                origin: origin.clone(),
+            }));
             return Ok(());
         }
         let kind = text(&object, "/spec/sourceRef/kind").unwrap_or_default();
@@ -237,6 +271,15 @@ impl<T: Tools> Walk<'_, T> {
             }
         };
         self.build(&object, &folder)
+    }
+
+    /// Names the file of the Flux object that a gap belongs to.
+    fn add_gap(&mut self, key: &ObjectKey, text: &str) {
+        let place = self.objects.get(key).map(|found| found.origin.place());
+        self.gaps.insert(match place {
+            Some(place) => format!("{text} (in {place})"),
+            None => text.to_owned(),
+        });
     }
 
     fn build(&mut self, kustomization: &Value, folder: &SourceFolder) -> Step<()> {
@@ -269,20 +312,45 @@ impl<T: Tools> Walk<'_, T> {
             _ => return gap(format!("flux build failed for {label}")),
         };
         let target = text(kustomization, "/spec/targetNamespace");
-        let objects = objects
-            .into_iter()
-            .map(|object| match target {
-                Some(target) => in_namespace(object, target),
-                None => object,
-            })
-            .collect();
         let origin = Origin {
             repository: folder.repository.clone(),
             path: relative.trim_start_matches("./").to_owned(),
+            file: None,
             release: None,
         };
-        self.add(objects, &origin);
+        let files = match self.files.entry(folder.path.clone()) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(open) => open.insert(Files::read(&folder.path)?),
+        };
+        let found: Vec<RenderedObject> = objects
+            .into_iter()
+            .map(|object| {
+                let object = match target {
+                    Some(target) => in_namespace(object, target),
+                    None => object,
+                };
+                let file = files.of(kind_of(&object), name_of(&object), &origin.path);
+                let origin = Origin {
+                    file,
+                    ..origin.clone()
+                };
+                RenderedObject { object, origin }
+            })
+            .collect();
+        self.add(found);
+        self.read_app_files(folder);
         Ok(())
+    }
+
+    fn read_app_files(&mut self, folder: &SourceFolder) {
+        let Some(repository) = &folder.repository else {
+            return;
+        };
+        if !self.apps.contains_key(repository) {
+            let (files, gaps) = AppFiles::read(repository, &folder.path);
+            self.gaps.extend(gaps);
+            self.apps.insert(repository.clone(), files);
+        }
     }
 
     /// The Kustomization without decryption, which needs a key, and with the variables of its
@@ -311,10 +379,11 @@ impl<T: Tools> Walk<'_, T> {
             if let Some(found) = found {
                 variables.extend(found.clone());
             } else if reference.get("optional").and_then(Value::as_bool) != Some(true) {
-                self.gaps.insert(format!(
+                let gap = format!(
                     "{label} takes variables from {kind} {namespace}/{name}, which the map cannot \
                      read"
-                ));
+                );
+                self.add_gap(&ObjectKey::of(kustomization), &gap);
             }
         }
         if let Some(Value::Object(own)) = build.remove("substitute") {
@@ -338,11 +407,9 @@ impl<T: Tools> Walk<'_, T> {
             .map(|found| &found.object)
     }
 
-    fn add(&mut self, objects: Vec<Value>, origin: &Origin) {
-        for object in objects {
-            let origin = origin.clone();
-            self.objects
-                .insert(ObjectKey::of(&object), RenderedObject { object, origin });
+    fn add(&mut self, objects: impl IntoIterator<Item = RenderedObject>) {
+        for found in objects {
+            self.objects.insert(ObjectKey::of(&found.object), found);
         }
     }
 }

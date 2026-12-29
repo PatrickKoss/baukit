@@ -5,6 +5,9 @@ import { Clerk } from '@clerk/clerk-js';
 import type { LogoutOptions } from './session-events.js';
 import { refreshFailed, VENDOR_ANSWER_MS, VendorClient } from './vendor-session.js';
 
+/** The client that the SDK makes up when it starts without an answer of Clerk and without a cookie. */
+const UNANSWERED_CLIENT_ID = 'client_init';
+
 export interface ClerkWebConfig {
   readonly publishableKey: string;
   readonly redirectUri: string;
@@ -18,6 +21,8 @@ export interface ClerkWebConfig {
 export class ClerkWebClient extends VendorClient {
   private readonly sdk: Clerk;
   private readonly loaded = retryableOnce(() => this.load());
+  /** Whether Clerk said who is signed in. An SDK that started without its answer reports nobody. */
+  private answer: 'awaited' | 'missing' | 'given' = 'awaited';
   /** The session of a sign-out that failed. The SDK drops its own reference before it asks Clerk. */
   private held: Clerk['session'];
 
@@ -26,9 +31,9 @@ export class ClerkWebClient extends VendorClient {
     this.sdk = new Clerk(config.publishableKey);
     this.sdk.addListener(({ user }) => {
       const betweenSessions = user === undefined;
-      if (betweenSessions) return;
-      if (user === null) this.held = undefined;
-      this.local.follow(user?.id);
+      const isUnanswered = user === null && this.answer !== 'given';
+      if (betweenSessions || isUnanswered) return;
+      this.follow(user);
     });
   }
 
@@ -95,7 +100,7 @@ export class ClerkWebClient extends VendorClient {
           this.assertEnded();
         });
       },
-      ended: () => this.sdk.user === null,
+      ended: () => this.answer === 'given' && this.sdk.user === null,
       leave: async () => {
         this.held = undefined;
         await options.onSignedOut?.();
@@ -104,10 +109,31 @@ export class ClerkWebClient extends VendorClient {
     });
   }
 
+  private follow(user: Clerk['user']): void {
+    if (user === null) this.held = undefined;
+    this.local.follow(user?.id);
+  }
+
   /** Offline, the SDK would otherwise report an empty client, or return without being loaded. */
   private async load(): Promise<void> {
-    await this.sdk.load({ experimental: { rethrowOfflineNetworkErrors: true } });
-    if (!this.sdk.loaded) throw refreshFailed();
+    if (this.answer === 'missing') await this.askAgain();
+    else await this.sdk.load({ experimental: { rethrowOfflineNetworkErrors: true } });
+    const isMadeUp = this.sdk.user == null && this.sdk.client?.id === UNANSWERED_CLIENT_ID;
+    if (isMadeUp) this.answer = 'missing';
+    if (!this.sdk.loaded || isMadeUp) throw refreshFailed();
+    this.answer = 'given';
+    if (this.sdk.user === null) this.follow(null);
+  }
+
+  /** An SDK that started without an answer of Clerk does not sign in the session of a later one. */
+  private async askAgain(): Promise<void> {
+    await this.sdk.__internal_reloadInitialResources();
+    const { client, session } = this.sdk;
+    if (session != null || client === undefined) return;
+    const { lastActiveSessionId, signedInSessions } = client;
+    const next =
+      signedInSessions.find(({ id }) => id === lastActiveSessionId) ?? signedInSessions[0];
+    if (next !== undefined) await this.sdk.setActive({ session: next.id });
   }
 
   /** Resolves `false` when Clerk answered that the browser has no session. */

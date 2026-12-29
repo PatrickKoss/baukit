@@ -20,11 +20,13 @@ use crate::check::CheckConfig;
 pub use report::{Finding, Outcome};
 pub use tools::{ProcessTools, TimeLimitedTools, ToolOutput, Tools};
 pub(crate) use {
+    bundle::plural_of,
     overlay::{OVERLAYS, RenderedOverlay},
     render::{RELEASE_DIGEST, documents},
     resources::unwrap_list,
     scope::{in_namespace, kind_of, name_of, namespace_of},
     secrets::redact,
+    tools::stdout_of,
     values::VALUES,
 };
 
