@@ -55,6 +55,7 @@
 }
 
 .permission-group {
+  min-inline-size: 0;
   margin: 0;
   padding: 0;
   border: 0;
@@ -67,6 +68,7 @@
 
 .limits {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
