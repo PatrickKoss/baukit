@@ -216,6 +216,21 @@ class MaestroSignalTests(unittest.TestCase):
         logs = "".join(path.read_text() for path in self.mobile.glob("maestro-debug/**/*.log"))
         self.assertIn("closing the session\n", logs)
 
+    def slow_log(self):
+        script = self.scripts / "run-maestro.sh"
+        source = script.read_text()
+        writes_log = '  tee -a "$maestro_log" | show_output "$1"\n'
+        self.assertIn(writes_log, source)
+        script.write_text(source.replace(writes_log, f"  sleep 1\n{writes_log}"))
+
+    def test_a_stopped_run_keeps_the_last_lines_when_the_log_is_slow(self):
+        self.slow_log()
+        process = self.start(("emulator-5556",), PRINTS_WHILE_IT_STOPS)
+        os.killpg(process.pid, signal.SIGTERM)
+        self.assertEqual(process.wait(qa.HANG_WATCHDOG_SECONDS), 143)
+        logs = "".join(path.read_text() for path in self.mobile.glob("maestro-debug/**/*.log"))
+        self.assertIn("closing the session\n", logs)
+
     def test_a_maestro_that_ignores_the_signal_is_killed(self):
         script = self.scripts / "run-maestro.sh"
         source = script.read_text()

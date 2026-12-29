@@ -247,10 +247,15 @@ check_ios_crashes() {
     "$ios_crash_reports" "$app_id" "${devices[0]}" "$ios_run_started" "$debug_dir"
 }
 
-stop_maestro() {
+# The process that writes the log is in the group too, and it ends after Maestro's last line.
+await_maestro_group() {
   local deadline=$((SECONDS + maestro_stop_seconds))
+  while kill -0 -- "-$1" 2>/dev/null && ((SECONDS < deadline)); do sleep 0.1; done
+}
+
+stop_maestro() {
   kill -TERM -- "-$1" 2>/dev/null || true
-  while kill -0 "$1" 2>/dev/null && ((SECONDS < deadline)); do sleep 0.1; done
+  await_maestro_group "$1"
   kill -KILL -- "-$1" 2>/dev/null || true
   wait "$1" 2>/dev/null || true
 }
@@ -487,7 +492,10 @@ run_maestro_once() {
     pause "${BAUKIT_QA_POLL_SECONDS:-5}"
   done
   wait "$pid" || status=$?
-  ((status == 0)) || report_unready_devices "${targets[@]}"
+  ((status == 0)) || {
+    await_maestro_group "$pid"
+    report_unready_devices "${targets[@]}"
+  }
   return "$status"
 }
 
