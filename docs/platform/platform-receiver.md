@@ -519,9 +519,10 @@ match self.erase(&request.suite_subject).await? {
 }
 ```
 
-- `Ok` means that the hub holds the completed report. That includes a 409 with `erasure_finalized`
-  or `erasure_receipt_conflict`. A process that dies after the delivery and before the receipt of the
-  event reports again, and the hub may have closed the erasure in the meantime.
+- `Ok` means that the hub holds the completed report, or that an operator closed the erasure without
+  it. That includes a 409 with `erasure_finalized` or `erasure_receipt_conflict`. A process that dies
+  after the delivery and before the receipt of the event reports again, and the hub may have closed
+  the erasure in the meantime.
 - Every other refusal is logged as an error and returns `Unavailable`. The hub sends the event again
   until its attempts are used up. Alert on that log line.
 - A `Failed` report always returns `Unavailable`, also when the hub took it. The hub sends the event

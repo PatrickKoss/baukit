@@ -1,4 +1,4 @@
-import type { PropsWithChildren } from 'react';
+import type { PropsWithChildren, ReactElement } from 'react';
 import type { PersistenceSession } from '@baukit/data-contracts/react';
 import { NetworkError } from '@baukit/api-runtime';
 import { fakeAccessToken } from '@baukit/api-runtime/testing';
@@ -59,11 +59,18 @@ jest.mock('./sign-in-return', () => ({
   ),
   useWebHistorySnapshot: jest.fn(),
 }));
+jest.mock('./page-of-one-account', () => ({
+  pageOfOneAccount: ({ children }: PropsWithChildren) => children,
+}));
 jest.mock('expo-router', () => ({
-  Stack: Object.assign(({ children }: PropsWithChildren) => children, {
-    Protected: ({ children }: PropsWithChildren) => children,
-    Screen: () => null,
-  }),
+  Stack: Object.assign(
+    (props: { readonly screenLayout: (page: object) => ReactElement }) =>
+      props.screenLayout({ options: { headerShown: false }, children: null }),
+    {
+      Protected: ({ children }: PropsWithChildren) => children,
+      Screen: () => null,
+    },
+  ),
 }));
 
 import RootLayout from '../app/_layout';

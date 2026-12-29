@@ -10,7 +10,7 @@ const SETTLED_CODES: [&str; 2] = ["erasure_finalized", "erasure_receipt_conflict
 /// `account.erasure_requested` returns.
 ///
 /// Call it after the erasure committed and before the event is marked as handled. `Ok` means that
-/// the hub holds the completed report. A process that dies between the two gets the event again and
+/// the hub holds the completed report or closed the erasure without it. A process that dies between the two gets the event again and
 /// reports again, and the hub's answers `erasure_finalized` and `erasure_receipt_conflict` then
 /// count as delivered.
 ///
