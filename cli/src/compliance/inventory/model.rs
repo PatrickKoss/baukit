@@ -332,6 +332,12 @@ pub struct ResolvedColumn<'a> {
 const LEGAL_BASES: [&str; 2] = ["Art. 6(1)(", "Art. 9(2)("];
 
 impl Inventory {
+    /// Drops the calls of the product to itself, such as its readiness probe. No other party
+    /// receives anything from them.
+    pub fn remove_calls_to(&mut self, app: &str) {
+        self.egress.retain(|_, entry| entry.recipient != app);
+    }
+
     /// Every column with the table defaults applied, in table and column order.
     #[must_use]
     pub fn columns(&self) -> Vec<ResolvedColumn<'_>> {

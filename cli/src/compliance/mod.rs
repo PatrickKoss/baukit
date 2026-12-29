@@ -14,7 +14,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::architecture::ARCHITECTURE_PATH;
+use crate::{
+    architecture::ARCHITECTURE_PATH,
+    manifest::{MANIFEST_PATH, read_manifest},
+};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
@@ -206,8 +209,8 @@ pub(crate) fn render_catalog(root: &Path) -> Result<Catalog> {
 /// Returns an error when the catalog or the inventory is invalid or a file cannot be written.
 pub fn render(root: &Path, out: Option<&Path>) -> Result<Vec<String>> {
     let catalog = render_catalog(root)?;
-    let inventory = inventory::read(root)?;
-    if let Some(inventory) = &inventory {
+    let mut inventory = inventory::read(root)?;
+    if let Some(inventory) = &mut inventory {
         let problems = inventory.problems();
         if !problems.is_empty() {
             bail!(
@@ -215,6 +218,9 @@ pub fn render(root: &Path, out: Option<&Path>) -> Result<Vec<String>> {
                 inventory::INVENTORY_PATH,
                 problems.join("\n  ")
             );
+        }
+        if root.join(MANIFEST_PATH).is_file() {
+            inventory.remove_calls_to(&read_manifest(root)?.app.name);
         }
     }
     let directory = out.map_or_else(|| root.join(GENERATED_DIR), Path::to_path_buf);

@@ -73,7 +73,7 @@ callers = ["worker"]
 ```
 
 A call of the product to itself, such as the readiness probe of a compose healthcheck, names the product
-as `recipient`. The architecture document leaves it out.
+as `recipient`. The architecture document and the record of processing leave it out.
 
 When two processes send different data to one recipient, write one entry per destination, each with
 its own `data` and `callers`.
