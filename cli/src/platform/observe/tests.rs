@@ -10,7 +10,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::{
     platform::graph::{
-        Answer, Direction, Edge, EdgeKind, Evidence, EvidenceType, ExternalCall, Node, NodeId,
+        Answer, Direction, Edge, EdgeKind, Evidence, EvidenceType, ExternalCall, NodeId,
     },
     policy::ToolOutput,
 };
@@ -117,7 +117,6 @@ fn checkout(map: &str) -> Result<(TempDir, ObserveRequest)> {
     let request = ObserveRequest {
         root: root.path().to_owned(),
         kubeconfig,
-        destinations_rule: None,
     };
     Ok((root, request))
 }
@@ -370,25 +369,5 @@ fn counted_calls_without_the_recording_rule_are_an_error() -> Result<()> {
         quiet.0.first().map(String::as_str),
         Some("declared and seen: 0")
     );
-    Ok(())
-}
-
-#[test]
-fn the_rule_lists_every_declared_destination_of_every_namespace() -> Result<()> {
-    let mut map = Graph::from_json(DECLARED)?;
-    let orders: NodeId = "app/orders".parse()?;
-    let mut node = Node::new(orders);
-    node.members.insert("ns/orders-production".to_owned());
-    let mail = edge(DECLARED, "app/orders", "external/example-mail")?;
-    let entry = mail.evidence.first().context("an inventory entry")?;
-    let mut without_arrow = entry.clone();
-    without_arrow.detail = Some("[egress.self]".to_owned());
-    node.evidence.insert(without_arrow);
-    map.add_node(node)?;
-
-    let (root, mut request) = checkout(&map.to_json()?)?;
-    request.destinations_rule = Some(PathBuf::from("destinations.yaml"));
-    observe(&request, &busy())?;
-    insta::assert_snapshot!(fs::read_to_string(root.path().join("destinations.yaml"))?);
     Ok(())
 }

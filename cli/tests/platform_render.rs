@@ -692,7 +692,6 @@ fn an_observed_call_turns_solid_and_the_others_stay_dotted() -> Result<()> {
     let request = ObserveRequest {
         root: root.clone(),
         kubeconfig,
-        destinations_rule: None,
     };
     observe(&request, &RecordedPrometheus)?;
     let first = fs::read_to_string(root.join(OBSERVED_PATH))?;
@@ -707,5 +706,46 @@ fn an_observed_call_turns_solid_and_the_others_stay_dotted() -> Result<()> {
     assert_eq!(fs::read_to_string(root.join(OBSERVED_PATH))?, first);
     let (lines, is_stale) = architecture(&platform, &tools, Mode::Check)?;
     assert!(!is_stale, "{lines:?}");
+    Ok(())
+}
+
+#[test]
+fn the_check_names_a_destinations_rule_older_than_the_inventories() -> Result<()> {
+    const RULE: &str = "platform/declared-destinations.yaml";
+    let tools = OfflineTools::new()?;
+    let platform = Platform::new(&tools)?;
+    let root = platform.path("platform");
+    architecture(&platform, &tools, Mode::Write)?;
+    assert!(!root.join(RULE).exists());
+
+    let config = root.join("platform-map.toml");
+    fs::write(&config, format!("destinations_rule = \"{RULE}\"\n"))?;
+    let (lines, failed) = architecture(&platform, &tools, Mode::Check)?;
+    assert!(
+        failed && lines.contains(&format!("{RULE} is missing")),
+        "{lines:?}"
+    );
+    architecture(&platform, &tools, Mode::Write)?;
+    let rule = fs::read_to_string(root.join(RULE))?;
+    assert!(rule.contains("destination: mail"), "{rule}");
+    let (lines, failed) = architecture(&platform, &tools, Mode::Check)?;
+    assert!(!failed, "{lines:?}");
+
+    let inventory = platform.path("orders/data-inventory.toml");
+    replace(&inventory, "[egress.mail]", "[egress.receipts]")?;
+    platform.commit("orders")?;
+    architecture(&platform, &tools, Mode::Update)?;
+    let fresh = fs::read_to_string(root.join(RULE))?;
+    assert!(fresh.contains("destination: receipts") && !fresh.contains("destination: mail"));
+    fs::write(root.join(RULE), rule)?;
+    let (lines, failed) = architecture(&platform, &tools, Mode::Check)?;
+    assert!(failed);
+    assert_eq!(
+        lines,
+        [
+            format!("{RULE} is stale"),
+            "run `baukit platform architecture --write` and commit the files".to_owned(),
+        ]
+    );
     Ok(())
 }

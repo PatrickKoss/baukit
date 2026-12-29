@@ -4,8 +4,8 @@
 
 A pod called a destination through `baukit-egress` in the last 7 days, and the data inventory of its
 app has no `[egress.<destination>]` entry. `destination` is the name the client was built with, not a
-host. The declared list is the file that `baukit platform observe --destinations-rule` wrote into the
-GitOps repository. Without that file the alert never fires.
+host. The declared list is the file at `destinations_rule` in `platform-map.toml` of the GitOps
+repository, which `baukit platform architecture --write` writes. Without that file the alert never fires.
 
 ## Impact
 
@@ -38,10 +38,11 @@ git log -S '"<destination>"' --oneline -- backend
 
 ## Fix
 
-- The call is wanted: add `[egress.<destination>]` to `data-inventory.toml` of the app. Update the map
-  with `baukit platform architecture --write --update`, then write the list again with
-  `baukit platform observe --kubeconfig FILE --destinations-rule FILE` and commit both.
+- The call is wanted: add `[egress.<destination>]` to `data-inventory.toml` of the app and push it. Then
+  run `git fetch` in the checkout of the app and `baukit platform architecture --write --update` in the
+  GitOps repository, and commit the files.
 - The entry exists: the list is older than the entry. Write it again as above.
+  `baukit platform architecture --check` doesn't see this while `platform-map.lock` has the older commit.
 - Nobody knows the call: treat the pod as compromised. Remove the host from the app's egress policy, keep
   the pod's logs and traces, and find the commit or image that brought the client in.
 

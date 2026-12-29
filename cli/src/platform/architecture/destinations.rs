@@ -3,10 +3,9 @@ use std::collections::BTreeSet;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
-use super::declared::{destination, destinations};
-use crate::platform::graph::{EvidenceType, Graph, NodeId, NodeKind};
+use crate::platform::graph::{Edge, EvidenceType, Graph, NodeId, NodeKind};
 
-const HEADER: &str = "# Written by `baukit platform observe --destinations-rule`. Do not edit.\n";
+const HEADER: &str = "# Written by `baukit platform architecture --write`. Do not edit.\n";
 const RECORD: &str = "baukit:egress_destination_declared:info";
 
 /// A `PrometheusRule` with one series for every destination that an app declares, in each of its
@@ -63,4 +62,17 @@ fn names_of<'a>(map: &'a Graph, app: &NodeId) -> BTreeSet<&'a str> {
         .flat_map(destinations)
         .chain(without_arrow)
         .collect()
+}
+
+/// The inventory entries that declare a call.
+pub fn destinations(edge: &Edge) -> impl Iterator<Item = &str> {
+    edge.evidence
+        .iter()
+        .filter(|evidence| evidence.kind == EvidenceType::DataInventory)
+        .filter_map(|evidence| destination(evidence.detail.as_deref()?))
+}
+
+/// The name in `[egress.<name>]`.
+fn destination(detail: &str) -> Option<&str> {
+    detail.strip_prefix("[egress.")?.strip_suffix(']')
 }

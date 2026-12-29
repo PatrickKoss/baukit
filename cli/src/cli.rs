@@ -109,7 +109,7 @@ pub struct PlatformArchitectureCommand {
     /// Folder with the downloaded charts, relative to the root.
     #[arg(long, default_value = ".helm-cache")]
     pub chart_cache: PathBuf,
-    /// Write the page, its JSON file and the lock.
+    /// Write the page, its JSON file, the lock and the rule that `platform-map.toml` asks for.
     #[arg(long)]
     pub write: bool,
     /// With --write: move every app to the newest commit that its checkout has fetched.
@@ -136,10 +136,6 @@ pub struct PlatformObserveCommand {
     /// Root of the GitOps repository.
     #[arg(long, default_value = ".")]
     pub root: PathBuf,
-    /// Also write a `PrometheusRule` with every declared destination to this file below the root.
-    /// The alert on an undeclared destination needs it.
-    #[arg(long)]
-    pub destinations_rule: Option<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]

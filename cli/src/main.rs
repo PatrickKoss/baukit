@@ -101,7 +101,6 @@ fn main() -> ExitCode {
             &ObserveRequest {
                 root: command.root,
                 kubeconfig: command.kubeconfig,
-                destinations_rule: command.destinations_rule,
             },
             &ProcessTools,
         )),
