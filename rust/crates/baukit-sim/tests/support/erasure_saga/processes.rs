@@ -336,7 +336,7 @@ impl Attempt {
             PROVIDER.into(),
             Provider(provider.clone()),
         );
-        let lease = JobLease::new(job.id, worker, job.attempts);
+        let lease = JobLease::of(&job, worker);
         let cancellation = JobCancellation::detached(lease.clone());
         let run = process(async move { handler.handle(&job, cancellation).await });
         Self {

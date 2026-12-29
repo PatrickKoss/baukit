@@ -116,12 +116,14 @@ impl JobCancellation {
         self.completed_in_transaction.store(true, Ordering::Release);
     }
 
-    /// Returns whether timeout, cancellation or worker shutdown has stopped this attempt.
+    /// Returns whether this attempt is over without success: timeout, cancellation, a lost lease,
+    /// worker shutdown, or an error or deferral the handler returned. Work the handler spawned
+    /// keeps a clone to learn that it must stop.
     pub fn is_cancelled(&self) -> bool {
         self.token.is_cancelled()
     }
 
-    /// Waits for timeout or cancellation to stop this attempt.
+    /// Waits until [`Self::is_cancelled`] is true.
     pub async fn cancelled(&self) {
         self.token.cancelled().await;
     }

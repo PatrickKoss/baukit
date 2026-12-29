@@ -17,7 +17,7 @@ pub(super) async fn enqueue_on(
         StoreError::InvalidInput("max_attempts exceeds PostgreSQL INTEGER".to_owned())
     })?;
     let inserted = sqlx::query(concat!(
-        "INSERT INTO job_outbox (id, job_type, payload, status, attempts, max_attempts, run_after, idempotency_key, concurrency_key, trace_context, created_at, updated_at) VALUES ($1, $2, $3, 'pending', 0, $4, $5, $6, $8, $9, $7, $7) ON CONFLICT (job_type, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING id, job_type, payload, status, attempts, max_attempts, run_after, locked_by, locked_until, idempotency_key, dedupe_key, pending_dedupe_key, last_error, failure_reason, cancel_requested_at, deferrals, concurrency_key, trace_context, created_at, updated_at",
+        "INSERT INTO job_outbox (id, job_type, payload, status, attempts, max_attempts, run_after, idempotency_key, concurrency_key, trace_context, created_at, updated_at) VALUES ($1, $2, $3, 'pending', 0, $4, $5, $6, $8, $9, $7, $7) ON CONFLICT (job_type, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING id, job_type, payload, status, attempts, claims, max_attempts, run_after, locked_by, locked_until, idempotency_key, dedupe_key, pending_dedupe_key, last_error, failure_reason, cancel_requested_at, deferrals, concurrency_key, trace_context, created_at, updated_at",
         trace_seq_column!()
     ))
         .bind(job.id)
@@ -45,7 +45,7 @@ pub(super) async fn enqueue_on(
         StoreError::InvalidData("non-idempotent enqueue unexpectedly conflicted".to_owned())
     })?;
     let row = sqlx::query(
-        "SELECT id, job_type, payload, status, attempts, max_attempts, run_after, locked_by, locked_until, idempotency_key, dedupe_key, pending_dedupe_key, last_error, failure_reason, cancel_requested_at, deferrals, concurrency_key, trace_context, created_at, updated_at FROM job_outbox WHERE job_type = $1 AND idempotency_key = $2",
+        "SELECT id, job_type, payload, status, attempts, claims, max_attempts, run_after, locked_by, locked_until, idempotency_key, dedupe_key, pending_dedupe_key, last_error, failure_reason, cancel_requested_at, deferrals, concurrency_key, trace_context, created_at, updated_at FROM job_outbox WHERE job_type = $1 AND idempotency_key = $2",
     )
         .bind(job.job_type)
         .bind(key)
@@ -70,18 +70,18 @@ pub(super) async fn enqueue_deduplicated_on(
     })?;
     let insert_sql = match deduplication {
         Deduplication::Active => {
-            "INSERT INTO job_outbox (id, job_type, payload, status, attempts, max_attempts, run_after, dedupe_key, concurrency_key, trace_context, created_at, updated_at) VALUES ($1, $2, $3, 'pending', 0, $4, $5, $6, $8, $9, $7, $7) ON CONFLICT (job_type, dedupe_key) WHERE status IN ('pending', 'running') AND dedupe_key IS NOT NULL DO NOTHING RETURNING id, job_type, payload, status, attempts, max_attempts, run_after, locked_by, locked_until, idempotency_key, dedupe_key, pending_dedupe_key, last_error, failure_reason, cancel_requested_at, deferrals, concurrency_key, trace_context, created_at, updated_at"
+            "INSERT INTO job_outbox (id, job_type, payload, status, attempts, max_attempts, run_after, dedupe_key, concurrency_key, trace_context, created_at, updated_at) VALUES ($1, $2, $3, 'pending', 0, $4, $5, $6, $8, $9, $7, $7) ON CONFLICT (job_type, dedupe_key) WHERE status IN ('pending', 'running') AND dedupe_key IS NOT NULL DO NOTHING RETURNING id, job_type, payload, status, attempts, claims, max_attempts, run_after, locked_by, locked_until, idempotency_key, dedupe_key, pending_dedupe_key, last_error, failure_reason, cancel_requested_at, deferrals, concurrency_key, trace_context, created_at, updated_at"
         }
         Deduplication::Pending => {
-            "INSERT INTO job_outbox (id, job_type, payload, status, attempts, max_attempts, run_after, pending_dedupe_key, concurrency_key, trace_context, created_at, updated_at) VALUES ($1, $2, $3, 'pending', 0, $4, $5, $6, $8, $9, $7, $7) ON CONFLICT (job_type, pending_dedupe_key) WHERE status = 'pending' AND pending_dedupe_key IS NOT NULL DO NOTHING RETURNING id, job_type, payload, status, attempts, max_attempts, run_after, locked_by, locked_until, idempotency_key, dedupe_key, pending_dedupe_key, last_error, failure_reason, cancel_requested_at, deferrals, concurrency_key, trace_context, created_at, updated_at"
+            "INSERT INTO job_outbox (id, job_type, payload, status, attempts, max_attempts, run_after, pending_dedupe_key, concurrency_key, trace_context, created_at, updated_at) VALUES ($1, $2, $3, 'pending', 0, $4, $5, $6, $8, $9, $7, $7) ON CONFLICT (job_type, pending_dedupe_key) WHERE status = 'pending' AND pending_dedupe_key IS NOT NULL DO NOTHING RETURNING id, job_type, payload, status, attempts, claims, max_attempts, run_after, locked_by, locked_until, idempotency_key, dedupe_key, pending_dedupe_key, last_error, failure_reason, cancel_requested_at, deferrals, concurrency_key, trace_context, created_at, updated_at"
         }
     };
     let select_sql = match deduplication {
         Deduplication::Active => {
-            "SELECT id, job_type, payload, status, attempts, max_attempts, run_after, locked_by, locked_until, idempotency_key, dedupe_key, pending_dedupe_key, last_error, failure_reason, cancel_requested_at, deferrals, concurrency_key, trace_context, created_at, updated_at FROM job_outbox WHERE job_type = $1 AND dedupe_key = $2 AND status IN ('pending', 'running') AND dedupe_key IS NOT NULL FOR UPDATE"
+            "SELECT id, job_type, payload, status, attempts, claims, max_attempts, run_after, locked_by, locked_until, idempotency_key, dedupe_key, pending_dedupe_key, last_error, failure_reason, cancel_requested_at, deferrals, concurrency_key, trace_context, created_at, updated_at FROM job_outbox WHERE job_type = $1 AND dedupe_key = $2 AND status IN ('pending', 'running') AND dedupe_key IS NOT NULL FOR UPDATE"
         }
         Deduplication::Pending => {
-            "SELECT id, job_type, payload, status, attempts, max_attempts, run_after, locked_by, locked_until, idempotency_key, dedupe_key, pending_dedupe_key, last_error, failure_reason, cancel_requested_at, deferrals, concurrency_key, trace_context, created_at, updated_at FROM job_outbox WHERE job_type = $1 AND pending_dedupe_key = $2 AND status = 'pending' AND pending_dedupe_key IS NOT NULL FOR UPDATE"
+            "SELECT id, job_type, payload, status, attempts, claims, max_attempts, run_after, locked_by, locked_until, idempotency_key, dedupe_key, pending_dedupe_key, last_error, failure_reason, cancel_requested_at, deferrals, concurrency_key, trace_context, created_at, updated_at FROM job_outbox WHERE job_type = $1 AND pending_dedupe_key = $2 AND status = 'pending' AND pending_dedupe_key IS NOT NULL FOR UPDATE"
         }
     };
     loop {

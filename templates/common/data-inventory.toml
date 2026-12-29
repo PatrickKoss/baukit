@@ -386,6 +386,7 @@ job_type = { category = "operational", personal = false }
 payload = { category = "user-id", personal = true }
 status = { category = "operational", personal = false }
 attempts = { category = "operational", personal = false }
+claims = { category = "operational", personal = false }
 max_attempts = { category = "operational", personal = false }
 run_after = { category = "operational", personal = false }
 locked_by = { category = "operational", personal = false }

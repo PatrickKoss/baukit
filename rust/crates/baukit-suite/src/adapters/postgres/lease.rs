@@ -17,7 +17,7 @@ pub(super) async fn complete(
     let held = PostgresJobStore::new(store.pool.clone())
         .complete_lease_in_transaction(
             tx,
-            &JobLease::new(lease.job_id, lease.worker_id.clone(), lease.attempt),
+            &JobLease::new(lease.job_id, lease.worker_id.clone(), lease.claim),
             now,
         )
         .await

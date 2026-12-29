@@ -150,6 +150,7 @@ impl OneShotStore {
             payload: job.payload,
             status: JobStatus::Pending,
             attempts: 0,
+            claims: 0,
             max_attempts: job.max_attempts,
             run_after: job.run_after,
             locked_by: None,

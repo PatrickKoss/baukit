@@ -38,7 +38,7 @@ impl SuiteDeliveryRunner for PeerIsBack {
         if let Some(action) = delivery_preflight(Some(&self.link), now) {
             return Ok(action);
         }
-        let lease = JobLease::new(lease.job_id, lease.worker_id.clone(), lease.attempt);
+        let lease = JobLease::new(lease.job_id, lease.worker_id.clone(), lease.claim);
         self.jobs
             .complete(&lease, now)
             .await

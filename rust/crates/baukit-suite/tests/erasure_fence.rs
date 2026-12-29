@@ -81,6 +81,7 @@ impl World {
         for migration in [
             baukit_jobs::POSTGRES_MIGRATION_SQL,
             baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
+            baukit_jobs::POSTGRES_MIGRATION_0011_SQL,
             baukit_erasure::POSTGRES_MIGRATION_SQL,
             baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
             baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL,

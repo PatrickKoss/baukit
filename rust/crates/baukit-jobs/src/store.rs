@@ -45,7 +45,8 @@ use trace::{LeaseWrite, Tracer, lease_state_columns};
 #[doc(hidden)]
 pub const CLAIM_CANDIDATE_SQL: &str = claim::CANDIDATE_SQL;
 use lease::{
-    LeaseKey, attempt_param, completed_by_on, finish_on, heartbeat_on, lease_deadline, release_on,
+    LeaseKey, claim_param, completed_by_on, disposition_of, finish_on, heartbeat_on,
+    lease_deadline, release_on,
 };
 use queue::{oldest_ready_age_on, queue_depth_on};
 
@@ -241,7 +242,7 @@ impl PostgresJobStore {
     }
 
     /// Records a `JobLease` trace event for every claim, sweep, owned-lease
-    /// write and cancellation request this store commits, in the same
+    /// write, cancellation request and requeue this store commits, in the same
     /// transaction. See `models/JobLease/README.md`.
     #[cfg(feature = "trace-validation")]
     #[must_use]
@@ -439,12 +440,12 @@ impl PostgresJobStore {
     /// Marks the job successful inside a caller-owned transaction while `lease` owns it.
     ///
     /// Product writes made earlier in the transaction commit or roll back with
-    /// it. A stale attempt of the same worker never matches after a sibling
-    /// slot reclaimed the job.
+    /// it. Work of an earlier claim never matches once the job was claimed
+    /// again, also by the same worker.
     ///
     /// # Errors
     ///
-    /// [`StoreError::InvalidInput`] for an invalid worker id or attempt and
+    /// [`StoreError::InvalidInput`] for an invalid worker id or claim number and
     /// [`StoreError::Database`] when the update fails.
     pub async fn complete_lease_in_transaction(
         &self,
@@ -456,7 +457,7 @@ impl PostgresJobStore {
         self.answers.prepare(&self.tracer).await?;
         let row = finish_on(
             transaction,
-            LeaseKey::attempt(lease)?,
+            LeaseKey::of(lease)?,
             JobStatus::Succeeded,
             false,
             now,
@@ -659,7 +660,7 @@ impl JobStore for PostgresJobStore {
             .of(async |connection| {
                 let row = finish_on(
                     &mut *connection,
-                    LeaseKey::attempt(lease)?,
+                    LeaseKey::of(lease)?,
                     JobStatus::Succeeded,
                     false,
                     now,
@@ -682,11 +683,11 @@ impl JobStore for PostgresJobStore {
         now: Timestamp,
     ) -> Result<Option<FailureDisposition>, StoreError> {
         validate_worker_id(&lease.worker_id)?;
-        let attempt = attempt_param(lease.attempt)?;
+        let claim = claim_param(lease.claim)?;
         self.answers.prepare(&self.tracer).await?;
         let row = self.answers.of(async |connection| {
         let row = sqlx::query(concat!(
-            "UPDATE job_outbox SET status = CASE WHEN $3 AND attempts < max_attempts THEN 'pending' ELSE 'failed' END, run_after = CASE WHEN $3 AND attempts < max_attempts THEN $4 ELSE run_after END, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = $5, failure_reason = CASE WHEN $3 AND attempts < max_attempts THEN NULL WHEN $3 THEN 'attempts_exhausted' ELSE 'permanent' END, updated_at = GREATEST($6, created_at) WHERE id = $1 AND status = 'running' AND locked_by = $2 AND locked_until > $6 AND attempts = $7 AND NOT ($3 AND cancel_requested_at IS NOT NULL) RETURNING ",
+            "UPDATE job_outbox SET status = CASE WHEN $3 AND attempts < max_attempts THEN 'pending' ELSE 'failed' END, run_after = CASE WHEN $3 AND attempts < max_attempts THEN $4 ELSE run_after END, locked_by = NULL, locked_until = NULL, cancel_requested_at = NULL, last_error = $5, failure_reason = CASE WHEN $3 AND attempts < max_attempts THEN NULL WHEN $3 THEN 'attempts_exhausted' ELSE 'permanent' END, updated_at = GREATEST($6, created_at) WHERE id = $1 AND status = 'running' AND locked_by = $2 AND locked_until > $6 AND claims = $7 AND NOT ($3 AND cancel_requested_at IS NOT NULL) RETURNING ",
             lease_state_columns!()
         ))
         .bind(lease.job_id)
@@ -695,7 +696,7 @@ impl JobStore for PostgresJobStore {
         .bind(retry_at.to_sqlx())
         .bind(bound_error(error))
         .bind(now.to_sqlx())
-        .bind(attempt)
+        .bind(claim)
         .fetch_optional(&mut *connection)
         .await
         .map_err(StoreError::database)?;
@@ -704,14 +705,7 @@ impl JobStore for PostgresJobStore {
             .await?;
         Ok(row)
         }).await?;
-        row.map(|row| match row.try_get::<String, _>("status")?.as_str() {
-            "pending" => Ok(FailureDisposition::Retry),
-            "failed" => Ok(FailureDisposition::Failed),
-            value => Err(StoreError::InvalidData(format!(
-                "failure transition returned status `{value}`"
-            ))),
-        })
-        .transpose()
+        disposition_of(row.as_ref())
     }
 
     async fn cancellation_requested(&self, job_id: Uuid) -> Result<bool, StoreError> {
@@ -765,7 +759,7 @@ impl JobStore for PostgresJobStore {
             .of(async |connection| {
                 let row = finish_on(
                     &mut *connection,
-                    LeaseKey::attempt(lease)?,
+                    LeaseKey::of(lease)?,
                     JobStatus::Cancelled,
                     true,
                     now,
@@ -789,7 +783,7 @@ impl JobStore for PostgresJobStore {
     ) -> Result<bool, StoreError> {
         validate_worker_id(&lease.worker_id)?;
         let locked_until = lease_deadline(now, lease_for)?;
-        let key = LeaseKey::attempt(lease)?;
+        let key = LeaseKey::of(lease)?;
         self.answers.prepare(&self.tracer).await?;
         self.answers
             .of(async |connection| {
@@ -810,10 +804,19 @@ impl JobStore for PostgresJobStore {
         now: Timestamp,
     ) -> Result<Option<FailureDisposition>, StoreError> {
         validate_worker_id(&lease.worker_id)?;
-        let key = LeaseKey::attempt(lease)?;
-        self.answers
-            .of(async |connection| release_on(connection, key, run_after, reason, now).await)
-            .await
+        let key = LeaseKey::of(lease)?;
+        self.answers.prepare(&self.tracer).await?;
+        let row = self
+            .answers
+            .of(async |connection| {
+                let row = release_on(&mut *connection, key, run_after, reason, now).await?;
+                self.tracer
+                    .release(&mut *connection, lease, reason, row.as_ref())
+                    .await?;
+                Ok(row)
+            })
+            .await?;
+        disposition_of(row.as_ref())
     }
 
     async fn oldest_pending_age<'a>(
@@ -926,6 +929,7 @@ fn count_cancellation_statuses(statuses: Vec<String>) -> Result<CancellationOutc
 fn row_to_job(row: &sqlx::postgres::PgRow) -> Result<Job, StoreError> {
     let attempts = row.try_get::<i32, _>("attempts")?;
     let max_attempts = row.try_get::<i32, _>("max_attempts")?;
+    let claims = row.try_get::<i64, _>("claims")?;
     let deferrals = row.try_get::<i32, _>("deferrals")?;
     Ok(Job {
         id: row.try_get("id")?,
@@ -934,6 +938,8 @@ fn row_to_job(row: &sqlx::postgres::PgRow) -> Result<Job, StoreError> {
         status: parse_status(&row.try_get::<String, _>("status")?)?,
         attempts: u32::try_from(attempts)
             .map_err(|_| StoreError::InvalidData(format!("negative attempt count {attempts}")))?,
+        claims: u64::try_from(claims)
+            .map_err(|_| StoreError::InvalidData(format!("negative claim count {claims}")))?,
         max_attempts: u32::try_from(max_attempts).map_err(|_| {
             StoreError::InvalidData(format!("negative maximum attempt count {max_attempts}"))
         })?,

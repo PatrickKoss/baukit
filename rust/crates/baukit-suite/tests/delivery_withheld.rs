@@ -80,7 +80,7 @@ impl SuiteDeliveryRunner for NoConsent {
     ) -> Result<(), SuiteServiceError> {
         match &self.outbox {
             Outbox::Memory(jobs) => {
-                let lease = JobLease::new(lease.job_id, lease.worker_id.clone(), lease.attempt);
+                let lease = JobLease::new(lease.job_id, lease.worker_id.clone(), lease.claim);
                 let held = jobs
                     .complete(&lease, now)
                     .await
@@ -175,6 +175,7 @@ pub(crate) async fn outbox() -> Result<(baukit_test::PostgresTestContainer, PgPo
         baukit_jobs::POSTGRES_MIGRATION_0008_SQL,
         baukit_jobs::POSTGRES_MIGRATION_0009_SQL,
         baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
+        baukit_jobs::POSTGRES_MIGRATION_0011_SQL,
         baukit_suite::SUITE_MIGRATION_SQL,
         baukit_suite::SUITE_RUNTIME_MIGRATION_SQL,
         baukit_suite::SUITE_LOCK_ORDER_MIGRATION_SQL,
@@ -229,7 +230,7 @@ async fn a_stale_attempt_cannot_withhold() -> TestResult {
     let stale = DeliveryLease {
         job_id: id,
         worker_id: WORKER.to_owned(),
-        attempt: first.ok_or("first claim")?.attempts,
+        claim: first.ok_or("first claim")?.claims,
     };
 
     let store = PostgresSuiteLinkStore::new(pool.clone());

@@ -11,18 +11,20 @@ EXTENDS JobLease
 
 VARIABLE l
 
-Lease == {"attempt", "owned", "worker"}
+Lease == {"claim", "owned", "worker"}
 Owned == {"attempt", "locked_by", "status"}
 Row == Owned \cup {"cancel_requested"}
 
 TraceSchema ==
-    [Claim |-> [args |-> {"attempt", "worker"}, state |-> Owned \cup {"lease_live"}],
+    [Claim |-> [args |-> {"attempt", "claim", "worker"}, state |-> Owned \cup {"lease_live"}],
      Complete |-> [args |-> Lease, state |-> {}, optional |-> Owned],
      Fail |-> [args |-> Lease \cup {"retry"}, state |-> {}, optional |-> Owned],
+     Release |-> [args |-> Lease \cup {"consumed"}, state |-> {}, optional |-> Owned],
      Cancel |-> [args |-> Lease, state |-> {}, optional |-> Owned],
      Extend |-> [args |-> Lease, state |-> {}, optional |-> Owned],
      RequestCancel |-> [args |-> {}, state |-> Row],
      Sweep |-> [args |-> {}, state |-> Owned],
+     Requeue |-> [args |-> {}, state |-> {"attempt", "status"}],
      Enqueue |-> [args |-> {}, state |-> {"attempt", "status"}]]
 
 INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
@@ -30,10 +32,10 @@ INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
 ASSUME TraceSchemaValid
 
 \* The slot that holds the logged lease: it belongs to the logged worker and
-\* runs the logged attempt.
+\* runs the logged claim.
 HoldsLease(s, e) ==
     /\ WorkerOf[s] = e.args.worker
-    /\ held[s] = e.args.attempt
+    /\ held[s] = e.args.claim
 
 StateMatches(e) ==
     /\ Logged(e.state, "status", status')
@@ -53,15 +55,19 @@ IsClaim ==
         /\ WorkerOf[s] = logline.args.worker
         /\ Claim(s) \/ LateClaim(s)
         /\ attempts' = logline.args.attempt
+        /\ claims' = logline.args.claim
     /\ StateMatches(logline)
 
 \* owned is the store's answer: the owned-lease predicate matched one row.
 IsComplete ==
     /\ IsEvent("Complete")
-    /\ \E s \in Slots :
-        /\ HoldsLease(s, logline)
-        /\ CompleteOwns(s) = logline.args.owned
-        /\ Complete(s)
+    /\ \/ \E s \in Slots :
+           /\ HoldsLease(s, logline)
+           /\ CompleteOwns(s) = logline.args.owned
+           /\ Complete(s)
+       \/ /\ detached = [worker |-> logline.args.worker, number |-> logline.args.claim]
+          /\ (RowOwned(detached.worker, detached.number) /\ ~cancelReq) = logline.args.owned
+          /\ CompleteDetached
     /\ LeaseWriteMatches(logline)
 
 IsFail ==
@@ -70,6 +76,15 @@ IsFail ==
         /\ HoldsLease(s, logline)
         /\ FailOwns(s, logline.args.retry) = logline.args.owned
         /\ Fail(s, logline.args.retry)
+    /\ LeaseWriteMatches(logline)
+
+\* consumed says that the attempt counts: a deferral past the limit of the runner.
+IsRelease ==
+    /\ IsEvent("Release")
+    /\ \E s \in Slots :
+        /\ HoldsLease(s, logline)
+        /\ ReleaseOwns(s) = logline.args.owned
+        /\ Release(s, logline.args.consumed)
     /\ LeaseWriteMatches(logline)
 
 IsCancel ==
@@ -101,6 +116,11 @@ IsEnqueue ==
     /\ UNCHANGED vars
     /\ StateMatches(logline)
 
+IsRequeue ==
+    /\ IsEvent("Requeue")
+    /\ Requeue
+    /\ StateMatches(logline)
+
 IsSweep ==
     /\ IsEvent("Sweep")
     /\ Sweep
@@ -114,10 +134,12 @@ TraceNext ==
     \/ IsClaim
     \/ IsComplete
     \/ IsFail
+    \/ IsRelease
     \/ IsCancel
     \/ IsExtend
     \/ IsRequestCancel
     \/ IsSweep
+    \/ IsRequeue
     \/ IsEnqueue
 
 TraceInit == Init /\ TraceCursorInit
