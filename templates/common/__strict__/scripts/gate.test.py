@@ -1,4 +1,5 @@
 import contextlib
+import fcntl
 import importlib.util
 import io
 import json
@@ -1701,6 +1702,44 @@ class TeardownTests(unittest.TestCase):
             self.assertEqual(
                 self.owners(root), {"android-boot": "4242", "android-stop": "4242"}, output
             )
+
+    def test_a_run_on_apksim_needs_no_emulator_lock_or_slot_and_still_stops(self):
+        steps = ["android-boot mobile - selected -", "android-e2e mobile android-boot selected -"]
+        setting = '[quality]\nandroid_engine = "apksim"\n'
+        choices = {
+            "setting": ({}, setting),
+            "environment": ({"BAUKIT_QA_ANDROID_ENGINE": "apksim"}, ""),
+            "beside another emulator step": ({}, f'{setting}emulator_steps = ["smoke"]\n'),
+        }
+        for name, (environment, settings) in choices.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                slots = root / "slots"
+                slots.mkdir()
+                taken = [
+                    root / "cache/baukit/android-emulators.lock",
+                    *(slots / f"emulator-browser.slot-{index}.lock" for index in range(2)),
+                ]
+                taken[0].parent.mkdir(parents=True)
+                with contextlib.ExitStack() as held:
+                    for path in taken:
+                        file = held.enter_context(path.open("w"))
+                        fcntl.flock(file, fcntl.LOCK_EX)
+                    process = self.gate_process(
+                        root,
+                        [*steps, "smoke other android-e2e always -"] if "beside" in name else steps,
+                        {
+                            "BAUKIT_HEAVY_SLOT_DIR": str(slots),
+                            "BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS": "1",
+                            "BAUKIT_GATE_SLOT_WAIT_SECONDS": "1",
+                            **environment,
+                        },
+                        settings,
+                    )
+                    output, _ = process.communicate(timeout=60)
+                ran = self.ran(root)
+                self.assertIn("ran android-e2e", ran, output)
+                self.assertEqual(ran.count("ran android-stop"), 1, output)
 
     def test_e2e_without_boot_is_stopped_too(self):
         _, ran = self.run_gate(["android-e2e mobile - selected -"])
