@@ -223,6 +223,41 @@ describe('a page with a one-time code', () => {
     expect(client.takeReturnRoute()).toBeUndefined();
   });
 
+  it('is gone when another tab signs out before the app took it', async () => {
+    const { browser } = holdingBackend();
+    const [tab, other] = [browser.tab(), browser.tab()];
+    const otherClient = load(other);
+    await load(tab).login({ returnRoute: ROUTE });
+    const client = answer(tab, { code: 'c' });
+    await client.handleCallback();
+
+    await otherClient.logout({ endIdpSession: false });
+
+    expect(client.takeReturnRoute()).toBeUndefined();
+  });
+
+  it('is gone when another tab signs in as another account before the app took it', async () => {
+    const { server, browser, now } = setup();
+    let subject = 'user-1';
+    server.exchange = () =>
+      jsonResponse({
+        accessToken: ACCESS_TOKEN,
+        expiresAt: now() + 300_000,
+        subject,
+        returnRoute: subject === 'user-1' ? ROUTE : undefined,
+      });
+    const [tab, other] = [browser.tab(), browser.tab()];
+    await load(tab).login();
+    const client = answer(tab, { code: 'c' });
+    await client.handleCallback();
+
+    subject = 'user-2';
+    await load(other).login();
+    await answer(other, { code: 'c2' }).handleCallback();
+
+    expect(client.takeReturnRoute()).toBeUndefined();
+  });
+
   it.each([
     ['an older backend', () => Promise.resolve(new Response(null, { status: 404 }))],
     ['a rate limit', () => Promise.resolve(new Response(null, { status: 429 }))],
