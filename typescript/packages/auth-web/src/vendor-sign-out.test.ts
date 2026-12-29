@@ -19,7 +19,7 @@ const vendor = vi.hoisted(() => ({
 
 vi.mock('@clerk/clerk-js', () => ({
   Clerk: class {
-    client = { signedInSessions: [] };
+    client = { signedInSessions: [] as unknown[] };
     load = () => vendor.load();
     loaded = true;
     get user() {
@@ -40,8 +40,12 @@ vi.mock('@clerk/clerk-js', () => ({
     };
     async signOut(onEnded: () => void) {
       vendor.requests += 1;
+      this.client = {
+        signedInSessions: [{ user: vendor.user, getToken: () => Promise.resolve('token') }],
+      };
       vendor.user = undefined;
       await vendor.answer();
+      this.client = { signedInSessions: [] };
       onEnded();
       vendor.user = null;
       vendor.report?.();
