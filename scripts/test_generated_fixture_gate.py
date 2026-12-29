@@ -278,9 +278,20 @@ class FixtureBranchOrderTests(unittest.TestCase):
             with self.subTest(branch=branch):
                 self.assertLess(lint, self.loop.index(f"start_fixture_branch {branch}"))
                 self.assertLess(self.loop.index(f"start_fixture_branch {branch}"), wait)
-        for shared in ("exec baukit-format", "web-session-stack.py", "mcp-remote-smoke.py"):
+        for shared in ("exec baukit-lint-audit", "web-session-stack.py", "mcp-remote-smoke.py"):
             with self.subTest(step=shared):
                 self.assertLess(wait, self.loop.index(shared))
+
+    def test_the_format_check_runs_before_the_branches_and_again_after_them(self):
+        check = 'check_fixture_format "$fixture" "$format_client"\n'
+        first = self.loop.index(check)
+        self.assertLess(
+            self.loop.index('install_fixture_node_modules "$fixture/$format_client"'), first
+        )
+        self.assertLess(first, self.loop.index("start_fixture_branch"))
+        self.assertLess(
+            self.loop.index("    wait_fixture_branches\n"), self.loop.index(check, first + 1)
+        )
 
     def test_each_check_runs_in_its_own_branch(self):
         expected = {
@@ -360,6 +371,38 @@ class FixtureBranchOrderTests(unittest.TestCase):
         self.assertEqual(self.split(6, "backend"), (6, 1))
         self.assertEqual(self.split(6, "web", "mobile")[1], 3)
         self.assertEqual(self.split(2, "backend", "web", "mobile"), (1, 1))
+
+
+class FixtureFormatTests(unittest.TestCase):
+    """Runs check_fixture_format on a product with a stand-in for pnpm."""
+
+    def check(self, status):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "web").mkdir()
+        (directory / "web" / "page.tsx").write_text("page\n")
+        script = f"""
+            set -euo pipefail
+            . {BRANCHES}
+            corepack() {{ echo "corepack $*"; git -C {directory} ls-files; return {status}; }}
+            check_fixture_format {directory} web
+            echo branches-start
+        """
+        result = run_process(["bash", "-c", script], capture_output=True, text=True)
+        self.assertFalse((directory / ".git").exists())
+        self.assertIn(f"corepack pnpm --dir {directory}/web exec baukit-format", result.stdout)
+        self.assertIn("web/page.tsx", result.stdout)
+        return result
+
+    def test_an_unformatted_file_stops_the_flavor_before_its_branches(self):
+        result = self.check(1)
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("branches-start", result.stdout)
+
+    def test_a_formatted_product_goes_on(self):
+        result = self.check(0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("branches-start", result.stdout)
 
 
 class FixtureBranchRunTests(unittest.TestCase):

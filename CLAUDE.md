@@ -213,8 +213,10 @@ rounded up, for nextest threads and cargo jobs, and the web and mobile branches 
 Vitest, Playwright, Jest and `expo export` workers. Each branch prints its lines live with a
 `[backend]`, `[web]` or `[mobile]` prefix and keeps them in `.generated-fixture/flavors/<flavor>/<branch>.log`.
 A failing command prints the branch, the command and its call sites; the flavor waits for every
-branch and then fails. `baukit-format`, the web-session stack and the MCP smoke test need several
-branches, so they run after all of them.
+branch and then fails. `baukit-format` runs before the branches, right after the install of the
+web client, or of the mobile client without one. It runs again after them, because a branch can write
+tracked files. `baukit-lint-audit`, the web-session stack and the MCP smoke test need several branches,
+so they run after all of them.
 
 CI scaffolds a product with the CLI and verifies the output builds clean. If
 you changed `cli/`, `templates/`, or a public API that generated code consumes:

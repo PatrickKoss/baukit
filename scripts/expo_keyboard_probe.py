@@ -77,6 +77,10 @@ class ProbeError(Exception):
     """The device did not reach the state that a check needs."""
 
 
+class UnsettledError(ProbeError):
+    """The screen kept changing or never came."""
+
+
 class RedPageError(Exception):
     """React Native shows its red error page instead of the app."""
 
@@ -347,7 +351,10 @@ class Probe:
             last.append(screen)
             return screen if settled else None
 
-        return wait_for(f"a settled {self.layout} screen", read, seconds)
+        try:
+            return wait_for(f"a settled {self.layout} screen", read, seconds)
+        except ProbeError as error:
+            raise UnsettledError(str(error)) from error
 
     def open_keyboard(self, frame: Frame) -> Frame:
         self.device.tap(frame)
@@ -520,23 +527,52 @@ def expect_uncovered(probe: Probe, rotation: bool = False) -> None:
     print(f"{probe.name}: every field and button is above the keyboard")
 
 
+def expect_uncovered_rotated(probe: Probe) -> None:
+    expect_uncovered(probe, rotation=True)
+
+
 @dataclass
 class Results:
-    """Runs every case, also after a failed one, so that one device session shows all problems."""
+    """Runs every case, also after a failed one, so that one device session shows all problems.
+    Only a screen that does not settle in a case and in its repeat stops the probe: every other
+    case would wait its full time for the same reason. The case counts as failed whatever its
+    repeat shows."""
 
     passed: int = 0
     failed: list[str] = field(default_factory=list)
+    unsettled: str = ""
 
     def check(self, probe: Probe, case: Callable[[Probe], None]) -> None:
+        if self.unsettled:
+            self.fail(probe, f"not run, no screen settled in {self.unsettled} and its repeat")
+            return
         try:
             case(probe)
         except (ProbeError, CoveredError) as error:
-            print(f"FAILED {probe.name}: {error}", file=sys.stderr)
-            self.failed.append(probe.name)
-            probe.device.save_evidence(probe.name)
-            probe.device.rotate(PORTRAIT)
+            self.fail(probe, str(error))
+            self.leave_evidence(probe)
+            if isinstance(error, UnsettledError) and self.repeat_is_unsettled(probe, case):
+                self.unsettled = probe.name
         else:
             self.passed += 1
+
+    def fail(self, probe: Probe, reason: str) -> None:
+        print(f"FAILED {probe.name}: {reason}", file=sys.stderr)
+        self.failed.append(probe.name)
+
+    def leave_evidence(self, probe: Probe) -> None:
+        probe.device.save_evidence(probe.name)
+        probe.device.rotate(PORTRAIT)
+
+    def repeat_is_unsettled(self, probe: Probe, case: Callable[[Probe], None]) -> bool:
+        try:
+            case(probe)
+        except (ProbeError, CoveredError) as error:
+            print(f"the repeat of {probe.name} failed too: {error}", file=sys.stderr)
+            probe.device.rotate(PORTRAIT)
+            return isinstance(error, UnsettledError)
+        print(f"the repeat of {probe.name} passed, the case stays failed", file=sys.stderr)
+        return False
 
 
 def run_all(device: Device) -> Results:
@@ -551,8 +587,7 @@ def run_all(device: Device) -> Results:
             results.check(Probe(device, layout, wrapped=True), expect_uncovered)
         for layout in ("page", "modal"):
             results.check(
-                Probe(device, layout, wrapped=True, case="rotated"),
-                lambda probe: expect_uncovered(probe, rotation=True),
+                Probe(device, layout, wrapped=True, case="rotated"), expect_uncovered_rotated
             )
         with device.short_screen():
             results.check(Probe(device, "dialog", wrapped=True, case="short"), expect_uncovered)
