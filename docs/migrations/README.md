@@ -124,7 +124,8 @@ crates and packages your product uses.
       `ON DELETE CASCADE`. The header of the file has the SQL.
     - Name the claim that holds the client ID in `PrincipalClaimMapping`. A token without an issuer or a client ID is
       refused.
-    - Pass the `read` permissions that a new client gets. Leave health, finance and journal data out.
+    - Pass the `read` permissions that a new client gets. Leave health, finance and journal data out. For clients of
+      your own see step 22.
     - Allow the routes that list, change, revoke and reconnect only for a session, and test that a second user is denied.
     - Add the grants to the data export and to the data inventory. Never delete a grant that has no `replaced_at`.
 14. Products that want an activity feed for the owner of an account can enable the feature `activity` of
@@ -222,11 +223,11 @@ crates and packages your product uses.
       Otherwise it can only read until the person allows more on the settings page. Don't add it to
       `auth.first_party_clients`, because that gives it every right of the person. The grant ends after 90 days, so show
       the person `manageUrl` from the answer `grant_required`.
-   - A hub of your own that signs in to your products as an OAuth client needs the same entry in each product, with the
-     permissions that the hub may ask for. Without it the grant starts with the default reads, and a write that the
-     person allowed in the hub answers `grant_required`. The 90 days apply to the hub too. Release the hub that shows
-     `manageUrl` for `grant_required` before the first product with client grants. Call `with_own_clients` once per
-     list, so a browser extension with a public client ID does not start with the permissions of the hub.
+    - A hub of your own that signs in to your products as an OAuth client needs the same entry in each product, with the
+      permissions that the hub may ask for. Without it the grant starts with the default reads, and a write that the
+      person allowed in the hub answers `grant_required`. The 90 days apply to the hub too. Release the hub that shows
+      `manageUrl` for `grant_required` before the first product with client grants. Call `with_own_clients` once per
+      list, so a browser extension with a public client ID does not start with the permissions of the hub.
 23. Backends with sign-in: give every route a rule. A route without one answers 403 to everyone, and a route in the
     OpenAPI document without one stops the start. [ADR 0044](../adr/0044-access-rules-per-route.md) has the reasons.
     - Copy `access.rs` from a fresh render into your API crate and write one line per route: `Granted(&[..])` with a
@@ -288,9 +289,9 @@ crates and packages your product uses.
 29. Products with `baukit-audit`: consents and sales have chains of their own next to the main chain of a tenant. Entries
     about consents stay 3 years after the consent ends, entries about sales 10 years after the end of their calendar
     year, and everything else 400 days, also privacy entries, which stayed 3 years before. No migration is needed.
-   - While 0.52.0 still runs next to the new version, or after you go back to it, its chain check reports false errors
-     and breaks. It can't read entries of the new classes and does not know the new field of `ApiTokenCreated`. It
-     deletes nothing because of that, and the check of 0.53.0 accepts the chains again.
+    - While 0.52.0 still runs next to the new version, or after you go back to it, its chain check reports false errors
+      and breaks. It can't read entries of the new classes and does not know the new field of `ApiTokenCreated`. It
+      deletes nothing because of that, and the check of 0.53.0 accepts the chains again.
     - `tenant_id` holds the tenant, the tenant with `#consent`, or the tenant with `#billing`. Let SQL of your own read
       all three. A join of `baukit_audit_entries` with `baukit_audit_subjects` on `tenant_id` finds only the main chain.
     - `TenantId` allows 1 to 120 bytes and refuses names that end with `#consent` or `#billing`.
