@@ -81,7 +81,26 @@ struct PackageFile {
 
 fn dependencies(text: &str) -> serde_json::Result<Vec<String>> {
     let package: PackageFile = serde_json::from_str(text)?;
-    Ok(package.dependencies.into_keys().collect())
+    let mut names = Vec::new();
+    for (name, spec) in package.dependencies {
+        names.push(name);
+        if let Some(target) = spec.as_str().and_then(npm_alias_target) {
+            names.push(target.to_owned());
+        }
+    }
+    Ok(names)
+}
+
+fn npm_alias_target(spec: &str) -> Option<&str> {
+    let target = spec.strip_prefix("npm:")?;
+    let name = match target.strip_prefix('@') {
+        Some(scoped) => scoped
+            .find('@')
+            .and_then(|index| target.get(..index + 1))
+            .unwrap_or(target),
+        None => target.split_once('@').map_or(target, |(name, _)| name),
+    };
+    (!name.is_empty()).then_some(name)
 }
 
 fn package_problems(
@@ -269,6 +288,26 @@ const origins = {
                 &["${region}.vendor.example"],
             )
         );
+        Ok(())
+    }
+
+    #[test]
+    fn npm_aliases_resolve_to_their_target_package() -> Result<()> {
+        let packages = dependencies(
+            r#"{
+                "dependencies": {
+                    "analytics": "npm:posthog-js@^1.200.0",
+                    "errors": "npm:@sentry/react@^8.0.0",
+                    "direct": "^1.0.0"
+                }
+            }"#,
+        )?;
+        assert!(packages.contains(&"posthog-js".to_owned()), "{packages:?}");
+        assert!(
+            packages.contains(&"@sentry/react".to_owned()),
+            "{packages:?}"
+        );
+        assert!(packages.contains(&"direct".to_owned()), "{packages:?}");
         Ok(())
     }
 }
