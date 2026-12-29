@@ -1,0 +1,135 @@
+# M-20 AuditArchive
+
+Old audit and activity entries move from PostgreSQL into an object store. A job reads a batch, writes it
+as one segment of a few objects, reads the objects back, and deletes the rows. A cleanup removes segments
+whose entries expired and the objects of runs that crashed. The job can crash at any point, a second one
+can take over while the first still runs, and a put whose answer got lost can land later.
+
+The model came before the code of the job. This page lists the rules that the code must keep for the model
+to apply. The job deletes audit rows, so each rule names the design that fails without it.
+
+## What maps to what
+
+| Model | Implementation |
+|---|---|
+| `Stream` | `chain`: one hash chain of `baukit-audit`. `activity`: the feeds, with one key per feed |
+| `hot`, `anchor` | the rows in PostgreSQL, and the first sequence number of the chain that is not archived |
+| `status` | the row of a segment: `writing`, `stored`, `abandoned`, `expiring`, then `emptied` and `gone` while the cleanup removes it |
+| `rows`, `enc` | the entries that the run read, and the feed key that sealed each block |
+| `objects` | the object store. A name holds one object, and a put to a taken name changes nothing |
+| `flying`, `Put`, `Land`, `Settle` | a put that was sent, its arrival, and the moment after which it can no longer arrive |
+| `Begin`, `StoreKeys`, `Commit` | three transactions of a run. `ReadBatch` is a read between the first two |
+| `ReadBack` | `ArchiveStore::read_verified` for each object of the segment |
+| `Crash` | process death. The put it sent stays in `flying` |
+| `Expire`, `PurgeHot`, `Erase` | the end of a retention period, the purge that exists today, and the deletion of an account |
+| `EndSegment`, `DeletePayload`, `DeleteObjects`, `DeleteRow`, `GiveUp` | the cleanup |
+| `ReadFirst`, `ReadSecond` | a reader of both places: the chain verifier, or the answer to a user's request |
+
+## The lost answer
+
+A put whose answer got lost can land after the job that sent it has crashed, and after a delete of the same
+name. `Land` has no condition on the worker, so every config contains this case. The model answers two
+questions about it.
+
+**Can the job delete rows although the object under their name is not the verified one?** Not when each run
+has its own object names, reads every object back and compares the digest. It can in three designs:
+`no_read_back` trusts the answer of the put. `taken_is_stored` reads "this name is taken" as "my object is
+there", and the name holds the batch of an earlier run. `shared_name` compares the digest but derives the
+name from the first entry, so the cleanup of a crashed run deletes the verified object of the next one.
+
+**Can an object stay forever because nobody knows its name?** Yes, in four designs. `row_after_put` records
+the segment in the last transaction, and a run that crashes before it leaves objects without a row.
+`no_grace` deletes the objects and the row while a put can still land. `row_first` deletes the row before
+the objects. `give_up_with_work` gives up the row of a crashed run only when there is a new batch, so the
+last run before a quiet period keeps its objects. Rules 1, 7 and 8 close them.
+
+## Rules for the code
+
+1. **Row before put.** Insert the segment row as `writing` and commit before the first put. The row holds
+   the segment id, and every object name follows from that id. The same transaction gives up an older
+   `writing` row of the stream. A partial unique index allows one `writing` row per stream. Read the batch
+   after this commit.
+2. **New names per run.** Take a new segment id for every run and never derive a name from the entries.
+   Build the bytes once. A retry sends the same bytes.
+3. **Read back.** Call `read_verified` for every object and every copy before the commit. `AlreadyExists` and
+   `Unavailable` say nothing about the content, so both lead to `read_verified`, and `NotFound` leads to
+   another put.
+4. **One deciding transaction.** Lock the segment row and stop unless it is still `writing`. Set it to
+   `stored`, and delete the rows by the ids that the run read, never by a time range. A feed entry with an
+   older time can commit after the read. For a chain, lock the head, require the anchor that the run read,
+   and move the anchor before the delete, because the trigger on the entries allows a delete only below
+   the anchor.
+5. **Feed keys.** Store a new key before the put, and only where the feed has none. Seal with the key that
+   the statement returns. Never overwrite a key, and never create the feed or its key again for an erased
+   account. Leave the blocks of such an account out of the commit instead of failing it.
+6. **Purge.** Once a chain is archived, the purge must not delete chain rows that no segment holds. It would
+   move the anchor past them and leave a hole.
+7. **Grace.** Before a delete, wait until no put to that name can arrive. That is the deadline of a run plus
+   the longest time one put can take. The job checks its deadline before
+   each put. The same wait applies to the payload of a stored segment. Then delete the objects, then the
+   row.
+8. **Give up without work.** The cleanup also gives up a `writing` row whose run is past its deadline when
+   no entry waits for the archive.
+9. **Expiry.** Delete the payload of a class when its last entry has expired. Decide that when it happens and
+   not in the run that writes the segment, because a later entry can end a consent. The segments of a chain
+   leave from the front only.
+10. **Readers.** Read the rows first and the segments second, or both in one snapshot, and drop duplicates by
+    id. The other order misses the entries that move between the two reads.
+
+The chain hash covers the tenant, chain, sequence number, time, data class, event type, event version, subject
+and payload digest. The headers object has to hold all of them, or the verifier cannot compute the hash
+after the payload expired.
+
+## Properties
+
+- `NoEntryLost`: a written entry is in PostgreSQL or readable in a stored segment, unless it expired or its
+  account was erased.
+- `EachEntryOnce`: no entry is in a stored segment and in PostgreSQL, or in two stored segments.
+- `ChainUnbroken`: the stored segments end where the rows begin, and have no hole.
+- `ErasedIsUnreadable`: an erased account has no key and no row.
+- `EveryObjectHasRow`: a row, or the run that is still at work, knows each object in the store.
+- `ReaderMissesNothing`: a reader sees every entry that was written before it began and is still kept.
+- `EveryEntryLeavesPostgres`, `GivenUpIsRemoved` and `ExpiredIsRemoved`: under fairness each entry leaves
+  PostgreSQL, a given up run leaves neither objects nor a row, and after the last expiry the store is empty.
+
+## Configs
+
+| Config | Result |
+|---|---|
+| `AuditArchive.cfg`, `_activity_fixed` | the rules above, two entries, two workers, one fault |
+| `_reader_fixed`, `_activity_reader_fixed` | the same with a reader and one worker, for the activity stream without a fault |
+| `_liveness_fixed`, `_activity_liveness_fixed` | the three properties under fairness, one worker, one fault. The activity config has one entry |
+| `_delete_first_current` | rows deleted before the put: `NoEntryLost` fails |
+| `_no_read_back_current` | commit after the put without a read: `NoEntryLost` fails |
+| `_taken_is_stored_current` | a taken name counts as stored: `NoEntryLost` fails |
+| `_shared_name_current` | names derived from the first entry: `NoEntryLost` fails |
+| `_no_row_check_current` | commit without a look at the segment row: `NoEntryLost` fails |
+| `_delete_by_range_current` | delete up to the last id: `NoEntryLost` fails |
+| `_key_overwrite_current` | the last run's feed key wins: `NoEntryLost` fails |
+| `_key_recreate_current` | a run stores a key for an erased account: `ErasedIsUnreadable` fails |
+| `_first_expired_current` | payload deleted at the first expiry: `NoEntryLost` fails |
+| `_any_order_current` | chain segments expire in any order: `ChainUnbroken` fails |
+| `_hot_retention_current` | the purge deletes unarchived chain rows: `ChainUnbroken` fails |
+| `_row_after_put_current` | the row is written in the last transaction: `EveryObjectHasRow` fails |
+| `_no_grace_current` | delete without the wait: `EveryObjectHasRow` fails |
+| `_row_first_current` | the row goes before the objects: `EveryObjectHasRow` fails |
+| `_give_up_with_work_current` | a crashed run is given up only by the next batch: `ExpiredIsRemoved` fails |
+| `_segments_first_current` | a reader starts with the segments: `ReaderMissesNothing` fails |
+| `residual/AuditArchive_three_entries.cfg`, `residual/AuditArchive_activity_three_entries.cfg` | the first two configs with three entries, for a run by hand |
+| `residual/AuditArchive_activity_liveness_two_entries.cfg` | the activity liveness config with two entries, 392,161 distinct states in 75 seconds |
+
+## Limits
+
+- `flying` ends at some point. A request that a proxy or a paused process sends after the grace period is outside the
+  model. A lifecycle rule of the bucket can catch it, but such a rule selects by prefix and age. It
+  cannot replace the cleanup for consents, whose end is not known in advance.
+- An erased account's blocks stay in the store until their segment expires. They are unreadable because the
+  key is gone. A database backup still holds the key until the backup expires, and a restore has to repeat
+  the erasures. In a chain, the deletion of the pseudonym does this work.
+- In a bucket with versions or object lock, a delete adds a marker and the bytes stay. The model assumes
+  that a delete removes them.
+- A payload outlives its period by up to the time span of its segment, so the job limits that span.
+- The model loses no object after a successful read back. A second copy is a decision for operations.
+- The model also passes when the commit does not compare the anchor of rule 4, with two entries and two faults. The
+  look at the segment row already stops a stale run. The code still compares it, because a second table
+  cannot show that the entries left in order.

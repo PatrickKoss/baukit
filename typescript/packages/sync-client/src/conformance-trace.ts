@@ -14,6 +14,7 @@ const NO_ROW: TracedRow = { time: 0, value: 'none' };
 
 type TraceField = string | number | readonly string[];
 type Fields = Readonly<Record<string, TraceField>>;
+type DeviceTransaction = 'ApplyPage' | 'Reset' | 'Swap';
 
 /** One line of a trace. `@baukit/trace-validation` encodes it. */
 export interface SyncConformanceTraceRecord {
@@ -70,7 +71,6 @@ class ScenarioTrace<TClient> {
   private readonly rows = new Set<string>();
   private readonly edits = new Map<string, TracedEdit>();
   private readonly names: ReadonlyMap<TClient, string>;
-  private ended = false;
 
   public constructor(
     private readonly sink: SyncConformanceTraceSink,
@@ -85,11 +85,6 @@ class ScenarioTrace<TClient> {
 
   public finish(): void {
     this.sink.finish();
-  }
-
-  /** Leaves out all later lines. */
-  public end(): void {
-    this.ended = true;
   }
 
   public async edited(client: TClient, change: SyncConformanceChange): Promise<void> {
@@ -111,7 +106,7 @@ class ScenarioTrace<TClient> {
     await this.deviceLine(client, 'Settle', lines);
   }
 
-  public async everyRow(client: TClient, event: 'ApplyPage' | 'Reset' | 'Rollback'): Promise<void> {
+  public async everyRow(client: TClient, event: DeviceTransaction | 'Rollback'): Promise<void> {
     await this.deviceLine(client, event, new Map([...this.rows].map((row) => [row, {}])));
   }
 
@@ -185,7 +180,6 @@ class ScenarioTrace<TClient> {
   }
 
   private line({ client, row }: TracedEdit, event: string, args: Fields, state: Fields = {}): void {
-    if (this.ended) return;
     this.sink.emit({
       model: MODEL,
       node: client,
@@ -220,26 +214,16 @@ class ScenarioTraces<TClient, TServer> {
   /** Runs one local transaction and logs what the device shows after it. */
   public async transaction(
     client: TClient,
-    event: 'ApplyPage' | 'Reset',
+    event: DeviceTransaction,
     run: () => Promise<void> | void,
   ): Promise<void> {
-    await this.committed(client, run);
-    await this.of(client).everyRow(client, event);
-  }
-
-  /** The model has no step for a swap, so the trace of the scenario ends at a swap that commits. */
-  public async swap(client: TClient, run: () => Promise<void> | void): Promise<void> {
-    await this.committed(client, run);
-    this.of(client).end();
-  }
-
-  private async committed(client: TClient, run: () => Promise<void> | void): Promise<void> {
     try {
       await run();
     } catch (error) {
       await this.of(client).everyRow(client, 'Rollback');
       throw error;
     }
+    await this.of(client).everyRow(client, event);
   }
 
   public close(scenario: SyncConformanceScenario<TClient, TServer>): void {
@@ -317,7 +301,7 @@ function traceResync<TClient, TServer, TCursor, TRemoteChange>(
       ? {}
       : {
           swap: (client, changes, cursor, options) =>
-            traces.swap(client, () => swap(client, changes, cursor, options)),
+            traces.transaction(client, 'Swap', () => swap(client, changes, cursor, options)),
         }),
     purgeTombstones: async (target, rows) => {
       const horizon = await resync.purgeTombstones(target, rows);
