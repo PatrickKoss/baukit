@@ -409,6 +409,10 @@ keep it, and the entry is as personal in S3 as it was in PostgreSQL.
 | billing, with one store | the whole time | 10 years after the end of the calendar year |
 | activity feed | about 3 months | 400 days |
 
+A person whose feed is archived can ask for the entries of up to 400 days, when
+[the product offers it](audit-archive.md#let-users-ask-for-archived-activity), and gets them in the app as the same list as on
+the page Activity, where the result stays for 7 days.
+
 Three things add to the total:
 
 - An archived object holds the entries of up to 7 days and goes when its last entry has expired. So an entry can stay
