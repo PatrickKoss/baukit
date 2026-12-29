@@ -2519,12 +2519,12 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2802 backend/crates/snapshot-app-api/src/access.rs
+=== 2998 backend/crates/snapshot-app-api/src/access.rs
 //! Who may use which route. Every route of the public API needs a rule here.
 
 use axum::http::Method;
 use baukit_auth::access::{
-    Access::{self, Granted, Public, SessionOnly},
+    Access::{self, AsksFirst, Granted, Public, SessionOnly},
     AccessTable, AccessTableError, Route,
 };
 
@@ -2536,7 +2536,7 @@ use crate::openapi_document;
 
 const READ: Access = Granted(&[ITEMS_READ]);
 const WRITE: Access = Granted(&[ITEMS_WRITE]);
-const DELETE: Access = Granted(&[ITEMS_DELETE]);
+const DELETE: Access = AsksFirst(&[ITEMS_DELETE]);
 
 /// The rule of each route. A route without one answers 403 to everyone, and [`access_table`] fails
 /// when the OpenAPI document has an operation without one.
@@ -2568,6 +2568,9 @@ pub const ROUTES: &[Route] = &[
     (Method::PATCH, "/agent-grants/{id}", SessionOnly),
     (Method::DELETE, "/agent-grants/{id}", SessionOnly),
     (Method::POST, "/agent-grants/{id}/reconnect", SessionOnly),
+    (Method::GET, "/pending-actions", SessionOnly),
+    (Method::POST, "/pending-actions/{id}/approve", SessionOnly),
+    (Method::POST, "/pending-actions/{id}/reject", SessionOnly),
     (
         Method::GET,
         "/organizations/{organizationId}/membership",
@@ -2589,118 +2592,6 @@ pub const ROUTES: &[Route] = &[
 /// Returns [`AccessTableError`] when an operation has no rule or a rule cannot hold.
 pub fn access_table() -> Result<AccessTable, AccessTableError> {
     AccessTable::new(ROUTES, &openapi_document())
-}
-
-=== 3882 backend/crates/snapshot-app-api/src/export.rs
-use std::time::Duration;
-
-use axum::{Json, extract::State};
-use baukit_audit::{AuditAction, AuditEvents as _};
-use baukit_auth::Principal;
-use baukit_data_subject::{
-    PortableCategory, PortableExport, PortableExportError, consent::ConsentRecordDto,
-};
-use baukit_http::{ApiError, ErrorEnvelope};
-use jiff::Timestamp;
-use uuid::Uuid;
-
-use crate::{
-    ApiPorts, ApiState, CurrentUserDto, ItemDto,
-    credentials::{AgentGrantDto, ApiTokenDto, grant_error, token_error},
-    map_service_error,
-};
-
-const RETRY_AFTER: Duration = Duration::from_secs(5);
-
-/// Every category this product exports. Add a category here and point the table's `export`
-/// entry in `data-inventory.toml` at `GET /me/export`.
-pub const EXPORT_CATEGORIES: [&str; 6] = [
-    "profile",
-    "items",
-    "consents",
-    "api_tokens",
-    "agent_grants",
-    "activity",
-];
-
-#[utoipa::path(
-    get,
-    path = "/me/export",
-    security(("bearerAuth" = [])),
-    responses(
-        (status = 200, description = "Everything stored about the caller, in the baukit data subject export format version 1. The category activity holds the newest 10000 entries of the feed; GET /me/activity reads older ones", body = Object),
-        (status = 401, description = "Authentication required", body = ErrorEnvelope)
-    ),
-    tag = "auth"
-)]
-pub(crate) async fn export_current_user<P: ApiPorts>(
-    State(state): State<ApiState<P>>,
-    principal: Principal,
-) -> Result<Json<PortableExport>, ApiError> {
-    let exported_at = Timestamp::now();
-    let user = state
-        .users
-        .resolve_subject(principal.subject(), principal.authenticated_at())
-        .await
-        .map_err(map_service_error)?;
-    let items = state
-        .items
-        .list(principal.subject())
-        .await
-        .map_err(map_service_error)?;
-    let consents = state
-        .consent
-        .history(principal.subject())
-        .await
-        .map_err(|error| ApiError::unavailable(RETRY_AFTER).with_cause(error))?;
-    let tokens = state.credentials.tokens.list_for_owner(user.id).await;
-    let tokens = tokens
-        .map_err(token_error)?
-        .into_iter()
-        .map(|token| ApiTokenDto::new(token, exported_at))
-        .collect::<Result<Vec<_>, _>>()?;
-    let grants = state.credentials.grants.list_for_owner(user.id).await;
-    let grants = grants.map_err(grant_error)?.into_iter();
-    let entries = state.activity.export(user.id, exported_at).await;
-    let entries = entries.map_err(|error| ApiError::unavailable(RETRY_AFTER).with_cause(error))?;
-    let [profile, item, consent, api_token, agent_grant, activity] = EXPORT_CATEGORIES;
-    let document = vec![
-        PortableCategory::from_records(
-            profile,
-            [CurrentUserDto {
-                id: user.id,
-                subject: user.subject,
-            }],
-        ),
-        PortableCategory::from_records(item, items.into_iter().map(ItemDto::from)),
-        PortableCategory::from_records(consent, consents.into_iter().map(ConsentRecordDto::from)),
-        PortableCategory::from_records(api_token, tokens),
-        PortableCategory::from_records(
-            agent_grant,
-            grants.map(|grant| AgentGrantDto::new(grant, exported_at)),
-        ),
-        PortableCategory::from_records(activity, entries),
-    ]
-    .into_iter()
-    .collect::<Result<Vec<_>, _>>()
-    .and_then(|categories| PortableExport::new(exported_at, categories))
-    .map_err(export_error)?;
-    let exported = AuditAction::OwnDataExported {
-        account: principal.subject(),
-        request_id: Uuid::new_v4(),
-    };
-    state
-        .erasure
-        .service
-        .audit_events()
-        .record(exported, exported_at)
-        .await
-        .map_err(|error| ApiError::unavailable(RETRY_AFTER).with_cause(error))?;
-    Ok(Json(document))
-}
-
-fn export_error(error: PortableExportError) -> ApiError {
-    ApiError::internal(error)
 }
 
 === 2988 backend/crates/snapshot-app-bin/Cargo.toml
@@ -3580,8 +3471,10 @@ serde.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
-=== 981 backend/crates/snapshot-app-ports/src/activity.rs
+=== 1227 backend/crates/snapshot-app-ports/src/activity.rs
 use baukit_audit::ActivityAction;
+
+use crate::pending_actions::DeleteItem;
 
 /// The kind of an item in the activity feed.
 pub const ITEM_TARGET: &str = "item";
@@ -3599,6 +3492,12 @@ pub enum ItemActivity {
 
 impl ItemActivity {
     pub const ALL: [Self; 3] = [Self::Created, Self::Updated, Self::Deleted];
+
+    /// What a pending action of `kind` does once the user approves it.
+    #[must_use]
+    pub fn asked_by(kind: &str) -> Option<Self> {
+        (kind == DeleteItem::KIND).then_some(Self::Deleted)
+    }
 }
 
 impl ActivityAction for ItemActivity {
@@ -3619,13 +3518,42 @@ impl ActivityAction for ItemActivity {
     }
 }
 
-=== 313 backend/crates/snapshot-app-ports/src/permissions.rs
+=== 833 backend/crates/snapshot-app-ports/src/pending_actions.rs
+//! What an agent asks the user to approve. Add a payload here for each kind of action.
+
+use baukit_auth::pending_action::PendingAction;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// The deletion of the item at the revision that the user saw.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteItem {
+    pub item_id: Uuid,
+    pub revision: i64,
+}
+
+impl DeleteItem {
+    pub const KIND: &str = "item.delete";
+
+    /// Reads the payload of `action`. A decided action has none, and one of another kind neither.
+    #[must_use]
+    pub fn from_action(action: &PendingAction) -> Option<Self> {
+        if action.kind != Self::KIND {
+            return None;
+        }
+        Self::deserialize(action.payload.as_ref()?).ok()
+    }
+}
+
+=== 389 backend/crates/snapshot-app-ports/src/permissions.rs
 use baukit_auth::access::Permission;
 
 /// A new AI assistant asks for this permission first.
 pub const ITEMS_READ: Permission = Permission::new("items:read").on_by_default();
 pub const ITEMS_WRITE: Permission = Permission::new("items:write");
-pub const ITEMS_DELETE: Permission = Permission::new("items:delete");
+/// The user can keep the last word on each deletion of an agent.
+pub const ITEMS_DELETE: Permission = Permission::new("items:delete").askable();
 
 === 420 backend/crates/snapshot-app-ports/src/platform.rs
 use std::future::Future;
@@ -3671,16 +3599,17 @@ sqlx.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
-=== 3141 backend/crates/snapshot-app-postgres/src/activity.rs
+=== 4092 backend/crates/snapshot-app-postgres/src/activity.rs
 use std::num::NonZeroU32;
 
 use baukit_audit::{
-    ActivityActor, ActivityError, FeedOwner, NewActivity, Outcome, PostgresActivityLog,
-    TransactionalActivityLog as _,
+    ActivityActor, ActivityDecision, ActivityError, FeedOwner, NewActivity, Outcome,
+    PostgresActivityLog, TransactionalActivityLog as _,
 };
-use baukit_auth::access::Caller;
+use baukit_auth::{access::Caller, pending_action::PendingAction};
 use baukit_core::clock::{Clock as _, SystemClock};
 use baukit_data_subject::activity::{ActivityLabels, LabelSet, WantedLabels};
+use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -3713,11 +3642,41 @@ impl PostgresItemRepository {
             target: Some(item),
             count: NonZeroU32::MIN,
             outcome: Outcome::Succeeded,
+            decision: None,
         };
         PostgresActivityLog::new(self.pool.clone())
             .record_in(connection, activity, SystemClock.now())
             .await
             .map_err(RepositoryError::unavailable)
+    }
+
+    /// Adds what the owner answered to `asked`, in the transaction of the answer. `target` is the item
+    /// that an approval changed.
+    pub(crate) async fn record_decision(
+        &self,
+        connection: &mut PgConnection,
+        asked: &PendingAction,
+        action: ItemActivity,
+        target: Option<Uuid>,
+        at: Timestamp,
+    ) -> Result<(), ActivityError> {
+        let (decision, outcome) = match target {
+            Some(_) => (ActivityDecision::Approved(asked.id), Outcome::Succeeded),
+            None => (ActivityDecision::Rejected(asked.id), Outcome::Denied),
+        };
+        let activity = NewActivity {
+            owner: FeedOwner::Account(asked.owner_id),
+            actor: ActivityActor::Owner,
+            via: asked.via,
+            action,
+            target,
+            count: NonZeroU32::MIN,
+            outcome,
+            decision: Some(decision),
+        };
+        PostgresActivityLog::new(self.pool.clone())
+            .record_in(connection, activity, at)
+            .await
     }
 }
 
@@ -3743,12 +3702,7 @@ impl ActivityLabels for ItemLabels {
             return Ok(labels);
         }
         let mut connection = baukit_ops::acquire(&self.pool).await?;
-        let subject: Option<String> =
-            sqlx::query_scalar("SELECT subject FROM user_identities WHERE user_id = $1")
-                .bind(owner)
-                .fetch_optional(&mut *connection)
-                .await?;
-        let Some(subject) = subject else {
+        let Some(subject) = credentials::subject(&mut connection, owner).await? else {
             return Ok(labels);
         };
         let names: Vec<(Uuid, String)> = sqlx::query_as(
@@ -4957,7 +4911,115 @@ SET statement_timeout = '1min';
 
 ALTER TABLE job_outbox ADD COLUMN IF NOT EXISTS claims BIGINT NOT NULL DEFAULT 0;
 
-=== 828 backend/migrations/0040_platform.sql
+=== 3553 backend/migrations/0040_baukit_auth_pending_actions.sql
+-- Reference schema for the actions of API tokens and connected OAuth clients that wait until the user
+-- approves them, stored by baukit-auth's PostgresPendingActionStore.
+--
+-- Copy it after 0001_baukit_auth_api_tokens.sql and 0007_baukit_auth_client_grants.sql. It leaves out a
+-- credential table that the product does not have. A product that adds the second table later applies
+-- this file once more after it.
+--
+-- ask_first lists the permissions of the credential that need the user's approval for each use. It
+-- starts empty, so a credential from before this migration does what the user allowed it.
+--
+-- payload is what the product needs to run the action, and the statement that decides removes it. The
+-- daily purge cancels a row whose expiry has passed and deletes a decided row after 30 days.
+-- object_hash is a SHA-256 digest of the object that the action is about. A new question about it
+-- cancels the older one.
+-- send_claimed_at is set once, before the job of an approved action sends it. refused_at and refusal say
+-- that the job did not send it, and why.
+--
+-- Baukit does not own the owner table and cannot name it here. Join ownership in a product migration
+-- so erasing an owner erases their actions:
+--
+--     ALTER TABLE pending_actions
+--         ADD CONSTRAINT pending_actions_owner_fk
+--         FOREIGN KEY (owner_id) REFERENCES <owner table> (id) ON DELETE CASCADE NOT VALID;
+--     ALTER TABLE pending_actions VALIDATE CONSTRAINT pending_actions_owner_fk;
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE IF EXISTS api_tokens
+    ADD COLUMN IF NOT EXISTS ask_first TEXT[] NOT NULL DEFAULT '{}';
+
+ALTER TABLE IF EXISTS client_grants
+    ADD COLUMN IF NOT EXISTS ask_first TEXT[] NOT NULL DEFAULT '{}';
+
+CREATE TABLE IF NOT EXISTS pending_actions (
+    id UUID PRIMARY KEY,
+    owner_id UUID NOT NULL,
+    via_kind TEXT NOT NULL CHECK (via_kind IN ('oauth_client', 'api_token')),
+    credential_id UUID NOT NULL,
+    kind TEXT NOT NULL CHECK (octet_length(kind) BETWEEN 1 AND 64),
+    permissions TEXT[] NOT NULL CHECK (cardinality(permissions) BETWEEN 1 AND 64),
+    payload JSONB CHECK (octet_length(payload::text) <= 65536),
+    payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),
+    object_hash BYTEA CHECK (octet_length(object_hash) = 32),
+    created_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    decided_at TIMESTAMPTZ,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'done', 'rejected', 'cancelled')),
+    send_claimed_at TIMESTAMPTZ,
+    refused_at TIMESTAMPTZ,
+    refusal TEXT CHECK (octet_length(refusal) BETWEEN 1 AND 64),
+    CHECK ((state = 'pending') = (decided_at IS NULL)),
+    CHECK ((state = 'pending') = (payload IS NOT NULL)),
+    CHECK ((refused_at IS NULL) = (refusal IS NULL)),
+    CHECK (send_claimed_at IS NULL OR state = 'done'),
+    CHECK (refused_at IS NULL OR send_claimed_at IS NOT NULL)
+);
+
+COMMENT ON TABLE pending_actions IS
+    'Actions of agents that wait for the approval of the user, written by baukit-auth::pending_action';
+
+CREATE UNIQUE INDEX IF NOT EXISTS pending_actions_question_idx
+    ON pending_actions (credential_id, payload_hash) WHERE state = 'pending';
+
+CREATE INDEX IF NOT EXISTS pending_actions_owner_idx
+    ON pending_actions (owner_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS pending_actions_expiry_idx
+    ON pending_actions (expires_at) WHERE state = 'pending';
+
+CREATE INDEX IF NOT EXISTS pending_actions_decided_idx
+    ON pending_actions (decided_at) WHERE decided_at IS NOT NULL;
+
+=== 361 backend/migrations/0041_pending_actions_owner.sql
+-- The questions of agents end with the account they belong to.
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE pending_actions
+    ADD CONSTRAINT pending_actions_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES user_identities (user_id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE pending_actions VALIDATE CONSTRAINT pending_actions_owner_fk;
+
+=== 898 backend/migrations/0042_baukit_activity_decisions.sql
+-- What the owner of the feed answered when an agent had to ask first, with the id of the action.
+-- Copy this file after 0002_baukit_activity.sql.
+--
+-- A release that does not know the columns leaves both empty, which the check allows.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE baukit_activity_entries
+    ADD COLUMN IF NOT EXISTS decision text NULL,
+    ADD COLUMN IF NOT EXISTS pending_action_id uuid NULL;
+
+ALTER TABLE baukit_activity_entries
+    DROP CONSTRAINT IF EXISTS baukit_activity_entries_decision_check;
+ALTER TABLE baukit_activity_entries
+    ADD CONSTRAINT baukit_activity_entries_decision_check
+    CHECK (
+        (decision IS NULL OR decision IN ('approved', 'rejected'))
+        AND (decision IS NULL) = (pending_action_id IS NULL)
+    ) NOT VALID;
+ALTER TABLE baukit_activity_entries
+    VALIDATE CONSTRAINT baukit_activity_entries_decision_check;
+
+=== 828 backend/migrations/0043_platform.sql
 -- Independent of peer-link tables. Copy into the product's forward migrations.
 CREATE TABLE platform_inbound_receipts (
     event_id text PRIMARY KEY,
@@ -4980,11 +5042,12 @@ CREATE TABLE platform_entitlement_cache (
     PRIMARY KEY (subject, product_id)
 );
 
-=== 326 backend/permissions.json
+=== 349 backend/permissions.json
 {
   "permissions": [
     {
       "action": "delete",
+      "askable": true,
       "onByDefault": false,
       "scope": "items:delete"
     },
@@ -6058,7 +6121,7 @@ async fn the_backend_service_account_deletes_a_user_of_the_local_realm()
     Ok(())
 }
 
-=== 789 backend/tests/main.rs
+=== 810 backend/tests/main.rs
 //! The integration tests of this crate, linked into one program.
 
 mod activity;
@@ -6080,6 +6143,7 @@ mod local_realm;
 mod log_level_mount;
 mod openapi_drift;
 mod organization_membership;
+mod pending_actions;
 mod platform_integration;
 mod postgres_integration;
 mod postgres_outage;
@@ -7151,7 +7215,7 @@ schema = "backend/openapi.json"
 consumers = ["generated/openapi.d.ts"]
 
 [platform]
-migration = "backend/migrations/0040_platform.sql"
+migration = "backend/migrations/0043_platform.sql"
 
 [gitops]
 domain = "lab.example.com"
