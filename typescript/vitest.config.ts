@@ -6,7 +6,11 @@ import { configDefaults, defineConfig, type TestProjectInlineConfiguration } fro
 import { gateReports } from './vitest.gate-reports.js';
 
 const UNIT_INCLUDE = ['src/**/*.test.{ts,tsx}'];
-const UNIT_EXCLUDE = [...configDefaults.exclude, 'src/**/*.browser.test.{ts,tsx}'];
+const UNIT_EXCLUDE = [
+  ...configDefaults.exclude,
+  'src/**/*.browser.test.{ts,tsx}',
+  'src/**/*.native.test.tsx',
+];
 const NAVIGATION_DOM_TESTS = [
   'src/web.test.tsx',
   'src/scroll-history.test.ts',
