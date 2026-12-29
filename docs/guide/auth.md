@@ -100,7 +100,13 @@ access token in memory.
 
 The routes live under `/auth/session`:
 
-- `POST /auth/session/exchange` redeems the code.
+- `POST /auth/session/return` keeps the page with a one-time code that the person signs in from. It puts the route into
+  an encrypted `HttpOnly` cookie for 30 minutes and stores nothing. The browser client calls it before it leaves for
+  the provider and waits at most 2 seconds.
+  [Navigation](navigation.md#a-page-with-a-one-time-code-that-opens-after-the-sign-in) shows how a page uses it. Clerk
+  and WorkOS don't.
+- `POST /auth/session/exchange` redeems the code. It returns the kept route as `returnRoute` to the tab that has the
+  key of the cookie, and deletes the cookie.
 - `POST /auth/session/refresh` returns a new access token and rotates the cookie. A rotated cookie
   presented more than 10 seconds later revokes the whole session family once a newer cookie was used.
   A request that arrived before the newer cookie was used, and was held up in the backend, gets `503` instead.
@@ -109,7 +115,7 @@ The routes live under `/auth/session`:
   refreshes in time. A laptop that sleeps or stays offline longer right after a lost response has to
   sign in again. A `401` leaves the cookie alone, because a sign-in in another tab may have replaced it.
 - `POST /auth/session/logout` revokes the refresh token at the IdP and returns its end-session URL
-  when it has one, and deletes the cookie. Every cookie of the session ends it, also one that a newer
+  when it has one, and deletes the cookie and a kept page. Every cookie of the session ends it, also one that a newer
   cookie replaced. If that old cookie could not refresh any more, the answer is `204` without the URL. The browser
   client signs out its tabs only after this answer. When the route keeps failing, the app stays signed in and
   says so. After an account deletion the browser client calls this route too, in the background, so
