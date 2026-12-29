@@ -87,10 +87,23 @@ The fence works only when product code checks it:
 Pass `principal.authenticated_at()` to all of them. The template's middleware is the
 working example.
 
+`begin_fenced_write` fails with `ErasureError::NoWriteFence` when neither `with_write_fence` nor
+`with_system_writes` is open around it. A route then answers 500 and the log says
+`fenced write outside a write fence`. There are two usual causes:
+
+- **The route is mounted outside the session layers.** Mount it inside `account_layers`.
+- **The request handed the write to `tokio::spawn`.** The new task has no scope. Open
+  `with_write_fence` in that task.
+
+Jobs, seeds and repository tests write without an account session. Wrap them in
+`baukit_erasure::with_system_writes(future)`. Never wrap a session route in it, because the route
+then writes for an erased account. Inside `with_write_fence` it changes nothing.
+
 ### Which baukit writes check the fence
 
 These writes open with `begin_fenced_write` themselves. Inside `with_write_fence`, one that
-starts after the erasure stores nothing:
+starts after the erasure stores nothing. The routes of `PostgresSuite::router` need the scope too:
+the middleware that inserts `SuiteUser` opens `with_write_fence` for that request.
 
 | Write | Answer after the erasure |
 |---|---|
@@ -114,7 +127,8 @@ The consent, suite and entitlement tables have to be reachable through the pool 
 `PostgresErasureStore` in the scope, because the write runs on a connection of that pool.
 
 Entitlement events arrive without a request, so they have no scope. Build the cache with
-`PostgresEntitlementCache::new(pool).with_erasure_fence(erasures)`. An event for a subject that
+`PostgresEntitlementCache::new(pool, erasures)`. A product without sign-in has no erasure store and
+uses `PostgresEntitlementCache::without_accounts(pool)`. An event for a subject that
 was ever erased then creates no row and counts as handled. The suite subject has to be the
 erased subject or one that `ProductErasure::further_subjects` returns.
 
