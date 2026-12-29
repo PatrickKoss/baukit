@@ -295,6 +295,12 @@ rolls back the applier writes. Delivery retries 429 up to ten attempts and
 honors `Retry-After` up to 300 seconds. Only a job that exhausts its attempts
 counts toward the circuit.
 
+Return `SuiteStoreError::Refused` from any port when the product refuses the call for this account, for
+example because a consent is missing. The routes answer 403 `forbidden`, and jobs do not retry. For an
+inbound event the peer reads 403 like a lost authorization. It sets its link to `needs_attention` and
+sends nothing more until the person enables the link again. Do not use `LinkRevoked` for a refusal,
+because the peer then marks its link as revoked for good.
+
 Override `SuiteEventApplier::lock_owner(&mut PgConnection, owner)` when product
 writers lock an owner row. Ingest calls this hook after its suite advisory lock
 and before locking the link. For example, a product can take `FOR NO KEY UPDATE` on its `users` row.

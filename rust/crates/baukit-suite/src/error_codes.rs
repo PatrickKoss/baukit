@@ -59,6 +59,7 @@ error_codes! {
    SuiteUnauthorized => "suite_unauthorized",
    SuiteUnavailable => "suite_unavailable",
    Unauthenticated => "unauthenticated",
+   Unavailable => "unavailable",
    UnsupportedMediaType => "unsupported_media_type",
    ValidationFailed => "validation_failed",
 }
