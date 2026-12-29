@@ -239,6 +239,18 @@ So do not let the API and the worker log in as the owner of the tables. Their lo
 `SELECT ... FOR UPDATE` on the entries is covered by `UPDATE (payload)`. A login that only appends needs
 neither `DELETE` nor `UPDATE (payload)`. See [Retention](#retention) for a purge with a login of its own.
 
+`migrations/0003_baukit_audit_archive.sql` adds the tables of the [archive](#the-archive-of-the-chains). Its trigger on
+`baukit_audit_heads` keeps one row for each chain, also in a product without an archive. So every login that
+appends needs `SELECT`, `INSERT` and `UPDATE` on `baukit_audit_archive_chains`, and `SELECT` on
+`baukit_audit_archived_consents`. The triggers of these tables also raise SQLSTATE `42501` for:
+
+- a new anchor of an archived chain that no stored segment ends at, so the purge cannot delete an entry that
+  the archive does not hold;
+- any change of a segment other than `writing` to `stored` or `abandoned`, `stored` to `expiring`, and
+  `abandoned` or `expiring` to `emptied`;
+- a deleted segment that is not `emptied`;
+- a start of the archive that skips more than its first segment, and any `TRUNCATE`.
+
 ## Retention
 
 `RetentionPolicy` says how long the entries of a data class stay:
@@ -446,3 +458,42 @@ that the key stays empty.
 
 `MemoryArchiveStore` (features `archive` and `test-support`) can be set to unreachable, can let a `put` land
 after its error (`delay_next_put`, `land_delayed_puts`) and can damage an object. `check_archive_store_conformance` checks any implementation against the contract.
+
+## The archive of the chains
+
+The feature `archive-job` adds `AuditArchive`. It moves entries that are older than 92 days from PostgreSQL into an
+`ArchiveStore`. Nothing runs until a product opens one and calls it.
+
+```rust
+let archive = AuditArchive::open(pool, ArchiveStores::One(store), &policy).await?;
+let done = archive.archive_chains().await?;
+```
+
+`open` fails without `migrations/0003_baukit_audit_archive.sql`, and when a period of the `RetentionPolicy` is
+99 days or shorter.
+
+`archive_chains` takes the chain with the oldest entry first, up to 200 segments in a call. A segment holds at most
+7 days, 5,000 entries and 32 MiB of payloads of one chain. A run on a chain goes like this:
+
+1. It commits a row for the segment, with a new random name and a deadline 30 minutes later.
+2. It reads the entries in one snapshot and checks their hashes.
+3. It writes each object and reads it back with its SHA-256.
+4. In one transaction it checks that the row is still its own, records the segment, moves the anchor and
+   deletes the entries. When the deleted rows are not the ones of the segment, it rolls back.
+
+A run that stops anywhere before the end of step 4 leaves all entries in PostgreSQL. The next run on that chain
+starts after the deadline, with new names. A chain with an error, such as a broken hash, waits a day, and the other
+chains go on. Appends to the chains of the tenant wait during step 4.
+
+A segment of a chain has one object with the entries without their payloads, and one object for the payloads of each
+data class.
+
+Billing entries leave PostgreSQL only with `ArchiveStores::Two`. Then every object of every chain goes to both stores
+and is read back from both. The second store must not have an object that only the first one got, or the run stops with
+`AuditArchiveError::SameStore`. A product may lock the second bucket on its side.
+
+The purge does not know the archive yet. On an archived chain the database refuses to let it delete an entry that no
+segment holds.
+
+After you restore PostgreSQL from a backup, the objects of segments stored after the backup have no row. Nothing deletes
+them. Compare the names in the bucket with `baukit_audit_archive_segments` after a restore.

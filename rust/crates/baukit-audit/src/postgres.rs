@@ -121,19 +121,31 @@ pub async fn append_in_transaction(
     append_to(connection, tenant, chain, event, occurred_at).await
 }
 
+/// Whether the consent chain of the subject has a consent, as an entry row or in the archive. The tables of the
+/// archive come with a later migration, which a product without an archive may not have.
 async fn has_consents(
     connection: &mut PgConnection,
     tenant: &TenantId,
     subject: SubjectRef,
 ) -> Result<bool, AuditError> {
-    Ok(sqlx::query_scalar(
+    let archive: bool =
+        sqlx::query_scalar("SELECT to_regclass('baukit_audit_archived_consents') IS NOT NULL")
+            .fetch_one(&mut *connection)
+            .await?;
+    let sql = if archive {
         "SELECT EXISTS (SELECT 1 FROM baukit_audit_entries \
-         WHERE tenant_id = $1 AND subject = $2 AND event_type = 'consent_changed')",
-    )
-    .bind(AuditChain::Consent.key(tenant))
-    .bind(subject.as_uuid())
-    .fetch_one(connection)
-    .await?)
+         WHERE tenant_id = $1 AND subject = $2 AND event_type = 'consent_changed') \
+         OR EXISTS (SELECT 1 FROM baukit_audit_archived_consents \
+         WHERE tenant_id = $1 AND subject = $2 AND event_type = 'consent_changed')"
+    } else {
+        "SELECT EXISTS (SELECT 1 FROM baukit_audit_entries \
+         WHERE tenant_id = $1 AND subject = $2 AND event_type = 'consent_changed')"
+    };
+    Ok(sqlx::query_scalar(sql)
+        .bind(AuditChain::Consent.key(tenant))
+        .bind(subject.as_uuid())
+        .fetch_one(connection)
+        .await?)
 }
 
 /// Locks the head of the chain and returns its last `seq` and hash. The first entry of a tenant also creates
@@ -430,7 +442,7 @@ async fn delete_expired_start(
     )
 }
 
-fn entry_from_row(
+pub(crate) fn entry_from_row(
     tenant: &TenantId,
     chain: AuditChain,
     row: &PgRow,
@@ -456,7 +468,7 @@ fn entry_from_row(
     })
 }
 
-fn head_from_row(row: &PgRow) -> Result<ChainHead, AuditError> {
+pub(crate) fn head_from_row(row: &PgRow) -> Result<ChainHead, AuditError> {
     Ok(ChainHead {
         seq: to_u64(row.try_get("seq")?)?,
         hash: to_hash(&row.try_get::<Vec<u8>, _>("hash")?)?,
@@ -473,7 +485,7 @@ fn to_u64(value: i64) -> Result<u64, AuditError> {
     u64::try_from(value).map_err(|_| AuditError::Corrupt("negative sequence number"))
 }
 
-fn to_i64(value: u64) -> Result<i64, AuditError> {
+pub(crate) fn to_i64(value: u64) -> Result<i64, AuditError> {
     i64::try_from(value).map_err(|_| AuditError::InvalidInput("sequence number out of range"))
 }
 

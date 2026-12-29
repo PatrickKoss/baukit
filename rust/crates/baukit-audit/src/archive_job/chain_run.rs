@@ -1,0 +1,138 @@
+use std::time::Instant;
+
+use baukit_core::clock::Clock;
+use baukit_telemetry::tracing;
+use uuid::Uuid;
+
+use super::{
+    ArchiveStores, AuditArchiveError, ChainSegment, SegmentObject,
+    limits::RUN_TIME,
+    postgres::{ArchiveTables, Committed},
+};
+use crate::{ArchiveStore, AuditChain, TenantId, retention::count};
+
+/// One chain of one tenant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ChainKey {
+    pub(super) tenant: TenantId,
+    pub(super) chain: AuditChain,
+}
+
+impl ChainKey {
+    pub(super) fn text(&self) -> String {
+        self.chain.key(&self.tenant)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChainOutcome {
+    /// So many entries left PostgreSQL.
+    Stored(u64),
+    /// Another run works on the chain or crashed less than its deadline ago.
+    Busy,
+    /// No entry is old enough.
+    Nothing,
+    /// Retention changed the rows after the run read them.
+    Changed,
+}
+
+/// A run with a committed row. Each step may be the last one before a crash.
+#[derive(Debug)]
+pub(super) struct ChainRun<'a, S, C> {
+    tables: &'a ArchiveTables,
+    stores: &'a ArchiveStores<S>,
+    clock: &'a C,
+    key: &'a ChainKey,
+    id: Uuid,
+    deadline: Instant,
+}
+
+/// Archives the start of one chain, at most `rows` entries.
+pub(super) async fn archive_batch<S: ArchiveStore, C: Clock>(
+    tables: &ArchiveTables,
+    stores: &ArchiveStores<S>,
+    clock: &C,
+    key: &ChainKey,
+    rows: i64,
+) -> Result<ChainOutcome, AuditArchiveError> {
+    let Some(run) = ChainRun::begin(tables, stores, clock, key).await? else {
+        return Ok(ChainOutcome::Busy);
+    };
+    let result = run.move_batch(rows).await;
+    if matches!(result, Ok(ChainOutcome::Stored(_))) {
+        return result;
+    }
+    let given_up = run.give_up().await;
+    if given_up.is_err() {
+        tracing::warn!(message = "an archive run keeps its row until its deadline");
+    }
+    let outcome = result?;
+    given_up?;
+    Ok(outcome)
+}
+
+impl<'a, S: ArchiveStore, C: Clock> ChainRun<'a, S, C> {
+    /// Commits the row of a new run, or returns `None` while another run may still write.
+    pub(super) async fn begin(
+        tables: &'a ArchiveTables,
+        stores: &'a ArchiveStores<S>,
+        clock: &'a C,
+        key: &'a ChainKey,
+    ) -> Result<Option<Self>, AuditArchiveError> {
+        let run = Self {
+            tables,
+            stores,
+            clock,
+            key,
+            id: Uuid::new_v4(),
+            deadline: clock
+                .instant()
+                .checked_add(RUN_TIME)
+                .ok_or(AuditArchiveError::Overdue)?,
+        };
+        let begun = tables.begin(key, run.id, stores.copies()).await?;
+        Ok(begun.then_some(run))
+    }
+
+    async fn move_batch(&self, rows: i64) -> Result<ChainOutcome, AuditArchiveError> {
+        let Some(segment) = self.read(rows).await? else {
+            return Ok(ChainOutcome::Nothing);
+        };
+        let objects = segment.encode()?;
+        self.write(&objects).await?;
+        self.commit(&segment, &objects).await
+    }
+
+    pub(super) async fn read(&self, rows: i64) -> Result<Option<ChainSegment>, AuditArchiveError> {
+        self.tables.read(self.key, self.id, rows).await
+    }
+
+    /// Returns when every copy of every object was read back.
+    pub(super) async fn write(&self, objects: &[SegmentObject]) -> Result<(), AuditArchiveError> {
+        self.stores.write(objects, self.clock, self.deadline).await
+    }
+
+    /// Records the segment and deletes exactly its entries, in one transaction.
+    pub(super) async fn commit(
+        &self,
+        segment: &ChainSegment,
+        objects: &[SegmentObject],
+    ) -> Result<ChainOutcome, AuditArchiveError> {
+        if self.clock.instant() >= self.deadline {
+            return Err(AuditArchiveError::Overdue);
+        }
+        match self.tables.commit(self.key, segment, objects).await? {
+            Committed::Stored => Ok(ChainOutcome::Stored(count(segment.entries().len()))),
+            Committed::Changed => Ok(ChainOutcome::Changed),
+            Committed::Lost => Err(AuditArchiveError::Overdue),
+        }
+    }
+
+    pub(super) async fn give_up(&self) -> Result<(), AuditArchiveError> {
+        self.tables.give_up(self.id).await
+    }
+}
+
+#[cfg(test)]
+#[path = "chain_run_tests.rs"]
+mod tests;
