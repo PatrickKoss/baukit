@@ -115,7 +115,17 @@ fn platform_architecture(command: PlatformArchitectureCommand) -> Result<(Vec<St
         mode,
     };
     let map = platform_map::draw(&request, &ProcessTools)?;
-    platform_map::run(&map, &request.root, mode)
+    let (mut lines, failed) = platform_map::run(&map, &request.root, mode)?;
+    if let Some(out) = command.png {
+        lines.extend(platform_map::export_pictures(
+            &map.page,
+            &out,
+            &tools_dir(&request.root),
+            &ProcessTools,
+            &CurlFetch,
+        )?);
+    }
+    Ok((lines, failed))
 }
 
 /// Baukit's gate logs to `.ci-gate`, a product's to `.quality-gate`.

@@ -18,7 +18,7 @@ use super::{
     lock::{LOCK_FILE, Lock},
     render::{ChartAccess, RenderRequest, Rendered, Revisions, render},
 };
-use crate::policy::Tools;
+use crate::{architecture::png::Painter, policy::Tools, tools::Fetch};
 pub use page::{Page, Picture, page};
 
 /// The page, relative to the root of the GitOps repository.
@@ -218,6 +218,30 @@ pub fn run(map: &PlatformMap, root: &Path, mode: Mode) -> Result<(Vec<String>, b
         lines.push(format!("wrote {path}"));
     }
     Ok((lines, false))
+}
+
+/// Draws every picture of the page as a PNG file into `out`.
+///
+/// # Errors
+///
+/// Fails when the drawing program or the font cannot be installed, a file cannot be written, or a
+/// picture is too large to read.
+pub fn export_pictures(
+    page: &Page,
+    out: &Path,
+    tools_folder: &Path,
+    tools: &impl Tools,
+    fetch: &impl Fetch,
+) -> Result<Vec<String>> {
+    let painter = Painter::new(tools_folder, tools, fetch)?;
+    fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
+    let mut lines = Vec::new();
+    for picture in &page.pictures {
+        let path = out.join(format!("{}.png", picture.name));
+        painter.draw(&picture.mermaid, &path)?;
+        lines.push(format!("drew {}", path.display()));
+    }
+    Ok(lines)
 }
 
 fn findings(root: &Path, map: &PlatformMap, files: &[(&str, String)]) -> Result<Vec<String>> {

@@ -119,6 +119,10 @@ pub struct PlatformArchitectureCommand {
     /// Whether charts may come from the network. Default: fetch with --write, cached with --check.
     #[arg(long, value_enum)]
     pub charts: Option<ChartAccess>,
+    /// Also draw every picture of the page as a PNG file into this folder. Installs the pinned
+    /// merman-cli and font into .tools of the root, or into `BAUKIT_TOOLS_DIR`.
+    #[arg(long, value_name = "DIR")]
+    pub png: Option<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]

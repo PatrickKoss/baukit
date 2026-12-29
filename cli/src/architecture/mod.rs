@@ -3,6 +3,7 @@
 
 mod facts;
 pub(crate) mod mermaid;
+pub(crate) mod png;
 mod render;
 mod sources;
 #[cfg(test)]
