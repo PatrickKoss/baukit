@@ -104,7 +104,9 @@ the order of all IDs, with up to `MAX_PAGE_SIZE` (1,000) records per page. A cur
 
 A first load into an empty store writes each page in its own transaction, together with the cursor, the
 same way as any other pull. The app shows the first rows early, and a load that stops goes on at the
-last cursor.
+last cursor. A store without a cursor can still have rows, because the app pushed them or got them in a push
+answer before its first pull. The server may have deleted and purged such a row since, and no page names it. Load
+that store with the swap below, or the row stays on the device for good.
 
 After `resync_required` there are two ways to rebuild a store that has rows:
 
@@ -121,7 +123,7 @@ because `putMany` writes those in batches too.
 
 ```ts
 await store.withTransaction(async ({ records, refusedRows, keyValues }) => {
-  const unsent = await readUnsentIds(keyValues);
+  const { unsent, rejected } = await readChangedIds(keyValues);
   const incoming = new Map(
     downloaded.filter(({ id }) => !unsent.has(id)).map((note) => [note.id, note]),
   );
@@ -132,8 +134,8 @@ await store.withTransaction(async ({ records, refusedRows, keyValues }) => {
     for (const local of page.items) {
       const remote = incoming.get(local.id);
       if (remote === undefined) {
-        if (!unsent.has(local.id)) gone.push(local.id);
-      } else if (isSameNote(remote, local)) {
+        if (!unsent.has(local.id) && !rejected.has(local.id)) gone.push(local.id);
+      } else if (isSameNote(remote, local) || (rejected.has(local.id) && !isNewer(remote, local))) {
         incoming.delete(local.id);
       }
     }
@@ -148,10 +150,12 @@ await store.withTransaction(async ({ records, refusedRows, keyValues }) => {
 ```
 
 Read the unsent changes and the local rows inside that transaction, because the person can edit during the
-download. `readUnsentIds` returns the ID of every row with an unsent change or a rejection record, also of a
-deleted one. When the server's row can be newer than the unsent change, apply your conflict rule as in a pull.
+download. `readChangedIds` returns two sets of row IDs, one for rows with an unsent change, also deleted
+ones, and one for rows with a rejection record. A rejection record keeps a row that the server lacks, but it does not
+hold back a newer row of the server. The next pull would not bring that row again, because the cursor is past
+it. When the server's row can be newer than the unsent change, apply your conflict rule as in a pull.
 Give rows that the app cannot read to `applyPulledRows` with `pullCompleted: true` in the same transaction. The
-`swap` callback of `@baukit/sync-client/conformance` checks the unsent changes, the refused rows, the cursor
+`swap` callback of `@baukit/sync-client/conformance` checks the unsent changes, the refused edits and rows, the cursor
 and a failure before the commit.
 
 ## Resource-budget measurements
