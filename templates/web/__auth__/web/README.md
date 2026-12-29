@@ -59,6 +59,8 @@ For QA files generated before this template version, `field` and `value` still w
 
 When you add a permission to `backend/permissions.json`, give it a text in `src/permissions/permission-labels.ts` in each language. A test compares the two files. The page shows the secret of a new token once and keeps it only in component state. Do not store it, log it or send it to analytics.
 
+When the API sends `within` with a permission, such as `item`, the forms of assistants and API tokens also offer to limit it to chosen objects of that type. Without `within` they offer nothing. Give each such type its texts in `src/permissions/object-copy.ts`, in each language. A type without own texts gets the ones of `other`. The names of the objects are what the person wrote, so keep them in component state only.
+
 ## Activity page
 
 `/settings/activity` shows what happened in the account, newest first, from `GET /me/activity`. The settings page links to it. The rules are in `@baukit/api-runtime/activity`, the texts in `src/activity/copy.ts`.

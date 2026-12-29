@@ -9,8 +9,11 @@ pub mod permissions;
 
 {% if context.auth_enabled %}{% if context.worker %}use baukit_audit::Via;
 {% endif %}use baukit_auth::{
-    access::Caller, ask_first::MustAskFirst, client_grant::GrantRequired,
-    credential_usage::GrantLimitReached,
+{% if context.worker %}    access::{Caller, NeededPermissions},
+    ask_first::MustAskFirst,
+    client_grant::GrantRequired,
+{% else %}    access::Caller, ask_first::MustAskFirst, client_grant::GrantRequired,
+{% endif %}    credential_usage::GrantLimitReached,
 };
 {% endif %}{% if context.worker %}use serde::{Deserialize, Serialize};
 {% endif %}{% if context.auth_enabled or context.worker %}
@@ -87,11 +90,15 @@ pub struct ItemCreatedJob {
     pub requested_by: Requester,
 {% endif %}}
 
-{% if context.auth_enabled %}#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+{% if context.auth_enabled %}#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Requester {
     /// The account that owns the credential. A session has none, because nothing is stored for it.
     pub user_id: Option<Uuid>,
     pub via: Via,
+    /// What the route or the tool that started the job needed. It is not what the credential may do
+    /// now. A session has none, and neither has a job that an older release queued.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needed: Option<NeededPermissions>,
 }
 
 {% endif %}{% endif %}{% if context.auth_enabled %}pub trait UserRepository: Send + Sync + 'static {

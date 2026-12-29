@@ -2361,12 +2361,12 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2585 backend/crates/snapshot-app-api/src/access.rs
+=== 2781 backend/crates/snapshot-app-api/src/access.rs
 //! Who may use which route. Every route of the public API needs a rule here.
 
 use axum::http::Method;
 use baukit_auth::access::{
-    Access::{self, Granted, Public, SessionOnly},
+    Access::{self, AsksFirst, Granted, Public, SessionOnly},
     AccessTable, AccessTableError, Route,
 };
 
@@ -2378,7 +2378,7 @@ use crate::openapi_document;
 
 const READ: Access = Granted(&[ITEMS_READ]);
 const WRITE: Access = Granted(&[ITEMS_WRITE]);
-const DELETE: Access = Granted(&[ITEMS_DELETE]);
+const DELETE: Access = AsksFirst(&[ITEMS_DELETE]);
 
 /// The rule of each route. A route without one answers 403 to everyone, and [`access_table`] fails
 /// when the OpenAPI document has an operation without one.
@@ -2409,6 +2409,9 @@ pub const ROUTES: &[Route] = &[
     (Method::PATCH, "/agent-grants/{id}", SessionOnly),
     (Method::DELETE, "/agent-grants/{id}", SessionOnly),
     (Method::POST, "/agent-grants/{id}/reconnect", SessionOnly),
+    (Method::GET, "/pending-actions", SessionOnly),
+    (Method::POST, "/pending-actions/{id}/approve", SessionOnly),
+    (Method::POST, "/pending-actions/{id}/reject", SessionOnly),
     (Method::GET, "/.well-known/security.txt", Public),
     (Method::POST, "/telemetry/v1/logs", Public),
     (Method::POST, "/auth/session/return", Public),
@@ -2424,118 +2427,6 @@ pub const ROUTES: &[Route] = &[
 /// Returns [`AccessTableError`] when an operation has no rule or a rule cannot hold.
 pub fn access_table() -> Result<AccessTable, AccessTableError> {
     AccessTable::new(ROUTES, &openapi_document())
-}
-
-=== 3882 backend/crates/snapshot-app-api/src/export.rs
-use std::time::Duration;
-
-use axum::{Json, extract::State};
-use baukit_audit::{AuditAction, AuditEvents as _};
-use baukit_auth::Principal;
-use baukit_data_subject::{
-    PortableCategory, PortableExport, PortableExportError, consent::ConsentRecordDto,
-};
-use baukit_http::{ApiError, ErrorEnvelope};
-use jiff::Timestamp;
-use uuid::Uuid;
-
-use crate::{
-    ApiPorts, ApiState, CurrentUserDto, ItemDto,
-    credentials::{AgentGrantDto, ApiTokenDto, grant_error, token_error},
-    map_service_error,
-};
-
-const RETRY_AFTER: Duration = Duration::from_secs(5);
-
-/// Every category this product exports. Add a category here and point the table's `export`
-/// entry in `data-inventory.toml` at `GET /me/export`.
-pub const EXPORT_CATEGORIES: [&str; 6] = [
-    "profile",
-    "items",
-    "consents",
-    "api_tokens",
-    "agent_grants",
-    "activity",
-];
-
-#[utoipa::path(
-    get,
-    path = "/me/export",
-    security(("bearerAuth" = [])),
-    responses(
-        (status = 200, description = "Everything stored about the caller, in the baukit data subject export format version 1. The category activity holds the newest 10000 entries of the feed; GET /me/activity reads older ones", body = Object),
-        (status = 401, description = "Authentication required", body = ErrorEnvelope)
-    ),
-    tag = "auth"
-)]
-pub(crate) async fn export_current_user<P: ApiPorts>(
-    State(state): State<ApiState<P>>,
-    principal: Principal,
-) -> Result<Json<PortableExport>, ApiError> {
-    let exported_at = Timestamp::now();
-    let user = state
-        .users
-        .resolve_subject(principal.subject(), principal.authenticated_at())
-        .await
-        .map_err(map_service_error)?;
-    let items = state
-        .items
-        .list(principal.subject())
-        .await
-        .map_err(map_service_error)?;
-    let consents = state
-        .consent
-        .history(principal.subject())
-        .await
-        .map_err(|error| ApiError::unavailable(RETRY_AFTER).with_cause(error))?;
-    let tokens = state.credentials.tokens.list_for_owner(user.id).await;
-    let tokens = tokens
-        .map_err(token_error)?
-        .into_iter()
-        .map(|token| ApiTokenDto::new(token, exported_at))
-        .collect::<Result<Vec<_>, _>>()?;
-    let grants = state.credentials.grants.list_for_owner(user.id).await;
-    let grants = grants.map_err(grant_error)?.into_iter();
-    let entries = state.activity.export(user.id, exported_at).await;
-    let entries = entries.map_err(|error| ApiError::unavailable(RETRY_AFTER).with_cause(error))?;
-    let [profile, item, consent, api_token, agent_grant, activity] = EXPORT_CATEGORIES;
-    let document = vec![
-        PortableCategory::from_records(
-            profile,
-            [CurrentUserDto {
-                id: user.id,
-                subject: user.subject,
-            }],
-        ),
-        PortableCategory::from_records(item, items.into_iter().map(ItemDto::from)),
-        PortableCategory::from_records(consent, consents.into_iter().map(ConsentRecordDto::from)),
-        PortableCategory::from_records(api_token, tokens),
-        PortableCategory::from_records(
-            agent_grant,
-            grants.map(|grant| AgentGrantDto::new(grant, exported_at)),
-        ),
-        PortableCategory::from_records(activity, entries),
-    ]
-    .into_iter()
-    .collect::<Result<Vec<_>, _>>()
-    .and_then(|categories| PortableExport::new(exported_at, categories))
-    .map_err(export_error)?;
-    let exported = AuditAction::OwnDataExported {
-        account: principal.subject(),
-        request_id: Uuid::new_v4(),
-    };
-    state
-        .erasure
-        .service
-        .audit_events()
-        .record(exported, exported_at)
-        .await
-        .map_err(|error| ApiError::unavailable(RETRY_AFTER).with_cause(error))?;
-    Ok(Json(document))
-}
-
-fn export_error(error: PortableExportError) -> ApiError {
-    ApiError::internal(error)
 }
 
 === 2721 backend/crates/snapshot-app-bin/Cargo.toml
@@ -3363,7 +3254,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
-=== 412 backend/crates/snapshot-app-ports/Cargo.toml
+=== 435 backend/crates/snapshot-app-ports/Cargo.toml
 [package]
 name = "snapshot-app-ports"
 version.workspace = true
@@ -3380,11 +3271,14 @@ baukit-auth.workspace = true
 baukit-core.workspace = true
 jiff.workspace = true
 snapshot-app-domain.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
-=== 981 backend/crates/snapshot-app-ports/src/activity.rs
+=== 1227 backend/crates/snapshot-app-ports/src/activity.rs
 use baukit_audit::ActivityAction;
+
+use crate::pending_actions::DeleteItem;
 
 /// The kind of an item in the activity feed.
 pub const ITEM_TARGET: &str = "item";
@@ -3402,6 +3296,12 @@ pub enum ItemActivity {
 
 impl ItemActivity {
     pub const ALL: [Self; 3] = [Self::Created, Self::Updated, Self::Deleted];
+
+    /// What a pending action of `kind` does once the user approves it.
+    #[must_use]
+    pub fn asked_by(kind: &str) -> Option<Self> {
+        (kind == DeleteItem::KIND).then_some(Self::Deleted)
+    }
 }
 
 impl ActivityAction for ItemActivity {
@@ -3422,118 +3322,42 @@ impl ActivityAction for ItemActivity {
     }
 }
 
-=== 3652 backend/crates/snapshot-app-ports/src/lib.rs
-pub mod activity;
-pub mod permissions;
+=== 833 backend/crates/snapshot-app-ports/src/pending_actions.rs
+//! What an agent asks the user to approve. Add a payload here for each kind of action.
 
-use std::future::Future;
-
-use baukit_auth::{
-    access::Caller, client_grant::GrantRequired, credential_usage::GrantLimitReached,
-};
-
-use snapshot_app_domain::InternalUser;
-use snapshot_app_domain::Item;
-use snapshot_app_domain::ItemPull;
-use snapshot_app_domain::ItemPullPage;
-
-use thiserror::Error;
+use baukit_auth::pending_action::PendingAction;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Time and randomness. Services read them only through these ports, so tests can pass
-/// `baukit_test::SimClock` and seeded generators; the bin crate passes the system ones.
-pub use baukit_core::clock::Clock;
-pub use baukit_core::rng::{Rng, SecretRng, SecretRngError};
-
-/// Item storage. Every read and write is scoped to the owner, so one owner never sees another's items.
-///
-/// A write checks in its own transaction that the caller still may do it, so a token or an OAuth
-/// client that the user revoked meanwhile changes nothing.
-pub trait ItemRepository: Send + Sync + 'static {
-    fn list<'a>(
-        &'a self,
-        owner_id: &'a str,
-    ) -> impl Future<Output = Result<Vec<Item>, RepositoryError>> + Send + 'a;
-    fn get<'a>(
-        &'a self,
-        owner_id: &'a str,
-        id: Uuid,
-    ) -> impl Future<Output = Result<Option<Item>, RepositoryError>> + Send + 'a;
-    fn create<'a>(
-        &'a self,
-        caller: &'a Caller,
-        item: Item,
-    ) -> impl Future<Output = Result<Item, RepositoryError>> + Send + 'a;
-    fn update<'a>(
-        &'a self,
-        caller: &'a Caller,
-        item: Item,
-    ) -> impl Future<Output = Result<Option<Item>, RepositoryError>> + Send + 'a;
-    fn delete<'a>(
-        &'a self,
-        caller: &'a Caller,
-        owner_id: &'a str,
-        id: Uuid,
-    ) -> impl Future<Output = Result<bool, RepositoryError>> + Send + 'a;
-    /// The owner's item changes after the pull's cursor, deleted items included.
-    fn pull<'a>(
-        &'a self,
-        owner_id: &'a str,
-        pull: ItemPull,
-    ) -> impl Future<Output = Result<ItemPullPage, RepositoryError>> + Send + 'a;
-    fn ready(&self) -> impl Future<Output = Result<(), RepositoryError>> + Send + '_;
+/// The deletion of the item at the revision that the user saw.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteItem {
+    pub item_id: Uuid,
+    pub revision: i64,
 }
 
-pub trait UserRepository: Send + Sync + 'static {
-    fn resolve_subject(
-        &self,
-        subject: String,
-        authenticated_at: Option<jiff::Timestamp>,
-    ) -> impl Future<Output = Result<InternalUser, RepositoryError>> + Send + '_;
-}
+impl DeleteItem {
+    pub const KIND: &str = "item.delete";
 
-#[derive(Debug, Error)]
-pub enum RepositoryError {
-    #[error("profile erased")]
-    ProfileErased,
-    /// The write runs neither in the scope of an account nor in `with_system_writes`. This is a
-    /// mistake in the wiring, so a retry cannot help.
-    #[error("write outside the write fence")]
-    NoWriteFence,
-    /// The user has to change the grant of this OAuth client first.
-    #[error(transparent)]
-    GrantRequired(GrantRequired),
-    #[error("the API token is revoked, expired or deleted")]
-    InactiveToken,
-    #[error("the caller lacks the permission")]
-    PermissionDenied,
-    /// The API token or OAuth client used up its writes of this day.
-    #[error(transparent)]
-    GrantLimitReached(GrantLimitReached),
-    #[error("item already exists")]
-    Conflict,
-    /// The cursor is below the owner's purge horizon or above its counter; pull again from zero.
-    #[error("sync cursor needs a resync")]
-    ResyncRequired { horizon_revision: i64 },
-    #[error("sync cursor is negative")]
-    InvalidCursor,
-    #[error("repository unavailable")]
-    Unavailable(#[source] Box<dyn std::error::Error + Send + Sync>),
-}
-
-impl RepositoryError {
-    pub fn unavailable(error: impl std::error::Error + Send + Sync + 'static) -> Self {
-        Self::Unavailable(Box::new(error))
+    /// Reads the payload of `action`. A decided action has none, and one of another kind neither.
+    #[must_use]
+    pub fn from_action(action: &PendingAction) -> Option<Self> {
+        if action.kind != Self::KIND {
+            return None;
+        }
+        Self::deserialize(action.payload.as_ref()?).ok()
     }
 }
 
-=== 313 backend/crates/snapshot-app-ports/src/permissions.rs
+=== 389 backend/crates/snapshot-app-ports/src/permissions.rs
 use baukit_auth::access::Permission;
 
 /// A new AI assistant asks for this permission first.
 pub const ITEMS_READ: Permission = Permission::new("items:read").on_by_default();
 pub const ITEMS_WRITE: Permission = Permission::new("items:write");
-pub const ITEMS_DELETE: Permission = Permission::new("items:delete");
+/// The user can keep the last word on each deletion of an agent.
+pub const ITEMS_DELETE: Permission = Permission::new("items:delete").askable();
 
 === 771 backend/crates/snapshot-app-postgres/Cargo.toml
 [package]
@@ -3562,16 +3386,17 @@ sqlx.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
-=== 3141 backend/crates/snapshot-app-postgres/src/activity.rs
+=== 4092 backend/crates/snapshot-app-postgres/src/activity.rs
 use std::num::NonZeroU32;
 
 use baukit_audit::{
-    ActivityActor, ActivityError, FeedOwner, NewActivity, Outcome, PostgresActivityLog,
-    TransactionalActivityLog as _,
+    ActivityActor, ActivityDecision, ActivityError, FeedOwner, NewActivity, Outcome,
+    PostgresActivityLog, TransactionalActivityLog as _,
 };
-use baukit_auth::access::Caller;
+use baukit_auth::{access::Caller, pending_action::PendingAction};
 use baukit_core::clock::{Clock as _, SystemClock};
 use baukit_data_subject::activity::{ActivityLabels, LabelSet, WantedLabels};
+use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -3604,11 +3429,41 @@ impl PostgresItemRepository {
             target: Some(item),
             count: NonZeroU32::MIN,
             outcome: Outcome::Succeeded,
+            decision: None,
         };
         PostgresActivityLog::new(self.pool.clone())
             .record_in(connection, activity, SystemClock.now())
             .await
             .map_err(RepositoryError::unavailable)
+    }
+
+    /// Adds what the owner answered to `asked`, in the transaction of the answer. `target` is the item
+    /// that an approval changed.
+    pub(crate) async fn record_decision(
+        &self,
+        connection: &mut PgConnection,
+        asked: &PendingAction,
+        action: ItemActivity,
+        target: Option<Uuid>,
+        at: Timestamp,
+    ) -> Result<(), ActivityError> {
+        let (decision, outcome) = match target {
+            Some(_) => (ActivityDecision::Approved(asked.id), Outcome::Succeeded),
+            None => (ActivityDecision::Rejected(asked.id), Outcome::Denied),
+        };
+        let activity = NewActivity {
+            owner: FeedOwner::Account(asked.owner_id),
+            actor: ActivityActor::Owner,
+            via: asked.via,
+            action,
+            target,
+            count: NonZeroU32::MIN,
+            outcome,
+            decision: Some(decision),
+        };
+        PostgresActivityLog::new(self.pool.clone())
+            .record_in(connection, activity, at)
+            .await
     }
 }
 
@@ -3634,12 +3489,7 @@ impl ActivityLabels for ItemLabels {
             return Ok(labels);
         }
         let mut connection = baukit_ops::acquire(&self.pool).await?;
-        let subject: Option<String> =
-            sqlx::query_scalar("SELECT subject FROM user_identities WHERE user_id = $1")
-                .bind(owner)
-                .fetch_optional(&mut *connection)
-                .await?;
-        let Some(subject) = subject else {
+        let Some(subject) = credentials::subject(&mut connection, owner).await? else {
             return Ok(labels);
         };
         let names: Vec<(Uuid, String)> = sqlx::query_as(
@@ -4813,11 +4663,120 @@ SET statement_timeout = '1min';
 
 ALTER TABLE job_outbox ADD COLUMN IF NOT EXISTS claims BIGINT NOT NULL DEFAULT 0;
 
-=== 326 backend/permissions.json
+=== 3553 backend/migrations/0040_baukit_auth_pending_actions.sql
+-- Reference schema for the actions of API tokens and connected OAuth clients that wait until the user
+-- approves them, stored by baukit-auth's PostgresPendingActionStore.
+--
+-- Copy it after 0001_baukit_auth_api_tokens.sql and 0007_baukit_auth_client_grants.sql. It leaves out a
+-- credential table that the product does not have. A product that adds the second table later applies
+-- this file once more after it.
+--
+-- ask_first lists the permissions of the credential that need the user's approval for each use. It
+-- starts empty, so a credential from before this migration does what the user allowed it.
+--
+-- payload is what the product needs to run the action, and the statement that decides removes it. The
+-- daily purge cancels a row whose expiry has passed and deletes a decided row after 30 days.
+-- object_hash is a SHA-256 digest of the object that the action is about. A new question about it
+-- cancels the older one.
+-- send_claimed_at is set once, before the job of an approved action sends it. refused_at and refusal say
+-- that the job did not send it, and why.
+--
+-- Baukit does not own the owner table and cannot name it here. Join ownership in a product migration
+-- so erasing an owner erases their actions:
+--
+--     ALTER TABLE pending_actions
+--         ADD CONSTRAINT pending_actions_owner_fk
+--         FOREIGN KEY (owner_id) REFERENCES <owner table> (id) ON DELETE CASCADE NOT VALID;
+--     ALTER TABLE pending_actions VALIDATE CONSTRAINT pending_actions_owner_fk;
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE IF EXISTS api_tokens
+    ADD COLUMN IF NOT EXISTS ask_first TEXT[] NOT NULL DEFAULT '{}';
+
+ALTER TABLE IF EXISTS client_grants
+    ADD COLUMN IF NOT EXISTS ask_first TEXT[] NOT NULL DEFAULT '{}';
+
+CREATE TABLE IF NOT EXISTS pending_actions (
+    id UUID PRIMARY KEY,
+    owner_id UUID NOT NULL,
+    via_kind TEXT NOT NULL CHECK (via_kind IN ('oauth_client', 'api_token')),
+    credential_id UUID NOT NULL,
+    kind TEXT NOT NULL CHECK (octet_length(kind) BETWEEN 1 AND 64),
+    permissions TEXT[] NOT NULL CHECK (cardinality(permissions) BETWEEN 1 AND 64),
+    payload JSONB CHECK (octet_length(payload::text) <= 65536),
+    payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),
+    object_hash BYTEA CHECK (octet_length(object_hash) = 32),
+    created_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    decided_at TIMESTAMPTZ,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'done', 'rejected', 'cancelled')),
+    send_claimed_at TIMESTAMPTZ,
+    refused_at TIMESTAMPTZ,
+    refusal TEXT CHECK (octet_length(refusal) BETWEEN 1 AND 64),
+    CHECK ((state = 'pending') = (decided_at IS NULL)),
+    CHECK ((state = 'pending') = (payload IS NOT NULL)),
+    CHECK ((refused_at IS NULL) = (refusal IS NULL)),
+    CHECK (send_claimed_at IS NULL OR state = 'done'),
+    CHECK (refused_at IS NULL OR send_claimed_at IS NOT NULL)
+);
+
+COMMENT ON TABLE pending_actions IS
+    'Actions of agents that wait for the approval of the user, written by baukit-auth::pending_action';
+
+CREATE UNIQUE INDEX IF NOT EXISTS pending_actions_question_idx
+    ON pending_actions (credential_id, payload_hash) WHERE state = 'pending';
+
+CREATE INDEX IF NOT EXISTS pending_actions_owner_idx
+    ON pending_actions (owner_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS pending_actions_expiry_idx
+    ON pending_actions (expires_at) WHERE state = 'pending';
+
+CREATE INDEX IF NOT EXISTS pending_actions_decided_idx
+    ON pending_actions (decided_at) WHERE decided_at IS NOT NULL;
+
+=== 361 backend/migrations/0041_pending_actions_owner.sql
+-- The questions of agents end with the account they belong to.
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE pending_actions
+    ADD CONSTRAINT pending_actions_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES user_identities (user_id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE pending_actions VALIDATE CONSTRAINT pending_actions_owner_fk;
+
+=== 898 backend/migrations/0042_baukit_activity_decisions.sql
+-- What the owner of the feed answered when an agent had to ask first, with the id of the action.
+-- Copy this file after 0002_baukit_activity.sql.
+--
+-- A release that does not know the columns leaves both empty, which the check allows.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE baukit_activity_entries
+    ADD COLUMN IF NOT EXISTS decision text NULL,
+    ADD COLUMN IF NOT EXISTS pending_action_id uuid NULL;
+
+ALTER TABLE baukit_activity_entries
+    DROP CONSTRAINT IF EXISTS baukit_activity_entries_decision_check;
+ALTER TABLE baukit_activity_entries
+    ADD CONSTRAINT baukit_activity_entries_decision_check
+    CHECK (
+        (decision IS NULL OR decision IN ('approved', 'rejected'))
+        AND (decision IS NULL) = (pending_action_id IS NULL)
+    ) NOT VALID;
+ALTER TABLE baukit_activity_entries
+    VALIDATE CONSTRAINT baukit_activity_entries_decision_check;
+
+=== 349 backend/permissions.json
 {
   "permissions": [
     {
       "action": "delete",
+      "askable": true,
       "onByDefault": false,
       "scope": "items:delete"
     },
@@ -4833,123 +4792,6 @@ ALTER TABLE job_outbox ADD COLUMN IF NOT EXISTS claims BIGINT NOT NULL DEFAULT 0
     }
   ],
   "version": 1
-}
-
-=== 4092 backend/tests/app_role.rs
-//! What the login of the API and the worker may do in the database, and what it may not.
-
-use std::{error::Error, path::PathBuf};
-
-use baukit_test::{PostgresMigrationOwner, PostgresTestOptions};
-use sqlx::{PgPool, postgres::PgListener};
-
-use crate::support::database::{self, APP_ROLE};
-
-const INSUFFICIENT_PRIVILEGE: &str = "42501";
-const REFUSED: &[&str] = &[
-    "CREATE TABLE extra (id bigint)",
-    "CREATE SCHEMA extra",
-    "ALTER TABLE items ADD COLUMN extra text",
-    "DROP TABLE items",
-    "TRUNCATE items",
-    "SET ROLE app",
-    "SELECT count(*) FROM _sqlx_migrations",
-    "DELETE FROM _sqlx_migrations",
-    "UPDATE baukit_audit_entries SET event_type = 'login'",
-    "DELETE FROM baukit_audit_heads",
-    "UPDATE consent_records SET decision = 'granted'",
-    "UPDATE baukit_activity_entries SET action = 'account.login'",
-    "UPDATE baukit_activity_feeds SET owner_id = feed",
-    "INSERT INTO baukit_audit_archive_chains (tenant_id, kind) VALUES ('other', 'main')",
-    "UPDATE baukit_audit_archive_segments SET status = 'abandoned'",
-    "DELETE FROM baukit_audit_archive_objects",
-    "DELETE FROM baukit_audit_archived_consents",
-];
-
-async fn refusal(pool: &PgPool, statement: &'static str) -> Result<Option<String>, sqlx::Error> {
-    match sqlx::raw_sql(statement).execute(pool).await {
-        Ok(_) => Ok(None),
-        Err(sqlx::Error::Database(error)) => Ok(error.code().map(|code| code.into_owned())),
-        Err(error) => Err(error),
-    }
-}
-
-#[tokio::test]
-#[ignore = "requires Docker PostgreSQL"]
-async fn the_app_role_reads_and_writes_rows_but_owns_nothing() -> Result<(), Box<dyn Error>> {
-    let (_fixture, pool) = database::start().await?;
-
-    for statement in REFUSED {
-        assert_eq!(
-            refusal(&pool, statement).await?.as_deref(),
-            Some(INSUFFICIENT_PRIVILEGE),
-            "{statement}"
-        );
-    }
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires Docker PostgreSQL"]
-async fn a_table_of_a_later_migration_needs_no_grant_of_its_own() -> Result<(), Box<dyn Error>> {
-    let (fixture, pool) = database::start().await?;
-    let owner = database::owner_pool(&fixture).await?;
-    sqlx::raw_sql("CREATE TABLE later (id bigserial PRIMARY KEY, name text NOT NULL)")
-        .execute(&owner)
-        .await?;
-
-    for statement in [
-        "INSERT INTO later (name) VALUES ('first')",
-        "UPDATE later SET name = 'second'",
-        "DELETE FROM later WHERE name = 'second'",
-    ] {
-        let changed = sqlx::query(statement).execute(&pool).await?.rows_affected();
-        assert_eq!(changed, 1, "{statement}");
-    }
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires Docker PostgreSQL"]
-async fn the_app_role_listens_for_notifications() -> Result<(), Box<dyn Error>> {
-    let (_fixture, pool) = database::start().await?;
-    let mut listener = PgListener::connect_with(&pool).await?;
-    listener.listen("app_role").await?;
-
-    sqlx::query("SELECT pg_notify('app_role', 'sent')")
-        .execute(&pool)
-        .await?;
-
-    assert_eq!(listener.recv().await?.payload(), "sent");
-    Ok(())
-}
-
-/// Roles belong to the server, so a shared server may already have this one.
-#[tokio::test]
-#[ignore = "requires a reachable Docker daemon; starts a server without the app role"]
-async fn the_migrations_name_the_missing_role_and_its_repair() -> Result<(), Box<dyn Error>> {
-    let error = PostgresTestOptions::new()
-        .with_own_container()
-        .with_migration_owner(PostgresMigrationOwner::default())
-        .with_migrations(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations"))
-        .start()
-        .await
-        .err()
-        .ok_or("the migrations ran without the app role")?;
-
-    let mut messages = vec![error.to_string()];
-    let mut source = error.source();
-    while let Some(cause) = source {
-        messages.push(cause.to_string());
-        source = cause.source();
-    }
-    let text = messages.join(": ");
-    assert!(
-        text.contains(&format!("role {APP_ROLE} is missing")),
-        "{text}"
-    );
-    assert!(text.contains("make db-up"), "{text}");
-    Ok(())
 }
 
 === 1221 backend/tests/browser_session_erasure.rs
@@ -5810,7 +5652,7 @@ async fn the_backend_service_account_deletes_a_user_of_the_local_realm()
     Ok(())
 }
 
-=== 615 backend/tests/main.rs
+=== 636 backend/tests/main.rs
 //! The integration tests of this crate, linked into one program.
 
 mod activity;
@@ -5830,6 +5672,7 @@ mod identity_readiness;
 mod local_realm;
 mod log_level_mount;
 mod openapi_drift;
+mod pending_actions;
 mod postgres_integration;
 mod postgres_outage;
 mod profile_erasure;
@@ -6527,7 +6370,7 @@ async fn assert_pulls_are_owner_scoped(
     Ok(())
 }
 
-=== 1882 backend/tests/support/permissions.rs
+=== 1958 backend/tests/support/permissions.rs
 use baukit_test::{
     Access::{self, Allowed, NotFound, Unauthenticated},
     Caller, PermissionTable,
@@ -6565,12 +6408,11 @@ pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
         .route("patch", "/agent-grants/{id}", UNKNOWN_ID)
         .route("delete", "/agent-grants/{id}", UNKNOWN_ID)
         .route("post", "/agent-grants/{id}/reconnect", UNKNOWN_ID)
+        .route("get", "/pending-actions", SIGNED_IN)
+        .route("post", "/pending-actions/{id}/approve", UNKNOWN_ID)
+        .route("post", "/pending-actions/{id}/reject", UNKNOWN_ID)
+        .route("get", "/me/activity", SIGNED_IN)
         .route("delete", "/me", SIGNED_IN)
-        .exclude(
-            "get",
-            "/me/activity",
-            "needs a period in its query; activity.rs proves who gets which entries",
-        )
 }
 
 === 2192 backend/tests/support/sessions.rs
@@ -15328,6 +15170,73 @@ export function deletePartition(storeName: string): Promise<void> {
   );
 }
 
+=== 1848 mobile/src/permissions/access-fields.tsx
+import type { ReactElement } from 'react';
+import {
+  usablePermissions,
+  type AgentGrant,
+  type GrantForm,
+  type Permission,
+} from '@baukit/api-runtime/permissions';
+
+import { PermissionFields } from './form-fields';
+import { LimitFields } from './limit-fields';
+import { ObjectFields } from './object-fields';
+import type { FormErrors } from './use-form-errors';
+
+type Access = Pick<GrantForm, 'permissions' | 'objects' | 'writeLimitPerDay' | 'spendLimitPerDay'>;
+
+/** What a token or grant may do, with which objects and how often. */
+export function AccessFields({
+  known,
+  credential,
+  form,
+  onChange,
+  errors: { errorOf, limitInputs, searchInput },
+  permissionsError,
+}: {
+  readonly known: readonly Permission[];
+  /** The grant that the form changes. */
+  readonly credential?: AgentGrant;
+  readonly form: Access;
+  readonly onChange: (patch: Partial<Access>) => void;
+  readonly errors: FormErrors;
+  readonly permissionsError: string;
+}): ReactElement {
+  const saved = { ...form, permissions: usablePermissions(known, form) };
+  return (
+    <>
+      <PermissionFields
+        error={errorOf('permissions', permissionsError)}
+        held={credential?.permissions ?? []}
+        known={known}
+        onChange={(permissions) => {
+          onChange({ permissions });
+        }}
+        objects={form.objects}
+        selected={form.permissions}
+      />
+      <ObjectFields
+        form={form}
+        invalid={errorOf('resources', '') !== undefined}
+        known={known}
+        onChange={(objects) => {
+          onChange({ objects });
+        }}
+        searchRef={searchInput}
+      />
+      <LimitFields
+        {...(credential === undefined ? {} : { credential })}
+        errorOf={errorOf}
+        form={saved}
+        inputRefs={limitInputs}
+        known={known}
+        onChange={onChange}
+      />
+    </>
+  );
+}
+
 === 2441 mobile/src/permissions/account-page.tsx
 import { useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { ScrollView, Text, View } from 'react-native';
@@ -15395,7 +15304,7 @@ export function AccountPage({
   );
 }
 
-=== 2583 mobile/src/permissions/agent-dialog.tsx
+=== 2332 mobile/src/permissions/agent-dialog.tsx
 import { useRef, useState, type ReactElement } from 'react';
 import type { TextInput } from 'react-native';
 import {
@@ -15410,8 +15319,8 @@ import {
   type Permission,
 } from '@baukit/api-runtime/permissions';
 
-import { ExpiryField, PermissionFields, TextField } from './form-fields';
-import { LimitFields } from './limit-fields';
+import { AccessFields } from './access-fields';
+import { ExpiryField, TextField } from './form-fields';
 import { PageDialog, type DialogState } from './page-dialog';
 import { useTexts } from './texts';
 import { useFormErrors } from './use-form-errors';
@@ -15429,15 +15338,17 @@ export function AgentDialog({
   const { t, day } = useTexts();
   const [form, setForm] = useState(() => grantForm(grant));
   const label = useRef<TextInput>(null);
-  const { errorOf, limitInputs, mark } = useFormErrors(state.failure, { label });
+  const errors = useFormErrors(state.failure, {
+    label,
+  });
   const change = (patch: Partial<GrantForm>): void => {
     setForm({ ...form, ...patch });
   };
   const submit = (): void => {
     const fields = invalidGrantFields(known, form);
-    mark(fields);
+    errors.mark(fields);
     if (fields.length > 0) return;
-    if (isGrantChanged(grant, form)) onSubmit(grantChange(grant, form));
+    if (isGrantChanged(known, grant, form)) onSubmit(grantChange(known, grant, form));
     else state.onClose();
   };
   return (
@@ -15448,7 +15359,7 @@ export function AgentDialog({
       title={t('form.changeTitle', { name: agentName(grant) })}
     >
       <TextField
-        error={errorOf('label', t('fieldError.label'))}
+        error={errors.errorOf('label', t('fieldError.label'))}
         help={t('form.labelHelp')}
         inputRef={label}
         label={t('form.label')}
@@ -15457,26 +15368,17 @@ export function AgentDialog({
         }}
         value={form.label}
       />
-      <PermissionFields
-        error={errorOf('permissions', t('failure.invalid_fields'))}
-        held={grant.permissions}
-        known={known}
-        onChange={(permissions) => {
-          change({ permissions });
-        }}
-        selected={form.permissions}
-      />
-      <LimitFields
+      <AccessFields
         credential={grant}
-        errorOf={errorOf}
+        errors={errors}
         form={form}
-        inputRefs={limitInputs}
         known={known}
         onChange={change}
+        permissionsError={t('failure.invalid_fields')}
       />
       <ExpiryField
         days={form.expiresInDays}
-        error={errorOf('expiresAt', t('fieldError.expiry'))}
+        error={errors.errorOf('expiresAt', t('fieldError.expiry'))}
         keep={t('form.keepExpiry', { date: day(grant.expiresAt) })}
         onChange={(expiresInDays) => {
           change({ expiresInDays });
@@ -15814,6 +15716,167 @@ export function Notice({
   return text === undefined ? null : <Text style={styles[tone]}>{text}</Text>;
 }
 
+=== 4020 mobile/src/permissions/object-fields.tsx
+import type { ReactElement, RefObject } from 'react';
+import { View, type TextInput } from 'react-native';
+import {
+  hasUnknownLimit,
+  invalidObjectTypes,
+  lostChoices,
+  objectChoice,
+  objectTypes,
+  usablePermissions,
+  type ObjectChoice,
+  type ObjectChoices,
+  type Permission,
+} from '@baukit/api-runtime/permissions';
+
+import { RadioField } from '../settings/choice-group';
+import { Notice } from './notice';
+import { ObjectPicker } from './object-picker';
+import { useObjectTexts } from './object-texts';
+import { usePermissionStyles } from './styles';
+import { useTexts } from './texts';
+import { useObjectNames } from './use-objects';
+
+function TypeField({
+  type,
+  choice,
+  onChange,
+  invalid,
+  searchRef,
+}: {
+  readonly type: string;
+  readonly choice: ObjectChoice;
+  readonly onChange: (choice: ObjectChoice) => void;
+  readonly invalid: boolean;
+  readonly searchRef: RefObject<TextInput | null> | undefined;
+}): ReactElement {
+  const { t, ofType } = useObjectTexts();
+  const styles = usePermissionStyles();
+  const names = useObjectNames(type, choice.ids);
+  const { ids, onlyChosen } = choice;
+  const refusal = ids.length === 0 ? ofType(type, 'needed') : t('refused');
+  return (
+    <View style={styles.field}>
+      <RadioField
+        choices={[
+          { value: 'all', label: ofType(type, 'all') },
+          { value: 'only', label: ofType(type, 'only') },
+        ]}
+        error={undefined}
+        hint={ofType(type, 'help')}
+        label={ofType(type, 'legend')}
+        onChoose={(value) => {
+          onChange({ ...choice, onlyChosen: value === 'only' });
+        }}
+        selected={onlyChosen ? 'only' : 'all'}
+      />
+      {onlyChosen ? (
+        <ObjectPicker
+          choice={choice}
+          error={invalid ? refusal : undefined}
+          names={names}
+          onChange={onChange}
+          searchRef={searchRef}
+          type={type}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * For each type of object that can limit a checked permission: all objects, or only chosen ones. It
+ * shows nothing when no permission names a type. It always says when a choice goes away, because the
+ * remaining permissions can reach more without it.
+ */
+export function ObjectFields({
+  known,
+  form,
+  onChange,
+  invalid,
+  searchRef,
+}: {
+  readonly known: readonly Permission[];
+  readonly form: { readonly permissions: readonly string[]; readonly objects: ObjectChoices };
+  readonly onChange: (objects: ObjectChoices) => void;
+  /** Whether the form or the API refused the choice. */
+  readonly invalid: boolean;
+  /** The search field to correct a refused choice with. */
+  readonly searchRef: RefObject<TextInput | null>;
+}): ReactElement | null {
+  const { list } = useTexts();
+  const { t, count } = useObjectTexts();
+  const types = objectTypes(known, form);
+  const lost = lostChoices(known, form);
+  const newer = hasUnknownLimit(known, form);
+  if (types.length === 0 && lost.types.length === 0 && !newer) return null;
+  const incomplete = invalidObjectTypes(known, form);
+  const usable = usablePermissions(known, form);
+  const closed = form.permissions.filter((scope) => !usable.includes(scope));
+  const notes = [
+    ...(newer ? [t('newer')] : []),
+    ...(closed.length === 0 ? [] : [t('blocked', { permissions: list(closed) })]),
+    ...lost.types.map((type) =>
+      t('lost', { choice: count(type, objectChoice(form, type).ids.length) }),
+    ),
+    ...(lost.opensAll ? [t('opensAll')] : []),
+  ];
+  return (
+    <>
+      {types.map((type) => (
+        <TypeField
+          choice={objectChoice(form, type)}
+          invalid={invalid && (incomplete.length === 0 || incomplete.includes(type))}
+          key={type}
+          onChange={(choice) => {
+            onChange({ ...form.objects, [type]: choice });
+          }}
+          searchRef={type === (incomplete[0] ?? types[0]) ? searchRef : undefined}
+          type={type}
+        />
+      ))}
+      <Notice text={notes.length === 0 ? undefined : notes.join(' ')} tone="error" />
+    </>
+  );
+}
+
+=== 1364 mobile/src/permissions/object-texts.ts
+import { chosenCounts, type AgentGrant, type ApiToken } from '@baukit/api-runtime/permissions';
+
+import { englishObjects } from './object-copy';
+import { useTexts, type Texts } from './texts';
+
+type TypeText = Exclude<keyof typeof englishObjects.types.item, 'count'>;
+
+export interface ObjectTexts {
+  /** A text of `object-copy.ts`. */
+  readonly t: Texts['t'];
+  /** A text of one type of object. A type without own texts gets the ones of `other`. */
+  readonly ofType: (type: string, text: TypeText) => string;
+  readonly count: (type: string, count: number) => string;
+  /** How many objects a token or grant is limited to. Empty when it reaches all. */
+  readonly chosen: (credential: ApiToken | AgentGrant) => readonly string[];
+}
+
+const textsOf = (type: string): string =>
+  Object.hasOwn(englishObjects.types, type) ? type : 'other';
+
+export function useObjectTexts(): ObjectTexts {
+  const { t: translate } = useTexts();
+  const t: Texts['t'] = (key, values) => translate(`objects.${key}`, values);
+  const count: ObjectTexts['count'] = (type, number) =>
+    t(`types.${textsOf(type)}.count.${number === 1 ? 'one' : 'other'}`, { number });
+  return {
+    t,
+    count,
+    ofType: (type, text) => t(`types.${textsOf(type)}.${text}`),
+    chosen: (credential) =>
+      chosenCounts(credential).map(({ type, count: number }) => count(type, number)),
+  };
+}
+
 === 1543 mobile/src/permissions/page-dialog.test.tsx
 import { createRef } from 'react';
 import { StyleSheet, Text } from 'react-native';
@@ -16138,7 +16201,7 @@ export function useHiddenFromRecentApps(): boolean {
   return true;
 }
 
-=== 3375 mobile/src/permissions/styles.ts
+=== 3719 mobile/src/permissions/styles.ts
 import { Platform, StyleSheet } from 'react-native';
 
 import { mutedTextStyle, titledScreenStyles } from '../screen-styles';
@@ -16200,6 +16263,16 @@ function createDialogStyles(theme: AppTheme) {
       padding: theme.space.medium,
       width: '100%',
     },
+    chosen: {
+      alignItems: 'center',
+      borderBottomWidth: 1,
+      borderColor: theme.color.border,
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: theme.space.small,
+      justifyContent: 'space-between',
+      paddingBottom: theme.space.small,
+    },
     field: { gap: theme.space.small },
     label: { color: theme.color.text, fontSize: 16, fontWeight: '600' },
     input: {
@@ -16219,6 +16292,8 @@ function createDialogStyles(theme: AppTheme) {
       gap: theme.space.small,
       minHeight: TOUCH_TARGET,
     },
+    disabled: { opacity: 0.5 },
+    checkLabel: { flexShrink: 1 },
     checkText: { color: theme.color.text, flexShrink: 1, fontSize: 16 },
     box: {
       alignItems: 'center',
@@ -16335,7 +16410,7 @@ export function useTexts(): Texts {
   };
 }
 
-=== 2294 mobile/src/permissions/token-dialog.tsx
+=== 2051 mobile/src/permissions/token-dialog.tsx
 import { useRef, useState, type ReactElement } from 'react';
 import type { TextInput } from 'react-native';
 import {
@@ -16347,8 +16422,8 @@ import {
   type TokenForm,
 } from '@baukit/api-runtime/permissions';
 
-import { ExpiryField, PermissionFields, TextField } from './form-fields';
-import { LimitFields } from './limit-fields';
+import { AccessFields } from './access-fields';
+import { ExpiryField, TextField } from './form-fields';
 import { PageDialog, type DialogState } from './page-dialog';
 import { useTexts } from './texts';
 import { useFormErrors } from './use-form-errors';
@@ -16364,14 +16439,16 @@ export function TokenDialog({
   const { t } = useTexts();
   const [form, setForm] = useState(() => newTokenForm(known));
   const name = useRef<TextInput>(null);
-  const { errorOf, limitInputs, mark } = useFormErrors(state.failure, { name });
+  const errors = useFormErrors(state.failure, {
+    name,
+  });
   const change = (patch: Partial<TokenForm>): void => {
     setForm({ ...form, ...patch });
   };
   const submit = (): void => {
     const fields = invalidTokenFields(known, form);
-    mark(fields);
-    if (fields.length === 0) onSubmit(newToken(form));
+    errors.mark(fields);
+    if (fields.length === 0) onSubmit(newToken(known, form));
   };
   return (
     <PageDialog
@@ -16381,7 +16458,7 @@ export function TokenDialog({
       title={t('form.newTokenTitle')}
     >
       <TextField
-        error={errorOf('name', t('fieldError.name'))}
+        error={errors.errorOf('name', t('fieldError.name'))}
         help={t('form.nameHelp')}
         inputRef={name}
         label={t('form.name')}
@@ -16390,25 +16467,16 @@ export function TokenDialog({
         }}
         value={form.name}
       />
-      <PermissionFields
-        error={errorOf('permissions', t('fieldError.permissions'))}
-        held={[]}
-        known={known}
-        onChange={(permissions) => {
-          change({ permissions });
-        }}
-        selected={form.permissions}
-      />
-      <LimitFields
-        errorOf={errorOf}
+      <AccessFields
+        errors={errors}
         form={form}
-        inputRefs={limitInputs}
         known={known}
         onChange={change}
+        permissionsError={t('fieldError.permissions')}
       />
       <ExpiryField
         days={form.expiresInDays}
-        error={errorOf('expiresInDays', t('fieldError.expiry'))}
+        error={errors.errorOf('expiresInDays', t('fieldError.expiry'))}
         onChange={(days) => {
           if (days !== undefined) change({ expiresInDays: days });
         }}
@@ -16448,7 +16516,7 @@ export function useAccountLoad<T>(load: (init: ApiRequestInit) => Promise<T>): A
   return { ...data, retry };
 }
 
-=== 1484 mobile/src/permissions/use-form-errors.ts
+=== 1713 mobile/src/permissions/use-form-errors.ts
 import { useRef, useState, type RefObject } from 'react';
 import type { TextInput } from 'react-native';
 import type { LimitField, PermissionField } from '@baukit/api-runtime/permissions';
@@ -16457,31 +16525,140 @@ import type { SectionFailure } from './texts';
 
 type InputRef = RefObject<TextInput | null>;
 
+export interface FormErrors {
+  readonly limitInputs: Readonly<Record<LimitField, InputRef>>;
+  /** The search for objects, to correct a refused choice with. */
+  readonly searchInput: InputRef;
+  readonly errorOf: (field: PermissionField, text: string) => string | undefined;
+  /** Marks `invalid` and focuses the first of these fields that has an input. */
+  readonly mark: (invalid: readonly PermissionField[]) => void;
+}
+
 /** The errors of a form: the fields that it refused itself and the ones that the API refused. */
 export function useFormErrors(
   failure: SectionFailure | undefined,
   inputs: Readonly<Partial<Record<PermissionField, InputRef>>>,
-): {
-  readonly limitInputs: Readonly<Record<LimitField, InputRef>>;
-  readonly errorOf: (field: PermissionField, text: string) => string | undefined;
-  /** Marks `invalid` and focuses the first of these fields that has an input. */
-  readonly mark: (invalid: readonly PermissionField[]) => void;
-} {
+): FormErrors {
   const [invalid, setInvalid] = useState<readonly PermissionField[]>([]);
   const limitInputs = {
     writeLimitPerDay: useRef<TextInput>(null),
     spendLimitPerDay: useRef<TextInput>(null),
   };
+  const searchInput = useRef<TextInput>(null);
   const refused = failure?.code === 'invalid_fields' ? failure.fields : [];
   return {
     limitInputs,
+    searchInput,
     errorOf: (field, text) =>
       invalid.includes(field) || refused.includes(field) ? text : undefined,
     mark: (fields) => {
       setInvalid(fields);
-      const all: typeof inputs = { ...inputs, ...limitInputs };
+      const all: typeof inputs = { ...inputs, ...limitInputs, resources: searchInput };
       const first = fields.find((field) => all[field] !== undefined);
       if (first !== undefined) all[first]?.current?.focus();
+    },
+  };
+}
+
+=== 3859 mobile/src/permissions/use-objects.ts
+import { useCallback, useState } from 'react';
+import type { ApiRequestInit } from '@baukit/api-runtime';
+import type { SelectableObject } from '@baukit/api-runtime/permissions';
+
+import { permissionsClient } from './client';
+import { useAccountLoad } from './use-account-load';
+
+/** `undefined` in `name` is an object that no longer exists. */
+export type ObjectName =
+  | { readonly status: 'known'; readonly name: string | undefined }
+  | { readonly status: 'loading' | 'failed' };
+
+export interface ObjectNames {
+  readonly nameOf: (id: string) => ObjectName;
+  /** Keeps the name of an object that the person chose from the list. */
+  readonly keep: (object: SelectableObject) => void;
+  readonly failed: boolean;
+  readonly retry: () => void;
+}
+
+/** The names of the chosen objects, in memory only. `ids` counts when the form opens. */
+export function useObjectNames(type: string, ids: readonly string[]): ObjectNames {
+  const [first] = useState(ids);
+  const [picked, setPicked] = useState<ReadonlyMap<string, string>>(new Map());
+  const { latest, retry, state } = useAccountLoad(
+    useCallback(
+      (init: ApiRequestInit) => permissionsClient.chosenObjects(type, first, init),
+      [first, type],
+    ),
+  );
+  const failed = state.status === 'failed';
+  return {
+    nameOf: (id) => {
+      const name = picked.get(id);
+      if (name !== undefined) return { status: 'known', name };
+      if (latest === undefined) return { status: failed ? 'failed' : 'loading' };
+      return { status: 'known', name: latest.find((object) => object.id === id)?.name };
+    },
+    keep: ({ id, name }) => {
+      setPicked((names) => new Map(names).set(id, name));
+    },
+    failed: failed && latest === undefined,
+    retry,
+  };
+}
+
+interface Request {
+  readonly cursor: string | undefined;
+  /** The objects before the ones that this request reads. */
+  readonly shown: readonly SelectableObject[];
+}
+
+export interface ObjectList {
+  /** `undefined` until the first objects arrived. */
+  readonly objects: readonly SelectableObject[] | undefined;
+  /** How many objects the list had before the last press on "Show more", once its answer is here. */
+  readonly shownBefore: number | undefined;
+  readonly hasMore: boolean;
+  readonly loading: boolean;
+  readonly failed: boolean;
+  /** Reads the next objects, or again what failed. */
+  readonly load: () => void;
+}
+
+/** The objects of one search. Render another search with another `key`. */
+export function useObjectList(type: string, search: string): ObjectList {
+  const [request, setRequest] = useState<Request>({ cursor: undefined, shown: [] });
+  const { latest, retry, state } = useAccountLoad(
+    useCallback(
+      async (init: ApiRequestInit) => {
+        const { cursor, shown } = request;
+        const page = await permissionsClient.selectableObjects(
+          type,
+          { search, cursor },
+          { ...init, passNetworkHold: cursor !== undefined || init.passNetworkHold === true },
+        );
+        const seen = new Set(shown.map(({ id }) => id));
+        const added = page.items.filter(({ id }) => !seen.has(id));
+        return { objects: [...shown, ...added], next: page.nextCursor ?? undefined };
+      },
+      [request, search, type],
+    ),
+  );
+  const loading = state.status === 'running';
+  const failed = state.status === 'failed';
+  const isNextPage = request.cursor !== undefined;
+  return {
+    objects: latest?.objects ?? (isNextPage ? request.shown : undefined),
+    shownBefore: isNextPage && latest !== undefined ? request.shown.length : undefined,
+    hasMore: latest === undefined || latest.next !== undefined,
+    loading,
+    failed,
+    load: () => {
+      if (loading) return;
+      if (latest === undefined) retry();
+      else if (latest.next !== undefined) {
+        setRequest({ cursor: latest.next, shown: latest.objects });
+      }
     },
   };
 }
@@ -27009,6 +27186,76 @@ async function start(root: Root): Promise<void> {
 followSettings(document.documentElement, window.matchMedia('(prefers-color-scheme: dark)'));
 void start(createRoot(element));
 
+=== 2025 web/src/permissions/access-fields.tsx
+import type { ReactElement, RefObject } from 'react';
+import {
+  usablePermissions,
+  type AgentGrant,
+  type GrantForm,
+  type Permission,
+} from '@baukit/api-runtime/permissions';
+
+import { PermissionFields } from './form-fields';
+import { LimitFields } from './limit-fields';
+import { ObjectFields } from './object-fields';
+import type { FormErrors } from './use-form-errors';
+
+type Access = Pick<GrantForm, 'permissions' | 'objects' | 'writeLimitPerDay' | 'spendLimitPerDay'>;
+
+/** What a token or grant may do, with which objects and how often. */
+export function AccessFields({
+  known,
+  credential,
+  form,
+  onChange,
+  errors: { errorOf, limitInputs, searchInput },
+  permissionsError,
+  firstPermission,
+}: {
+  readonly known: readonly Permission[];
+  /** The grant that the form changes. */
+  readonly credential?: AgentGrant;
+  readonly form: Access;
+  readonly onChange: (patch: Partial<Access>) => void;
+  readonly errors: FormErrors;
+  readonly permissionsError: string;
+  readonly firstPermission?: RefObject<HTMLInputElement | null>;
+}): ReactElement {
+  const saved = { ...form, permissions: usablePermissions(known, form) };
+  return (
+    <>
+      <PermissionFields
+        error={errorOf('permissions', permissionsError)}
+        {...(firstPermission === undefined ? {} : { firstRef: firstPermission })}
+        held={credential?.permissions ?? []}
+        known={known}
+        onChange={(permissions) => {
+          onChange({ permissions });
+        }}
+        objects={form.objects}
+        selected={form.permissions}
+      />
+      <ObjectFields
+        form={form}
+        invalid={errorOf('resources', '') !== undefined}
+        known={known}
+        onChange={(objects) => {
+          onChange({ objects });
+        }}
+        searchRef={searchInput}
+      />
+      <LimitFields
+        {...(credential === undefined ? {} : { credential })}
+        errorOf={errorOf}
+        form={saved}
+        inputRefs={limitInputs}
+        known={known}
+        onChange={onChange}
+      />
+    </>
+  );
+}
+
 === 1583 web/src/permissions/account-page.tsx
 import { Fragment, type ReactElement, type ReactNode } from 'react';
 
@@ -27081,7 +27328,7 @@ export function accountPage(path: string, session: AccountPageSession): ReactEle
   }
 }
 
-=== 3025 web/src/permissions/agent-dialog.tsx
+=== 2756 web/src/permissions/agent-dialog.tsx
 import { useRef, useState, type ReactElement } from 'react';
 import {
   agentName,
@@ -27098,9 +27345,9 @@ import {
 import { AccessibleDialog } from '../accessible-dialog';
 import { fillText } from '../fill-text';
 import { TextField } from '../text-field';
+import { AccessFields } from './access-fields';
 import { DialogEnd, type DialogState } from './dialog-parts';
-import { ExpiryField, PermissionFields } from './form-fields';
-import { LimitFields } from './limit-fields';
+import { ExpiryField } from './form-fields';
 import { formatDay, useTexts } from './texts';
 import { useFormErrors } from './use-form-errors';
 
@@ -27117,15 +27364,17 @@ export function AgentDialog({
   const { copy } = useTexts();
   const [form, setForm] = useState(() => grantForm(grant));
   const label = useRef<HTMLInputElement>(null);
-  const { errorOf, limitInputs, mark } = useFormErrors(state.failure, { label });
+  const errors = useFormErrors(state.failure, {
+    label,
+  });
   const change = (patch: Partial<GrantForm>): void => {
     setForm({ ...form, ...patch });
   };
   const submit = (): void => {
     const fields = invalidGrantFields(known, form);
-    mark(fields);
+    errors.mark(fields);
     if (fields.length > 0) return;
-    if (isGrantChanged(grant, form)) onSubmit(grantChange(grant, form));
+    if (isGrantChanged(known, grant, form)) onSubmit(grantChange(known, grant, form));
     else state.onClose();
   };
   return (
@@ -27144,7 +27393,7 @@ export function AgentDialog({
       >
         <TextField
           autoComplete="off"
-          error={errorOf('label', copy.fieldError.label)}
+          error={errors.errorOf('label', copy.fieldError.label)}
           help={copy.form.labelHelp}
           inputRef={label}
           label={copy.form.label}
@@ -27153,26 +27402,17 @@ export function AgentDialog({
           }}
           value={form.label}
         />
-        <PermissionFields
-          error={errorOf('permissions', copy.failure.invalid_fields)}
-          held={grant.permissions}
-          known={known}
-          onChange={(permissions) => {
-            change({ permissions });
-          }}
-          selected={form.permissions}
-        />
-        <LimitFields
+        <AccessFields
           credential={grant}
-          errorOf={errorOf}
+          errors={errors}
           form={form}
-          inputRefs={limitInputs}
           known={known}
           onChange={change}
+          permissionsError={copy.failure.invalid_fields}
         />
         <ExpiryField
           days={form.expiresInDays}
-          error={errorOf('expiresAt', copy.fieldError.expiry)}
+          error={errors.errorOf('expiresAt', copy.fieldError.expiry)}
           keep={fillText(copy.form.keepExpiry, { date: formatDay(grant.expiresAt) })}
           onChange={(expiresInDays) => {
             change({ expiresInDays });
@@ -27412,13 +27652,14 @@ export function CreatedToken({
   );
 }
 
-=== 3984 web/src/permissions/credential-list.tsx
+=== 4094 web/src/permissions/credential-list.tsx
 import type { ReactElement, ReactNode, RefObject } from 'react';
 import type { AgentGrant, ApiToken, Permission } from '@baukit/api-runtime/permissions';
 
 import { LoadFailure } from '../app-panels';
 import { fillText } from '../fill-text';
 import { FailureText } from './dialog-parts';
+import { chosenLines } from './object-texts';
 import { permissionLabel } from './permission-labels';
 import { formatDay, limitLines, stateText, useTexts } from './texts';
 import type { AccountLoad } from './use-account-load';
@@ -27478,9 +27719,11 @@ export function CredentialRow({
           ))}
         </ul>
       )}
-      {limitLines(texts, known, credential).map((line) => (
-        <p key={line}>{line}</p>
-      ))}
+      {[...chosenLines(language, credential), ...limitLines(texts, known, credential)].map(
+        (line) => (
+          <p key={line}>{line}</p>
+        ),
+      )}
       <p className="muted">
         {fillText(copy.created, { date: formatDay(createdAt) })}
         {'. '}
@@ -27652,129 +27895,6 @@ export function ConfirmDialog({
   );
 }
 
-=== 3700 web/src/permissions/form-fields.tsx
-import { useId, type ReactElement, type ReactNode, type RefObject } from 'react';
-import {
-  addedRisks,
-  groupPermissions,
-  withPermission,
-  type Permission,
-} from '@baukit/api-runtime/permissions';
-
-import { fillText } from '../fill-text';
-import { validationAccessibilityProps } from '../validation';
-import { ValidationError } from '../validation-error';
-import { permissionLabel } from './permission-labels';
-import { permissionList, useTexts } from './texts';
-
-const LIFETIMES = [7, 30, 90, 365] as const;
-
-/** `days` is `undefined` for the expiry that `keep` describes. */
-export function ExpiryField({
-  days,
-  keep,
-  onChange,
-  error,
-}: {
-  readonly days: number | undefined;
-  readonly keep?: string;
-  readonly onChange: (days: number | undefined) => void;
-  readonly error: string | undefined;
-}): ReactElement {
-  const { copy } = useTexts();
-  const id = useId();
-  return (
-    <>
-      <label htmlFor={id}>{copy.form.expiry}</label>
-      <select
-        id={id}
-        onChange={(event) => {
-          const { value } = event.currentTarget;
-          onChange(value === '' ? undefined : Number(value));
-        }}
-        value={days ?? ''}
-        {...validationAccessibilityProps({ error, errorId: `${id}-error` })}
-      >
-        {keep === undefined ? null : <option value="">{keep}</option>}
-        {LIFETIMES.map((lifetime) => (
-          <option key={lifetime} value={lifetime}>
-            {fillText(copy.form.days, { days: String(lifetime) })}
-          </option>
-        ))}
-      </select>
-      <ValidationError error={error} id={`${id}-error`} />
-    </>
-  );
-}
-
-function PermissionGroupField({
-  legend,
-  children,
-}: {
-  readonly legend: string;
-  readonly children: ReactNode;
-}): ReactElement {
-  return (
-    <fieldset className="permission-group">
-      <legend>{legend}</legend>
-      {children}
-    </fieldset>
-  );
-}
-
-/** One group of checkboxes for each action. `held` are the scopes before the change. */
-export function PermissionFields({
-  known,
-  held,
-  selected,
-  onChange,
-  error,
-  firstRef,
-}: {
-  readonly known: readonly Permission[];
-  readonly held: readonly string[];
-  readonly selected: readonly string[];
-  readonly onChange: (selected: readonly string[]) => void;
-  readonly error: string | undefined;
-  readonly firstRef?: RefObject<HTMLInputElement | null>;
-}): ReactElement {
-  const texts = useTexts();
-  const { copy, language } = texts;
-  const errorId = useId();
-  const groups = groupPermissions(known, [...held, ...selected]);
-  const first = groups[0]?.scopes[0];
-  const risks = addedRisks(known, held, selected);
-  return (
-    <>
-      {groups.map(({ action, scopes }) => (
-        <PermissionGroupField key={action} legend={copy.groups[action]}>
-          {action === 'unknown' ? <p className="field-help">{copy.form.unknownHelp}</p> : null}
-          {scopes.map((scope) => (
-            <label className="permission" key={scope}>
-              <input
-                checked={selected.includes(scope)}
-                onChange={(event) => {
-                  onChange(withPermission(known, selected, scope, event.currentTarget.checked));
-                }}
-                ref={scope === first ? firstRef : undefined}
-                type="checkbox"
-                {...validationAccessibilityProps({ error, errorId })}
-              />
-              {permissionLabel(language, scope)}
-            </label>
-          ))}
-        </PermissionGroupField>
-      ))}
-      <ValidationError error={error} id={errorId} />
-      <p className="risk" role="status">
-        {risks.length === 0
-          ? ''
-          : fillText(copy.form.risks, { permissions: permissionList(texts, risks) })}
-      </p>
-    </>
-  );
-}
-
 === 1930 web/src/permissions/limit-fields.tsx
 import { useId, type ReactElement, type RefObject } from 'react';
 import {
@@ -27837,6 +27957,77 @@ export function LimitFields({
       ))}
     </fieldset>
   );
+}
+
+=== 1147 web/src/permissions/object-texts.ts
+import { chosenCounts, type AgentGrant, type ApiToken } from '@baukit/api-runtime/permissions';
+
+import { fillText } from '../fill-text';
+import { useLanguage, type Language } from '../localization/language';
+import { objectCopy, type ObjectCopy } from './object-copy';
+
+export type TypeCopy = ObjectCopy['types']['item'];
+
+export function useObjectCopy(): ObjectCopy {
+  return objectCopy[useLanguage()];
+}
+
+/** The texts of one type of object. A type without own texts gets the ones of `other`. */
+export function typeCopy({ types }: ObjectCopy, type: string): TypeCopy {
+  return Object.entries(types).find(([name]) => name === type)?.[1] ?? types.other;
+}
+
+export function countText({ count: texts }: TypeCopy, count: number): string {
+  return fillText(count === 1 ? texts.one : texts.other, { count: String(count) });
+}
+
+/** How many objects a token or grant is limited to. Empty when it reaches all. */
+export function chosenLines(
+  language: Language,
+  credential: ApiToken | AgentGrant,
+): readonly string[] {
+  return chosenCounts(credential).map(({ type, count }) =>
+    countText(typeCopy(objectCopy[language], type), count),
+  );
+}
+
+=== 633 web/src/permissions/objects.css
+.object-picker {
+  display: grid;
+  gap: calc(var(--bk-space-small) * 1px);
+  margin-bottom: 8px;
+}
+
+.object-count {
+  margin: 0;
+  font-weight: var(--bk-typography-weight-bold);
+}
+
+.objects {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.chosen-object {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--bk-space-small) * 1px);
+  padding: 4px 0;
+  border-bottom: 1px solid var(--app-color-border);
+}
+
+.chosen-object span,
+.objects .permission span {
+  min-inline-size: 0;
+}
+
+.permission .closed {
+  display: block;
 }
 
 === 1286 web/src/permissions/permission-labels.test.ts
@@ -28204,7 +28395,7 @@ export function failureText(texts: Texts, failure: SectionFailure): string {
     : text;
 }
 
-=== 2794 web/src/permissions/token-dialog.tsx
+=== 2533 web/src/permissions/token-dialog.tsx
 import { useRef, useState, type ReactElement } from 'react';
 import {
   invalidTokenFields,
@@ -28217,9 +28408,9 @@ import {
 
 import { AccessibleDialog } from '../accessible-dialog';
 import { TextField } from '../text-field';
+import { AccessFields } from './access-fields';
 import { DialogEnd, type DialogState } from './dialog-parts';
-import { ExpiryField, PermissionFields } from './form-fields';
-import { LimitFields } from './limit-fields';
+import { ExpiryField } from './form-fields';
 import { useTexts } from './texts';
 import { useFormErrors } from './use-form-errors';
 
@@ -28235,7 +28426,7 @@ export function TokenDialog({
   const [form, setForm] = useState(() => newTokenForm(known));
   const name = useRef<HTMLInputElement>(null);
   const firstPermission = useRef<HTMLInputElement>(null);
-  const { errorOf, limitInputs, mark } = useFormErrors(state.failure, {
+  const errors = useFormErrors(state.failure, {
     name,
     permissions: firstPermission,
   });
@@ -28244,8 +28435,8 @@ export function TokenDialog({
   };
   const submit = (): void => {
     const fields = invalidTokenFields(known, form);
-    mark(fields);
-    if (fields.length === 0) onSubmit(newToken(form));
+    errors.mark(fields);
+    if (fields.length === 0) onSubmit(newToken(known, form));
   };
   return (
     <AccessibleDialog
@@ -28263,7 +28454,7 @@ export function TokenDialog({
       >
         <TextField
           autoComplete="off"
-          error={errorOf('name', copy.fieldError.name)}
+          error={errors.errorOf('name', copy.fieldError.name)}
           help={copy.form.nameHelp}
           inputRef={name}
           label={copy.form.name}
@@ -28272,26 +28463,17 @@ export function TokenDialog({
           }}
           value={form.name}
         />
-        <PermissionFields
-          error={errorOf('permissions', copy.fieldError.permissions)}
-          firstRef={firstPermission}
-          held={[]}
-          known={known}
-          onChange={(permissions) => {
-            change({ permissions });
-          }}
-          selected={form.permissions}
-        />
-        <LimitFields
-          errorOf={errorOf}
+        <AccessFields
+          errors={errors}
+          firstPermission={firstPermission}
           form={form}
-          inputRefs={limitInputs}
           known={known}
           onChange={change}
+          permissionsError={copy.fieldError.permissions}
         />
         <ExpiryField
           days={form.expiresInDays}
-          error={errorOf('expiresInDays', copy.fieldError.expiry)}
+          error={errors.errorOf('expiresInDays', copy.fieldError.expiry)}
           onChange={(days) => {
             if (days !== undefined) change({ expiresInDays: days });
           }}
@@ -28333,7 +28515,7 @@ export function useAccountLoad<T>(load: (init: ApiRequestInit) => Promise<T>): A
   return { ...data, retry };
 }
 
-=== 1458 web/src/permissions/use-form-errors.ts
+=== 1694 web/src/permissions/use-form-errors.ts
 import { useRef, useState, type RefObject } from 'react';
 import type { LimitField, PermissionField } from '@baukit/api-runtime/permissions';
 
@@ -28341,31 +28523,140 @@ import type { SectionFailure } from './texts';
 
 type InputRef = RefObject<HTMLInputElement | null>;
 
+export interface FormErrors {
+  readonly limitInputs: Readonly<Record<LimitField, InputRef>>;
+  /** The search for objects, to correct a refused choice with. */
+  readonly searchInput: InputRef;
+  readonly errorOf: (field: PermissionField, text: string) => string | undefined;
+  /** Marks `invalid` and focuses the first of these fields that has an input. */
+  readonly mark: (invalid: readonly PermissionField[]) => void;
+}
+
 /** The errors of a form: the fields that it refused itself and the ones that the API refused. */
 export function useFormErrors(
   failure: SectionFailure | undefined,
   inputs: Readonly<Partial<Record<PermissionField, InputRef>>>,
-): {
-  readonly limitInputs: Readonly<Record<LimitField, InputRef>>;
-  readonly errorOf: (field: PermissionField, text: string) => string | undefined;
-  /** Marks `invalid` and focuses the first of these fields that has an input. */
-  readonly mark: (invalid: readonly PermissionField[]) => void;
-} {
+): FormErrors {
   const [invalid, setInvalid] = useState<readonly PermissionField[]>([]);
   const limitInputs = {
     writeLimitPerDay: useRef<HTMLInputElement>(null),
     spendLimitPerDay: useRef<HTMLInputElement>(null),
   };
+  const searchInput = useRef<HTMLInputElement>(null);
   const refused = failure?.code === 'invalid_fields' ? failure.fields : [];
   return {
     limitInputs,
+    searchInput,
     errorOf: (field, text) =>
       invalid.includes(field) || refused.includes(field) ? text : undefined,
     mark: (fields) => {
       setInvalid(fields);
-      const all: typeof inputs = { ...inputs, ...limitInputs };
+      const all: typeof inputs = { ...inputs, ...limitInputs, resources: searchInput };
       const first = fields.find((field) => all[field] !== undefined);
       if (first !== undefined) all[first]?.current?.focus();
+    },
+  };
+}
+
+=== 3859 web/src/permissions/use-objects.ts
+import { useCallback, useState } from 'react';
+import type { ApiRequestInit } from '@baukit/api-runtime';
+import type { SelectableObject } from '@baukit/api-runtime/permissions';
+
+import { permissionsClient } from './client';
+import { useAccountLoad } from './use-account-load';
+
+/** `undefined` in `name` is an object that no longer exists. */
+export type ObjectName =
+  | { readonly status: 'known'; readonly name: string | undefined }
+  | { readonly status: 'loading' | 'failed' };
+
+export interface ObjectNames {
+  readonly nameOf: (id: string) => ObjectName;
+  /** Keeps the name of an object that the person chose from the list. */
+  readonly keep: (object: SelectableObject) => void;
+  readonly failed: boolean;
+  readonly retry: () => void;
+}
+
+/** The names of the chosen objects, in memory only. `ids` counts when the form opens. */
+export function useObjectNames(type: string, ids: readonly string[]): ObjectNames {
+  const [first] = useState(ids);
+  const [picked, setPicked] = useState<ReadonlyMap<string, string>>(new Map());
+  const { latest, retry, state } = useAccountLoad(
+    useCallback(
+      (init: ApiRequestInit) => permissionsClient.chosenObjects(type, first, init),
+      [first, type],
+    ),
+  );
+  const failed = state.status === 'failed';
+  return {
+    nameOf: (id) => {
+      const name = picked.get(id);
+      if (name !== undefined) return { status: 'known', name };
+      if (latest === undefined) return { status: failed ? 'failed' : 'loading' };
+      return { status: 'known', name: latest.find((object) => object.id === id)?.name };
+    },
+    keep: ({ id, name }) => {
+      setPicked((names) => new Map(names).set(id, name));
+    },
+    failed: failed && latest === undefined,
+    retry,
+  };
+}
+
+interface Request {
+  readonly cursor: string | undefined;
+  /** The objects before the ones that this request reads. */
+  readonly shown: readonly SelectableObject[];
+}
+
+export interface ObjectList {
+  /** `undefined` until the first objects arrived. */
+  readonly objects: readonly SelectableObject[] | undefined;
+  /** How many objects the list had before the last press on "Show more", once its answer is here. */
+  readonly shownBefore: number | undefined;
+  readonly hasMore: boolean;
+  readonly loading: boolean;
+  readonly failed: boolean;
+  /** Reads the next objects, or again what failed. */
+  readonly load: () => void;
+}
+
+/** The objects of one search. Render another search with another `key`. */
+export function useObjectList(type: string, search: string): ObjectList {
+  const [request, setRequest] = useState<Request>({ cursor: undefined, shown: [] });
+  const { latest, retry, state } = useAccountLoad(
+    useCallback(
+      async (init: ApiRequestInit) => {
+        const { cursor, shown } = request;
+        const page = await permissionsClient.selectableObjects(
+          type,
+          { search, cursor },
+          { ...init, passNetworkHold: cursor !== undefined || init.passNetworkHold === true },
+        );
+        const seen = new Set(shown.map(({ id }) => id));
+        const added = page.items.filter(({ id }) => !seen.has(id));
+        return { objects: [...shown, ...added], next: page.nextCursor ?? undefined };
+      },
+      [request, search, type],
+    ),
+  );
+  const loading = state.status === 'running';
+  const failed = state.status === 'failed';
+  const isNextPage = request.cursor !== undefined;
+  return {
+    objects: latest?.objects ?? (isNextPage ? request.shown : undefined),
+    shownBefore: isNextPage && latest !== undefined ? request.shown.length : undefined,
+    hasMore: latest === undefined || latest.next !== undefined,
+    loading,
+    failed,
+    load: () => {
+      if (loading) return;
+      if (latest === undefined) retry();
+      else if (latest.next !== undefined) {
+        setRequest({ cursor: latest.next, shown: latest.objects });
+      }
     },
   };
 }

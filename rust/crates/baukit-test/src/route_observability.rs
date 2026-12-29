@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::{
     OperationFixtures, RouteExclusion, SecurityTarget,
-    security_probe::{Operation, operations, substitute, validate_exclusions},
+    security_probe::{Operation, operations, validate_exclusions},
 };
 
 const ACCESS_MESSAGE: &str = "request completed";
@@ -146,7 +146,7 @@ pub async fn check_route_observability(
     let healthy = SecurityTarget::router(case.healthy.clone());
     let failing = SecurityTarget::router(case.failing.clone());
     for (index, operation) in operations.iter().enumerate() {
-        let uri = match substitute(&operation.path, &fixtures.path_values(&operation.path)) {
+        let uri = match fixtures.uri(operation) {
             Ok(uri) => uri,
             Err(error) => {
                 violations.push(format!("{}: {error}", operation.label()));
@@ -364,6 +364,18 @@ mod tests {
         check_route_observability(&document(), &capture, &fixtures(), case)
             .await
             .map_err(|error| error.violations)
+    }
+
+    #[test]
+    fn a_query_goes_only_to_its_operation() {
+        let fixtures = fixtures().query("GET", "/items/{id}", "from=2026-01-01T00:00:00Z");
+        let uris = operations(&document()).map(|all| {
+            all.iter()
+                .map(|operation| fixtures.uri(operation))
+                .collect::<Vec<_>>()
+        });
+        let expected = ["/items", "/items/item-1?from=2026-01-01T00:00:00Z"];
+        assert_eq!(uris, Ok(expected.map(|uri| Ok(uri.to_owned())).to_vec()));
     }
 
     #[tokio::test(flavor = "current_thread")]

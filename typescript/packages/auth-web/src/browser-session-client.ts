@@ -419,7 +419,7 @@ export class BrowserSessionClient {
     const accountChanged = this.subject !== undefined && this.subject !== session.subject;
     this.revision += 1;
     this.subject = session.subject;
-    this.returnPage.forgetKey();
+    this.returnPage.forgetSignIn({ isOtherAccount: accountChanged });
     this.token = memoryToken(session, this.environment.now());
     return accountChanged;
   }
@@ -452,6 +452,7 @@ export class BrowserSessionClient {
     }
     this.order.end(message.generation);
     this.doubt.clear();
+    this.returnPage.forgetRoute();
     this.revision += 1;
     this.token = undefined;
     this.subject = undefined;

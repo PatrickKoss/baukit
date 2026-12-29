@@ -257,7 +257,10 @@ pub fn add(
 impl Reader<'_> {
     fn follow(&mut self, workload: &Workload, setting: &Setting, address: &Address) -> Result<()> {
         if let Some((namespace, name)) = address.service(&workload.namespace, self.cluster) {
-            return self.follow_service(workload, setting, address, namespace, name);
+            return match self.cluster.external_name(namespace, name) {
+                Some(target) => self.follow_alias(workload, setting, address, target),
+                None => self.follow_service(workload, setting, address, namespace, name),
+            };
         }
         if self.cluster.hosts.contains_key(&address.host) {
             return self.follow_route(workload, setting, address);
@@ -275,6 +278,41 @@ impl Reader<'_> {
         } else if is_external {
             self.follow_external(workload, setting, address)?;
         }
+        Ok(())
+    }
+
+    /// Follows a call to a Service of type `ExternalName`, which only stands for the host `target`.
+    fn follow_alias(
+        &mut self,
+        workload: &Workload,
+        setting: &Setting,
+        address: &Address,
+        target: &str,
+    ) -> Result<()> {
+        let host = target.trim_end_matches('.').to_lowercase();
+        let address = Address {
+            scheme: address.scheme.clone(),
+            host,
+            port: address.port,
+        };
+        if self.cluster.hosts.contains_key(&address.host) {
+            return self.follow_route(workload, setting, &address);
+        }
+        let service = address.service(&workload.namespace, self.cluster);
+        if let Some((namespace, name)) = service
+            && self.cluster.external_name(namespace, name).is_none()
+        {
+            return self.follow_service(workload, setting, &address, namespace, name);
+        }
+        let is_name = address.host.contains('.') && address.host.parse::<Ipv4Addr>().is_err();
+        if service.is_none() && is_name {
+            return self.follow_external(workload, setting, &address);
+        }
+        self.graph.add_gap(format!(
+            "{} calls {target} through a Service of type ExternalName, and the map does not say \
+             who answers there",
+            workload.node
+        ));
         Ok(())
     }
 

@@ -122,6 +122,23 @@ async fn the_fence_wins_over_system_writes_in_both_orders() -> TestResult {
 }
 
 #[tokio::test]
+async fn try_begin_fenced_write_or_uses_active_fence_and_fallback_in_system_writes() -> TestResult {
+    let expected = closed_pool().await?;
+    let unused = PgPoolOptions::new()
+        .acquire_timeout(Duration::from_millis(100))
+        .connect_lazy("postgres://127.0.0.1:1/unused")?;
+    let active = alice(&unopened_store(&expected)?);
+    let fallback_unused = alice(&unopened_store(&unused)?);
+    let under_fence = with_write_fence(active, try_begin_fenced_write_or(&fallback_unused));
+    assert!(asked_the_pool(&under_fence.await));
+
+    let fallback = alice(&unopened_store(&expected)?);
+    let under_system = with_system_writes(try_begin_fenced_write_or(&fallback));
+    assert!(asked_the_pool(&under_system.await));
+    Ok(())
+}
+
+#[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn a_request_that_waits_for_its_own_write_is_named_in_the_log() -> TestResult {
     let (_container, pool, store) = postgres_database::database().await?;

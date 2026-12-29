@@ -1,4 +1,7 @@
-{% if context.auth_enabled %}use baukit_auth::client_grant::{RecheckError, recheck_credential};
+{% if context.auth_enabled %}use baukit_auth::{
+    access::Permission,
+    client_grant::{RecheckError, recheck_started_job},
+};
 use baukit_core::clock::SystemClock;
 use baukit_jobs::{
     ClaimedJob, JobCancellation, JobError, JobHandler, JobStore as _, PostgresJobStore,
@@ -12,7 +15,11 @@ use baukit_telemetry::tracing;
 
 const JOB_TYPES: &[&str] = &[ITEM_CREATED_JOB_TYPE];
 
-{% if context.auth_enabled %}#[derive(Clone, Debug)]
+{% if context.auth_enabled %}/// Every permission that some route or tool needs to start the job. It decides only for a job that an
+/// older release queued without [`Requester::needed`]({{ context.app_crate }}_ports::Requester::needed).
+const DECLARED_FOR_ITEM_CREATED: &[Permission] = &[ITEMS_WRITE];
+
+#[derive(Clone, Debug)]
 pub struct DemoJobHandler {
     store: PostgresJobStore,
 }
@@ -27,7 +34,7 @@ impl DemoJobHandler {
     /// Ends the job as cancelled when the token or the OAuth client that asked for it lost its
     /// permission in the meantime.
     ///
-    /// A job that writes calls [`recheck_credential`] in the transaction of that write instead.
+    /// A job that writes calls [`recheck_started_job`] in the transaction of that write instead.
     async fn check_requester(
         &self,
         job: &ClaimedJob,
@@ -39,11 +46,12 @@ impl DemoJobHandler {
         let mut transaction = baukit_ops::begin(self.store.pool())
             .await
             .map_err(|error| JobError::retryable("credential_check_failed").log_cause(&error))?;
-        let checked = recheck_credential(
+        let checked = recheck_started_job(
             &mut transaction,
             user_id,
             payload.requested_by.via,
-            &[ITEMS_WRITE],
+            payload.requested_by.needed.as_ref(),
+            DECLARED_FOR_ITEM_CREATED,
             &SystemClock,
         )
         .await;

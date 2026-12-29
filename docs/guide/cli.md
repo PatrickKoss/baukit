@@ -360,7 +360,9 @@ With no rule it runs all of them, in the order below. It prints one line per fin
   files, CI workflows and `e2e` directories.
 - A login that the migrations give rights on every table, with `ON ALL TABLES` or default privileges, and
   that keeps `INSERT`, `UPDATE` or `DELETE` on `_sqlx_migrations`, `UPDATE` on all of
-  `baukit_audit_entries` or `consent_records`, or `DELETE` on `baukit_audit_heads`. The rule replays the
+  `baukit_audit_entries` or `consent_records`, or `DELETE` on `baukit_audit_heads`. The same goes for
+  `INSERT`, `UPDATE` and `DELETE` on the five tables of the audit archive. Only a grant that names such a
+  table may give the login of the archive job the rights that the job needs. The rule replays the
   migrations in order, so a table created after the default privileges needs its own `REVOKE`. The message
   has the statement. Migrations without grants pass.
 - A manifest that passes a secret through the environment, mounts one with `subPath`, projects a

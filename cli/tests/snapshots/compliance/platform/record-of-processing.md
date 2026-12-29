@@ -27,6 +27,8 @@ Sign users in, keep their sessions and erase their account on request.
 | `erasure_fences.subject_hash` | pseudonymous id | Art. 6(1)(c) GDPR | kept so a replayed sign-in cannot recreate an erased account |
 | `erasure_operations.key_hash` | pseudonymous id | Art. 6(1)(c) GDPR | kept as proof that an erasure ran |
 | `erasure_operations.subject_hash` | pseudonymous id | Art. 6(1)(c) GDPR | kept as proof that an erasure ran |
+| `pending_actions.owner_id` | user id | Art. 6(1)(b) GDPR | an open action expires after 24 hours; a decided one loses its content at once and is purged after 30 days by the daily maintenance run |
+| `pending_actions.payload` | user content | Art. 6(1)(b) GDPR | an open action expires after 24 hours; a decided one loses its content at once and is purged after 30 days by the daily maintenance run |
 | `spend_holds.owner_id` | user id | Art. 6(1)(b) GDPR | 30 days after the day it counts, then purged by the daily maintenance run |
 | `user_identities.subject` | user id | Art. 6(1)(b) GDPR | until the account is erased |
 
@@ -130,6 +132,7 @@ Store and return the items a user saves.
 | `erasure_operations` | exempt: holds only hashes of the erased subject, kept to prove Art. 17 erasure | exempt: holds no data about a living account |
 | `items` | deleted by `DELETE FROM items WHERE owner_id = $1` | `GET /me/export` |
 | `job_outbox` | exempt: erasure jobs carry the subject until they finish; the erasure worker deletes its job row on completion | exempt: transient processing state, not stored user data |
+| `pending_actions` | deleted by `erase_owner_pending_actions` | `GET /me/export` |
 | `platform_entitlement_cache` | deleted by `forget_in_transaction` | exempt: the suite hub owns entitlement data and answers access requests for it |
 | `spend_holds` | deleted by `erase_owner_spend_holds` | exempt: bookkeeping of the daily spending limit; the operations are in the tables of the product |
 | `sync_purge_horizons` | exempt: erasure raises the horizon so devices holding old cursors must resync; it holds only a UUIDv5 of the subject | exempt: sync bookkeeping; the pull route reports it as horizonRevision |

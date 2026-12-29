@@ -4,6 +4,7 @@ import type { AgentGrant, ApiToken, Permission } from '@baukit/api-runtime/permi
 import { LoadFailure } from '../app-panels';
 import { fillText } from '../fill-text';
 import { FailureText } from './dialog-parts';
+import { chosenLines } from './object-texts';
 import { permissionLabel } from './permission-labels';
 import { formatDay, limitLines, stateText, useTexts } from './texts';
 import type { AccountLoad } from './use-account-load';
@@ -63,9 +64,11 @@ export function CredentialRow({
           ))}
         </ul>
       )}
-      {limitLines(texts, known, credential).map((line) => (
-        <p key={line}>{line}</p>
-      ))}
+      {[...chosenLines(language, credential), ...limitLines(texts, known, credential)].map(
+        (line) => (
+          <p key={line}>{line}</p>
+        ),
+      )}
       <p className="muted">
         {fillText(copy.created, { date: formatDay(createdAt) })}
         {'. '}
