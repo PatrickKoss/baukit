@@ -216,6 +216,13 @@ crates and packages your product uses.
       `<PREFIX>__AUTH__FIRST_PARTY_CLIENTS` as a JSON array, to the client IDs of your own web and mobile apps in every
       environment. The client of an enabled browser session counts without an entry. When your app gets 403
       `permission_denied` on `/me`, compare the claim `azp` of its token with the list.
+    - When your code builds a `Principal` itself after it verified the request, for example with your own user ID as the
+      subject, carry over who sent it. `Principal::new` alone counts as an agent without scopes, so every `SessionOnly`
+      route answers 403 to your own people. Add `.with_session()` only when the request comes from one of your own apps:
+      `verified.is_session()` is true, or it carries your own session cookie. For the token of another client call
+      `.with_client(..)` and `.with_scopes(..)`, and for an API token use `Principal::from_api_token(..)`. Never call
+      `.with_session()` for every request, because an AI assistant would then have the full rights of the user. Test
+      both: your own session reads `/me`, and the token of another client gets 403.
     - With an MCP endpoint: use the permission constants of the API crate in the MCP crate.
     - Copy `backend/tests/composed/access.rs` and `backend/tests/support/sessions.rs`, and add your late routes.
     - Run `make openapi`. Commit `backend/openapi.json`, `backend/permissions.json` and the new `openapi.d.ts`.

@@ -378,6 +378,9 @@ A token with an `act` claim comes from somebody who acts for the user, for examp
 is never a session. The list of first-party clients is empty by default, so name your web app, your
 mobile app and the client of the browser session. Never name a client that an AI assistant uses.
 
+Code that builds a new `Principal` from a verified one, for example with another subject, has to carry this over.
+`Principal::new` is an agent without scopes. Call `with_session` only when the verified principal `is_session`.
+
 ## Connected OAuth clients
 
 An OAuth token says what a client asked for, and a user cannot take that back before the token
