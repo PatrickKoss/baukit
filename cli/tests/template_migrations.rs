@@ -147,7 +147,7 @@ fn auth_template_audit_migrations_with_grants_start_with_the_crate_sql() -> Resu
     for (template, source) in [
         ("0035_baukit_activity.sql", "0002_baukit_activity.sql"),
         (
-            "0036_baukit_audit_archive.sql",
+            "0038_baukit_audit_archive.sql",
             "0003_baukit_audit_archive.sql",
         ),
     ] {

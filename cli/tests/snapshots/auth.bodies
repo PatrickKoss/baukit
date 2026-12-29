@@ -4834,7 +4834,7 @@ ALTER TABLE job_outbox ADD COLUMN IF NOT EXISTS claims BIGINT NOT NULL DEFAULT 0
   "version": 1
 }
 
-=== 3835 backend/tests/app_role.rs
+=== 4092 backend/tests/app_role.rs
 //! What the login of the API and the worker may do in the database, and what it may not.
 
 use std::{error::Error, path::PathBuf};
@@ -4859,6 +4859,10 @@ const REFUSED: &[&str] = &[
     "UPDATE consent_records SET decision = 'granted'",
     "UPDATE baukit_activity_entries SET action = 'account.login'",
     "UPDATE baukit_activity_feeds SET owner_id = feed",
+    "INSERT INTO baukit_audit_archive_chains (tenant_id, kind) VALUES ('other', 'main')",
+    "UPDATE baukit_audit_archive_segments SET status = 'abandoned'",
+    "DELETE FROM baukit_audit_archive_objects",
+    "DELETE FROM baukit_audit_archived_consents",
 ];
 
 async fn refusal(pool: &PgPool, statement: &'static str) -> Result<Option<String>, sqlx::Error> {
