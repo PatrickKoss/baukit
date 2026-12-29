@@ -8,13 +8,11 @@ use axum::{
     extract::ConnectInfo,
     http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header},
 };
-use baukit_audit::PostgresActivityLog;
 use baukit_auth::{AuthState, ProviderVerifier};
 use baukit_config::BaukitConfig;
-use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use baukit_data_subject::consent::ConsentService;
 use baukit_ratelimit::{InMemoryRateLimitStore, SharedRateLimitStore};
-use baukit_test::{FakeIdentityAccountDeleter, MockOidcServer};
+use baukit_test::MockOidcServer;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -23,26 +21,24 @@ use uuid::Uuid;
 
 use super::{
     erasure::{ErasureFixture, erasure_fixture},
+    ports::{
+        TestActivityLabels, TestActivityLog, TestApiTokens, TestClientGrants, TestConsent,
+        TestPorts, TestUsers, postgres_items,
+    },
     sessions::{self, AUDIENCE},
 };
 
-use {{ context.app_crate }}_api::ApiPorts;
+use {{ context.app_crate }}_api::ActivityApi;
 use {{ context.app_crate }}_api::ApiState;
 use {{ context.app_crate }}_bin::ApiDependencies;
 use {{ context.app_crate }}_bin::ConsentConfig;
-use {{ context.app_crate }}_bin::ProductActivityLabels;
-use {{ context.app_crate }}_bin::ProductApiTokenStore;
-use {{ context.app_crate }}_bin::ProductClientGrantStore;
 use {{ context.app_crate }}_bin::ProductConfig;
-use {{ context.app_crate }}_bin::ProductConsentStore;
 use {{ context.app_crate }}_bin::compose_api;
 use {{ context.app_crate }}_bin::consent_store;
+use {{ context.app_crate }}_bin::credential_api;
 use {{ context.app_crate }}_bin::product_activity;
-use {{ context.app_crate }}_bin::product_credentials;
-use {{ context.app_crate }}_postgres::PostgresItemRepository;
-use {{ context.app_crate }}_postgres::PostgresProfileErasure;
+use {{ context.app_crate }}_bin::product_credential_stores;
 use {{ context.app_crate }}_postgres::PostgresUserRepository;
-use {{ context.app_crate }}_services::ItemService;
 use {{ context.app_crate }}_services::UserService;
 
 pub type TestResult<T = ()> = Result<T, Box<dyn Error>>;
@@ -57,24 +53,6 @@ pub const MANAGE_URL: &str = "https://app.example/settings/permissions";
 const BODY_LIMIT: usize = 256 * 1024;
 const LOCK_CHECKS: usize = 500;
 const LOCK_CHECK_PAUSE: Duration = Duration::from_millis(20);
-
-/// The adapters of the binary, with a fake in front of the identity provider's admin API.
-pub enum DatabasePorts {}
-
-impl ApiPorts for DatabasePorts {
-    type Items = PostgresItemRepository;
-    type Clock = SystemClock;
-    type SecretRng = OsSecretRng;
-    type Users = PostgresUserRepository;
-    type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
-    type ProductErasure = PostgresProfileErasure;
-    type AuditEvents = baukit_audit::NoAuditEvents;
-    type Consent = ProductConsentStore;
-    type ApiTokens = ProductApiTokenStore;
-    type ClientGrants = ProductClientGrantStore;
-    type Activity = PostgresActivityLog;
-    type ActivityLabels = ProductActivityLabels;
-}
 
 pub struct Answer {
     pub status: StatusCode,
@@ -116,12 +94,10 @@ impl World {
         config.product.mcp.issuer = issuer.issuer().to_owned();
         MCP_RESOURCE.clone_into(&mut config.product.mcp.resource_url);
         config.product.mcp.allowed_hosts = vec!["localhost".to_owned()];
-{% endif %}        let items = ItemService::new(
-            Arc::new(PostgresItemRepository::new(pool.clone())),
-            SystemClock,
-            OsSecretRng,
-        );
+{% endif %}        let items = postgres_items(pool.clone());
         let users = PostgresUserRepository::new(pool.clone(), store);
+        let (tokens, grants) = product_credential_stores(&pool, &users)?;
+        let activity = product_activity(&pool);
         let deps = ApiDependencies {
             session_keys: {{ context.app_crate }}_bin::browser_session_keys(
                 pool.clone(),
@@ -130,17 +106,23 @@ impl World {
             )?,
             pool: pool.clone(),
             item_service: items.clone(),
-            api_state: ApiState::<DatabasePorts> {
+            api_state: ApiState::<TestPorts> {
                 items,
-                credentials: product_credentials(&pool, &users)?,
-                users: UserService::new(Arc::new(users)),
+                credentials: credential_api(
+                    TestApiTokens::Postgres(tokens),
+                    TestClientGrants::Postgres(grants),
+                )?,
+                users: UserService::new(Arc::new(TestUsers::Postgres(users))),
                 auth: AuthState::from_shared(Arc::clone(&verifier)),
                 erasure: fixture.erasure.clone(),
                 consent: ConsentService::new(
-                    consent_store(pool.clone())?,
+                    TestConsent::Postgres(consent_store(pool.clone())?),
                     ConsentConfig::default().policy()?,
                 ),
-                activity: product_activity(&pool),
+                activity: ActivityApi {
+                    log: TestActivityLog::Postgres(activity.log),
+                    labels: TestActivityLabels::Postgres(activity.labels),
+                },
             },
             auth: Arc::clone(&verifier),
 {% if context.mcp %}            verifier,

@@ -34,6 +34,8 @@ pub struct CheckConfig {
     pub maintenance: MaintenanceConfig,
     #[serde(default, rename = "data-inventory")]
     pub data_inventory: DataInventoryConfig,
+    #[serde(default, rename = "test-programs")]
+    pub test_programs: TestProgramsConfig,
     #[serde(default)]
     pub patterns: PatternsConfig,
     #[serde(default)]
@@ -94,6 +96,16 @@ pub struct DataInventoryConfig {
     /// account learns nothing from it. Each must have such a key.
     #[serde(default)]
     pub global_keys: BTreeMap<String, String>,
+}
+
+/// Settings for `baukit check test-programs`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct TestProgramsConfig {
+    /// First files of test programs that build the router with several port sets, each with the
+    /// reason why one set cannot serve its tests. Each must have more than one.
+    #[serde(default)]
+    pub port_sets: BTreeMap<String, String>,
 }
 
 /// Settings for `baukit check patterns`.
