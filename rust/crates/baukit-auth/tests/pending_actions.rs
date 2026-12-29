@@ -129,7 +129,7 @@ async fn a_second_account_finds_no_action() -> Result<(), TestError> {
     }
     assert_eq!(
         product.actions.list_for_owner(alice).await?,
-        [action.clone()]
+        std::slice::from_ref(&action)
     );
     product.actions.approve(alice, action.id).await?;
     let mut connection = product.pool.acquire().await?;

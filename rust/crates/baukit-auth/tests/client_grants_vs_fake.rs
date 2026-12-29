@@ -90,7 +90,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
         at_s: rng.below(MAX_OFFSET_S),
     };
     let lifetime_s = 1 + rng.below(MAX_LIFETIME_S);
-    match rng.below(10) {
+    match rng.below(12) {
         0 | 1 => Command::Contact {
             target,
             issuer: rng.below(ISSUERS),
@@ -98,7 +98,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
             lifetime_s,
         },
         2 => Command::Touch(target),
-        3 | 7 => Command::Change {
+        3 | 7 | 9 => Command::Change {
             target,
             labelled: rng.below(4) > 0,
             permissions: match rng.below(3) {
@@ -116,7 +116,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
             lifetime_s,
         },
         4 | 8 => Command::Revoke(target),
-        5 | 6 => Command::Reconnect {
+        5 | 6 | 10 => Command::Reconnect {
             target,
             new: rng.below(NEW_GRANT_SLOTS),
             lifetime_s,

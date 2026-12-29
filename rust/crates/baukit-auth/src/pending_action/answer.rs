@@ -29,6 +29,7 @@ pub struct ApprovalRequired {
     /// Tells the agent what to do.
     message: &'static str,
     /// Identifies the action. The same request gets the same one while it waits.
+    #[schema(value_type = String, format = "uuid")]
     action_id: Uuid,
     /// When the question ends without an answer.
     #[schema(value_type = String, format = DateTime)]

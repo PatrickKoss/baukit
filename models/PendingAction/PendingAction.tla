@@ -281,6 +281,7 @@ Cancel(d) ==
     /\ UNCHANGED <<grantRow, used, revoker, agrant, akind, aver, expired, job, ver, direct, erasure, runs>>
 
 \* The server dies or the answer gets lost. An open transaction rolls back. A committed one stays.
+\* trace: not observed (the traced process always answers)
 Crash(d) ==
     /\ pc[d] # "idle"
     /\ End(d)
@@ -332,6 +333,7 @@ Revoke ==
     /\ UNCHANGED <<cur, askFirst, used, actionRows, job, ver, request, direct, erasure, runs, wrong>>
 
 \* "actions" only: the revoke has the row of the grant and now cancels its open actions.
+\* trace: not observed (the code revokes the grant only)
 RevokeActions ==
     LET open == {a \in Actions : agrant[a] = cur /\ state[a] = "pending"} IN
     /\ revoker = "holding"
@@ -402,6 +404,7 @@ Purge(a) ==
     /\ payload' = [payload EXCEPT ![a] = FALSE]
     /\ UNCHANGED <<grantRow, used, revoker, agrant, akind, aver, expired, job, ver, request, direct, erasure, runs, wrong>>
 
+\* trace: not observed (each of its actions has its own line)
 Step(d) ==
     CheckFirst(d) \/ Claim(d) \/ Write(d) \/ Recheck(d) \/ Commit(d) \/ Answer(d) \/ Cancel(d)
 

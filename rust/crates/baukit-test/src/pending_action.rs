@@ -172,7 +172,7 @@ where
     ) -> Result<PendingAction, PendingActionError> {
         let now = self.clock.now();
         let mut state = self.lock();
-        let StoreState { actions, ended } = &mut *state;
+        let StoreState { actions, ended, .. } = &mut *state;
         let stored = actions
             .iter_mut()
             .find(|stored| stored.action.owner_id == owner_id && stored.action.id == action_id)
