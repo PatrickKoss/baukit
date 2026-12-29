@@ -63,11 +63,14 @@ jest.mock('./page-of-one-account', () => ({
   pageOfOneAccount: ({ children }: PropsWithChildren) => children,
 }));
 jest.mock('expo-router', () => ({
-  Stack: Object.assign((props: { readonly screenLayout: (page: object) => ReactElement }) =>
-    props.screenLayout({ options: { headerShown: false }, children: null }), {
-    Protected: ({ children }: PropsWithChildren) => children,
-    Screen: () => null,
-  }),
+  Stack: Object.assign(
+    (props: { readonly screenLayout: (page: object) => ReactElement }) =>
+      props.screenLayout({ options: { headerShown: false }, children: null }),
+    {
+      Protected: ({ children }: PropsWithChildren) => children,
+      Screen: () => null,
+    },
+  ),
 }));
 
 import RootLayout from '../app/_layout';
