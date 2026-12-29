@@ -258,6 +258,25 @@ it('says that a choice goes away with its last permission, and that all items op
   });
 });
 
+it('keeps a limit that it does not know, and says so without the name of its type', async () => {
+  const agent = { ...AGENT, permissions: ['notes:read'], resources: { note: ['n'] } };
+  api.set('GET /agent-grants', { status: 200, body: [agent] });
+  api.set(PATCH, refusal(400, 'invalid_resources'));
+  const form = await openChange();
+  const newer =
+    'A limit from a newer version of this app also applies, and you cannot change it here.';
+  expect(form.getByText(newer).textContent).not.toMatch(/note/u);
+  expect(form.queryByRole('radio', { name: 'Only chosen items' })).toBeNull();
+  fireEvent.change(form.getByLabelText('Your name for this assistant'), {
+    target: { value: 'PHONE' },
+  });
+  form.press('Save');
+  expect(await form.findByText(/^The server did not accept these values/u)).toBeTruthy();
+  const body = api.sent(PATCH)[0]?.body;
+  expect(body).toMatchObject({ label: 'PHONE', permissions: ['notes:read'] });
+  expect(body).not.toHaveProperty('resources');
+});
+
 it('brings the choice back with the permission', async () => {
   limitAgent('a');
   const form = await openChange();

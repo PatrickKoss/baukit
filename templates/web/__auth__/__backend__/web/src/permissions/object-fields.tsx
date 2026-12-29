@@ -1,5 +1,6 @@
 import { useId, type ReactElement, type RefObject } from 'react';
 import {
+  hasUnknownLimit,
   invalidObjectTypes,
   lostChoices,
   objectChoice,
@@ -111,11 +112,13 @@ export function ObjectFields({
   const copy = useObjectCopy();
   const types = objectTypes(known, form);
   const lost = lostChoices(known, form);
-  if (types.length === 0 && lost.types.length === 0) return null;
+  const newer = hasUnknownLimit(known, form);
+  if (types.length === 0 && lost.types.length === 0 && !newer) return null;
   const incomplete = invalidObjectTypes(known, form);
   const usable = usablePermissions(known, form);
   const closed = form.permissions.filter((scope) => !usable.includes(scope));
   const notes = [
+    ...(newer ? [copy.newer] : []),
     ...(closed.length === 0
       ? []
       : [fillText(copy.blocked, { permissions: permissionList(texts, closed) })]),

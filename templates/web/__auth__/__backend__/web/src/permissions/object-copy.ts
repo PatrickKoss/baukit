@@ -35,6 +35,7 @@ const english = {
   more: 'Show more',
   full: 'You can choose at most {max}. Remove one to choose another.',
   refused: 'The server did not accept this choice. Remove what no longer exists and try again.',
+  newer: 'A limit from a newer version of this app also applies, and you cannot change it here.',
   closed: 'Not available with chosen objects',
   blocked: 'Not available with chosen objects, so not saved: {permissions}.',
   lost: 'No permission uses your choice any more, so it goes away: {choice}.',
@@ -83,6 +84,8 @@ const german: ObjectCopy = {
   full: 'Du kannst höchstens {max} auswählen. Entferne etwas, um etwas anderes auszuwählen.',
   refused:
     'Der Server hat diese Auswahl nicht angenommen. Entferne, was nicht mehr existiert, und versuche es erneut.',
+  newer:
+    'Es gilt auch eine Grenze aus einer neueren Version dieser App, die du hier nicht ändern kannst.',
   closed: 'Mit ausgewählten Objekten nicht verfügbar',
   blocked: 'Mit ausgewählten Objekten nicht verfügbar, daher nicht gespeichert: {permissions}.',
   lost: 'Keine Berechtigung nutzt deine Auswahl mehr, daher entfällt sie: {choice}.',

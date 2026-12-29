@@ -1,6 +1,7 @@
 import type { ReactElement, RefObject } from 'react';
 import { View, type TextInput } from 'react-native';
 import {
+  hasUnknownLimit,
   invalidObjectTypes,
   lostChoices,
   objectChoice,
@@ -90,11 +91,13 @@ export function ObjectFields({
   const { t, count } = useObjectTexts();
   const types = objectTypes(known, form);
   const lost = lostChoices(known, form);
-  if (types.length === 0 && lost.types.length === 0) return null;
+  const newer = hasUnknownLimit(known, form);
+  if (types.length === 0 && lost.types.length === 0 && !newer) return null;
   const incomplete = invalidObjectTypes(known, form);
   const usable = usablePermissions(known, form);
   const closed = form.permissions.filter((scope) => !usable.includes(scope));
   const notes = [
+    ...(newer ? [t('newer')] : []),
     ...(closed.length === 0 ? [] : [t('blocked', { permissions: list(closed) })]),
     ...lost.types.map((type) =>
       t('lost', { choice: count(type, objectChoice(form, type).ids.length) }),

@@ -13,24 +13,33 @@ const OBJECTS = Array.from({ length: 60 }, (_, at) => ({
 const PAGE_SIZE = 50;
 
 type Resources = Readonly<Record<string, readonly string[]>> | null;
+interface Change {
+  readonly permissions: readonly string[];
+  readonly resources?: Resources;
+}
 
 /** Stands in for an API whose item permissions can be limited, and keeps the choice of the assistant. */
-async function answerWithChoice(page: Page): Promise<unknown[]> {
-  const changes: unknown[] = [];
+async function answerWithChoice(page: Page): Promise<Change[]> {
+  const changes: Change[] = [];
   let resources: Resources = null;
-  const agent = () => ({ ...ACTIVE_AGENT, permissions: ['items:read'], resources });
+  let permissions: readonly string[] = ['items:read'];
+  const agent = () => ({ ...ACTIVE_AGENT, permissions, resources });
   await page.route('*://*/permissions', (route) =>
     route.fulfill({
       json: {
         version: 1,
-        permissions: [{ scope: 'items:read', action: 'read', onByDefault: true, within: 'item' }],
+        permissions: [
+          { scope: 'items:read', action: 'read', onByDefault: true, within: 'item' },
+          { scope: 'items:delete', action: 'delete', onByDefault: false },
+        ],
       },
     }),
   );
   await page.route(AGENT_GRANTS_URL, (route) => route.fulfill({ json: [agent()] }));
   await page.route(`${AGENT_GRANTS_URL}/*`, async (route) => {
-    const change = route.request().postDataJSON() as { readonly resources?: Resources };
-    changes.push(change.resources);
+    const change = route.request().postDataJSON() as Change;
+    changes.push(change);
+    permissions = change.permissions;
     if (change.resources !== undefined) resources = change.resources;
     await route.fulfill({ json: agent() });
   });
@@ -102,7 +111,39 @@ test.describe('chosen objects', () => {
     await save();
     await expect(agents.getByText(/chosen item/u)).toHaveCount(0);
     const [first, second] = [OBJECTS[0]?.id, OBJECTS[59]?.id];
-    expect(changes).toEqual([{ item: [second, first] }, { item: [first] }, null]);
+    expect(changes.map(({ resources }) => resources)).toEqual([
+      { item: [second, first] },
+      { item: [first] },
+      null,
+    ]);
+  });
+
+  test('the form says that everything opens when the last permission of a choice goes', async ({
+    page,
+  }) => {
+    const changes = await answerWithChoice(page);
+    await openRoute(page, PATH, true);
+    const agents = page.getByRole('region', { name: 'Connected assistants' });
+    const form = page.getByRole('dialog', { name: 'Change Owner assistant' });
+    const open = () => page.getByRole('button', { name: 'Change: Owner assistant' }).click();
+    const save = () => form.getByRole('button', { name: 'Save' }).click();
+    const opened = form.getByText(/The remaining permissions then cover everything\.$/u);
+
+    await open();
+    await form.getByRole('radio', { name: 'Only chosen items' }).check();
+    await form.getByRole('checkbox', { name: 'Recipe 1', exact: true }).check();
+    await save();
+    await expect(agents.getByText('1 chosen item')).toBeVisible();
+
+    await open();
+    await form.getByRole('checkbox', { name: /^Delete items/u }).check();
+    await expect(opened).toHaveCount(0);
+    await form.getByRole('checkbox', { name: 'See your items' }).uncheck();
+    await expect(opened).toBeVisible();
+    await save();
+    await expect(agents.getByText(/chosen item/u)).toHaveCount(0);
+    expect(changes).toHaveLength(2);
+    expect(changes[1]).toMatchObject({ permissions: ['items:delete'], resources: null });
   });
 
   test('the choice fits a narrow window with the largest text', async ({ page }) => {
