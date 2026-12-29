@@ -1,4 +1,4 @@
-import { AppState, Text, type AppStateStatus } from 'react-native';
+import { AppState, Platform, Text, type AppStateStatus } from 'react-native';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 import { router, Stack } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
@@ -267,6 +267,24 @@ it('warns about a risky permission and ticks read with write', async () => {
   expect(dialog().queryByText(/hard to undo/u)).toBeNull();
   await fireEvent.press(box('Delete items'));
   expect(dialog().getByText(/hard to undo.*Delete items/u)).toBeOnTheScreen();
+});
+
+it('ticks a permission with Space in a browser, once for a key that is held down', async () => {
+  await openPage();
+  jest.replaceProperty(Platform, 'OS', 'web');
+  await openDialog('New token');
+  const preventDefault = jest.fn();
+  const name = 'Create and change items';
+  const space = async (repeat: boolean) =>
+    fireEvent(box(name), 'keyDown', { key: ' ', repeat, preventDefault });
+  expect(box(name)).not.toBeChecked();
+  await space(false);
+  expect(box(name)).toBeChecked();
+  await space(true);
+  expect(box(name)).toBeChecked();
+  expect(preventDefault).toHaveBeenCalledTimes(2);
+  await space(false);
+  expect(box(name)).not.toBeChecked();
 });
 
 it('removes a permission the app no longer offers and sends the other values unchanged', async () => {
