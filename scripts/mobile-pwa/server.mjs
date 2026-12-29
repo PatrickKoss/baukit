@@ -76,6 +76,8 @@ export class AppServer {
   /** While true, nobody can renew a session. */
   outage = false;
   tokenSeconds = TOKEN_LIFETIME_SECONDS;
+  /** More answers of the API by path. Without one, a path gets a file of the export. */
+  answers = new Map();
   /** Every request with its headers and body. */
   requests = [];
 
@@ -206,7 +208,7 @@ export class AppServer {
   #api({ method, headers }, { pathname }) {
     if (pathname === PAGE_WITHOUT_APP) return html('<!doctype html><title>No app</title>');
     if (pathname === FREEZE_PATH || pathname === REDEEM_PATH) return { status: 204 };
-    if (pathname !== '/me' && pathname !== '/items') return undefined;
+    if (pathname !== '/me' && pathname !== '/items') return this.answers.get(pathname);
     const claims = headers.authorization?.split('.')[1] ?? '';
     const caller = ACCOUNTS.find(({ subject }) =>
       Buffer.from(claims, 'base64url').toString('utf8').includes(subject),

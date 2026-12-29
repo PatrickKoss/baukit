@@ -9,6 +9,7 @@ import { localData } from './mobile-pwa/local-data.mjs';
 import { STEP_TIMEOUT_MS } from './mobile-pwa/pages.mjs';
 import { AppServer } from './mobile-pwa/server.mjs';
 import { slowFirstVisit } from './mobile-pwa/slow-first-visit.mjs';
+import { tapAreas } from './mobile-pwa/tap-areas.mjs';
 import {
   erasureBehindAnotherEnd,
   erasureOfUnselectedProfile,
@@ -17,7 +18,8 @@ import {
 
 /**
  * Opens the web export of a generated mobile app in Chromium and WebKit, with several tabs of one
- * browser. It signs in, switches and deletes accounts, and reads what the browser still stores.
+ * browser. It signs in, switches and deletes accounts, and reads what the browser still stores. It
+ * also measures the size and the place of every control on a small phone with large text.
  *
  * Usage: mobile-pwa-local-data.mjs [--case NAME ...] DIST_DIR ISSUER [BROWSER ...]
  *
@@ -33,6 +35,7 @@ const CASES = {
   'address-with-code': addressWithCode,
   'held-page': heldPage,
   'slow-first-visit': slowFirstVisit,
+  'tap-areas': tapAreas,
 };
 
 const { values, positionals } = parseArgs({

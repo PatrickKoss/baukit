@@ -358,6 +358,14 @@ evidence = [
 ]
 
 [[run]]
+step = "fixture-1"
+files = ["scripts/mobile-pwa/*.test.mjs"]
+evidence = [
+  "./scripts/generated-fixture-gate.sh",
+  { file = "scripts/generated-fixture-gate.sh", text = "node --test scripts/mobile-pwa/{name}" },
+]
+
+[[run]]
 step = "trace-web"
 files = ["templates/web/__auth__/web/e2e/faults/*.spec.ts"]
 evidence = [
