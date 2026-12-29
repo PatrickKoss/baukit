@@ -13,7 +13,7 @@
 \* Mutant: models/AuditArchive/AuditArchive.tla: `job[w] = s => pc[w] = "commit"` -> `job[w] = s => TRUE`
 \* Mutant: models/AuditArchive/AuditArchive.tla: `IF Verified(job[w]) THEN` -> `IF TRUE THEN`
 \* Mutant: models/AuditArchive/AuditArchive.tla: `/\ rows[s] \subseteq expired` -> `/\ rows[s] # {}`
-\* Synced: 4e691edd1430536b3f13e4945bda0b4274141797
+\* Synced: e42d3e8e6e9ad6534dca215319b69de533725027
 (* One stream of entries, workers that move them in segments, and a cleanup
    that removes what expired or was given up. The chain stream keeps the order
    and the anchor of the hash chain. The activity stream has a key per user,
@@ -206,6 +206,7 @@ StoreKeys(w) ==
     /\ pc' = [pc EXCEPT ![w] = "put"]
     /\ UNCHANGED <<log, erased, status, rows, store, job, faults, reader>>
 
+\* trace: not observed (the trace has the end of all puts, ReadBack)
 Put(w) ==
     /\ pc[w] = "put"
     /\ flying' = flying \cup {job[w]}
@@ -214,6 +215,7 @@ Put(w) ==
 
 \* The store takes a name once. Every retry sends the same bytes, also after the
 \* run crashed or gave up.
+\* trace: not observed (the store does not tell when an object arrives)
 Land(s, part) ==
     /\ s \in flying
     /\ part \in PartsOf(s)
@@ -222,6 +224,7 @@ Land(s, part) ==
     /\ UNCHANGED <<log, users, segment, flying, workers, faults, reader>>
 
 \* The request ended, or the store dropped what it had acknowledged.
+\* trace: not observed (the end of a lost request has no event)
 Settle(s) ==
     /\ s \in flying
     /\ flying' = flying \ {s}
@@ -349,7 +352,15 @@ Remove(s) == GiveUp(s) \/ EndSegment(s) \/ DeleteObjects(s) \/ DeleteRow(s)
 Next ==
     \/ \E e \in Entries : Write(e) \/ Expire(e) \/ PurgeHot(e)
     \/ \E u \in Users : Erase(u)
-    \/ \E w \in Workers : Begin(w) \/ Work(w) \/ Crash(w)
+    \/ \E w \in Workers :
+        \/ Begin(w)
+        \/ ReadBatch(w)
+        \/ ReadNothing(w)
+        \/ StoreKeys(w)
+        \/ Put(w)
+        \/ ReadBack(w)
+        \/ Commit(w)
+        \/ Crash(w)
     \/ \E s \in Segments, part \in Parts : Land(s, part)
     \/ \E s \in Segments : Settle(s) \/ Remove(s)
     \/ \E s \in Segments, class \in {"short", "long"} : DeletePayload(s, class)
