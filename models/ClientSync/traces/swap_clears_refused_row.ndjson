@@ -1,0 +1,13 @@
+{"v":1,"model":"ClientSync","seq":1,"clock":1,"node":"a","event":"ServerWrite","args":{"client":"a","row":"future.purged","time":10,"value":"unknown"},"state":{}}
+{"v":1,"model":"ClientSync","seq":2,"clock":2,"node":"b","event":"ServerWrite","args":{"client":"b","row":"future.purged","time":10,"value":"unknown"},"state":{}}
+{"v":1,"model":"ClientSync","seq":3,"clock":3,"node":"a","event":"ApplyPage","args":{"client":"a","row":"future.purged"},"state":{"kept":1,"local":"none","local_time":0,"pending":[]}}
+{"v":1,"model":"ClientSync","seq":4,"clock":4,"node":"a","event":"ServerWrite","args":{"client":"a","row":"future.refused","time":11,"value":"unknown"},"state":{}}
+{"v":1,"model":"ClientSync","seq":5,"clock":5,"node":"b","event":"ServerWrite","args":{"client":"b","row":"future.refused","time":11,"value":"unknown"},"state":{}}
+{"v":1,"model":"ClientSync","seq":6,"clock":6,"node":"a","event":"ServerWrite","args":{"client":"a","row":"record.readable","time":12,"value":"readable"},"state":{}}
+{"v":1,"model":"ClientSync","seq":7,"clock":7,"node":"b","event":"ServerWrite","args":{"client":"b","row":"record.readable","time":12,"value":"readable"},"state":{}}
+{"v":1,"model":"ClientSync","seq":8,"clock":8,"node":"a","event":"PurgeTombstone","args":{"client":"a","row":"future.purged"},"state":{}}
+{"v":1,"model":"ClientSync","seq":9,"clock":9,"node":"b","event":"PurgeTombstone","args":{"client":"b","row":"future.purged"},"state":{}}
+{"v":1,"model":"ClientSync","seq":10,"clock":10,"node":"a","event":"Swap","args":{"client":"a","row":"future.purged"},"state":{"kept":0,"local":"none","local_time":0,"pending":[]}}
+{"v":1,"model":"ClientSync","seq":11,"clock":11,"node":"a","event":"Swap","args":{"client":"a","row":"future.refused"},"state":{"kept":1,"local":"none","local_time":0,"pending":[]}}
+{"v":1,"model":"ClientSync","seq":12,"clock":12,"node":"a","event":"Swap","args":{"client":"a","row":"record.readable"},"state":{"kept":0,"local":"readable","local_time":12,"pending":[]}}
+{"v":1,"model":"ClientSync","seq":13,"clock":13,"node":"a","event":"ApplyPage","args":{"client":"a","row":"future.purged"},"state":{"kept":0,"local":"none","local_time":0,"pending":[]}}

@@ -4,10 +4,11 @@
 \* Guards: typescript/packages/sync-client/src/conformance-convergence-cases.ts
 \* Guards: typescript/packages/sync-client/src/conformance-refused-cases.ts
 \* Guards: typescript/packages/sync-client/src/conformance-resync-cases.ts
+\* Guards: typescript/packages/sync-client/src/conformance-swap-cases.ts
 \* Guards: typescript/packages/sync-client/src/conformance-trace.ts
 \* Guards: typescript/packages/data-contracts/src/refused-rows.ts
 \* Mutant: models/ClientSync/ClientSync.tla: `PendingSkips == {Design = "skip_pending"}` -> `PendingSkips == BOOLEAN`
-\* Synced: 672d0b711f3825e422d5af51cbb42b103f0356a7
+\* Synced: 71140cee38a8848c9522d5d77eac683e55620ad4
 (* One device and one row. Other writers change the row at the server. The
    device shows its own edit at once, keeps it in the outbox until an answer
    settles it, and pulls pages in between. Answers can be late, lost or
@@ -27,7 +28,9 @@ ASSUME Design \in {"fixed", "settle_by_row", "unguarded_page",
                    "newer_revision_only", "refusal_blocks_reset",
                    "refused_row_stops_page", "cursor_before_refused_row",
                    "refused_row_overwrites", "reset_leaves_refused_row",
-                   "equal_page_replaces_edit"}
+                   "equal_page_replaces_edit", "swap_replaces_unsent",
+                   "swap_reads_unsent_early", "swap_keeps_missing_row",
+                   "swap_skips_refused_edit"}
 
 VARIABLES
     server,     \* the row at the server
@@ -41,15 +44,17 @@ VARIABLES
     refused,    \* ids with a rejection record on the device
     answers,    \* push answers in flight: [ids, rejected, row, rev]
     page,       \* the pulled page in flight: [rev, row]
+    download,   \* all pages of a full resync, before the swap: [rev, row, unsent]
     cursor,     \* revision the device pulled up to
     kept,       \* the server's row that the app refused: [rev, row]
     floor       \* newest time of an edit that an answer accepted
 
 vars == <<server, rev, horizon, applied, local, outbox, made, replaced,
-          refused, answers, page, cursor, kept, floor>>
+          refused, answers, page, download, cursor, kept, floor>>
 
 NoRow == [time |-> 0, value |-> "none"]
 NoPage == [rev |-> 0, row |-> NoRow]
+NoDownload == [rev |-> 0, row |-> NoRow, unsent |-> FALSE]
 NothingKept == NoPage
 
 Init ==
@@ -64,6 +69,7 @@ Init ==
     /\ refused = {}
     /\ answers = {}
     /\ page = NoPage
+    /\ download = NoDownload
     /\ cursor = 0
     /\ kept = NothingKept
     /\ floor = 0
@@ -95,7 +101,7 @@ Edit(id, time, value, coalesce, shown) ==
     /\ local' = IF shown THEN RowOf(new) ELSE local
     /\ outbox' = IF coalesce THEN {new} ELSE outbox \cup {new}
     /\ replaced' = IF coalesce THEN replaced \cup Ids(outbox) ELSE replaced
-    /\ UNCHANGED <<server, rev, horizon, applied, refused, answers, page, cursor,
+    /\ UNCHANGED <<server, rev, horizon, applied, refused, answers, page, download, cursor,
                    kept, floor>>
 
 \* Another writer. Rows do not come back after their tombstone was purged.
@@ -105,7 +111,7 @@ ServerWrite(time, value) ==
     /\ server' = [time |-> time, value |-> value]
     /\ rev' = rev + 1
     /\ UNCHANGED <<horizon, applied, local, outbox, made, replaced, refused,
-                   answers, page, cursor, kept, floor>>
+                   answers, page, download, cursor, kept, floor>>
 
 \* The server takes an edit with a newer time, refuses the others with its own
 \* row, and accepts an edit it already applied. rowOnReplay: it may also answer
@@ -123,7 +129,7 @@ Submit(edits, rowOnReplay) ==
     /\ answers' = answers \cup
            {[ids |-> Ids(edits), rejected |-> Ids((fresh \ won) \cup behind), row |-> server,
              rev |-> rev]}
-    /\ UNCHANGED <<horizon, local, outbox, made, replaced, refused, page, cursor,
+    /\ UNCHANGED <<horizon, local, outbox, made, replaced, refused, page, download, cursor,
                    kept, floor>>
 
 \* The device takes the newer one of a row that arrives and the row it kept.
@@ -157,7 +163,7 @@ Settle(answer, skip, refuse) ==
                  [] ~refuse /\ answer.rejected # {} -> NothingKept
                  [] OTHER -> kept
     /\ floor' = IF accepted = {} THEN floor ELSE Max(floor, Newest(accepted).time)
-    /\ UNCHANGED <<server, rev, horizon, applied, made, replaced, page, cursor>>
+    /\ UNCHANGED <<server, rev, horizon, applied, made, replaced, page, download, cursor>>
 
 \* The server refuses a cursor behind the purge, see SyncPull. One pull runs at
 \* a time, so a new page takes the place of one that got lost. complete: the
@@ -169,7 +175,7 @@ Fetch(complete) ==
                THEN [rev |-> rev, row |-> IF cursor < rev THEN server ELSE NoRow]
                ELSE [rev |-> cursor, row |-> NoRow]
     /\ UNCHANGED <<server, rev, horizon, applied, local, outbox, made, replaced,
-                   refused, answers, cursor, kept, floor>>
+                   refused, answers, download, cursor, kept, floor>>
 
 \* One transaction merges the page, keeps the row that the app refuses and stores
 \* the cursor. The app tries a kept row again with every page: refuse says whether
@@ -193,13 +199,13 @@ ApplyPage(skip, refuse) ==
     /\ cursor' = page.rev
     /\ page' \in {page, NoPage}
     /\ UNCHANGED <<server, rev, horizon, applied, outbox, made, replaced,
-                   refused, answers, floor>>
+                   refused, answers, floor, download>>
 
 \* A local transaction failed and left everything as it was.
 Rollback ==
     /\ page' \in {page, NoPage}
     /\ UNCHANGED <<server, rev, horizon, applied, local, outbox, made, replaced,
-                   refused, answers, cursor, kept, floor>>
+                   refused, answers, download, cursor, kept, floor>>
 
 \* The answer of the product's safety hook, isResetSafe. A product may put a reset
 \* off, for example while the user types. That is a Reset that has not happened yet.
@@ -215,6 +221,39 @@ Reset ==
     /\ kept' = IF Design = "reset_leaves_refused_row" THEN kept ELSE NothingKept
     /\ cursor' = 0
     /\ page' = NoPage
+    /\ UNCHANGED <<server, rev, horizon, applied, outbox, made, replaced, refused, answers, download>>
+
+\* A full resync that swaps: the device reads every page from the start, and shows its
+\* old rows meanwhile.
+\* trace: not observed (the kit hands the pages to the call that swaps them)
+Download ==
+    /\ download' = [rev |-> rev, row |-> server, unsent |-> outbox # {}]
+    /\ UNCHANGED <<server, rev, horizon, applied, local, outbox, made, replaced,
+                   refused, answers, page, cursor, kept, floor>>
+
+\* One transaction exchanges the server's rows and stores the cursor of the last page.
+\* A row with a pending or refused edit stays unless the server sent a newer one. A row
+\* that the download lacks goes. An edit that was accepted during the download can go
+\* too. Its revision is past the cursor, so the next pull brings it back.
+Swap(refuse) ==
+    LET unsent == IF Design = "swap_reads_unsent_early" THEN download.unsent ELSE outbox # {}
+        stays == Design # "swap_replaces_unsent" /\ (unsent \/ refused # {})
+        row == download.row
+    IN
+    /\ download # NoDownload
+    /\ ResetSafe
+    /\ refuse => row # NoRow
+    /\ local' = CASE row = NoRow \/ refuse ->
+                        IF stays \/ Design = "swap_keeps_missing_row" THEN local ELSE NoRow
+                  [] row # NoRow /\ ~refuse /\ stays ->
+                        IF Design = "swap_skips_refused_edit" THEN local
+                        ELSE Merge(local, row, unsent, FALSE)
+                  [] OTHER -> row
+    /\ floor' = IF stays THEN floor ELSE 0
+    /\ kept' = IF refuse THEN [rev |-> download.rev, row |-> row] ELSE NothingKept
+    /\ cursor' = download.rev
+    /\ page' = NoPage
+    /\ download' = NoDownload
     /\ UNCHANGED <<server, rev, horizon, applied, outbox, made, replaced, refused, answers>>
 
 PurgeTombstone ==
@@ -224,7 +263,7 @@ PurgeTombstone ==
     /\ rev' = rev + 1
     /\ horizon' = rev + 1
     /\ UNCHANGED <<applied, local, outbox, made, replaced, refused, answers,
-                   page, cursor, kept, floor>>
+                   page, download, cursor, kept, floor>>
 
 Next ==
     \* A clock runs ahead of its own edits, but not of the rows of others.
@@ -244,10 +283,13 @@ Next ==
     \/ \E skip \in PendingSkips, refuse \in BOOLEAN : ApplyPage(skip, refuse)
     \/ Rollback
     \/ Reset
+    \/ Download
+    \/ \E refuse \in BOOLEAN : Swap(refuse)
     \* The device does not wait longer than the tombstone retention with an
-    \* unsent edit or an open request, or before its first pull with a kept row.
-    \/ /\ outbox = {} /\ answers = {} /\ page = NoPage
-       /\ cursor > 0 \/ kept = NothingKept
+    \* unsent edit, an open request or an unfinished download, or before its first
+    \* pull with a row.
+    \/ /\ outbox = {} /\ answers = {} /\ page = NoPage /\ download = NoDownload
+       /\ cursor > 0 \/ (kept = NothingKept /\ local = NoRow)
        /\ PurgeTombstone
 
 Spec == Init /\ [][Next]_vars
@@ -277,6 +319,10 @@ PullMovesOn ==
 
 \* A row that the server deleted does not come back out of the table of kept rows.
 NoGhost == (horizon > 0 /\ cursor >= horizon /\ kept # NothingKept) => kept.rev > horizon
+
+\* A device that pulled everything does not show a row that the server deleted.
+NoGhostRow ==
+    (server = NoRow /\ cursor = rev /\ outbox = {} /\ refused = {}) => local = NoRow
 
 \* The server refuses every pull from here, so only a reset helps the device.
 \* With nothing to send, nothing else will ever change what the hook answers.

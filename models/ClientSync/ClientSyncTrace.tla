@@ -1,7 +1,7 @@
 ---------------------------- MODULE ClientSyncTrace ----------------------------
 (* Trace spec for ClientSync, fixed design. One trace is one device and one row
    of a conformance case. The kit does not say which device a pull belongs to,
-   so Fetch is silent. A device may leave a newer row out while its edit is
+   so Fetch and Download are silent. A device may leave a newer row out while its edit is
    pending: that is safe when its server answers the repeated edit with the
    row, and the conformance case for a lost answer checks the outcome. *)
 EXTENDS ClientSync, Sequences
@@ -20,6 +20,7 @@ TraceSchema ==
      ApplyPage |-> [args |-> {}, state |-> LocalState],
      Rollback |-> [args |-> {}, state |-> LocalState],
      Reset |-> [args |-> {}, state |-> LocalState],
+     Swap |-> [args |-> {}, state |-> LocalState],
      PurgeTombstone |-> [args |-> {}, state |-> {}]]
 
 INSTANCE BaukitTrace WITH traceVars <- vars, Schema <- TraceSchema
@@ -80,6 +81,14 @@ IsReset ==
     /\ Reset
     /\ DeviceShows
 
+SilentDownload == Silent(Download)
+
+IsSwap ==
+    /\ IsEvent("Swap")
+    /\ \/ \E refuse \in BOOLEAN : Swap(refuse)
+       \/ download = NoDownload /\ rev = 0 /\ UNCHANGED vars
+    /\ DeviceShows
+
 IsPurgeTombstone ==
     /\ IsEvent("PurgeTombstone")
     /\ PurgeTombstone
@@ -93,6 +102,8 @@ TraceNext ==
     \/ IsApplyPage
     \/ IsRollback
     \/ IsReset
+    \/ SilentDownload
+    \/ IsSwap
     \/ IsPurgeTombstone
 
 TraceInit == Init /\ TraceCursorInit

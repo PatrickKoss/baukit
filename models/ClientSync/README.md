@@ -19,6 +19,8 @@ storage, so the product's own code is what a trace checks.
 | `refuse` in `ApplyPage` and `Settle` | the app refuses the row, for example because its parent is missing or its type is unknown |
 | `Rollback` | a local transaction that failed |
 | `Reset`, `ResetSafe` | `fullResync.reset`, and `fullResync.isResetSafe`, the hook with which a product defers a reset |
+| `Download` | the pages of a full resync from `fullResync.zeroCursor`, read while the device still shows its old rows |
+| `Swap` | `fullResync.swap`: one transaction exchanges the rows and stores the cursor of the last page. With `refuse` the app refuses the downloaded row |
 | `ServerWrite` | `server.seed`, and for one device also an accepted push of the other one |
 | `PurgeTombstone` | `fullResync.purgeTombstones` |
 
@@ -31,6 +33,20 @@ can be behind a row of another writer. The server then refuses the edit, and the
 The app tries a kept row again with every page, and `refuse` says whether it still refuses. The code does so
 only at the end of a pull. That is an `ApplyPage` with `refuse` for every earlier page. A newer row replaces the
 kept one, an older row does not.
+
+## Two ways to run a full resync
+
+`Reset` empties the rows first, and the pages fill them again. `Download` and `Swap` leave the old rows on the
+screen until the last page arrived, then one transaction exchanges them. The library supports both, so the
+model has both. An old row that a device shows before the swap is not a fault: the cursor is still the old one,
+so the device does not claim to be up to date.
+
+The swap has these rules:
+
+- It reads the outbox inside its own transaction. An edit made during the download stays.
+- A row with an unsent edit or a rejection record gives way only to a newer row of the server.
+- A row that the download lacks goes, unless it has an unsent edit or a rejection record.
+- The kept rows of refused pages go. Only a row that the download brought and the app refuses is kept.
 
 ## Invariants
 
@@ -45,12 +61,14 @@ kept one, an older row does not.
   its pulls, so without the reset it never gets another row.
 - `PullMovesOn`: the device can apply every page, also when the app refuses the row.
 - `NoGhost`: a row that the server deleted and purged is not kept, so no later retry brings it back.
+- `NoGhostRow`: a device with nothing to send, no rejection record and nothing to pull does not show a row that
+  the server deleted.
 
 ## Configs
 
 | Config | Expect |
 |---|---|
-| `ClientSync.cfg` | pass, 81,653 distinct states |
+| `ClientSync.cfg` | pass, 525,825 distinct states |
 | `ClientSync_settle_by_row_current.cfg` | violation of `NoLostEdit`: an answer settles every edit of the row, also the one made after the push |
 | `ClientSync_unguarded_page_current.cfg` | violation of `AcceptedStays`: a page pulled before the push was accepted replaces the edit |
 | `ClientSync_unguarded_refusal_current.cfg` | violation of `AcceptedStays`: the row of a late refusal replaces a newer edit |
@@ -63,6 +81,10 @@ kept one, an older row does not.
 | `ClientSync_refused_row_overwrites_current.cfg` | violation of `PendingShown`: a kept row that is tried again replaces a newer edit |
 | `ClientSync_equal_page_replaces_edit_current.cfg` | violation of `PendingShown`: a page with a row of the same time replaces the edit before the server answered it |
 | `ClientSync_reset_leaves_refused_row_current.cfg` | violation of `NoGhost`: a full resync leaves the kept row, and the server has deleted that row since |
+| `ClientSync_swap_replaces_unsent_current.cfg` | violation of `PendingShown`: the swap replaces a row with an unsent edit |
+| `ClientSync_swap_reads_unsent_early_current.cfg` | violation of `PendingShown`: the device reads the outbox when it starts the download, and an edit made since then is not in it |
+| `ClientSync_swap_keeps_missing_row_current.cfg` | violation of `NoGhostRow`: the swap leaves a row that the download lacks |
+| `ClientSync_swap_skips_refused_edit_current.cfg` | violation of `Converged`: the swap skips the downloaded row because a rejection record exists, although the server's row is newer |
 
 ## A device that skips every pulled row while an edit is pending
 
@@ -80,14 +102,18 @@ the answer to a push was lost" passes for both and fails when neither does it.
 - A device may move a waiting edit to a later time when a page brings a row with the same time, so that the
   server takes the edit. The conformance case for equal times passes for it. The model has no step that changes
   the time of a waiting edit, so the trace of that case is rejected at its `ApplyPage`.
-- The server's tombstone is purged only when the device has no edit to send and no open request. A device
+- The server's tombstone is purged only when the device has no edit to send, no open request and no unfinished
+  download. A device
   that keeps an edit for longer than the tombstone retention can bring a deleted row back: the server no
   longer knows the newer deletion and takes the edit as a new row.
-- A device with a kept row has a cursor above zero when the tombstone is purged. A row that a push answer
-  brought before the first pull ever, and that the server purged before that pull, is not modelled.
+- A device that shows or keeps a row has a cursor above zero when the tombstone is purged. It gets such a row
+  before its first pull from its own accepted push or from a push answer. If it then does not pull until the
+  server purged the deletion, it never learns of it. A product pulls right after a push, so the model leaves
+  that out.
 - `ResyncPossible` looks at refused edits only. A hook that says no for another reason, for ever, is not modelled.
-- A full resync that swaps all rows in one transaction. The conformance cases check it, and their traces end at
-  a swap that commits. One that fails is a `Rollback`.
+- An edit that the server accepts between the download and the swap can leave the screen until the next pull,
+  because the download does not have it. Its revision is past the stored cursor, so that pull brings it back.
+  `AcceptedStays` therefore starts again at a swap, as it does at a reset.
 - One row. Push order between rows is checked by the conformance cases.
 
 ## What `pending` means for a product's own recorder
@@ -109,8 +135,8 @@ To check the recorder, let the page's write drop the stored answer. The trace of
 ## Trace validation
 
 `traceSyncConformance` wraps a conformance adapter and writes one trace per conformance case.
-`ClientSyncTrace.tla` checks each device and row on its own, see `ClientSyncTrace.project`. `Fetch` is silent,
-because the adapter does not say which device a pull belongs to. The trace spec accepts a device that skips a
+`ClientSyncTrace.tla` checks each device and row on its own, see `ClientSyncTrace.project`. `Fetch` and
+`Download` are silent, because the adapter does not say which device a pull belongs to. The trace spec accepts a device that skips a
 newer row while an edit is pending. Whether its server makes up for it is what the conformance case checks.
 
 The paired test is `conformance.test.ts` in `typescript/packages/sync-client`, which runs every conformance
@@ -127,3 +153,8 @@ the name, and each has a counterpart of the same schedule without it:
 | `refused_answer_is_dropped_rejected_at_8.ndjson` | `refused_answer_is_kept.ndjson` |
 | `reset_leaves_refused_row_rejected_at_8.ndjson` | `reset_clears_refused_row.ndjson` |
 | `equal_page_replaces_edit_rejected_at_10.ndjson` | `equal_page_keeps_edit.ndjson` |
+| `swap_replaces_unsent_edit_rejected_at_45.ndjson` | `swap_keeps_unsent_edit.ndjson` |
+| `swap_leaves_refused_row_rejected_at_13.ndjson` | `swap_clears_refused_row.ndjson` |
+
+The download is silent, so a `Swap` line may stand for one that began before the purge and still had the row.
+Such a device has an old cursor and can pull nothing more. The rejected trace therefore ends with a pull.
