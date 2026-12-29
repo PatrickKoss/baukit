@@ -2,13 +2,17 @@ import { useId, type ReactElement, type ReactNode, type RefObject } from 'react'
 import {
   addedRisks,
   groupPermissions,
+  isClosedByChoice,
+  usablePermissions,
   withPermission,
+  type ObjectChoices,
   type Permission,
 } from '@baukit/api-runtime/permissions';
 
 import { fillText } from '../fill-text';
 import { validationAccessibilityProps } from '../validation';
 import { ValidationError } from '../validation-error';
+import { useObjectCopy } from './object-texts';
 import { permissionLabel } from './permission-labels';
 import { permissionList, useTexts } from './texts';
 
@@ -72,6 +76,7 @@ export function PermissionFields({
   known,
   held,
   selected,
+  objects,
   onChange,
   error,
   firstRef,
@@ -79,16 +84,20 @@ export function PermissionFields({
   readonly known: readonly Permission[];
   readonly held: readonly string[];
   readonly selected: readonly string[];
+  /** A choice of objects closes permissions. */
+  readonly objects: ObjectChoices;
   readonly onChange: (selected: readonly string[]) => void;
   readonly error: string | undefined;
   readonly firstRef?: RefObject<HTMLInputElement | null>;
 }): ReactElement {
   const texts = useTexts();
   const { copy, language } = texts;
+  const { closed } = useObjectCopy();
   const errorId = useId();
   const groups = groupPermissions(known, [...held, ...selected]);
   const first = groups[0]?.scopes[0];
-  const risks = addedRisks(known, held, selected);
+  const form = { permissions: selected, objects };
+  const risks = addedRisks(known, held, usablePermissions(known, form));
   return (
     <>
       {groups.map(({ action, scopes }) => (
@@ -105,7 +114,15 @@ export function PermissionFields({
                 type="checkbox"
                 {...validationAccessibilityProps({ error, errorId })}
               />
-              {permissionLabel(language, scope)}
+              <span>
+                {permissionLabel(language, scope)}
+                {isClosedByChoice(known, form, scope) ? (
+                  <>
+                    {' '}
+                    <span className="field-help closed">{closed}</span>
+                  </>
+                ) : null}
+              </span>
             </label>
           ))}
         </PermissionGroupField>
