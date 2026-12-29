@@ -108,4 +108,21 @@ test.describe('permissions page', () => {
       await expect(page.getByRole('button', { name: button })).toBeFocused();
     }
   });
+
+  test('the choice to be asked first fits a narrow window with the largest text', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await openRoute(page, PATH, true);
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '200%';
+    });
+    await page.getByRole('button', { name: 'Change: Owner assistant' }).click();
+    const form = page.getByRole('dialog', { name: 'Change Owner assistant' });
+    await form.getByRole('checkbox', { name: 'Delete items', exact: true }).check();
+    const group = form.getByRole('group', { name: 'Ask me first' });
+    await expect(group).toBeVisible();
+    const overflow = await group.evaluate((element) => element.scrollWidth - element.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
 });

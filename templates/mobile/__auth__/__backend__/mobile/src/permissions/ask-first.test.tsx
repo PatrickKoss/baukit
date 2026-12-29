@@ -1,5 +1,5 @@
 import { StyleSheet } from 'react-native';
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react-native';
 import { Stack } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
 
@@ -120,9 +120,7 @@ it('shows which permissions ask and keeps one that this version does not know', 
       includeHiddenElements: true,
     }),
   ).toBeTruthy();
-  expect(
-    dialog().getByRole('checkbox', { name: 'Ask me first: old reports: read' }),
-  ).toBeChecked();
+  expect(dialog().getByRole('checkbox', { name: 'Ask me first: old reports: read' })).toBeChecked();
   await toggle(ASK_DELETE);
   await pressIn('Save');
   await screen.findByText(SAVED);
@@ -148,7 +146,9 @@ it('translates the question in the list and in the form of a token', async () =>
   answerAgent({ permissions: ['items:delete'], askFirst: ['items:delete'] });
   const open = async () => {
     const page = await showPage();
-    await fireEvent.press(await screen.findByRole('button', { name: /^(?:New token|Neues Token)$/u }));
+    await fireEvent.press(
+      await screen.findByRole('button', { name: /^(?:New token|Neues Token)$/u }),
+    );
     await fireEvent.press(
       dialog().getByRole('checkbox', { name: /^(?:Delete items|Einträge löschen)$/u }),
     );

@@ -37,7 +37,5 @@ test('a token that asks first deletes an item only after the user approved it', 
   const question = page.getByRole('dialog', { name: 'Approve this?' });
   await question.getByRole('button', { name: 'Approve' }).click();
   await expect(question).toHaveCount(0);
-  await expect
-    .poll(async () => (await request.get(url, { headers })).status())
-    .toBe(NOT_FOUND);
+  await expect.poll(async () => (await request.get(url, { headers })).status()).toBe(NOT_FOUND);
 });

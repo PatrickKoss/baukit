@@ -64,9 +64,6 @@ async function openForm(button: string) {
 }
 const openChange = () => openForm(`Change: ${AGENT.label}`);
 
-const entry = (name: string) =>
-  within(screen.getByRole('heading', { name }).closest('li') ?? document.body);
-
 const isChecked = (box: HTMLElement): boolean => (box as HTMLInputElement).checked;
 
 it('creates a token that asks only when the user switches it on', async () => {
@@ -104,8 +101,7 @@ it('shows which permissions ask and keeps one that this version does not know', 
   answerAgent({ permissions, askFirst: ['items:delete', 'old-reports:read'] });
   const form = await openChange();
   const row = within(
-    screen.getByRole('heading', { name: AGENT.label, hidden: true }).closest('li') ??
-      document.body,
+    screen.getByRole('heading', { name: AGENT.label, hidden: true }).closest('li') ?? document.body,
   );
   expect(row.getByText('Asks you first: Delete items and old reports: read')).toBeTruthy();
   const unknown = form.getByRole('checkbox', { name: 'Ask me first: old reports: read' });
@@ -130,11 +126,14 @@ it.each([
   expect(api.sent(PATCH)[0]?.body).not.toHaveProperty('askFirst');
 });
 
-it.each([`Change: ${AGENT.label}`, 'New token'])('translates the question in %s', async (button) => {
-  offerAskFirst();
-  answerAgent({ permissions: ['items:delete'], askFirst: ['items:delete'] });
-  const form = await openForm(button);
-  if (button === 'New token') form.toggle('Delete items');
-  expect(form.getByRole('checkbox', { name: ASK_DELETE })).toBeTruthy();
-  expect(untranslated([`Client ID: ${AGENT.clientId}`])).toEqual([]);
-});
+it.each([`Change: ${AGENT.label}`, 'New token'])(
+  'translates the question in %s',
+  async (button) => {
+    offerAskFirst();
+    answerAgent({ permissions: ['items:delete'], askFirst: ['items:delete'] });
+    const form = await openForm(button);
+    if (button === 'New token') form.toggle('Delete items');
+    expect(form.getByRole('checkbox', { name: ASK_DELETE })).toBeTruthy();
+    expect(untranslated([`Client ID: ${AGENT.clientId}`, 'old reports: read'])).toEqual([]);
+  },
+);
