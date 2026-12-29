@@ -4,6 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 mobile_dir="$root/mobile"
 platform="${1:-}"
+android_engine=""
 state_dir="${BAUKIT_QA_STATE_DIR:-$mobile_dir/.qa}"
 api_port="${BAUKIT_QA_API_PORT:-{{ context.qa_ports.api }}}"
 {% if context.auth_enabled %}keycloak_port="${BAUKIT_QA_KEYCLOAK_PORT:-{{ context.qa_ports.keycloak }}}"
@@ -45,6 +46,8 @@ case "$platform" in
     state_file="$state_dir/android-serial"
     app_id="$qa_app_id"
     debug_dir="$mobile_dir/maestro-debug"
+    android_engine="$(bash "$mobile_dir/scripts/qa/android.sh" version)"
+    echo "$android_engine"
     ;;
   ios)
     state_file="$state_dir/ios-udid"
@@ -285,7 +288,18 @@ finish_run() {
   finish_device_evidence "$status" || status=$?
   trap - EXIT HUP INT TERM
   check_ios_crashes || ((status != 0)) || status=1
+  [[ -z "$android_engine" ]] || echo "$android_engine"
   exit "$status"
+}
+
+report_android_engine() {
+  local directory
+  [[ -n "$android_engine" ]] || return 0
+  for directory in "$debug_dir" "${BAUKIT_GATE_TEST_REPORT_DIR:-}"; do
+    [[ -n "$directory" ]] || continue
+    mkdir -p "$directory"
+    echo "$android_engine" >"$directory/android-engine.txt"
+  done
 }
 
 warm_keyboards() {
@@ -301,6 +315,7 @@ trap 'finish_run 129' HUP
 trap 'finish_run 130' INT
 trap 'finish_run 143' TERM
 rm -f "$debug_dir"/maestro-output*.log* "$debug_dir"/shard-*/maestro-output*.log*
+report_android_engine
 start_device_evidence
 warm_keyboards
 

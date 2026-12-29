@@ -1,0 +1,13 @@
+appId: dev.baukit.deviceconformance
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "starts: 1"
+    timeout: 60000
+- tapOn:
+    id: field
+- inputText: Hello 42, world
+- assertVisible: "typed: Hello 42, world"
+- eraseText: 7
+- assertVisible: "typed: Hello 42"

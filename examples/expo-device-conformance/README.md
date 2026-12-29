@@ -52,3 +52,24 @@ On a Mac with Xcode 26.6 or newer, CocoaPods, stock `/bin/bash`, and the pinned 
 Simulator before the second launch where it taps `Don't Allow` (Hermes vectors + notifications
 denied). The build enables `RCT_USE_PREBUILT_RNCORE=1` and `RCT_USE_RN_DEP=1` by default, honors
 `BAUKIT_IOS_DERIVED_DATA`, and uses `ccache` when on `PATH` unless `BAUKIT_NO_CCACHE` is set.
+
+## Entry test for an Android engine
+
+`src/engine-entry/` is a second app in the same native build. It asks a local test server at its start and
+shows a spinner until the server answers. `scripts/android-engine-entry-test.sh` builds it with its JavaScript
+bundle inside and runs one Maestro flow per check from `maestro/engine/`. The checks are timers, animation
+frames, text input, `openLink`, back, airplane mode, restarts with and without data, SQLite, Hermes vectors,
+local notifications, and a first screen whose spinner never ends.
+
+```sh
+scripts/android-engine-entry-test.sh google
+BAUKIT_ENGINE_ENTRY_CGROUP_PARENT=tests.slice scripts/android-engine-entry-test.sh apksim
+```
+
+`build` builds only the APK, which you can pass as the last argument on another host. The run prints a `PASS` or
+`FAIL` line per check and keeps them with the logs in `artifacts/engine-entry/<engine>/`. It exits with 1 when a
+check fails. Timers and animation frames decide: without them the mobile tests cannot run on the engine.
+apksim runs in a container without network, with 4 cores and 6 GiB, in the slice you name. It gets the
+Maestro and the `adb` of the host. The spinner check is expected to fail on apksim because of
+[issue 1272](https://github.com/aglose/apksim/issues/1272). The run prints it as a known failure and does not
+fail for it. Any other error in that check fails the run.

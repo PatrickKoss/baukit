@@ -160,6 +160,28 @@ as `hw.ramSize=4096 hw.cpu.ncore=4`, when the host needs custom settings.
 session. Do not use it after JavaScript, native dependency, or app configuration
 changes.
 
+The Android targets run on Google's emulator. `mobile/scripts/qa/android.sh` picks
+the engine from the first of these that is set:
+
+1. `make e2e-android ANDROID_ENGINE=google`
+2. the environment variable `BAUKIT_QA_ANDROID_ENGINE`
+3. `android_engine` under `[quality]` in `baukit.toml`, or in
+   `scripts/ci-gate.toml` for the targets of the baukit repository
+4. `google`
+
+An unknown name stops the run before it starts a service or a device. `apksim` is
+a known name without a script so far, so it stops the run too. A run that fails
+never starts again on the other engine. `qa-android-down` and `qa-down` ignore the
+choice and stop what any engine left running.
+
+Each run prints the engine with its version and writes the line to
+`mobile/maestro-debug/android-engine.txt`. Inside the gate it also goes to the
+report folder of the step. `expo-device-conformance` runs on `google` only.
+
+`scripts/android-engine-entry-test.sh google|apksim` says for each thing the mobile
+tests need whether an engine can do it. The README of
+`examples/expo-device-conformance` lists its checks.
+
 The release builds embed their JavaScript and do not need Metro. A QA-only Expo
 config plugin permits local HTTP in the Android release manifest and iOS
 transport settings because the isolated API and Keycloak use localhost.
