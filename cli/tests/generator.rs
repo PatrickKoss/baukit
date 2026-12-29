@@ -1371,6 +1371,7 @@ fn assert_oidc_api_and_realm(first: &Path) -> anyhow::Result<()> {
     assert!(realm.contains("\"realmRoles\": [\"offline_access\"]"));
     assert!(realm.contains("snapshot-app-mobile"));
     assert!(realm.contains("\"loginTheme\": \"baukit-accessible\""));
+    assert!(realm.contains("\"emailTheme\": \"baukit-accessible\""));
     Ok(())
 }
 
@@ -1392,6 +1393,14 @@ fn assert_keycloak_theme_files(first: &Path, first_tree: &Tree) -> anyhow::Resul
             .join("keycloak/themes/baukit-accessible/login/resources/js/theme-preferences.js")
             .is_file()
     );
+    for file in ["theme.properties", "messages/messages_de.properties"] {
+        assert!(
+            first
+                .join("keycloak/themes/baukit-accessible/email")
+                .join(file)
+                .is_file()
+        );
+    }
     for language in ["de", "en"] {
         assert!(
             first
@@ -1458,6 +1467,7 @@ fn assert_oidc_compose_and_theme_runner(first: &Path) -> anyhow::Result<()> {
     assert!(theme_runner.contains("port keycloak 8080"));
     let reconcile = fs::read_to_string(first.join("keycloak/reconcile.json"))?;
     assert!(reconcile.contains("\"loginTheme\""));
+    assert!(reconcile.contains("\"emailTheme\""));
     Ok(())
 }
 

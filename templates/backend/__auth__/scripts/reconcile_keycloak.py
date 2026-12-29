@@ -47,6 +47,7 @@ RECONCILABLE_REALM_FIELDS = SCOPE_REALM_FIELDS | {
     "verifyEmail",
     "resetPasswordAllowed",
     "loginTheme",
+    "emailTheme",
     "passwordPolicy",
     "bruteForceProtected",
     "permanentLockout",

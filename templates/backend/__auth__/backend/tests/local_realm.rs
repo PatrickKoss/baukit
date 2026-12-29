@@ -43,10 +43,11 @@ fn realm_export() -> Result<Value, Box<dyn Error>> {
 
 {% endif %}async fn start_product_realm() -> Result<(KeycloakTestContainer, AuthConfig), Box<dyn Error>> {
     let mut realm = realm_export()?;
-    realm
+    let settings = realm
         .as_object_mut()
-        .ok_or("realm export is not an object")?
-        .remove("loginTheme");
+        .ok_or("realm export is not an object")?;
+    settings.remove("loginTheme");
+    settings.remove("emailTheme");
     let keycloak = KeycloakTestContainer::start(PRODUCT, serde_json::to_vec(&realm)?).await?;
     let config: BaukitConfig<ProductConfig> =
         ConfigLoader::new("local-realm-test", Environment::Local)?
