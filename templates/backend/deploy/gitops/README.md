@@ -259,6 +259,10 @@ FROM timescaledb_information.job_stats
 WHERE total_failures > 0;
 ```
 
+Background jobs 1 and 3 are TimescaleDB's own built-in policies (telemetry and job history retention), not product jobs.
+A non-owner login that reads hypertable sizes with `hypertable_size()` needs `USAGE` on schema `_timescaledb_internal`,
+because TimescaleDB stores chunk tables there.
+
 A new TimescaleDB image does not update the extension in a database that exists already. After the rollout, compare both
 versions in every database that has it, `template1` included:
 

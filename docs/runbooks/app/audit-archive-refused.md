@@ -63,7 +63,7 @@ An object `owner/run-<number>` that is newer than the last run of this worker co
 
 Use these steps for each database that was restored from a backup or copied and that has an archive.
 
-1. Stop the old database and its workers for good. Nobody may start them again with the production stores.
+1. Stop the old database, its workers and any writer outside the chart, such as a script or a product CronJob, for good. Nobody may start them again with the production stores.
 2. List the objects that no segment of the restored database knows. The old database stored them after the backup, and nothing
    else deletes them. List the bucket first and the rows second, or the objects of a run in between look unknown. Repeat it
    for each bucket:
@@ -91,7 +91,7 @@ Use these steps for each database that was restored from a backup or copied and 
 4. Repeat every erasure that was confirmed after the time of the backup. The restored database has these accounts, their
    activity and the keys of their archived activity again. The erasure requests are in the log of the old database, in the
    support inbox and at the identity provider.
-5. Let the restored database take over the stores, but only when the job is refused. Stop the worker, delete all objects
+5. Let the restored database take over the stores, but only when the job is refused. Stop the worker and any writer outside the chart, such as a script or a product CronJob, delete all objects
    below `owner/` in each bucket, and then the rows of the claims:
 
    ```sh
