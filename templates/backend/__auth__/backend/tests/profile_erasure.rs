@@ -237,7 +237,7 @@ where
         .claim(WORKER, &[IDENTITY_DELETE_JOB_TYPE], now, LEASE)
         .await?
         .ok_or("no identity job to claim")?;
-    let lease = JobLease::new(job.id, WORKER, job.attempts);
+    let lease = JobLease::of(&job, WORKER);
     let handler = IdentityDeletionHandler::new(store.clone(), PROVIDER.into(), Arc::clone(deleter));
     let handled = handler
         .handle(&job, JobCancellation::detached(lease.clone()))

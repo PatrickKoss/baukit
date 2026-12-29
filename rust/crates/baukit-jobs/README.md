@@ -18,8 +18,9 @@ Copy `migrations/0001_baukit_jobs.sql`,
 `migrations/0006_baukit_jobs_concurrency_key.sql`,
 `migrations/0007_baukit_jobs_validate_checks.sql`,
 `migrations/0008_baukit_jobs_running_key_index.sql`,
-`migrations/0009_baukit_jobs_trace_context.sql`, and
-`migrations/0010_baukit_jobs_trace_seq.sql` into the product's own
+`migrations/0009_baukit_jobs_trace_context.sql`,
+`migrations/0010_baukit_jobs_trace_seq.sql`, and
+`migrations/0011_baukit_jobs_claims.sql` into the product's own
 migrations in that order. `0008` starts with `-- no-transaction`, so sqlx runs
 it outside a transaction and builds the index concurrently. Do not point a production service at this crate
 directory and do not run schema changes during application startup. A product
@@ -125,6 +126,12 @@ adds `deferrals integer not null default 0`. Add `0006`, `0007` and `0008`
 after it. Every claim and enqueue returns the
 column, so the store fails without it. Code that constructs `Job` sets
 `deferrals`, usually to `0`.
+
+`migrations/0011_baukit_jobs_claims.sql` (also available as
+`POSTGRES_MIGRATION_0011_SQL`) adds `claims bigint not null default 0`. Every
+claim raises it and nothing lowers it. Every write under a `JobLease` compares
+it, so the store fails without the column. Stop the workers of older versions
+before the new ones start: an older worker does not raise `claims`.
 
 The terminal cleanup and fixed UTC slot APIs added after 0.2.1 need no schema
 migration. Cleanup is a `PostgresJobStore` method, so custom `JobStore`
@@ -401,7 +408,7 @@ attempt that has lost its lease writes nothing, because its check returns false.
 
 Not safe: that the job runs only once. The lock ends with A. If the lease has expired by then,
 another worker can claim the job right after the commit, and the first worker's completion returns
-false because the attempt number has changed. The same happens when the process dies between A
+false because the claim number has changed. The same happens when the process dies between A
 and B. The result is there and the job runs again. If the lease expires in the last attempt, the job ends
 as failed, and after a cancellation request it ends as cancelled, each time with the result committed.
 So the handler must look for an existing result first, or a unique key must stop the second one.
@@ -434,7 +441,7 @@ transactions completes in the last one and keeps the locking check in the others
 
 ## Runtime assertions
 
-The store checks properties of `models/JobLease` with `baukit-trace` assertions. A claim checks that the attempt it took lies in `1..=max_attempts` (`jobs.lease.attempts_bounded`) and that the new lease belongs to the claiming worker and is live (`jobs.lease.at_most_one_live`). An owned complete, cancel or failure checks that the row it changed has the lease's attempt (`jobs.lease.write_by_latest_attempt`). A failed `always!` increments `baukit_assertion_failures_total` and logs an error, and the call goes on as before. Tests call `baukit_test::assertions::check()` to fail on it.
+The store checks properties of `models/JobLease` with `baukit-trace` assertions. A claim checks that the attempt it took lies in `1..=max_attempts` (`jobs.lease.attempts_bounded`) and that the new lease belongs to the claiming worker and is live (`jobs.lease.at_most_one_live`). An owned complete, cancel or failure checks that the row it changed has the lease's claim number (`jobs.lease.write_by_latest_attempt`). A failed `always!` increments `baukit_assertion_failures_total` and logs an error, and the call goes on as before. Tests call `baukit_test::assertions::check()` to fail on it.
 
 ## Claiming by job type
 
@@ -487,7 +494,8 @@ let response = client.execute(request).await.map_err(|error| egress_job_error(&e
 
 `PostgresJobStore::requeue_failed(job_type, ids)` returns failed rows of one
 type to pending with zero attempts and deferrals and no failure reason, ready
-now. It takes 1 to `MAX_REQUEUE_BATCH_SIZE` (1000) ids, ignores ids of other
+now. `claims` keeps its value, so a worker that still holds a lease from before
+the requeue cannot write the job. It takes 1 to `MAX_REQUEUE_BATCH_SIZE` (1000) ids, ignores ids of other
 types or statuses, and returns the ids it requeued. A failed row whose active
 dedupe key is held by a pending or running row stays failed. The `jobs`
 feature of `baukit-ops` serves it as `POST /admin/jobs/requeue` for the
@@ -626,8 +634,8 @@ built with it refuses to start in staging and production.
 
 With it on, `PostgresJobStore::with_trace_sink` takes a
 `baukit_trace::SelectedTraceSink`, and the store writes one `JobLease` trace line
-after each enqueue, claim, sweep, `complete`, `record_failure`, `cancel` and
-`request_cancellation`. A process with several stores builds one
+after each enqueue, claim, sweep, `complete`, `record_failure`, `release`,
+`cancel`, `heartbeat`, `request_cancellation` and `requeue_failed`. A process with several stores builds one
 `JobTrace::from_env("<role>-<host>")` and attaches it to each with
 `PostgresJobStore::with_trace`, so they share one file and one clock.
 `models/trace-check.sh` checks those files against the TLA+ model in

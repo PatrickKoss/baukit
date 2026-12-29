@@ -10,7 +10,7 @@ use sqlx::{PgConnection, PgPool, Row as _, postgres::PgRow};
 
 use super::{LeaseWrite, protocol};
 use crate::store::validation::status_name;
-use crate::{Job, JobLease, NewJob, StoreError};
+use crate::{Job, JobLease, NewJob, ReleaseReason, StoreError};
 
 const MODEL: &str = "JobLease";
 const API_NODE: &str = "api";
@@ -39,6 +39,10 @@ pub async fn database_trace_lines(pool: &PgPool) -> Result<Vec<String>, StoreErr
 /// The sink a store emits to. `None` emits nothing.
 #[derive(Clone, Debug, Default)]
 pub(in crate::store) struct Tracer(Option<Arc<DatabaseTrace>>);
+
+fn claim_number(claim: u64) -> i64 {
+    i64::try_from(claim).unwrap_or(i64::MAX)
+}
 
 /// `trace_seq` of the row an emitting statement returned.
 #[derive(Clone, Copy, Debug)]
@@ -181,6 +185,7 @@ impl Tracer {
         let lease_live = job.locked_until.is_some_and(|until| until > now);
         let record = TraceRecord::new(MODEL, worker, "Claim")
             .arg("attempt", job.attempts)
+            .arg("claim", claim_number(job.claims))
             .arg("job", job.id.to_string())
             .arg("worker", worker)
             .state("attempt", job.attempts)
@@ -234,7 +239,21 @@ impl Tracer {
         row: Option<&PgRow>,
     ) -> Result<(), StoreError> {
         protocol::failure(row.is_some(), retry);
-        self.owned_write(conn, "Fail", Some(retry), lease, row)
+        self.owned_write(conn, "Fail", Some(("retry", retry)), lease, row)
+            .await
+    }
+
+    /// `release_on`; `row` is what its owned-lease update returned.
+    pub(in crate::store) async fn release(
+        &self,
+        conn: &mut PgConnection,
+        lease: &JobLease,
+        reason: ReleaseReason,
+        row: Option<&PgRow>,
+    ) -> Result<(), StoreError> {
+        let consumed = reason.consumes_attempt();
+        protocol::release(row.is_some(), consumed);
+        self.owned_write(conn, "Release", Some(("consumed", consumed)), lease, row)
             .await
     }
 
@@ -242,7 +261,7 @@ impl Tracer {
         &self,
         conn: &mut PgConnection,
         event: &str,
-        retry: Option<bool>,
+        choice: Option<(&str, bool)>,
         lease: &JobLease,
         row: Option<&PgRow>,
     ) -> Result<(), StoreError> {
@@ -254,25 +273,43 @@ impl Tracer {
         let Some(row) = row else {
             let seq = unlocked_seq(conn).await?;
             let mut record = TraceRecord::new(MODEL, worker, event)
-                .arg("attempt", lease.attempt)
+                .arg("claim", claim_number(lease.claim))
                 .arg("job", job)
                 .arg("owned", false);
-            if let Some(retry) = retry {
-                record = record.arg("retry", retry);
+            if let Some((name, chosen)) = choice {
+                record = record.arg(name, chosen);
             }
             sink.emit_with_seq(record.arg("worker", worker), seq).await;
             return Ok(());
         };
         let mut record = TraceRecord::new(MODEL, worker, event)
-            .arg("attempt", lease.attempt)
+            .arg("claim", claim_number(lease.claim))
             .arg("job", job)
             .arg("owned", true)
             .arg("worker", worker);
-        if let Some(retry) = retry {
-            record = record.arg("retry", retry);
+        if let Some((name, chosen)) = choice {
+            record = record.arg(name, chosen);
         }
         let state = LeaseState::of(row)?;
         self.record(conn, &state.owned(record), state.seq).await
+    }
+
+    /// One `Requeue` per failed row that went back to pending.
+    pub(in crate::store) async fn requeues(
+        &self,
+        conn: &mut PgConnection,
+        rows: &[PgRow],
+    ) -> Result<(), StoreError> {
+        protocol::requeues(rows.len());
+        for row in rows {
+            let state = LeaseState::of(row)?;
+            let record = TraceRecord::new(MODEL, API_NODE, "Requeue")
+                .arg("job", state.job.as_str())
+                .state("attempt", state.attempt)
+                .state("status", state.status.as_str());
+            self.record(conn, &record, state.seq).await?;
+        }
+        Ok(())
     }
 
     /// One `RequestCancel` per row a cancellation request changed.

@@ -13,6 +13,7 @@ mod postgres_deduplication;
 mod postgres_expiry_sweep;
 mod postgres_failure_log;
 mod postgres_lease;
+mod postgres_lease_after_claim;
 mod postgres_lease_checks;
 mod postgres_lease_renewal;
 mod postgres_lock_order;

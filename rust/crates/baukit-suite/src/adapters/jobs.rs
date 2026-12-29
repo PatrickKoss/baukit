@@ -31,7 +31,7 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
             let lease = DeliveryLease {
                 job_id: cancellation.lease().job_id,
                 worker_id: cancellation.lease().worker_id.clone(),
-                attempt: cancellation.lease().attempt,
+                claim: cancellation.lease().claim,
             };
             let action = match job.job_type.as_str() {
                 SUITE_EVENTS_DELIVER_JOB_TYPE => {

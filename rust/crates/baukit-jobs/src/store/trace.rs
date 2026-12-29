@@ -36,7 +36,7 @@ pub(super) use trace_seq_column;
 macro_rules! lease_state_columns {
     () => {
         concat!(
-            "id, status, attempts, locked_by, cancel_requested_at IS NOT NULL AS cancel_requested",
+            "id, status, attempts, claims, locked_by, cancel_requested_at IS NOT NULL AS cancel_requested",
             $crate::store::trace::trace_seq_column!()
         )
     };
@@ -122,6 +122,16 @@ pub(super) mod protocol {
 
     pub(in crate::store) fn failure(owned: bool, retry: bool) {
         protocol_event!(MODEL, WORKER, "Fail", { owned: owned, retry: retry });
+    }
+
+    pub(in crate::store) fn release(owned: bool, consumed: bool) {
+        protocol_event!(MODEL, WORKER, "Release", { owned: owned, consumed: consumed });
+    }
+
+    pub(in crate::store) fn requeues(count: usize) {
+        if count > 0 {
+            protocol_event!(MODEL, API, "Requeue", { count: count });
+        }
     }
 
     pub(in crate::store) fn cancel_requests(count: usize) {

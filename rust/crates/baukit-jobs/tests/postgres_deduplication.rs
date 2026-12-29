@@ -6,8 +6,8 @@ use baukit_jobs::{
     FailureDisposition, JobLease, JobStatus, JobStore as _, NewJob, POSTGRES_MIGRATION_0002_SQL,
     POSTGRES_MIGRATION_0003_SQL, POSTGRES_MIGRATION_0004_SQL, POSTGRES_MIGRATION_0005_SQL,
     POSTGRES_MIGRATION_0006_SQL, POSTGRES_MIGRATION_0007_SQL, POSTGRES_MIGRATION_0008_SQL,
-    POSTGRES_MIGRATION_0009_SQL, POSTGRES_MIGRATION_0010_SQL, POSTGRES_MIGRATION_SQL,
-    PostgresJobStore,
+    POSTGRES_MIGRATION_0009_SQL, POSTGRES_MIGRATION_0010_SQL, POSTGRES_MIGRATION_0011_SQL,
+    POSTGRES_MIGRATION_SQL, PostgresJobStore,
 };
 use jiff::SignedDuration;
 use serde_json::json;
@@ -45,7 +45,7 @@ async fn terminal_jobs_release_the_key_and_running_jobs_keep_it() -> Result<(), 
             "a duplicate does not update the row"
         );
 
-        let lease = JobLease::new(claimed.id, "worker", claimed.attempts);
+        let lease = JobLease::of(&claimed, "worker");
         match terminal_status {
             JobStatus::Succeeded => {
                 let mut transaction = pool.begin().await?;
@@ -67,11 +67,7 @@ async fn terminal_jobs_release_the_key_and_running_jobs_keep_it() -> Result<(), 
                 let duplicate = store.enqueue_deduplicated(new_job(), KEY).await?;
                 assert!(!duplicate.created, "a running cancellation is still active");
                 assert_eq!(duplicate.job.id, claimed.id);
-                assert!(
-                    store
-                        .cancel(&JobLease::new(claimed.id, "worker", claimed.attempts), now)
-                        .await?
-                );
+                assert!(store.cancel(&JobLease::of(&claimed, "worker"), now).await?);
             }
             other => panic!("unexpected test status {other:?}"),
         }
@@ -117,7 +113,7 @@ async fn pending_retries_and_expired_leases_keep_the_key_until_terminal()
     assert_eq!(
         store
             .record_failure(
-                &JobLease::new(first.id, "worker-a", first.attempts),
+                &JobLease::of(&first, "worker-a"),
                 true,
                 retry_at,
                 "temporary",
@@ -406,6 +402,7 @@ async fn forward_migration_preserves_legacy_keys_and_keeps_modes_independent()
         POSTGRES_MIGRATION_0008_SQL,
         POSTGRES_MIGRATION_0009_SQL,
         POSTGRES_MIGRATION_0010_SQL,
+        POSTGRES_MIGRATION_0011_SQL,
     ] {
         sqlx::raw_sql(migration).execute(&pool).await?;
     }
@@ -484,17 +481,14 @@ async fn pending_jobs_allow_one_followup_per_claim() -> Result<(), Box<dyn Error
 
     assert!(
         store
-            .complete(
-                &JobLease::new(running.id, "worker-a", running.attempts),
-                Timestamp::now()
-            )
+            .complete(&JobLease::of(&running, "worker-a"), Timestamp::now())
             .await?
     );
     let now = Timestamp::now();
     assert_eq!(
         store
             .record_failure(
-                &JobLease::new(second.id, "worker-b", second.attempts),
+                &JobLease::of(&second, "worker-b"),
                 false,
                 now,
                 "permanent",
@@ -594,7 +588,7 @@ async fn pending_retries_and_lease_recovery_do_not_collide_with_followups()
     assert_eq!(
         store
             .record_failure(
-                &JobLease::new(running.id, "worker-a", running.attempts),
+                &JobLease::of(&running, "worker-a"),
                 true,
                 retry_at,
                 "temporary",
@@ -688,10 +682,7 @@ async fn mixed_deduplication_modes_reserve_independent_keys() -> Result<(), Box<
     assert_eq!(duplicate.job, running_active);
     assert!(
         store
-            .complete(
-                &JobLease::new(running_active.id, "worker-a", running_active.attempts),
-                Timestamp::now()
-            )
+            .complete(&JobLease::of(&running_active, "worker-a"), Timestamp::now())
             .await?
     );
     let replacement = store.enqueue_deduplicated(new_job(), KEY).await?;

@@ -21,7 +21,9 @@ use std::{
     time::Duration,
 };
 
-use baukit_jobs::{JobLease, JobStore as _, NewJob, PostgresJobStore, database_trace_lines};
+use baukit_jobs::{
+    JobLease, JobStore as _, NewJob, PostgresJobStore, ReleaseReason, database_trace_lines,
+};
 use baukit_trace::{NdjsonFileSink, SelectedTraceSink, TRACE_DIR_ENV, TraceRun, TraceSink as _};
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -44,7 +46,8 @@ fn traced_store(
 }
 
 /// Claims until the queue is empty. Every third job's first attempt fails
-/// with a retry, so later attempts may land on the other worker. Each worker
+/// with a retry, so later attempts may land on the other worker. Another third
+/// is deferred once, so its next claim gets the same number. Each worker
 /// holds its first claim at `both_claimed` until the other has one too, so one
 /// worker cannot drain the queue before the other is scheduled.
 async fn work(
@@ -66,13 +69,15 @@ async fn work(
         }
         let lease = JobLease::of(&job, worker);
         let now = Timestamp::now();
-        let retry = job
-            .payload
-            .get("index")
-            .and_then(Value::as_u64)
-            .is_some_and(|index| index % 3 == 0)
-            && job.attempts == 1;
-        if retry {
+        let index = job.payload.get("index").and_then(Value::as_u64);
+        let retry = index.is_some_and(|index| index % 3 == 0) && job.attempts == 1;
+        let defer = index.is_some_and(|index| index % 3 == 1) && job.deferrals == 0;
+        if defer {
+            store
+                .release(&lease, now, ReleaseReason::Deferred, now)
+                .await
+                .map_err(|error| error.to_string())?;
+        } else if retry {
             store
                 .record_failure(&lease, true, now, "first attempt fails", now)
                 .await
