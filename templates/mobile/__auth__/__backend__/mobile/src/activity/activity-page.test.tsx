@@ -157,7 +157,8 @@ it('says what the person answered to an agent that asked first', async () => {
     entry('yes', 0, answered('approved')),
     entry('no', 0, { ...answered('rejected'), outcome: 'denied' }),
   ]);
-  await openPage();
+  await showPage();
+  await screen.findByTestId('activity-yes');
   expect(row('yes')).toHaveTextContent(/approved by you/u);
   expect(row('no')).toHaveTextContent(/rejected by you/u);
   expect(row('no')).not.toHaveTextContent(/refused/u);

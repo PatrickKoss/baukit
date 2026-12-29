@@ -36,9 +36,9 @@ export interface Section<Dialog> {
 
 /**
  * One list with its dialog and the change it makes. After a change the list loads again, also after
- * a failure, because a lost answer can hide a change that worked. After a change with a message, and after
- * a failure that no other try can mend, the
- * `heading` of the list gets the focus, because the pressed button can be gone.
+ * a failure, because a lost answer can hide a change that worked. The `heading` of the list gets the
+ * focus after a change with a message and after a failure that no other try can mend, because the
+ * pressed button can be gone.
  */
 export function useSection<Dialog>(
   reload: () => void,

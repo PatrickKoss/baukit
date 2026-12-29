@@ -98,13 +98,12 @@ function useCreatedToken() {
   return [created, setCreated] as const;
 }
 
-export function TokensSection({
-  known,
-  load,
-}: {
+interface TokensSectionProps {
   readonly known: readonly Permission[] | undefined;
   readonly load: AccountLoad<readonly ApiToken[]>;
-}): ReactElement {
+}
+
+export function TokensSection({ known, load }: TokensSectionProps): ReactElement {
   const { copy } = useTexts();
   const heading = useRef<HTMLHeadingElement>(null);
   const section = useSection<TokenDialogRequest>(load.reload, heading);

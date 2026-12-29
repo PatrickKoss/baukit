@@ -121,7 +121,9 @@ it.each([
   confirm();
   expect((await panel().findByRole('alert')).textContent).toMatch(text);
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(api.sent('GET /pending-actions')).toHaveLength(2);
+  await waitFor(() => {
+    expect(api.sent('GET /pending-actions')).toHaveLength(2);
+  });
   await headingHasFocus();
 });
 
