@@ -8,19 +8,21 @@ use baukit_credential_vault::managed::{
     KeyChange, KeyChangeLog, KeyRotation, ManagedKeyError, ManagedKeys, PassTime,
     PostgresKeyRingStep, PostgresKeyRingStore, RingName, RootKey, RotationSchedule,
 };
+use jiff::{SignedDuration, Timestamp};
 use sqlx::AssertSqlSafe;
 use uuid::Uuid;
 
 use super::{
     ActivityArchive, ActivityFeedKeyRows, ArchiveStores, AuditArchiveError,
     activity_run::ActivityRun,
+    activity_service::{Stretch, Wanted},
     fixture::{Fixture, TestResult, one},
     postgres_activity::ActivityTables,
     postgres_feed_keys::FeedKeys,
 };
 use crate::{
-    ActivityAction, ActivityActor, ActivityEntry, ActivityLog as _, FeedOwner, MemoryArchiveStore,
-    NewActivity, Outcome, PostgresActivityLog, Via,
+    ACTIVITY_RETENTION, ActivityAction, ActivityActor, ActivityEntry, ActivityLog as _,
+    ActivityPeriod, FeedOwner, MemoryArchiveStore, NewActivity, Outcome, PostgresActivityLog, Via,
 };
 
 pub(super) const OWNER: FeedOwner = FeedOwner::Account(Uuid::from_u128(1));
@@ -82,6 +84,7 @@ impl ActivityFixture {
         for sql in [
             baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL,
             crate::POSTGRES_ACTIVITY_ARCHIVE_MIGRATION_SQL,
+            crate::POSTGRES_ACTIVITY_REQUESTS_MIGRATION_SQL,
         ] {
             sqlx::raw_sql(sql).execute(&base.pool).await?;
         }
@@ -182,7 +185,7 @@ impl ActivityFixture {
         &self,
         owner: FeedOwner,
     ) -> Result<Vec<ActivityEntry>, AuditArchiveError> {
-        self.archive().await?.entries(owner).await
+        whole_feed(&self.archive().await?, owner).await
     }
 
     pub(super) async fn number_of(&self, table: &str) -> Result<i64, sqlx::Error> {
@@ -194,4 +197,39 @@ impl ActivityFixture {
     pub(super) async fn hot(&self) -> Result<i64, sqlx::Error> {
         self.number_of("baukit_activity_entries").await
     }
+}
+
+/// Every entry of `owner` that has not expired, one call after the other.
+pub(super) async fn whole_feed(
+    archive: &ActivityArchive<MemoryArchiveStore>,
+    owner: FeedOwner,
+) -> Result<Vec<ActivityEntry>, AuditArchiveError> {
+    let end = Timestamp::now() + SignedDuration::from_mins(1);
+    let period = ActivityPeriod::new(end - ACTIVITY_RETENTION, end)?;
+    let mut entries = Vec::new();
+    let mut before = None;
+    loop {
+        let read = archive.entries(owner, &period, before).await?;
+        entries.extend(read.entries);
+        before = read.next;
+        if before.is_none() {
+            return Ok(entries);
+        }
+    }
+}
+
+/// All ids there are, `limit` entries at a time.
+pub(super) fn everything(limit: usize) -> Wanted {
+    Wanted {
+        ids: Uuid::nil()..Uuid::max(),
+        limit,
+    }
+}
+
+pub(super) fn targets_in(read: &Stretch) -> Vec<u128> {
+    read.entries
+        .values()
+        .rev()
+        .filter_map(|entry| Some(entry.target_id?.as_u128()))
+        .collect()
 }

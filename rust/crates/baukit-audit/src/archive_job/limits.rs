@@ -36,3 +36,5 @@ pub(super) const REMOVALS: i64 = 100;
 pub(super) const MAX_CHANGED_RUNS: u32 = 5;
 /// How long a chain waits after a run failed on it.
 pub(super) const HOLD_BACK_DAYS: i32 = 1;
+/// How many entries of a feed are enough for one read for an access request.
+pub(super) const STRETCH_ENTRIES: usize = 2_000;

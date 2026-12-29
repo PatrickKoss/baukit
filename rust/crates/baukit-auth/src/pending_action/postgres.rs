@@ -19,7 +19,7 @@ use crate::{
     access::{Caller, Touches},
     client_grant::{
         RecheckError,
-        recheck::{Approval, Work, recheck_work},
+        recheck::{Approval, Held, Work, hold, recheck_work},
     },
 };
 
@@ -200,6 +200,16 @@ impl From<RecheckError> for Refused {
     }
 }
 
+/// An outdated action touched nothing, so the chosen objects of its credential say nothing about it.
+fn refusal_of_outdated(held: Result<Option<Held>, RecheckError>) -> Refused {
+    match held {
+        Ok(_) | Err(RecheckError::SelectionUnsupported(_) | RecheckError::OutsideSelection) => {
+            PendingActionError::Outdated.into()
+        }
+        Err(ended) => ended.into(),
+    }
+}
+
 impl<R: ActionRunner, C: Clock> PostgresPendingActionStore<R, C> {
     async fn run(
         &self,
@@ -233,21 +243,28 @@ impl<R: ActionRunner, C: Clock> PostgresPendingActionStore<R, C> {
         lend_transaction(transaction).await?;
         let run = self.runner.run_in(transaction, &caller, &action).await?;
         take_back(transaction, "ActionRunner::run_in").await?;
+        let needed: Vec<_> = action.permissions.iter().map(String::as_str).collect();
+        let work = Work {
+            needed: &needed,
+            touched: &[],
+            approval: Approval::Given,
+        };
         let result = match run {
             ActionRun::Done(result) => result,
-            ActionRun::Outdated => return Err(PendingActionError::Outdated.into()),
+            ActionRun::Outdated => {
+                let held = hold(transaction, owner_id, action.via, work, &self.clock).await;
+                return Err(refusal_of_outdated(held));
+            }
             ActionRun::Refused(error) => return Err(error.into()),
         };
-        let needed: Vec<_> = action.permissions.iter().map(String::as_str).collect();
         let touched = self.runner.touched(&action, &result);
         let touched: Vec<_> = touched
             .iter()
             .map(|(permission, objects)| Touches::new(*permission, objects))
             .collect();
         let work = Work {
-            needed: &needed,
             touched: &touched,
-            approval: Approval::Given,
+            ..work
         };
         recheck_work(transaction, owner_id, action.via, work, &self.clock).await?;
         lend_transaction(transaction).await?;

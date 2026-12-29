@@ -109,7 +109,8 @@ pub struct Database(pub PgPool);
 impl Database {
     pub async fn emptied(pool: &PgPool) -> Result<Self, TestError> {
         sqlx::raw_sql(
-            "TRUNCATE api_tokens, client_grants, credential_usage, spend_holds, owners, notes",
+            "TRUNCATE api_tokens, client_grants, credential_usage, pending_actions, spend_holds,
+             owners, notes",
         )
         .execute(pool)
         .await?;

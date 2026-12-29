@@ -17,6 +17,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Integrations](integrations.md): connectors, verified webhooks, OAuth state and the credential vault.
 - [Push and notifications](push-and-notifications.md): device registration, delivery, receipts and local notifications.
 - [Privacy](privacy.md): profile erasure, data-subject requests and analytics consent.
+- [Audit archive](audit-archive.md): move old audit and activity entries to S3, with the bucket, the login of the job and a restore.
 - [Data portability](data-portability.md): the versioned export format, `GET /me/export`, and the switching and exit process.
 - [Compliance](compliance.md): the data inventory, its check, and the TOM, control matrix, ASVS, record of processing and app store documents.
 - [BSI TR-03161](tr-03161.md): mobile storage, log and TLS checks, EU-only egress and release evidence for health apps.
@@ -68,7 +69,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 | [`baukit-erasure`](../../rust/crates/baukit-erasure/README.md) | Transactional profile erasure, keyed receipts and fences, and durable identity account deletion. | [Privacy](privacy.md) |
 | [`baukit-data-subject`](../../rust/crates/baukit-data-subject/README.md) | Data-subject wire types, identifier normalization and Ed25519 DSSE receipts. | [Privacy](privacy.md) |
 | [`baukit-audit`](../../rust/crates/baukit-audit/README.md) | Tamper-evident audit log: hash chains per tenant, append-only triggers, retention per data class and a daily verify job. | [Privacy](privacy.md#audit-log) |
-| [`baukit-archive-s3`](../../rust/crates/baukit-archive-s3/README.md) | The archive port of baukit-audit on S3 object storage, sent through baukit-egress. | [baukit-archive-s3](../../rust/crates/baukit-archive-s3/README.md) |
+| [`baukit-archive-s3`](../../rust/crates/baukit-archive-s3/README.md) | The archive port of baukit-audit on S3 object storage, sent through baukit-egress. | [Audit archive](audit-archive.md) |
 | [`baukit-egress`](../../rust/crates/baukit-egress/README.md) | Outbound HTTP client that pins DNS answers to allowed addresses. | [Outbound HTTP and limits](outbound-and-limits.md) |
 | [`baukit-resilience`](../../rust/crates/baukit-resilience/README.md) | Circuit breaker, jittered backoff, deadlines and a stale-on-error cache. | [Outbound HTTP and limits](outbound-and-limits.md) |
 | [`baukit-ratelimit`](../../rust/crates/baukit-ratelimit/README.md) | Redis token buckets keyed by identity or client IP. | [Outbound HTTP and limits](outbound-and-limits.md) |

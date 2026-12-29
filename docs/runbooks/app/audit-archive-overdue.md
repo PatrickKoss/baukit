@@ -33,8 +33,9 @@ sort_desc(last_over_time(audit_archive_oldest_due_updated_timestamp_seconds{serv
 ```
 
 The runs of the last three days by result. `failed` means that a step failed, and an empty answer that no run ended.
-`waiting` means that the database moved or was restored,
-and the job writes nothing for 36 hours. `incomplete` means that a run left something out. One slot can count it more than once. The cause is one of these:
+`waiting` means that the database moved, was restored or failed over to a replica, and the job writes nothing for
+36 hours. `incomplete` means that a run left something out. One slot can count it more than once. The cause is one of
+these:
 
 - an error held back a chain or a feed of the activity log, for example a row that can't be read or a feed key that
   does not open

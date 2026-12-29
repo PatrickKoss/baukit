@@ -16,7 +16,8 @@ pub enum ActionRun<T> {
     /// It wrote what the user approved.
     Done(T),
     /// The object is gone or has another version than the one that the user approved. The approval
-    /// rolls back and answers `409 action_outdated`.
+    /// rolls back and answers `409 action_outdated`. When the credential that asked has ended, it
+    /// cancels the action instead, as for an object that did not change.
     Outdated,
     /// [`Caller::reserve_spend`] refused the spend. The approval rolls back and answers with its reason,
     /// such as `429 grant_limit_reached`.

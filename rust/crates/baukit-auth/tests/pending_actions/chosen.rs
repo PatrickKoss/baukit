@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use sqlx::{PgConnection, Postgres, Transaction};
 
 use super::*;
-use crate::pending_notes::DeleteNote;
+use crate::{credential_recheck::delete_notes, pending_notes::DeleteNote};
 
 const NOTES_DELETE_IN: Permission = Permission::new("notes:delete").within("notebook").askable();
 
@@ -113,5 +113,10 @@ async fn an_approval_and_its_send_follow_the_choice_of_that_moment() -> Result<(
     choose(&product.pool, &action, work).await?;
     let refused = recheck_approved_send(&mut connection, &claim, &touched, &product.clock).await;
     assert!(matches!(refused, Err(RecheckError::OutsideSelection)));
+
+    let (_, outdated) = product.ask_to_delete(owner_id, &caller).await?;
+    delete_notes(&mut connection, owner_id).await?;
+    let gone = actions.approve(&session(), owner_id, outdated.id).await;
+    assert!(matches!(gone, Err(PendingActionError::Outdated)));
     Ok(())
 }

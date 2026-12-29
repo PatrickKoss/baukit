@@ -593,8 +593,9 @@ A copy finds its last claim gone or the next number taken. The run then ends wit
 writes or deletes anything. Whichever of the two claims first goes on. An object lock on the claims changes nothing, because
 the next number is taken anyway.
 
-A database that was restored or moved has a new system identifier or a new timeline. It waits for 36 hours before its first
-claim, with `AuditArchiveError::Waiting`, so a person can stop the old one. Without a change the job can't see a copy
+A database that was restored or moved has a new system identifier or a new timeline. So does one that failed over to a
+replica. It waits for 36 hours before its first claim, with `AuditArchiveError::Waiting`, so a person can stop the old one.
+After a failover there is nothing to do. Without a change the job can't see a copy
 until one of the two has claimed. That leaves these limits:
 
 - A copy of the volume, such as a snapshot, has the same identifier and timeline and doesn't wait. When it runs before the
@@ -617,7 +618,6 @@ archives only the chains leaves it out, and `ActivityArchive::open` then fails w
 ```rust
 let feeds = ActivityArchive::open(pool, stores, keys).await?;
 let done = feeds.archive_feeds().await?;
-let everything = feeds.entries(FeedOwner::Account(account)).await?;
 ```
 
 `archive_feeds` has the same limit of 2 minutes. When an entry of a feed can't be read or the key of the feed does
@@ -628,8 +628,56 @@ One segment holds a sealed block for each feed. Each feed has its own key, and t
 PostgreSQL. `forget_in` deletes the feed and with it the key, so an erasure needs no call to the store. The sealed bytes stay
 until the segment expires. Pass `ActivityFeedKeyRows` to the rotation of the ring, or the ring can't delete an old key.
 
-`entries` returns the whole feed from both places at once, without pages. It is for the answer to an access request.
-`ActivityLog::list` reads only PostgreSQL. A segment goes when its last entry is 400 days old.
+`ActivityLog::list` reads only PostgreSQL. `entries` reads both places, for the answer to an access request. It returns the
+entries of a period newest first in stretches, and `next` of one is `before` of the following. An entry that the archive
+moves between two of them comes exactly once. A stretch can be empty and still have a `next`:
+
+```rust
+let owner = FeedOwner::Account(account);
+let period = ActivityPeriod::new(from, to)?;
+let mut before = None;
+loop {
+    let stretch = feeds.entries(owner, &period, before).await?;
+    write_out(stretch.entries);
+    before = stretch.next;
+    if before.is_none() {
+        break;
+    }
+}
+```
+
+A segment goes when its last entry is 400 days old.
+
+### Requests for archived activity
+
+A user can ask for the archived entries of the own feed. `PostgresActivityRequests` takes the request, and the
+`ActivityRequestJob` of a worker collects the entries of both places. Both need
+`migrations/0006_baukit_activity_requests.sql`. The routes are in
+[baukit-data-subject](../baukit-data-subject/README.md#archived-activity).
+
+```rust
+let requests = PostgresActivityRequests::new(pool.clone(), ring, events, job_store);
+let job = ActivityRequestJob::open(feeds, notice).await?;
+let purges = activity_request_purges(pool);
+```
+
+`ring` is the key ring of the archive. Take the `FeedAuditEvents` of baukit-erasure as `events`, so the user sees
+`data.exported` in the feed. `notice` tells the user that the result is ready. The text must not name the entries
+or the period, because a lock screen shows it. A crash can send it twice.
+
+- An account has one open request and makes at most 3 in 30 days. A failed one does not count.
+- A request without a result after 2 days counts as failed, also when no worker ran.
+- The result opens for 7 days. The read checks the time, so it ends without a worker too. `activity_request_purges`
+  deletes the rows of the result after that and the request after 30 days. Merge it into the maintenance run.
+- The key of the feed seals each page. An erasure deletes the key, the requests and the results with the feed. A
+  rotation of the ring seals only the key of the feed again, so a result stays readable.
+- A page of a result leaves out entries that are 400 days old by then.
+
+The login of the API needs `SELECT, INSERT, UPDATE` on `baukit_activity_requests`, `SELECT, DELETE` on
+`baukit_activity_request_parts`, `SELECT` on `baukit_activity_feed_keys` and also `UPDATE` on `baukit_activity_feeds`, for
+the lock that makes two requests wait for each other. The login of the worker needs the rights of the archive job and
+`SELECT, UPDATE` on the first and `SELECT, INSERT, DELETE` on the second table. The purge needs `SELECT, UPDATE, DELETE`
+on both.
 
 ### Verification of the archive
 

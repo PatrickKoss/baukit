@@ -322,17 +322,13 @@ impl ActionRunner for Interleaving {
         .await
         .map_err(PendingActionStoreError::new)?
         .is_some();
-        let (phase, name) = if is_current {
-            (Phase::Written, "written")
-        } else {
-            (Phase::Outdated, "idle")
-        };
-        account.tracked().phase = phase;
-        trace_event!(account.sink, model: MODEL, node: DEVICE, event: "Write",
-            args: {}, state: { phase: name });
         if !is_current {
+            account.tracked().phase = Phase::Outdated;
             return Ok(ActionRun::Outdated);
         }
+        account.tracked().phase = Phase::Written;
+        trace_event!(account.sink, model: MODEL, node: DEVICE, event: "Write",
+            args: {}, state: { phase: "written" });
         account.interleave(false).await.map_err(failed)?;
         Ok(ActionRun::Done(()))
     }
@@ -464,20 +460,28 @@ impl World {
                 trace_event!(account.sink, model: MODEL, node: DEVICE, event: "Claim",
                     args: {}, state: { phase: "idle" });
             }
-            (Phase::Outdated, Err(PendingActionError::Outdated)) => {}
+            (Phase::Outdated, Err(PendingActionError::Outdated)) => {
+                trace_event!(account.sink, model: MODEL, node: DEVICE, event: "Write",
+                    args: {}, state: { phase: "idle" });
+            }
             (Phase::Written, Err(PendingActionError::LimitReached(_))) => {
                 account.tracked().refused += 1;
                 trace_event!(account.sink, model: MODEL, node: DEVICE, event: "Recheck",
                     args: {}, state: { phase: "idle" });
             }
-            (Phase::Written, Err(PendingActionError::Decided(state))) => {
+            (Phase::Outdated | Phase::Written, Err(PendingActionError::Decided(state))) => {
                 {
                     let mut tracked = account.tracked();
                     tracked.refused += 1;
                     tracked.actions[index].is_pending = false;
                 }
-                trace_event!(account.sink, model: MODEL, node: DEVICE, event: "Recheck",
-                    args: {}, state: { phase: "cancelling" });
+                if phase == Phase::Outdated {
+                    trace_event!(account.sink, model: MODEL, node: DEVICE, event: "Write",
+                        args: {}, state: { phase: "cancelling" });
+                } else {
+                    trace_event!(account.sink, model: MODEL, node: DEVICE, event: "Recheck",
+                        args: {}, state: { phase: "cancelling" });
+                }
                 trace_event!(account.sink, model: MODEL, node: DEVICE, event: "Cancel",
                     args: {}, state: { state: state.as_str() });
             }

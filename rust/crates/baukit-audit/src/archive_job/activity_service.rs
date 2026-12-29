@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{collections::BTreeMap, ops::Range};
 
 use baukit_core::{
     clock::{Clock, SystemClock},
@@ -8,22 +8,24 @@ use baukit_credential_vault::{
     RecordKey,
     managed::{KeyRingStore, ManagedKeys, PostgresKeyRingStore},
 };
+use jiff::Timestamp;
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{
-    ArchiveStores, ArchivedActivity, ArchivedActor, AuditArchiveError,
+    ArchiveStores, ArchivedActivity, AuditArchiveError,
     activity_run::{ActivityRun, FeedsOutcome},
     budget::Budget,
-    limits::{ARCHIVE_TIME, BATCH_ROWS, MAX_CHANGED_RUNS},
+    limits::{ARCHIVE_TIME, BATCH_ROWS, MAX_CHANGED_RUNS, STRETCH_ENTRIES},
     open_activity_block,
     ownership::Ownership,
-    postgres_activity::{ActivityTables, StoredBlock},
+    postgres_activity::{ActivityTables, StoredBlock, resolve},
     postgres_feed_keys::FeedKeys,
     postgres_ownership::OwnerTable,
 };
 use crate::{
-    ACTIVITY_RETENTION, ActivityEntry, ArchiveError, ArchiveStore, FeedOwner, RecordedActor,
+    ACTIVITY_RETENTION, ActivityEntry, ActivityPeriod, ArchiveError, ArchiveStore, FeedOwner,
+    activity::{first_id_after, first_id_from},
     retention::count,
 };
 
@@ -153,46 +155,99 @@ impl<S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityArchive<S, K,
         self.tables.oldest_due_age().await
     }
 
-    /// Every entry of `owner` that has not expired, newest first, from PostgreSQL and from the archive. It is
-    /// for the answer to an access request and not for a page of the feed.
+    /// The newest entries of `owner` in `period`, newest first, from PostgreSQL and from the archive. They are for
+    /// the answer to an access request and not for a page of the feed. Entries that expired are left out.
+    ///
+    /// `before` is [`ActivityStretch::next`] of the call before, with the same period, and `None` for the first.
+    /// Between two calls entries may move to the archive. Each one still comes exactly once.
     ///
     /// # Errors
     ///
     /// [`AuditArchiveError`] when a store, the ring or the database fails, or when the key of the
     /// feed or a block does not open.
-    pub async fn entries(&self, owner: FeedOwner) -> Result<Vec<ActivityEntry>, AuditArchiveError> {
+    pub async fn entries(
+        &self,
+        owner: FeedOwner,
+        period: &ActivityPeriod,
+        before: Option<Uuid>,
+    ) -> Result<ActivityStretch, AuditArchiveError> {
         let Some(feed) = self.tables.feed_of(owner).await? else {
-            return Ok(Vec::new());
+            return Ok(ActivityStretch::default());
         };
-        self.entries_of(feed, async || Ok(())).await
+        let oldest = self.oldest();
+        let wanted = Wanted::new(period, oldest, before);
+        let read = self.stretch(feed, wanted, async || Ok(())).await?;
+        Ok(ActivityStretch {
+            entries: resolve(self.tables.pool(), read.entries, oldest).await?,
+            next: read.next,
+        })
+    }
+
+    pub(super) const fn pool(&self) -> &PgPool {
+        self.tables.pool()
+    }
+
+    /// An entry before this time has expired.
+    pub(super) fn oldest(&self) -> Timestamp {
+        cutoff(self.clock.now(), ACTIVITY_RETENTION)
+    }
+
+    /// The key of `feed`, made when it has none. `None` when the feed is gone.
+    pub(super) async fn key_of(&self, feed: Uuid) -> Result<Option<RecordKey>, AuditArchiveError> {
+        let mut opened = self.keys.load_or_create(&[feed]).await?;
+        match opened.unopened.remove(&feed) {
+            Some(error) => Err(error),
+            None => Ok(opened.keys.remove(&feed)),
+        }
     }
 
     /// Reads the rows, waits for `between` and then reads the blocks. An entry that moves meanwhile is in both
     /// and counts once. Read the other way round it would be in neither.
-    pub(super) async fn entries_of(
+    ///
+    /// It gives everything from [`Stretch::next`] on and nothing older. The rows are complete down to the last
+    /// one read. The blocks come newest first, so once enough entries are newer than all blocks that are left,
+    /// those stay for the next call.
+    pub(super) async fn stretch(
         &self,
         feed: Uuid,
+        wanted: Wanted,
         between: impl AsyncFnOnce() -> Result<(), AuditArchiveError>,
-    ) -> Result<Vec<ActivityEntry>, AuditArchiveError> {
-        let mut entries: BTreeMap<Uuid, ArchivedActivity> = BTreeMap::new();
-        for entry in self.tables.rows_of(feed).await? {
-            entries.insert(entry.id, entry);
-        }
+    ) -> Result<Stretch, AuditArchiveError> {
+        let Wanted { ids, limit } = wanted;
+        let rows = self.tables.rows_within(feed, &ids, limit).await?;
+        let mut floor = match rows.last() {
+            Some(oldest) if rows.len() >= limit => oldest.id,
+            _ => ids.start,
+        };
+        let mut entries: BTreeMap<Uuid, ArchivedActivity> =
+            rows.into_iter().map(|entry| (entry.id, entry)).collect();
         between().await?;
-        let blocks = self.tables.blocks_of(feed).await?;
+        let blocks = self.tables.blocks_within(feed, &ids).await?;
         let mut opened = self.keys.load(&[feed]).await?;
         if let Some(error) = opened.unopened.remove(&feed) {
             return Err(error);
         }
-        let Some(key) = opened.keys.remove(&feed) else {
-            return self.resolve(entries).await;
-        };
-        for stored in blocks {
-            for entry in self.read_block(&stored, &key).await? {
-                entries.entry(entry.id).or_insert(entry);
+        if let Some(key) = opened.keys.remove(&feed) {
+            for stored in blocks {
+                let newer = first_id_after(stored.last_at);
+                if newer <= floor {
+                    break;
+                }
+                if entries.range(newer..).count() >= limit {
+                    floor = newer;
+                    break;
+                }
+                for entry in self.read_block(&stored, &key).await? {
+                    if (floor..ids.end).contains(&entry.id) {
+                        entries.entry(entry.id).or_insert(entry);
+                    }
+                }
             }
         }
-        self.resolve(entries).await
+        Ok(Stretch {
+            entries: entries.split_off(&floor),
+            next: (floor > ids.start).then_some(floor),
+        })
     }
 
     /// The entries of one block, or none when the segment expired after the caller read its row.
@@ -205,6 +260,7 @@ impl<S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityArchive<S, K,
             segment,
             stores,
             block,
+            ..
         } = stored;
         let read = self
             .stores
@@ -221,47 +277,38 @@ impl<S: ArchiveStore, K: KeyRingStore + 'static, C: Clock> ActivityArchive<S, K,
             Err(error) => Err(error),
         }
     }
+}
 
-    async fn resolve(
-        &self,
-        entries: BTreeMap<Uuid, ArchivedActivity>,
-    ) -> Result<Vec<ActivityEntry>, AuditArchiveError> {
-        let members: BTreeSet<Uuid> = entries
-            .values()
-            .filter_map(|entry| match entry.actor {
-                ArchivedActor::Member(feed) => Some(feed),
-                ArchivedActor::Owner | ArchivedActor::Support | ArchivedActor::System => None,
-            })
-            .collect();
-        let members: Vec<Uuid> = members.into_iter().collect();
-        let accounts = self.tables.accounts_of(&members).await?;
-        let oldest = cutoff(self.clock.now(), ACTIVITY_RETENTION);
-        Ok(entries
-            .into_values()
-            .rev()
-            .filter(|entry| entry.occurred_at >= oldest)
-            .map(|entry| {
-                let actor = match entry.actor {
-                    ArchivedActor::Owner => RecordedActor::Owner,
-                    ArchivedActor::Member(feed) => accounts
-                        .get(&feed)
-                        .map_or(RecordedActor::FormerMember, |id| RecordedActor::Member(*id)),
-                    ArchivedActor::Support => RecordedActor::Support,
-                    ArchivedActor::System => RecordedActor::System,
-                };
-                ActivityEntry {
-                    id: entry.id,
-                    occurred_at: entry.occurred_at,
-                    action: entry.action,
-                    outcome: entry.outcome,
-                    actor,
-                    via: entry.via,
-                    target_kind: entry.target_kind,
-                    target_id: entry.target_id,
-                    count: entry.count,
-                    decision: entry.decision,
-                }
-            })
-            .collect())
+/// Some entries of a feed, newest first. See [`ActivityArchive::entries`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActivityStretch {
+    pub entries: Vec<ActivityEntry>,
+    /// Where the next call goes on, `None` when nothing is left.
+    pub next: Option<Uuid>,
+}
+
+/// The entries that one call reads.
+#[derive(Clone, Debug)]
+pub(super) struct Wanted {
+    pub(super) ids: Range<Uuid>,
+    /// How many entries are enough. The rest of the last block comes on top.
+    pub(super) limit: usize,
+}
+
+impl Wanted {
+    pub(super) fn new(period: &ActivityPeriod, oldest: Timestamp, before: Option<Uuid>) -> Self {
+        let start = first_id_from(period.from().max(oldest));
+        let end = first_id_from(period.to());
+        Self {
+            ids: start..before.map_or(end, |id| id.min(end)),
+            limit: STRETCH_ENTRIES,
+        }
     }
+}
+
+/// What [`ActivityArchive::stretch`] read.
+#[derive(Debug)]
+pub(super) struct Stretch {
+    pub(super) entries: BTreeMap<Uuid, ArchivedActivity>,
+    pub(super) next: Option<Uuid>,
 }

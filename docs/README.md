@@ -20,6 +20,7 @@ The [guide index](guide/README.md) also lists every crate and package.
 - [Integrations](guide/integrations.md)
 - [Push and notifications](guide/push-and-notifications.md)
 - [Privacy](guide/privacy.md)
+- [Audit archive](guide/audit-archive.md)
 - [Data portability](guide/data-portability.md)
 - [Compliance](guide/compliance.md)
 - [BSI TR-03161 for health apps](guide/tr-03161.md)
