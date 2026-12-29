@@ -139,8 +139,11 @@ impl ItemRepository for InMemoryItemRepository {
             .map(|stored| stored.revision))
     }
 
-{% endif %}    async fn create({% if context.auth_enabled %}&self, _caller: &Caller, item: Item{% else %}&self, item: Item{% endif %}) -> Result<Item, RepositoryError> {
-        let mut state = self.write();
+{% endif %}    async fn create({% if context.auth_enabled %}&self, caller: &Caller, item: Item{% else %}&self, item: Item{% endif %}) -> Result<Item, RepositoryError> {
+{% if context.auth_enabled %}        if let Some(denial) = caller.selection_unsupported(&[ITEMS_WRITE], false) {
+            return Err(RepositoryError::SelectionUnsupported(denial));
+        }
+{% endif %}        let mut state = self.write();
         let key = (item.owner_id.clone(), item.id);
         if state.items.contains_key(&key) {
             return Err(RepositoryError::Conflict);
@@ -330,4 +333,39 @@ mod tests {
         assert!(matches!(negative, Err(RepositoryError::InvalidCursor)));
         Ok(())
     }
-}
+{% if context.auth_enabled %}
+    #[tokio::test]
+    async fn create_refuses_a_caller_limited_to_chosen_items()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let repository = InMemoryItemRepository::new();
+        let chosen = baukit_auth::access::ChosenObjects::new(BTreeMap::from([(
+            "item".to_owned(),
+            vec![Uuid::now_v7()],
+        )]))?;
+        let token = baukit_auth::ApiToken {
+            id: Uuid::now_v7(),
+            owner_id: Uuid::now_v7(),
+            name: "script".to_owned(),
+            display_prefix: "pat_test".to_owned(),
+            grants: std::collections::BTreeSet::from([ITEMS_WRITE.as_str().to_owned()]),
+            ask_first: std::collections::BTreeSet::new(),
+            write_limit_per_day: None,
+            spend_limit_per_day: None,
+            resources: chosen,
+            created_at: jiff::Timestamp::UNIX_EPOCH,
+            expires_at: None,
+            last_used_at: None,
+            revoked_at: None,
+        };
+        let limited = Caller::from_principal(&baukit_auth::Principal::from_api_token(OWNER, token));
+        let refused = repository
+            .create(&limited, Item::new(Uuid::now_v7(), OWNER, "blocked")?)
+            .await;
+        assert!(
+            matches!(refused, Err(RepositoryError::SelectionUnsupported(_))),
+            "{refused:?}"
+        );
+        assert!(repository.list(OWNER, Selection::EVERY).await?.is_empty());
+        Ok(())
+    }
+{% endif %}}
