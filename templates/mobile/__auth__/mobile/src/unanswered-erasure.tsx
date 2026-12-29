@@ -11,19 +11,19 @@ import { UnansweredErasureContext, type UnansweredErasures } from './unanswered-
 function Notice({
   deleteUnansweredErasures,
 }: Pick<UnansweredErasures, 'deleteUnansweredErasures'>): ReactElement {
-  const { t } = useTranslation('erasure');
+  const { t } = useTranslation('home');
   const styles = productScreenStyles(useTheme().theme);
   const { state, run } = useAsyncAction(deleteUnansweredErasures);
   return (
     <>
-      <Text style={styles.muted}>{t('unanswered')}</Text>
+      <Text style={styles.muted}>{t('erasure.unanswered')}</Text>
       {state.status === 'failed' ? (
         <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
-          {t('deleteFromDeviceFailed')}
+          {t('erasure.deleteFromDeviceFailed')}
         </Text>
       ) : null}
       <ActionButton
-        label={t('deleteFromDevice')}
+        label={t('erasure.deleteFromDevice')}
         disabled={state.status === 'running'}
         onPress={() => {
           run();
