@@ -263,6 +263,48 @@ describe('the objects of a grant', () => {
     expect(chosenCounts(GRANT)).toEqual([]);
     expect(chosenCounts({ resources: null })).toEqual([]);
   });
+
+  it('do not send resources: null after a round-trip through onlyChosen back to all', () => {
+    const start = grantForm(GRANT);
+    const narrowed = { ...start, objects: only('a') };
+    const backToAll = {
+      ...narrowed,
+      label: 'Phone',
+      objects: { item: { onlyChosen: false, ids: ['a'] } },
+    };
+    expect(grantChange(KNOWN, GRANT, backToAll)).not.toHaveProperty('resources');
+
+    const limitedStart = grantForm(LIMITED);
+    const opened = {
+      ...limitedStart,
+      objects: { item: { onlyChosen: false, ids: ['a', 'b'] } },
+    };
+    const backToLimited = {
+      ...opened,
+      label: 'Phone',
+      objects: { item: { onlyChosen: true, ids: ['b', 'a'] } },
+    };
+    expect(grantChange(KNOWN, LIMITED, backToLimited)).not.toHaveProperty('resources');
+  });
+
+  it('warn and send resources: null when the last narrowing permission is unchecked, and restore the limit if rechecked', () => {
+    const form = {
+      ...grantForm(LIMITED),
+      permissions: ['items:read', 'reports:read'],
+    };
+    expect(usablePermissions(KNOWN, form)).toEqual(['items:read']);
+    const withoutItems = { ...form, permissions: ['reports:read'] };
+    expect(lostChoices(KNOWN, withoutItems)).toEqual({ types: ['item'], opensAll: true });
+    expect(grantChange(KNOWN, LIMITED, withoutItems)).toMatchObject({
+      permissions: ['reports:read'],
+      resources: null,
+    });
+
+    const rechecked = { ...withoutItems, permissions: ['reports:read', 'items:read'] };
+    expect(lostChoices(KNOWN, rechecked)).toEqual({ types: [], opensAll: false });
+    expect(usablePermissions(KNOWN, rechecked)).toEqual(['items:read']);
+    expect(isGrantChanged(KNOWN, LIMITED, rechecked)).toBe(false);
+  });
 });
 
 function clientFor(...answers: readonly unknown[]) {
