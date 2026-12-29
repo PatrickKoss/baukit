@@ -302,3 +302,225 @@ where
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::BTreeSet,
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    use baukit_auth::{
+        ApiToken, Principal,
+        access::{Caller, Permission},
+        pending_action::{
+            MAX_OPEN_PENDING_ACTIONS, NewPendingAction, PENDING_ACTION_LIFETIME,
+            PendingActionError, PendingActionState, PendingActionStore, REJECTED_QUESTION_PAUSE,
+        },
+    };
+    use baukit_core::clock::Clock;
+    use jiff::{SignedDuration, Timestamp};
+    use serde_json::json;
+    use uuid::Uuid;
+
+    use super::InMemoryPendingActionStore;
+
+    #[derive(Clone)]
+    struct StepClock(Arc<Mutex<Timestamp>>);
+
+    impl StepClock {
+        fn new(at: Timestamp) -> Self {
+            Self(Arc::new(Mutex::new(at)))
+        }
+
+        fn advance(&self, by: SignedDuration) {
+            let mut now = self.0.lock().expect("clock lock");
+            *now += by;
+        }
+    }
+
+    impl Clock for StepClock {
+        fn now(&self) -> Timestamp {
+            *self.0.lock().expect("clock lock")
+        }
+
+        fn instant(&self) -> std::time::Instant {
+            std::time::Instant::now()
+        }
+    }
+
+    const ITEMS_DELETE: Permission = Permission::new("items:delete").askable();
+    const OWNER_A: Uuid = Uuid::from_u128(1);
+    const OWNER_B: Uuid = Uuid::from_u128(2);
+
+    fn token_caller(owner_id: Uuid, token_id: Uuid) -> Caller {
+        Caller::from_principal(&Principal::from_stored_api_token(
+            "alice",
+            ApiToken {
+                id: token_id,
+                owner_id,
+                name: "Agent".to_owned(),
+                display_prefix: "bk_test".to_owned(),
+                grants: BTreeSet::from(["items:delete".to_owned()]),
+                ask_first: BTreeSet::from(["items:delete".to_owned()]),
+                write_limit_per_day: None,
+                spend_limit_per_day: None,
+                created_at: Timestamp::UNIX_EPOCH,
+                expires_at: None,
+                last_used_at: None,
+                revoked_at: None,
+            },
+        ))
+    }
+
+    #[tokio::test]
+    async fn approval_runs_once_and_blocks_agents_other_owners_lost_roles_and_ended_credentials() {
+        let runs = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&runs);
+        let clock = StepClock::new(Timestamp::UNIX_EPOCH);
+        let store = InMemoryPendingActionStore::new(move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .with_clock(clock.clone());
+
+        let agent = token_caller(OWNER_A, Uuid::from_u128(10));
+        let session = Caller::from_principal(&Principal::new("alice").with_session());
+        let no_delete_session = Caller::from_principal(&Principal::new("alice").with_session())
+            .with_user_permissions(["items:read"]);
+
+        let q1 = NewPendingAction::new(
+            OWNER_A,
+            &agent,
+            "item.delete",
+            &[ITEMS_DELETE],
+            json!({"id": 1}),
+        )
+        .expect("valid question");
+        let a1 = store.ask(q1).await.expect("stored");
+
+        assert!(matches!(
+            store.approve(&agent, OWNER_A, a1.id).await,
+            Err(PendingActionError::PermissionDenied)
+        ));
+        assert!(matches!(
+            store.reject(&agent, OWNER_A, a1.id).await,
+            Err(PendingActionError::PermissionDenied)
+        ));
+        assert!(matches!(
+            store.approve(&session, OWNER_B, a1.id).await,
+            Err(PendingActionError::NotFound)
+        ));
+        assert!(matches!(
+            store.approve(&no_delete_session, OWNER_A, a1.id).await,
+            Err(PendingActionError::PermissionDenied)
+        ));
+        assert_eq!(runs.load(Ordering::SeqCst), 0);
+
+        let done = store
+            .approve(&session, OWNER_A, a1.id)
+            .await
+            .expect("approved");
+        assert_eq!(done.state, PendingActionState::Done);
+        assert_eq!(done.payload, None);
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+        assert!(matches!(
+            store.approve(&session, OWNER_A, a1.id).await,
+            Err(PendingActionError::Decided(PendingActionState::Done))
+        ));
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+        let q2 = NewPendingAction::new(
+            OWNER_A,
+            &agent,
+            "item.delete",
+            &[ITEMS_DELETE],
+            json!({"id": 2}),
+        )
+        .expect("valid question");
+        let a2 = store.ask(q2).await.expect("stored");
+        store.end_credential(a2.via);
+        assert!(matches!(
+            store.approve(&session, OWNER_A, a2.id).await,
+            Err(PendingActionError::Decided(PendingActionState::Cancelled))
+        ));
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+        let agent2 = token_caller(OWNER_A, Uuid::from_u128(11));
+        let q3 = NewPendingAction::new(
+            OWNER_A,
+            &agent2,
+            "item.delete",
+            &[ITEMS_DELETE],
+            json!({"id": 3}),
+        )
+        .expect("valid question");
+        let a3 = store.ask(q3).await.expect("stored");
+        clock.advance(PENDING_ACTION_LIFETIME);
+        assert!(matches!(
+            store.approve(&session, OWNER_A, a3.id).await,
+            Err(PendingActionError::Decided(PendingActionState::Cancelled))
+        ));
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn rejection_pauses_repeats_and_open_limit_caps_one_credential() {
+        let clock = StepClock::new(Timestamp::UNIX_EPOCH);
+        let store = InMemoryPendingActionStore::new(|_| Ok(())).with_clock(clock.clone());
+        let agent = token_caller(OWNER_A, Uuid::from_u128(20));
+        let session = Caller::from_principal(&Principal::new("alice").with_session());
+
+        let q = || {
+            NewPendingAction::new(
+                OWNER_A,
+                &agent,
+                "item.delete",
+                &[ITEMS_DELETE],
+                json!({"id": "x"}),
+            )
+            .expect("valid question")
+            .about("x")
+        };
+        let asked = store.ask(q()).await.expect("stored");
+        store
+            .reject(&session, OWNER_A, asked.id)
+            .await
+            .expect("rejected");
+        assert!(matches!(
+            store.ask(q()).await,
+            Err(PendingActionError::Rejected)
+        ));
+        clock.advance(REJECTED_QUESTION_PAUSE + SignedDuration::from_secs(1));
+        let reopened = store.ask(q()).await.expect("allowed after pause");
+        assert_ne!(reopened.id, asked.id);
+
+        for index in 1..MAX_OPEN_PENDING_ACTIONS {
+            let next = NewPendingAction::new(
+                OWNER_A,
+                &agent,
+                "item.delete",
+                &[ITEMS_DELETE],
+                json!({"id": index}),
+            )
+            .expect("valid question");
+            store.ask(next).await.expect("under limit");
+        }
+        let overflow = NewPendingAction::new(
+            OWNER_A,
+            &agent,
+            "item.delete",
+            &[ITEMS_DELETE],
+            json!({"id": "overflow"}),
+        )
+        .expect("valid question");
+        assert!(matches!(
+            store.ask(overflow).await,
+            Err(PendingActionError::TooMany)
+        ));
+    }
+}
