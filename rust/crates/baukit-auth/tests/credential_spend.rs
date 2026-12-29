@@ -482,7 +482,7 @@ async fn of_two_parallel_returns_one_gives_the_units_back_to_their_day() -> Resu
             )
             .await?;
     }
-    let tomorrow = FixedClock(instant() + SignedDuration::from_hours(24));
+    let tomorrow = FixedClock(instant() + SignedDuration::from_hours(13));
     let stranger = return_spend(&pool, Uuid::now_v7(), one.operation_id, &tomorrow).await?;
     assert!(!stranger);
 
