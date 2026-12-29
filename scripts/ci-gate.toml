@@ -30,9 +30,26 @@ prepare = []
 memory-gib = 12
 prepare = []
 
+# Java, Kani and nextest are the ones installed on the host. proof-mutants compares with origin/main,
+# which the gate sends along.
+[gate.remote.models]
+memory-gib = 10
+workers = 4
+prepare = []
+
+[gate.remote.model-traces]
+memory-gib = 12
+workers = 4
+prepare = ["fixture-cli"]
+
+[gate.remote.proof-mutants]
+memory-gib = 12
+workers = 4
+prepare = []
+
 [quality]
-# 12 s of preparing work waited for a free core and kept trace-e2e back until 941 s of a 2980 s
-# release run, which ended with trace-e2e. Light steps start at once.
+# 12 s of preparing work waited for a free core and kept the trace scenarios back until 941 s of a 2980 s
+# release run, which ended with them. Light steps start at once.
 light = ["ts-install", "fixture-ts-packages", "fixture-cli"]
 # Emulator block 5780 to 5787 for native-android, outside every product block.
 android_emulator_port = 5780
@@ -75,11 +92,11 @@ docs_only = [
 # gate.py skips a step that passed on the same inputs. These steps read data that changes
 # without a commit: advisory databases (cargo-deny, osv, trivy in platform-images), the
 # git history (secret-scan, ts-duplicates), the last release tag (migrations) and the timing of
-# the last full mutation run (mutants, ts-mutants), so they always run. trace-e2e builds whole products
+# the last full mutation run (mutants, ts-mutants), so they always run. The trace steps build whole products
 # from rust/, templates/ and typescript/, and [quality.affected] names only the paths worth its time, so
-# its key would miss inputs. The same holds for apk-bundle, which builds one app twice for minutes.
+# their keys would miss inputs. The same holds for apk-bundle, which builds one app twice for minutes.
 [quality.cache]
-never = ["cargo-deny", "osv", "secret-scan", "platform-images", "migrations", "ts-duplicates", "mutants", "ts-mutants", "trace-e2e", "apk-bundle"]
+never = ["cargo-deny", "osv", "secret-scan", "platform-images", "migrations", "ts-duplicates", "mutants", "ts-mutants", "trace-suite-link", "trace-web", "trace-platform", "apk-bundle"]
 # release-diff and openapi-breaking read the previous release tag; only their keys carry its commit.
 # platform-e2e and release-diff also build sources whose changes don't select them, because they
 # take too long for each merge. product-sources puts those sources in their keys.
@@ -105,7 +122,12 @@ android-sdk = 'sdk="${ANDROID_HOME:-$HOME/Android/Sdk}"; ls "$sdk/build-tools" "
 # BAUKIT_HEAVY_SLOT_DIR. The template defaults already put rust-tests on docker-heavy.
 [quality.resources]
 emulator-browser = ["native-android", "expo-device", "ts-browser", "keycloak-browser"]
-docker-heavy = ["platform-e2e", "platform-e2e-nodes", "trace-e2e"]
+docker-heavy = ["platform-e2e", "platform-e2e-nodes", "trace-suite-link", "trace-web", "trace-platform"]
+
+# The trace steps are the three lanes of one suite. In one group they count as one holder of a
+# docker-heavy slot, so none of them queues behind another one.
+[quality.slot_groups]
+trace-e2e = ["trace-suite-link", "trace-web", "trace-platform"]
 
 # The 0.32.0 gate started fuzz after the other lanes had drained the pool, so it got 1 core
 # and ran its 19 targets of 60 s one after another: 2236 s, the slowest lane. With 6 cores
@@ -130,7 +152,9 @@ fixture-2 = 6
 fixture-3 = 6
 platform-e2e = 8
 platform-e2e-nodes = 2
-trace-e2e = 2
+trace-suite-link = 1
+trace-web = 1
+trace-platform = 1
 apk-bundle = 6
 
 # Work that runs outside a step's own workers. Its cores come out of the budget on top of
@@ -157,11 +181,19 @@ memory_gb = 12
 cores = 6
 memory_gb = 12
 
-# trace-e2e: three Compose products with their image builds, Keycloak and Chromium. The step's own
-# process only waits for them.
-[quality.step_costs.trace-e2e]
-cores = 6
-memory_gb = 10
+# One Compose product each, with its image builds. trace-suite-link runs a second product beside it,
+# trace-web Keycloak and Chromium. The steps' own processes only wait for them.
+[quality.step_costs.trace-suite-link]
+cores = 2
+memory_gb = 4
+
+[quality.step_costs.trace-web]
+cores = 2
+memory_gb = 3
+
+[quality.step_costs.trace-platform]
+cores = 2
+memory_gb = 3
 
 [quality.step_costs.native-android]
 memory_gb = 10
@@ -222,7 +254,7 @@ memory_gb = 4
 # selects them through [quality.affected], or a change forces the full gate; `--tier release`
 # runs them always. The nightly scheduled ci.yml run on main runs every job, these included.
 [quality.tiers]
-release_only = ["models-inductive", "runbook-queries", "platform-e2e", "platform-e2e-nodes", "trace-e2e", "native-android", "expo-device", "apk-bundle", "platform-images", "kani", "verus", "verus-equivalence", "fuzz", "release-diff"]
+release_only = ["models-inductive", "runbook-queries", "platform-e2e", "platform-e2e-nodes", "trace-suite-link", "trace-web", "trace-platform", "native-android", "expo-device", "apk-bundle", "platform-images", "kani", "verus", "verus-equivalence", "fuzz", "release-diff"]
 # No change brings these into a full or an affected run. Their [quality.affected] paths only key the result cache.
 release_run_only = ["platform-e2e-nodes"]
 
@@ -252,7 +284,9 @@ floor_gb = 30
 [quality.disk.step_floor_gb]
 platform-e2e = 120
 platform-e2e-nodes = 120
-trace-e2e = 60
+trace-suite-link = 60
+trace-web = 60
+trace-platform = 60
 rust-tests = 60
 fixture-1 = 60
 fixture-2 = 60

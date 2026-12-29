@@ -587,6 +587,29 @@ class CoreBudgetTests(unittest.TestCase):
         self.assertEqual(budget.acquire(2), 2)
         released.join()
 
+    def test_a_step_that_left_takes_no_cores_and_counts_no_longer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for pool in (None, gate.CorePool(Path(directory), 4)):
+                with self.subTest(pool=pool is not None):
+                    budget = gate.CoreBudget(4, None, 1024, gate.EmulatorReserve(1), pool)
+                    self.assertEqual(budget.acquire(2), 2)
+                    left = threading.Event()
+                    granted = []
+                    priority = gate.Priority(9, 0, left.is_set)
+                    waiter = threading.Thread(
+                        target=lambda p=priority, b=budget, g=granted: g.append(
+                            b.acquire(4, 4, priority=p)
+                        )
+                    )
+                    waiter.start()
+                    waiter.join(0.1)
+                    self.assertEqual(granted, [])
+                    left.set()
+                    budget.wake()
+                    waiter.join(5)
+                    self.assertEqual(granted, [0])
+                    self.assertEqual(budget.acquire(4), 2)
+
     def test_emulator_steps_wait_for_their_reserve(self):
         budget = gate.CoreBudget(6, None, 1024, gate.EmulatorReserve(4))
         self.assertEqual(budget.acquire(3), 3)
@@ -921,6 +944,117 @@ class EmulatorReserveTests(unittest.TestCase):
         runner.record("android-e2e", 9, "passed")
         self.assertEqual(runner.budget.reserved, 0)
         self.assertEqual(runner.budget.available(), 24)
+
+
+class EarlyHoldTests(unittest.TestCase):
+    """STEPS runs android-e2e after mobile-unit, and rust-tests after rust-clippy."""
+
+    def runner(self, history, *, light=(), minimums=None, pool_directory=None):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        (directory / "step-seconds.txt").write_text(history)
+        planned = gate.plan(STEPS, gate.Selection(True, []))
+        pool = gate.CorePool(pool_directory, 24) if pool_directory else None
+        budget = gate.CoreBudget(24, None, 1024, gate.EmulatorReserve(8), pool)
+        budget.require_minimums(minimums or {})
+        context = gate.RunContext([], directory, {})
+        return gate.Runner(planned, context, budget=budget, light=frozenset(light))
+
+    def cores(self, runner, name):
+        step = next(item.step for item in runner.planned if item.step.name == name)
+        return runner.cores_for(step)[0]
+
+    def drain(self, runner):
+        """Take every core that a long step gets."""
+        return runner.budget.acquire(24)
+
+    def ask(self, runner, name):
+        granted = []
+        thread = threading.Thread(target=lambda: granted.append(self.cores(runner, name)))
+        thread.daemon = True
+        thread.start()
+        thread.join(0.3)
+        return thread, granted
+
+    def test_a_planned_emulator_step_keeps_its_cores_from_a_long_step_that_asks_first(self):
+        runner = self.runner("mobile-unit 12\nrust-tests 1500\nandroid-e2e 400\n")
+        self.assertEqual(self.cores(runner, "rust-tests") + self.drain(runner), 16)
+        runner.budget.release(self.cores(runner, "mobile-unit"))
+        runner.record("mobile-unit", 12, "passed")
+        self.assertEqual(self.cores(runner, "android-e2e"), 8)
+        self.assertEqual(runner.budget.reserved, 0)
+
+    def test_the_shared_pool_keeps_them_too(self):
+        with tempfile.TemporaryDirectory() as directory:
+            history = "mobile-unit 12\nrust-tests 1500\nandroid-e2e 400\n"
+            runner = self.runner(history, pool_directory=Path(directory))
+            self.assertEqual(self.cores(runner, "rust-tests") + self.drain(runner), 16)
+            runner.budget.release(self.cores(runner, "mobile-unit"))
+            runner.record("mobile-unit", 12, "passed")
+            self.assertEqual(self.cores(runner, "android-e2e"), 8)
+            runner.budget.release(24)
+
+    def test_a_long_step_waits_while_a_short_one_borrows_the_held_cores(self):
+        runner = self.runner("mobile-unit 12\nrust-tests 1500\nimages 30\nplaywright 900\n")
+        self.assertEqual(self.drain(runner), 16)
+        long, granted = self.ask(runner, "playwright")
+        self.assertEqual(granted, [])
+        self.assertGreaterEqual(self.cores(runner, "images"), 1)
+        runner.budget.release(24)
+        long.join(2)
+        self.assertEqual(len(granted), 1)
+
+    def test_nobody_borrows_once_the_emulator_step_asked_for_its_cores(self):
+        runner = self.runner("mobile-unit 12\nrust-tests 1500\nimages 30\n")
+        self.assertEqual(runner.budget.acquire(20, holds=gate.Holds.NONE), 20)
+        runner.record("mobile-unit", 12, "passed")
+        android, started = self.ask(runner, "android-e2e")
+        short, borrowed = self.ask(runner, "images")
+        self.assertEqual((started, borrowed), ([], []))
+        runner.budget.release(4)
+        android.join(2)
+        self.assertEqual((started, borrowed), ([8], []))
+        runner.budget.release(8)
+        short.join(2)
+        self.assertEqual(len(borrowed), 1)
+
+    def test_a_starved_long_step_does_not_keep_the_emulators_from_their_cores(self):
+        runner = self.runner("mobile-unit 12\nrust-tests 1500\nandroid-e2e 400\n")
+        now = [0.0]
+        runner.budget.order = gate.StartOrder(lambda: now[0])
+        self.assertEqual(runner.budget.acquire(16), 16)
+        long, granted = self.ask(runner, "rust-tests")
+        now[0] = gate_sched.STARVATION_SECONDS
+        runner.record("mobile-unit", 12, "passed")
+        android, started = self.ask(runner, "android-e2e")
+        self.assertEqual((started, granted), ([8], []))
+        android.join(1)
+        runner.budget.release(16)
+        long.join(2)
+        self.assertEqual(len(granted), 1)
+
+    def test_no_cores_are_held_behind_a_long_or_an_unknown_step(self):
+        for history in ("mobile-unit 900\n", "rust-tests 1500\n"):
+            with self.subTest(history=history):
+                self.assertEqual(self.runner(history).budget.reserved, 0)
+        unknown_but_light = self.runner("rust-tests 1500\n", light=["mobile-unit"])
+        self.assertEqual(unknown_but_light.budget.reserved, 8)
+
+    def test_a_failed_dependency_ends_the_early_hold(self):
+        runner = self.runner("mobile-unit 12\n")
+        self.assertEqual(runner.budget.reserved, 8)
+        runner.record("mobile-unit", 5, "failed with exit 1")
+        self.assertEqual(runner.budget.reserved, 0)
+
+    def test_a_step_with_a_minimum_gets_its_cores_the_same_way(self):
+        history = "rust-clippy 20\nrust-tests 240\nplaywright 900\nmobile-unit 600\n"
+        runner = self.runner(history, minimums={"rust-tests": 4})
+        self.assertEqual(runner.budget.held_for_minimums, 4)
+        self.assertEqual(self.drain(runner), 20)
+        runner.budget.release(self.cores(runner, "rust-clippy"))
+        runner.record("rust-clippy", 20, "passed")
+        self.assertEqual(self.cores(runner, "rust-tests"), 4)
+        self.assertEqual(runner.budget.held_for_minimums, 0)
 
 
 def minimum_budget(budget, minimums):
@@ -2068,7 +2202,11 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("gate: [mobile] c started with 2 cores", result.stdout)
         self.assertIn("gate: [docs] d started with 2 cores, light", result.stdout)
         self.assertRegex(result.stdout, r"gate: \[mobile\] android-e2e started with [2-4] cores")
-        self.assertIn("keeps 2 for the emulators; light: docs, fast", result.stdout)
+        self.assertIn(
+            "keeps 2 for the emulators, held once only steps of up to 120 s are left before them; "
+            "light: docs, fast",
+            result.stdout,
+        )
         self.assertRegex(
             result.stdout,
             r"gate: \[web\] b started with 2 cores, at \+\d+ s after waiting \d+ s, "

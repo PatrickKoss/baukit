@@ -4,7 +4,9 @@
 the step's expected time. Waiting heavy steps take cores in order of the time left from their
 start: their own median plus the longest chain of medians of the steps that start after them.
 A step whose minimum does not fit yet lets a lower one that fits fill the gap until the top
-waiter has waited `STARVATION_SECONDS`. `[quality.step_costs]` charges work that runs outside
+waiter has waited `STARVATION_SECONDS`. Cores are held back for a step that needs several at once
+as soon as nothing longer than `SHORT_STEP_SECONDS` is left before it. Until it asks for them, steps
+that take no longer than that may use them. `[quality.step_costs]` charges work that runs outside
 the step's own workers (Docker, k3d, emulators, Gradle, TLC): its cores are a debt taken once
 the workers' share fits, and its memory counts against `MemAvailable` at admission for its
 first `MEMORY_RAMP_SECONDS`: a k3d cluster or an emulator takes that long to grow to its size,
@@ -22,12 +24,15 @@ import statistics
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from gate_processes import never
 
 HISTORY_RUNS = 5
 STARVATION_SECONDS = 60
+SHORT_STEP_SECONDS = 120
 COST_KEYS = ("cores", "memory_gb")
 KIB_PER_GIB = 1024 * 1024
 MEMORY_RAMP_SECONDS = 300
@@ -87,12 +92,37 @@ def remaining_seconds(
     return chain(name)
 
 
+def seconds_before(
+    name: str,
+    before: Mapping[str, Iterable[str]],
+    expected: Mapping[str, int],
+    done: Collection[str],
+) -> int | None:
+    """The longest chain of medians among the open steps that `name` starts after, or None when
+    one of them has no history."""
+    longest = 0
+    for earlier in before.get(name, ()):
+        if earlier in done:
+            continue
+        chain = seconds_before(earlier, before, expected, done)
+        if chain is None or earlier not in expected:
+            return None
+        longest = max(longest, chain + expected[earlier])
+    return longest
+
+
+def is_short(name: str, expected: Mapping[str, int]) -> bool:
+    return 0 < expected.get(name, 0) <= SHORT_STEP_SECONDS
+
+
 @dataclass(frozen=True)
 class Priority:
-    """More expected time left first; among equals, the earlier lane."""
+    """More expected time left first; among equals, the earlier lane. `left` tells whether the
+    step stopped waiting here because it runs on another host."""
 
     seconds: int = 0
     lane_order: int = 0
+    left: Callable[[], bool] = field(default=never, compare=False)
 
     def key(self) -> tuple[int, int]:
         return (self.seconds, -self.lane_order)
@@ -103,11 +133,17 @@ class Waiter:
     priority: Priority
     ticket: int
     fits: bool = False
+    held: bool = False
     check: Callable[[], bool] | None = None
+    check_held: Callable[[], bool] | None = None
     joined: float = 0.0
 
     def fits_now(self) -> bool:
         return self.check() if self.check is not None else self.fits
+
+    def held_now(self) -> bool:
+        """Whether enough cores are free and only those held for other steps keep it waiting."""
+        return self.check_held() if self.check_held is not None else self.held
 
     def rank(self) -> tuple[int, int, int]:
         return (*self.priority.key(), -self.ticket)
@@ -124,23 +160,40 @@ class StartOrder:
         self.guard = threading.Lock()
         self.clock = clock
 
-    def join(self, priority: Priority, check: Callable[[], bool] | None = None) -> int:
+    def join(
+        self,
+        priority: Priority,
+        check: Callable[[], bool] | None = None,
+        check_held: Callable[[], bool] | None = None,
+    ) -> int:
         with self.guard:
             self.tickets += 1
             self.waiters[self.tickets] = Waiter(
-                priority, self.tickets, check=check, joined=self.clock()
+                priority,
+                self.tickets,
+                check=check,
+                check_held=check_held,
+                joined=self.clock(),
             )
             return self.tickets
+
+    def left(self, ticket: int) -> bool:
+        with self.guard:
+            waiter = self.waiters.get(ticket)
+        return waiter is not None and waiter.priority.left()
 
     def leave(self, ticket: int) -> None:
         with self.guard:
             self.waiters.pop(ticket, None)
 
-    def report(self, ticket: int, fits: bool) -> bool:
+    def report(self, ticket: int, fits: bool, *, held: bool = False) -> bool:
         """Record whether the waiter fits; True when that changed."""
         with self.guard:
             waiter = self.waiters.get(ticket)
-            if waiter is None or waiter.fits == fits:
+            if waiter is None:
+                return False
+            waiter.held = held
+            if waiter.fits == fits:
                 return False
             waiter.fits = fits
             return True
@@ -160,11 +213,12 @@ class StartOrder:
 
     def starving(self, own: Waiter) -> bool:
         """True when the top waiter has waited past `STARVATION_SECONDS` without fitting:
-        no other waiter starts until it does, so freed cores collect for it."""
+        no other waiter starts until it does, so freed cores collect for it. A top waiter that
+        only held cores keep back stops nobody, or the step they are held for never starts."""
         top = max(self.waiters.values(), key=Waiter.rank)
         if top is own or self.clock() - top.joined < STARVATION_SECONDS:
             return False
-        return not top.fits_now()
+        return not top.fits_now() and not top.held_now()
 
 
 @dataclass(frozen=True)

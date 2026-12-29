@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Runs the scenarios and design reverts of scripts/trace-e2e.sh for the gate step `trace-e2e`.
+"""Runs the scenarios and design reverts of scripts/trace-e2e.sh for the gate steps `trace-<lane>`.
 
 Every lane generates one product and runs its scenarios one after another, because they share the
 product's Compose project and image build. The lanes run side by side: each product has its own
-name and a port offset that is free on this host, so two checkouts can run the step at once.
-`--lane` runs one of them, which is how hosted CI splits the step.
+name and a port offset that is free on this host, so two checkouts can run the suite at once.
+`--lane` runs one of them. The gate has one step for each lane.
 
 A scenario passes when trace-e2e.sh exits 0. For a revert that means its model rejected a trace at
 the event the script names for it. The logs land in OUT/<lane>/, and the traces of a run that did
 not pass stay there too. SIGINT and SIGTERM end the running scenarios, which remove their
-containers, and no other starts. A second suite with the same WORK stops at once.
+containers, and no other starts. A second suite with a lane that already runs in the same WORK
+stops at once.
 """
 
 import argparse
@@ -22,9 +23,9 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -82,6 +83,16 @@ class Result:
 
 LANES = (
     Lane(
+        "suite-link",
+        "suite-link-fixture",
+        (
+            Item("suite-link"),
+            Item("suite-link", "suitelink-fresh-prepare"),
+            Item("f05"),
+            Item("f05", "joblease-attempt"),
+        ),
+    ),
+    Lane(
         "web",
         "fixture",
         (
@@ -104,17 +115,6 @@ LANES = (
             Item("two-workers"),
             Item("worker-kill"),
             Item("pg-restart"),
-        ),
-    ),
-    Lane(
-        "suite-link",
-        "suite-link-fixture",
-        (
-            Item("suite-link"),
-            Item("suite-link", "suitelink-fresh-prepare"),
-            # Needs no suite. It runs here because this lane is the shortest.
-            Item("f05"),
-            Item("f05", "joblease-attempt"),
         ),
     ),
 )
@@ -252,15 +252,20 @@ def is_free(port: int) -> bool:
 
 
 @contextmanager
-def only_suite_in(work: Path) -> Iterator[None]:
-    """Two suites in one directory would generate over each other's products."""
+def only_suite_in(work: Path, lanes: Iterable[str]) -> Iterator[None]:
+    """Two suites with the same lane in one directory would generate over each other's products."""
     work.mkdir(parents=True, exist_ok=True)
-    with (work / "suite.lock").open("w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            message = f"another trace-e2e suite runs in {work}; pass another --work"
-            raise SystemExit(message) from None
+    with ExitStack() as stack:
+        for lane in lanes:
+            lock = stack.enter_context((work / f"{lane}.lock").open("w"))
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                message = (
+                    f"another trace-e2e suite runs in {work} with the lane {lane}; "
+                    "pass another --work"
+                )
+                raise SystemExit(message) from None
         yield
 
 
@@ -378,7 +383,7 @@ def main(argv: list[str] | None = None, run: Runner | None = None) -> int:
     args = parser.parse_args(argv)
     lanes = [lane for lane in LANES if args.lane in (None, lane.name)]
     work, out = args.work.resolve(), args.out.resolve()
-    with only_suite_in(work):
+    with only_suite_in(work, [lane.name for lane in lanes]):
         return run_lanes(lanes, work, out, run)
 
 

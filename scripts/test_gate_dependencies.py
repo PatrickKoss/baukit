@@ -60,7 +60,9 @@ INDIRECT_BUILDERS = {
 # result cache never answers for one, so a missing path delays its run and never hides a failure.
 NARROW_STEPS = {
     "apk-bundle",  # Builds one app twice for minutes; its globs name what decides the bundle.
-    "trace-e2e",  # Builds whole products for minutes; its globs name the traced code.
+    "trace-suite-link",  # Builds whole products for minutes; its globs name the traced code.
+    "trace-web",  # Builds whole products for minutes; its globs name the traced code.
+    "trace-platform",  # Builds whole products for minutes; its globs name the traced code.
 }
 
 LINKED_TABLES = ("dependencies", "build-dependencies", "workspace.dependencies")

@@ -665,13 +665,13 @@ The browser of `stack`, `refresh-cancel` and `delete-during-sync` runs in its ow
 `scripts/loopback_relay.py` carries the API and Keycloak ports into it. On the host network Chromium aborts
 its requests with `ERR_NETWORK_CHANGED` when any other process creates or removes a Docker network.
 
-The gate step `trace-e2e` runs every scenario but `fixture-gate` and every revert through
-`scripts/trace_e2e_suite.py`, one lane per product, and prints a table. It is a release-only step: every
-release and nightly run has it, and a change to the script, the models, the web e2e templates or the
-traced crates selects it. The logs and traces land in `.ci-gate/trace-e2e/`.
+The gate steps `trace-suite-link`, `trace-web` and `trace-platform` run every scenario but `fixture-gate` and every revert through
+`scripts/trace_e2e_suite.py`, one lane per step, and each prints a table. They are release-only steps: every
+release and nightly run has them, and a change to the script, the models, the web e2e templates or the
+traced crates selects all three. They share one `docker-heavy` slot. The logs and traces land in `.ci-gate/trace-e2e/`.
 The Compose project of a run carries a hash of the product's directory, and the suite gives each lane a port
 offset that is free on the host and holds a lock on it under `$XDG_CACHE_HOME/baukit/trace-e2e-ports`, so two
-checkouts can run the step at the same time. A second suite with the same `--work` stops at once. SIGINT and SIGTERM end the running scenarios and start no other.
+checkouts can run the step at the same time. A second suite with the same `--work` and lane stops at once. SIGINT and SIGTERM end the running scenarios and start no other.
 
 `scripts/trace-e2e.sh platform-fixture PARENT NAME` generates the same product with `--platform` added. With
 `--platform`, the trace build also turns on `baukit-suite/trace-validation`, and the `PostgresPlatformInbox`

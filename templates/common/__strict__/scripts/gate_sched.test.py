@@ -87,6 +87,18 @@ class StartOrderTests(unittest.TestCase):
         self.assertEqual(sched.remaining_seconds("a", before, expected), 0)
         self.assertEqual(sched.remaining_seconds("b", before, expected), 100)
 
+    def test_the_time_until_a_step_can_start_is_its_longest_chain_of_open_steps(self):
+        before = {"install": [], "packages": ["install"], "lint": [], "app": ["packages", "lint"]}
+        expected = {"install": 5, "packages": 11, "lint": 40}
+        self.assertEqual(sched.seconds_before("app", before, expected, {}), 40)
+        self.assertEqual(sched.seconds_before("app", before, expected, {"lint"}), 16)
+        self.assertEqual(sched.seconds_before("app", before, expected, before), 0)
+
+    def test_an_open_step_without_history_leaves_the_time_unknown(self):
+        before = {"check": [], "app": ["check"]}
+        self.assertIsNone(sched.seconds_before("app", before, {}, {}))
+        self.assertEqual(sched.seconds_before("app", before, {}, {"check"}), 0)
+
     def test_a_short_step_fills_the_gap_a_long_minimum_cannot_use(self):
         order = sched.StartOrder()
         long = order.join(sched.Priority(900, 0))
@@ -130,6 +142,18 @@ class StartOrderTests(unittest.TestCase):
         self.assertTrue(order.turn(long))
         order.leave(long)
         self.assertTrue(order.turn(short))
+
+    def test_a_top_waiter_that_only_held_cores_keep_back_blocks_nobody(self):
+        now = [0.0]
+        order = sched.StartOrder(lambda: now[0])
+        long = order.join(sched.Priority(900, 0))
+        emulators = order.join(sched.Priority(10, 1))
+        order.report(emulators, True)
+        order.report(long, False, held=True)
+        now[0] = sched.STARVATION_SECONDS
+        self.assertTrue(order.turn(emulators))
+        order.report(long, False, held=False)
+        self.assertFalse(order.turn(emulators))
 
     def test_report_says_when_the_fit_changed(self):
         order = sched.StartOrder()
