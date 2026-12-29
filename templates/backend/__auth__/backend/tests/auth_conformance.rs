@@ -1,4 +1,4 @@
-use std::{error::Error, sync::Arc, time::Duration};
+use std::{error::Error, time::Duration};
 use std::{path::PathBuf, process::Command};
 
 use axum::{
@@ -16,7 +16,7 @@ use tower::ServiceExt as _;
 
 use crate::support::{
     erasure,
-    ports::{self, InMemoryPorts, test_consent, test_credentials},
+    ports::{self, TestPorts, test_consent, test_credentials},
     sessions::{self, AUDIENCE},
 };
 
@@ -25,9 +25,6 @@ use {{ context.app_crate }}_api::access::access_table;
 use {{ context.app_crate }}_api::finalize_api;
 use {{ context.app_crate }}_api::router;
 use {{ context.app_crate }}_api::routes;
-use {{ context.app_crate }}_bin::InMemoryItemRepository;
-use {{ context.app_crate }}_bin::InMemoryUserRepository;
-use {{ context.app_crate }}_services::UserService;
 
 const WEB_ORIGIN: &str = "https://app.example.com";
 const KEYCLOAK_TOOL_TESTS: [&str; 6] = [
@@ -73,11 +70,10 @@ async fn protected_route_conforms_and_maps_subject_to_internal_user() -> Result<
     let fixture = erasure::erasure_fixture().await?;
     let issuer = baukit_test::MockOidcServer::start().await?;
     let verifier = sessions::verifier(&issuer).await?;
-    let repository = Arc::new(InMemoryItemRepository::new());
     let app = router(
-        ApiState::<InMemoryPorts> {
-            items: ports::sim_item_service(repository),
-            users: UserService::new(Arc::new(InMemoryUserRepository::new())),
+        ApiState::<TestPorts> {
+            items: ports::test_items(),
+            users: ports::test_users(),
             auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
@@ -240,9 +236,9 @@ async fn authentication_runs_before_identity_rate_limiting() -> Result<(), Box<d
     let issuer = baukit_test::MockOidcServer::start().await?;
     let verifier = sessions::verifier(&issuer).await?;
     let auth = AuthState::new(baukit_auth::ProviderVerifier::from(verifier));
-    let app = routes(ApiState::<InMemoryPorts> {
-        items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
-        users: UserService::new(Arc::new(InMemoryUserRepository::new())),
+    let app = routes(ApiState::<TestPorts> {
+        items: ports::test_items(),
+        users: ports::test_users(),
         auth: auth.clone(),
         erasure: fixture.erasure.clone(),
         consent: test_consent()?,
