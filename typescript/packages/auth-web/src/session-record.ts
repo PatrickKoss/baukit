@@ -6,6 +6,7 @@ export class SessionRecord {
   private readonly generationKey: string;
   private readonly endedKey: string;
   private readonly signInKey: string;
+  private readonly clearedKey: string;
 
   public constructor(
     private readonly storage: Storage,
@@ -15,6 +16,7 @@ export class SessionRecord {
     this.generationKey = `${prefix}:session-generation`;
     this.endedKey = `${prefix}:session-ended`;
     this.signInKey = `${prefix}:session-sign-in`;
+    this.clearedKey = `${prefix}:session-cleared`;
   }
 
   public account(): AccountHint | undefined {
@@ -23,10 +25,20 @@ export class SessionRecord {
 
   public setAccount(account: AccountHint): void {
     this.storage.setItem(this.accountKey, JSON.stringify(account));
+    this.storage.removeItem(this.clearedKey);
   }
 
   public removeAccount(): void {
     this.storage.removeItem(this.accountKey);
+    this.storage.setItem(this.clearedKey, 'true');
+  }
+
+  /**
+   * Whether `removeAccount` took the account away. A tab of a version before the message numbers removes
+   * the account without this mark, and it can mean a session before this one.
+   */
+  public isCleared(): boolean {
+    return this.account() === undefined && this.storage.getItem(this.clearedKey) !== null;
   }
 
   /** Grows with every session that any tab got from the backend or ended there. */

@@ -725,3 +725,27 @@ async fn a_record_is_sealed_again_only_for_its_owner() {
     );
     assert_eq!(keys.seal_again(&old).expect("no failure"), None);
 }
+
+#[tokio::test]
+async fn an_in_use_retiring_key_does_not_block_deleting_a_later_unused_key() {
+    let (store, one) = started(1).await;
+    one.store("broken", b"secret").await;
+    break_row(&one, "broken").await;
+
+    one.keys.request_rotation().await.expect("request 1");
+    one.pass(0).await;
+    one.pass(FIVE_MINUTES).await;
+
+    one.keys.request_rotation().await.expect("request 2");
+    one.pass(FIVE_MINUTES).await;
+    one.pass(2 * FIVE_MINUTES).await;
+
+    assert_eq!(
+        one.pass(2 * FIVE_MINUTES + DAY).await,
+        [(2, KeyChangeKind::Deleted)]
+    );
+    assert_eq!(
+        states(&store),
+        [(1, KeyState::Retiring), (3, KeyState::Active)]
+    );
+}

@@ -48,6 +48,7 @@ PREBUILD_COMPARE_FILES = (
     "android/app/build.gradle",
     "android/app/src/main/AndroidManifest.xml",
 )
+LOCAL_NATIVE_FOLDERS = ("plugins", "modules")
 PLUGINS_START_RE = re.compile(r"\bplugins\s*:\s*\[")
 
 
@@ -58,7 +59,7 @@ class ProviderNativeSurface:
     dependencies: dict[str, str]
     autolinking: dict[str, object]
     plugins: tuple[str, ...]
-    local_plugin_files: dict[str, str]
+    local_native_files: dict[str, str]
     privacy_manifest: str | None
 
 
@@ -183,14 +184,15 @@ def extract_config_plugins(app_config_path: Path) -> tuple[str, ...]:
     return split_top_level_items(extract_plugins_array(source))
 
 
-def hash_local_plugins(plugins_dir: Path) -> dict[str, str]:
-    if not plugins_dir.is_dir():
-        return {}
-    digests: dict[str, str] = {}
-    for file_path in sorted(path for path in plugins_dir.rglob("*") if path.is_file()):
-        relative = file_path.relative_to(plugins_dir).as_posix()
-        digests[relative] = hashlib.sha256(file_path.read_bytes()).hexdigest()
-    return digests
+def hash_local_native_files(mobile_dir: Path) -> dict[str, str]:
+    """Hash the app's config plugins and Expo modules, without what Gradle writes into a module."""
+    gradle_output = set(mobile_dir.glob("modules/*/android/build"))
+    return {
+        path.relative_to(mobile_dir).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for folder in LOCAL_NATIVE_FOLDERS
+        for path in sorted((mobile_dir / folder).rglob("*"))
+        if path.is_file() and gradle_output.isdisjoint(path.parents)
+    }
 
 
 def read_native_surface(provider: str, mobile_dir: Path) -> ProviderNativeSurface:
@@ -203,7 +205,7 @@ def read_native_surface(provider: str, mobile_dir: Path) -> ProviderNativeSurfac
         dict(expo_section.get("autolinking", {})) if isinstance(expo_section, dict) else {}
     )
     plugins = extract_config_plugins(app_config_path)
-    local_plugin_files = hash_local_plugins(mobile_dir / "plugins")
+    local_native_files = hash_local_native_files(mobile_dir)
     privacy_path = mobile_dir / "privacy-manifest.json"
     privacy_manifest = privacy_path.read_text(encoding="utf-8") if privacy_path.is_file() else None
     return ProviderNativeSurface(
@@ -212,7 +214,7 @@ def read_native_surface(provider: str, mobile_dir: Path) -> ProviderNativeSurfac
         dependencies=dependencies,
         autolinking=autolinking,
         plugins=plugins,
-        local_plugin_files=local_plugin_files,
+        local_native_files=local_native_files,
         privacy_manifest=privacy_manifest,
     )
 
@@ -261,20 +263,20 @@ def compare_plugin_subset(
         )
     if strict and not (set(large.plugins) - set(small.plugins)):
         problems.append(f"{large.provider} must be a strict plugin superset of {small.provider}")
-    extra_files = sorted(set(small.local_plugin_files) - set(large.local_plugin_files))
+    extra_files = sorted(set(small.local_native_files) - set(large.local_native_files))
     if extra_files:
         problems.append(
-            f"{small.provider} has local plugin files missing from {large.provider}: "
+            f"{small.provider} has local plugin or module files missing from {large.provider}: "
             f"{', '.join(extra_files)}"
         )
     changed_files = sorted(
         name
-        for name in set(small.local_plugin_files) & set(large.local_plugin_files)
-        if small.local_plugin_files[name] != large.local_plugin_files[name]
+        for name in set(small.local_native_files) & set(large.local_native_files)
+        if small.local_native_files[name] != large.local_native_files[name]
     )
     if changed_files:
         problems.append(
-            f"{small.provider} and {large.provider} differ in local plugin files: "
+            f"{small.provider} and {large.provider} differ in local plugin or module files: "
             f"{', '.join(changed_files)}"
         )
     return problems
@@ -307,8 +309,8 @@ def check_workos_equals_oidc(
             f"workos Expo plugins differ from oidc: workos={list(workos.plugins)!r} "
             f"oidc={list(oidc.plugins)!r}"
         )
-    if workos.local_plugin_files != oidc.local_plugin_files:
-        problems.append("workos local plugin files differ from oidc")
+    if workos.local_native_files != oidc.local_native_files:
+        problems.append("workos local plugin or module files differ from oidc")
     if workos.privacy_manifest != oidc.privacy_manifest:
         problems.append("workos privacy-manifest.json differs from oidc")
     return problems

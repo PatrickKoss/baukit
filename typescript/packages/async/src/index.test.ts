@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  createStuckWorkWatch,
   ignoreFailure,
   reportIgnoredFailures,
   retryableOnce,
@@ -121,6 +122,33 @@ describe('retryableOnce', () => {
   });
 });
 
+describe('createStuckWorkWatch', () => {
+  it('has one limit for all calls that join the running work', async () => {
+    vi.useFakeTimers();
+    try {
+      const never = new Promise<never>(() => undefined);
+      const onStuck = vi.fn();
+      const watch = createStuckWorkWatch(1000);
+      watch(Promise.reject(failure), onStuck);
+      await vi.advanceTimersByTimeAsync(0);
+      watch(never, onStuck);
+      await vi.advanceTimersByTimeAsync(900);
+      watch(never, onStuck);
+      expect(onStuck).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(onStuck).toHaveBeenCalledOnce();
+
+      watch(never, onStuck);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(onStuck).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onStuck).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('withTimeLimit', () => {
   it('settles as the work does', async () => {
     await expect(withTimeLimit(Promise.resolve('value'), 1000)).resolves.toBe('value');
@@ -135,10 +163,14 @@ describe('withTimeLimit', () => {
           reject(failure);
         }, 2000);
       });
-      const limited = expect(withTimeLimit(work, 1000)).rejects.toThrow('did not finish');
+      const onLimit = vi.fn();
+      const limited = expect(withTimeLimit(work, 1000, onLimit)).rejects.toThrow('did not finish');
+      await expect(withTimeLimit(Promise.resolve('value'), 1000, onLimit)).resolves.toBe('value');
+      expect(onLimit).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1000);
       await limited;
       await vi.advanceTimersByTimeAsync(1000);
+      expect(onLimit).toHaveBeenCalledOnce();
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();

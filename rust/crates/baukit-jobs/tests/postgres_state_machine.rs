@@ -4,7 +4,7 @@
 //! `LIVE` jobs sit in the queue at once and three runner slots act on them:
 //! two share worker id `w1`, one is `w2`, the slots of `models/JobLease`.
 //! Transitions are claim, complete, fail, renew, release, a clock tick of a second or a
-//! minute (a minute passes every lease), and a cancel of any job. A slot that
+//! minute (a minute passes every lease), and a cancel or a requeue of any job. A slot that
 //! never acts on its lease stalls. A terminal job is replaced by a new one, up
 //! to `JOBS` per case. The first case is a fixed sequence in which an earlier
 //! attempt completes too late, the others are random. After every step each
@@ -145,6 +145,7 @@ enum Expected {
         requested: bool,
         cancelled: Option<(usize, bool)>,
     },
+    Requeued(bool),
 }
 
 #[derive(Clone, Debug)]
@@ -164,6 +165,7 @@ enum Transition {
     Cancel(usize),
     Extend(usize),
     Release { slot: usize, reason: ReleaseReason },
+    Requeue(usize),
 }
 
 impl Model {
@@ -381,6 +383,22 @@ impl Model {
             cancelled,
         }
     }
+
+    fn requeue(&mut self, pick: usize) -> Expected {
+        let now = self.now;
+        let index = pick % self.jobs.len().max(1);
+        let failed = self
+            .jobs
+            .get_mut(index)
+            .filter(|job| job.status == Status::Failed);
+        let Some(job) = failed else {
+            return Expected::Requeued(false);
+        };
+        job.release(Status::Pending);
+        job.attempts = 0;
+        job.run_after = now;
+        Expected::Requeued(true)
+    }
 }
 
 fn release_reason() -> impl Strategy<Value = ReleaseReason> {
@@ -413,6 +431,7 @@ impl ReferenceStateMachine for JobMachine {
             1 => (0..SLOTS).prop_map(Transition::Extend),
             1 => (0..SLOTS, release_reason())
                 .prop_map(|(slot, reason)| Transition::Release { slot, reason }),
+            1 => (0..JOBS).prop_map(Transition::Requeue),
         ]
         .boxed()
     }
@@ -430,6 +449,7 @@ impl ReferenceStateMachine for JobMachine {
             Transition::Cancel(pick) => model.cancel(pick),
             Transition::Extend(slot) => model.extend(slot),
             Transition::Release { slot, reason } => model.give_back(slot, reason),
+            Transition::Requeue(pick) => model.requeue(pick),
         };
         model
     }
@@ -570,6 +590,12 @@ async fn apply(
             }
             None => Expected::Nothing,
         },
+        Transition::Requeue(pick) => {
+            let index = pick % system.ids.len().max(1);
+            let job = *system.ids.get(index).ok_or("no jobs")?;
+            let requeued = system.store.requeue_failed_at(KIND, &[job], now).await?;
+            Expected::Requeued(requeued == [job])
+        }
     };
     if found != model.expected {
         return Err(format!("store answered {found:?}, model {:?}", model.expected).into());

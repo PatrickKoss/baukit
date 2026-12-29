@@ -1,9 +1,9 @@
 import { isClerkSessionRefusal, isClerkSignedOutError } from '@baukit/api-runtime/clerk-refusal';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
-import { retryableOnce, withTimeLimit } from '@baukit/async';
+import { createStuckWorkWatch, retryableOnce, withTimeLimit } from '@baukit/async';
 import { Clerk } from '@clerk/clerk-js';
 import type { LogoutOptions } from './session-events.js';
-import { refreshFailed, VENDOR_ANSWER_MS, VendorClient } from './vendor-session.js';
+import { refreshFailed, VENDOR_ANSWER_MS, VENDOR_STEP_MS, VendorClient } from './vendor-session.js';
 
 /** The client that the SDK makes up when it starts without an answer of Clerk and without a cookie. */
 const UNANSWERED_CLIENT_ID = 'client_init';
@@ -21,19 +21,18 @@ export interface ClerkWebConfig {
 export class ClerkWebClient extends VendorClient {
   private readonly sdk: Clerk;
   private readonly loaded = retryableOnce(() => this.load());
+  private readonly watchToken = createStuckWorkWatch(VENDOR_STEP_MS);
   /** Whether Clerk said who is signed in. An SDK that started without its answer reports nobody. */
   private answer: 'awaited' | 'missing' | 'given' = 'awaited';
-  /** The session of a sign-out that failed. The SDK drops its own reference before it asks Clerk. */
-  private held: Clerk['session'];
 
   public constructor(private readonly config: ClerkWebConfig) {
     super(`baukit-clerk:${config.publishableKey}`);
     this.sdk = new Clerk(config.publishableKey);
     this.sdk.addListener(({ user }) => {
       const betweenSessions = user === undefined;
-      const isUnanswered = user === null && this.answer !== 'given';
-      if (betweenSessions || isUnanswered) return;
-      this.follow(user);
+      const isUnproven = user === null && !this.isSignedOut();
+      if (betweenSessions || isUnproven) return;
+      this.local.follow(user?.id);
     });
   }
 
@@ -54,7 +53,7 @@ export class ClerkWebClient extends VendorClient {
   public async login(): Promise<void> {
     try {
       await withTimeLimit(this.loaded(), VENDOR_ANSWER_MS);
-      this.local.reopen(this.sdk.user?.id);
+      this.local.reopen((this.sdk.user ?? this.session()?.user)?.id);
       const { redirectUri } = this.config;
       await this.sdk.redirectToSignIn({
         signInForceRedirectUrl: redirectUri,
@@ -80,7 +79,7 @@ export class ClerkWebClient extends VendorClient {
     );
     if (this.local.user !== user) return undefined;
     if (token == null) {
-      this.local.expire('refresh_rejected');
+      this.local.refuse();
       return undefined;
     }
     return token;
@@ -94,46 +93,44 @@ export class ClerkWebClient extends VendorClient {
   public logout(options: Pick<LogoutOptions, 'onSignedOut'> = {}): Promise<boolean> {
     return this.local.signOut({
       load: this.loaded,
-      end: () => {
-        this.held = this.session();
-        return this.sdk.signOut(() => {
+      end: () =>
+        this.sdk.signOut(() => {
           this.assertEnded();
-        });
-      },
-      ended: () => this.answer === 'given' && this.sdk.user === null,
+        }),
+      ended: () => this.isSignedOut(),
       leave: async () => {
-        this.held = undefined;
         await options.onSignedOut?.();
         await this.sdk.navigate(this.config.redirectUri);
       },
     });
   }
 
-  private follow(user: Clerk['user']): void {
-    if (user === null) this.held = undefined;
-    this.local.follow(user?.id);
-  }
-
   /** Offline, the SDK would otherwise report an empty client, or return without being loaded. */
   private async load(): Promise<void> {
-    if (this.answer === 'missing') await this.askAgain();
-    else await this.sdk.load({ experimental: { rethrowOfflineNetworkErrors: true } });
+    const answer =
+      this.answer === 'missing'
+        ? this.sdk.__internal_reloadInitialResources()
+        : this.sdk.load({ experimental: { rethrowOfflineNetworkErrors: true } });
+    await withTimeLimit(answer, VENDOR_STEP_MS);
     const isMadeUp = this.sdk.user == null && this.sdk.client?.id === UNANSWERED_CLIENT_ID;
     if (isMadeUp) this.answer = 'missing';
     if (!this.sdk.loaded || isMadeUp) throw refreshFailed();
+    await this.activate();
     this.answer = 'given';
-    if (this.sdk.user === null) this.follow(null);
+    if (this.isSignedOut()) this.local.follow(undefined);
   }
 
   /** An SDK that started without an answer of Clerk does not sign in the session of a later one. */
-  private async askAgain(): Promise<void> {
-    await this.sdk.__internal_reloadInitialResources();
+  private async activate(): Promise<void> {
     const { client, session } = this.sdk;
     if (session != null || client === undefined) return;
     const { lastActiveSessionId, signedInSessions } = client;
     const next =
       signedInSessions.find(({ id }) => id === lastActiveSessionId) ?? signedInSessions[0];
-    if (next !== undefined) await this.sdk.setActive({ session: next.id });
+    if (next === undefined) return;
+    await withTimeLimit(this.sdk.setActive({ session: next.id }), VENDOR_STEP_MS, () => {
+      next.clearCache();
+    });
   }
 
   /** Resolves `false` when Clerk answered that the browser has no session. */
@@ -150,26 +147,47 @@ export class ClerkWebClient extends VendorClient {
     }
   }
 
-  /** Resolves `undefined` when Clerk refuses the session or the account changed meanwhile. */
+  /**
+   * Resolves `undefined` when Clerk refuses the session or the account changed meanwhile. The SDK shares
+   * a running request with every later call and drops the late answer of one that left its cache. So a
+   * request leaves the cache only when it gets no answer at all.
+   */
   private async requestToken(
     skipCache: boolean,
     isCurrent: () => boolean,
   ): Promise<string | null | undefined> {
     const { jwtTemplate: template } = this.config;
-    const token = this.session()?.getToken({
+    const session = this.session();
+    const token = session?.getToken({
       skipCache,
       ...(template === undefined ? {} : { template }),
     });
+    if (token === undefined) return undefined;
+    this.watchToken(token, () => {
+      session?.clearCache();
+    });
     try {
-      return await (token && withTimeLimit(token, VENDOR_ANSWER_MS));
+      return await withTimeLimit(token, VENDOR_ANSWER_MS);
     } catch (cause) {
       if (!isCurrent() || isClerkSessionRefusal(cause)) return undefined;
       throw refreshFailed();
     }
   }
 
+  /**
+   * The SDK drops its own session before it asks Clerk to end it, and when Clerk cannot confirm it. Until
+   * Clerk ends the session, the client still lists it.
+   */
   private session(): Clerk['session'] {
-    return this.sdk.session ?? this.held;
+    const { user } = this.local;
+    const isOfUser = (session: { readonly user: { readonly id: string } | null }): boolean =>
+      user !== undefined && session.user?.id === user;
+    return this.sdk.session ?? this.sdk.client?.signedInSessions.find(isOfUser);
+  }
+
+  /** The SDK also reports nobody while Clerk gave no answer, and while the session still exists. */
+  private isSignedOut(): boolean {
+    return this.answer === 'given' && this.sdk.user === null && this.session() == null;
   }
 
   /** The SDK reports a sign-out also when it could not reach Clerk, and then keeps its sessions. */

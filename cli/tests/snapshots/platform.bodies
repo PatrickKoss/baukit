@@ -1748,7 +1748,7 @@ Use TalkBack on Android and VoiceOver on iOS for important workflows when the en
 
 Simulator and emulator checks are useful, but they do not replace the project's physical-device release protocol. Record screen-reader checks on a simulator separately from physical-device evidence, and state the remaining gap in the audit report.
 
-=== 739 .dockerignore
+=== 764 .dockerignore
 .git
 .env
 .quality-gate
@@ -1764,8 +1764,9 @@ backend/fuzz/**/Cargo.lock
 mobile/**/node_modules
 mobile/**/.expo
 mobile/**/expo-env.d.ts
-mobile/**/android
-mobile/**/ios
+mobile/android
+mobile/ios
+mobile/modules/*/android/build
 mobile/**/ios-build
 mobile/**/.qa
 mobile/**/maestro-debug
@@ -11878,6 +11879,53 @@ for (const theme of THEMES) {
     }
   });
 }
+
+=== 1767 web/e2e/stack/activity.spec.ts
+import { expect, type Locator, type Page } from '@playwright/test';
+
+import { apiUrl } from './session';
+import { test } from './signed-in';
+
+const CREATED = 201;
+
+function entry(page: Page, what: string): Locator {
+  return page
+    .getByRole('region', { name: 'Entries' })
+    .getByRole('listitem')
+    .filter({ hasText: what });
+}
+
+test('the activity names a new API token and what it did', async ({ page, request }) => {
+  await page.goto('/settings/permissions');
+  await page.getByRole('button', { name: 'New token' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Create an API token' });
+  await dialog.getByLabel('Token name').fill('Backup');
+  await dialog.getByLabel('Create and change items').check();
+  await dialog.getByRole('button', { name: 'Create token' }).click();
+  await expect(page.getByRole('heading', { name: 'Your new token Backup' })).toBeVisible();
+  const token = await page.locator('code').innerText();
+
+  const created = await request.post(`${apiUrl}/items`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { name: 'Written by the token' },
+  });
+  expect(created.status()).toBe(CREATED);
+
+  await page.goto('/settings/activity');
+  await expect(entry(page, 'API token created, "Backup".')).toContainText('by you.');
+  await expect(entry(page, 'Item created, "Written by the token".')).toContainText(
+    'by you with the API token Backup.',
+  );
+});
+
+test('the activity of a new account is empty', async ({ page }) => {
+  await page.goto('/settings/activity');
+  const entries = page.getByRole('region', { name: 'Entries' });
+  await expect(
+    entries.getByText('Nothing here yet. Changes appear here from now on.'),
+  ).toBeVisible();
+  await expect(entries.getByRole('listitem')).toHaveCount(0);
+});
 
 === 745 web/e2e/stack/global-setup.ts
 import { chromium, type FullConfig } from '@playwright/test';
