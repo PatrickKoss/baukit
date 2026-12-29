@@ -24,6 +24,8 @@ const CONFIRMED: ProfileErasureStage = 'confirmed';
 
 /** Keeps the marks in a key-value storage of the device. */
 export class StoredProfileErasureMarkers implements ProfileErasureMarkerStore {
+  private readonly pending = new Map<string, Promise<void>>();
+
   public constructor(
     private readonly storage: ErasureMarkerStorage,
     /** The storage key of a subject. Digest the subject when the key can be read by others. */
@@ -32,8 +34,10 @@ export class StoredProfileErasureMarkers implements ProfileErasureMarkerStore {
 
   public async mark(subject: string, stage: ProfileErasureStage): Promise<void> {
     const key = await this.keyOf(subject);
-    if (stage !== CONFIRMED && (await this.storage.get(key)) === CONFIRMED) return;
-    await this.storage.set(key, stage);
+    return this.enqueue(key, async () => {
+      if (stage !== CONFIRMED && (await this.storage.get(key)) === CONFIRMED) return;
+      await this.storage.set(key, stage);
+    });
   }
 
   public async stageOf(subject: string): Promise<ProfileErasureStage | undefined> {
@@ -43,7 +47,22 @@ export class StoredProfileErasureMarkers implements ProfileErasureMarkerStore {
   }
 
   public async clear(subject: string): Promise<void> {
-    await this.storage.delete(await this.keyOf(subject));
+    const key = await this.keyOf(subject);
+    return this.enqueue(key, () => this.storage.delete(key));
+  }
+
+  private enqueue(key: string, work: () => Promise<void>): Promise<void> {
+    const previous = this.pending.get(key) ?? Promise.resolve();
+    const run = previous.then(work);
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.pending.set(key, settled);
+    void settled.then(() => {
+      if (this.pending.get(key) === settled) this.pending.delete(key);
+    });
+    return run;
   }
 }
 

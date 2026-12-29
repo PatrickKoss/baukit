@@ -31,6 +31,15 @@ describe.each([
     await expect(store.stageOf('b')).resolves.toBeUndefined();
   });
 
+  it('never replace confirmed with asked when both marks run together', async () => {
+    const stored = new Map<string, string>();
+    const store = open(stored);
+
+    await Promise.all([store.mark('a', 'asked'), store.mark('a', 'confirmed')]);
+
+    await expect(open(stored).stageOf('a')).resolves.toBe('confirmed');
+  });
+
   it('are gone after a clear, also when there was none', async () => {
     const store = open(new Map());
     await store.clear('a');
