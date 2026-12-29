@@ -1748,7 +1748,7 @@ Use TalkBack on Android and VoiceOver on iOS for important workflows when the en
 
 Simulator and emulator checks are useful, but they do not replace the project's physical-device release protocol. Record screen-reader checks on a simulator separately from physical-device evidence, and state the remaining gap in the audit report.
 
-=== 739 .dockerignore
+=== 764 .dockerignore
 .git
 .env
 .quality-gate
@@ -1764,8 +1764,9 @@ backend/fuzz/**/Cargo.lock
 mobile/**/node_modules
 mobile/**/.expo
 mobile/**/expo-env.d.ts
-mobile/**/android
-mobile/**/ios
+mobile/android
+mobile/ios
+mobile/modules/*/android/build
 mobile/**/ios-build
 mobile/**/.qa
 mobile/**/maestro-debug

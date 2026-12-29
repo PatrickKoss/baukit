@@ -377,7 +377,8 @@ crates and packages your product uses.
     - Copy the folder `mobile/modules/recent-apps-picture/`. It hides the app's picture in Android's list of recent apps
       while the secret of a new token is on the screen. In `mobile/.gitignore`, change `android/` to `/android/` and
       `ios/` to `/ios/`, and add `/modules/*/android/build/`. With the old lines Git ignores the Kotlin code of the
-      module. Add `src/permissions/recent-apps.android.ts!` to `entry` in `mobile/knip.json`.
+      module. Copy the root `.dockerignore`, which leaves out the same paths. Add
+      `src/permissions/recent-apps.android.ts!` to `entry` in `mobile/knip.json`.
       Copy `build-android.sh`, `build-ios.sh` and `test_android.py` from `mobile/scripts/qa/` too: a changed file
       in `mobile/modules/` now starts a new prebuild.
     - Add `expo-clipboard` 57.0.2 to `mobile/package.json`. It and the folder above are native code, so build and release
@@ -614,6 +615,8 @@ crates and packages your product uses.
       Without `issuedAt` the code still compiles, but the first attempt waits at least 10 seconds from the call, also
       for a session that has already expired.
     - With a web build of the mobile app, copy `mobile/src/sign-in/browser-client.ts`.
+    - Clerk products with a mobile app: copy `mobile/src/sign-in/production.test.tsx`. The adapter reads
+      `signedInSessions` of Clerk's client now, and the old test double has none.
     - `expiresAt` of a Clerk or WorkOS session is now a time of the device clock. For the time of the server, read
       `tokenTiming(token).expiresAt`.
     - A test that expects a renewal at once needs an `issuedAt` at least 10 seconds in the past.
