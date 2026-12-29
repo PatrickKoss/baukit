@@ -117,6 +117,16 @@ async fn a_put_never_replaces_an_object() {
 }
 
 #[tokio::test]
+async fn clock_skew_is_told_apart_from_a_refused_key() {
+    let skewed = s3_error("403 Forbidden", "RequestTimeTooSkewed");
+    let error = read(skewed).await;
+    assert!(
+        matches!(error, ArchiveError::Unavailable(_)),
+        "expected Unavailable for RequestTimeTooSkewed, got {error:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_short_or_wrong_read_is_an_error() {
     let cut = PART.trim_end_matches("cd").to_owned();
     let error = read(cut).await;

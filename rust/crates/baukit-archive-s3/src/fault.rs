@@ -8,6 +8,7 @@ use thiserror::Error;
 const MAX_CODE_LEN: usize = 64;
 const NO_SUCH_KEY: &str = "NoSuchKey";
 const REQUEST_TIMEOUT: &str = "RequestTimeout";
+const REQUEST_TIME_TOO_SKEWED: &str = "RequestTimeTooSkewed";
 
 /// Why a request to the bucket failed: the cause inside an [`ArchiveError`].
 ///
@@ -64,6 +65,9 @@ impl S3Fault {
                 (StatusCode::NOT_FOUND, Some(NO_SUCH_KEY)) => ArchiveError::NotFound,
                 (StatusCode::PRECONDITION_FAILED, _) => ArchiveError::AlreadyExists,
                 (StatusCode::RANGE_NOT_SATISFIABLE, _) => ArchiveError::OutOfRange,
+                (StatusCode::FORBIDDEN, Some(REQUEST_TIME_TOO_SKEWED)) => {
+                    ArchiveError::Unavailable(Box::new(self))
+                }
                 (StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN, _) => {
                     ArchiveError::Denied(Box::new(self))
                 }
