@@ -98,6 +98,7 @@ case "${1:-}" in
   logs) print_device_log "${2:-}" ;;
   version) emulator_version ;;
   devices) check_devices ;;
+  capacity) python3 "$scripts/android-adb.py" --spare-capacity ;;
   keyboard) run_adb --warm-keyboard "$adb" "$2" ;;
   attached) run_adb --attached "$adb" "$2" ;;
   connect) exec bash "$scripts/android-env.sh" reverse "$2" ;;

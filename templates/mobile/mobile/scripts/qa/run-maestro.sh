@@ -5,6 +5,11 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 mobile_dir="$root/mobile"
 platform="${1:-}"
 android_engine=""
+google_only_tag=google-only
+google_shard_in_split=1
+engine_tags=()
+first_shard=0
+split_results="${BAUKIT_QA_SPLIT_RESULTS:-}"
 state_dir="${BAUKIT_QA_STATE_DIR:-$mobile_dir/.qa}"
 api_port="${BAUKIT_QA_API_PORT:-{{ context.qa_ports.api }}}"
 {% if context.auth_enabled %}keycloak_port="${BAUKIT_QA_KEYCLOAK_PORT:-{{ context.qa_ports.keycloak }}}"
@@ -49,6 +54,15 @@ case "$platform" in
     export BAUKIT_QA_ANDROID_ENGINE
     android_engine="$(bash "$android" version)"
     echo "$android_engine"
+    if [[ -n "$split_results" ]]; then
+      debug_dir="$debug_dir/split/$BAUKIT_QA_ANDROID_ENGINE"
+      if [[ "$BAUKIT_QA_ANDROID_ENGINE" == google ]]; then
+        engine_tags=(--include-tags "$google_only_tag")
+        first_shard=$google_shard_in_split
+      else
+        engine_tags=(--exclude-tags "$google_only_tag")
+      fi
+    fi
     ;;
   ios)
     state_file="$state_dir/ios-udid"
@@ -103,8 +117,15 @@ cd "$mobile_dir"
 count() { echo "$#"; }
 
 # Maestro 2.8.0 ignores --include-tags and --exclude-tags for a single flow file.
+filter_flows() { python3 "$mobile_dir/scripts/qa/maestro-tags.py" "$@"; }
+
 select_tagged_flows() {
-  python3 "$mobile_dir/scripts/qa/maestro-tags.py" "$@" -- "${qa_maestro_args[@]}"
+  local selected
+  local -a admitted
+  selected="$(filter_flows "$@" -- "${qa_maestro_args[@]}")" || return
+  [[ -n "${engine_tags[*]:-}" ]] || { echo "$selected"; return 0; }
+  mapfile -t admitted <<<"$selected"
+  filter_flows "${admitted[@]}" -- "${engine_tags[@]}"
 }
 
 hooked_flows() {
@@ -142,9 +163,28 @@ planned_flows() {
 
 check_left_out_flows() {
   local -a running options=()
+  [[ -z "$split_results" ]] || return 0
   mapfile -t running <<<"$1"
   [[ "${BAUKIT_QA_MAESTRO_PARTIAL:-0}" != 1 || -n "${BAUKIT_GATE_STEP:-}" ]] || options=(--partial)
   python3 "$mobile_dir/scripts/qa/maestro-left-out.py" "${options[@]}" "${running[@]}" -- "${qa_maestro_left_out[@]}"
+}
+
+split_over_engines() {
+  local tagged untagged="" status=0
+  local -a google_flows other_flows=()
+  [[ "$platform" == android && "$BAUKIT_QA_ANDROID_ENGINE" != google && -z "$split_results" ]] || return 0
+  tagged="$(filter_flows "$@" -- --include-tags "$google_only_tag" 2>/dev/null)" || status=$?
+  ((status != no_tagged_flow_status)) || return 0
+  ((status == 0)) || { filter_flows "$@" -- --include-tags "$google_only_tag" >/dev/null; exit "$status"; }
+  [[ -z "${qa_maestro_shards[*]:-}" ]] || {
+    echo "qa: qa_maestro_shards cannot run flows with the tag $google_only_tag beside $BAUKIT_QA_ANDROID_ENGINE; name the flows in qa_maestro_flows" >&2
+    exit 2
+  }
+  untagged="$(filter_flows "$@" -- --exclude-tags "$google_only_tag" 2>/dev/null)" || true
+  mapfile -t google_flows <<<"$tagged"
+  [[ -z "$untagged" ]] || mapfile -t other_flows <<<"$untagged"
+  exec bash "$mobile_dir/scripts/qa/run-maestro-split.sh" \
+    "$BAUKIT_QA_ANDROID_ENGINE" "${other_flows[@]}" -- "${google_flows[@]}"
 }
 
 mapfile -t hooked < <(hooked_flows | grep -v '^$')
@@ -155,6 +195,8 @@ mapfile -t flows < <(find .maestro -maxdepth 1 -type f \( -name '*.yaml' -o -nam
 }
 planned="$(planned_flows)" || exit
 check_left_out_flows "$planned" || exit
+mapfile -t planned_list <<<"$planned"
+split_over_engines "${planned_list[@]}"
 
 evidence_dir=""
 logcat_start_seconds=10
@@ -285,6 +327,7 @@ report_android_engine() {
   [[ -n "$android_engine" ]] || return 0
   for directory in "$debug_dir" "${BAUKIT_GATE_TEST_REPORT_DIR:-}"; do
     [[ -n "$directory" ]] || continue
+    [[ -z "$split_results" || "$directory" == "$debug_dir" ]] || continue
     mkdir -p "$directory"
     echo "$android_engine" >"$directory/android-engine.txt"
   done
@@ -303,6 +346,7 @@ trap 'finish_run 129' HUP
 trap 'finish_run 130' INT
 trap 'finish_run 143' TERM
 rm -f "$debug_dir"/maestro-output*.log* "$debug_dir"/shard-*/maestro-output*.log*
+[[ -n "$split_results" ]] || rm -rf "$debug_dir/split" "$debug_dir/maestro-summary.txt"
 report_android_engine
 start_device_evidence
 warm_keyboards
@@ -498,6 +542,13 @@ foreign_offline_at_session() {
 }
 
 run_maestro() {
+  local status=0
+  run_flow "$@" || status=$?
+  [[ -z "$split_results" ]] || printf '%s\t%s\n' "$status" "${!#}" >>"$split_results"
+  return "$status"
+}
+
+run_flow() {
   local status=0 serial state maestro_log
   local -a maestro_command
   maestro_log="$(flow_log "$1")"
@@ -535,8 +586,10 @@ set_maestro_on() {
 
 # Maestro sets MAESTRO_SHARD_ID to 1 and drops a value from --env unless it shards the run itself:
 # https://github.com/mobile-dev-inc/Maestro/blob/cli-2.13.0/maestro-orchestra-models/src/main/java/maestro/orchestra/util/Env.kt
-set_shard_env() {
-  shard_env=(--env "BAUKIT_QA_SHARD_ID=$(($1 + 1))" --env "BAUKIT_QA_SHARD_INDEX=$1")
+use_shard() {
+  local shard=$(($1 + first_shard))
+  shard_env=(--env "BAUKIT_QA_SHARD_ID=$((shard + 1))" --env "BAUKIT_QA_SHARD_INDEX=$shard")
+  qa_maestro_env "$shard"
 }
 
 # Tells the gate how many flows ran. Outside a gate step it does nothing.
@@ -786,8 +839,7 @@ renew_qa_session_bootstrap() {
 {% endif %}
 run_declared_shard() {
   local index="$1" debug_dir="$2/shard-$1" window
-  set_shard_env "$index"
-  qa_maestro_env "$index"
+  use_shard "$index"
   mkdir -p "$debug_dir"
   window="$(stall_window "${qa_maestro_shards[index]}" "${qa_maestro_shards[index]}")" ||
     fail_device "${devices[index]}" "$?"
@@ -828,8 +880,7 @@ run_device_flows() {
     ((status == 0)) || fail_device "${devices[index]}" "$status"
     mapfile -t device_flows <<<"$selected"
   fi
-  set_shard_env "$index"
-  qa_maestro_env "$index"
+  use_shard "$index"
   mkdir -p "$debug_dir"
   for flow in "${device_flows[@]}"; do
     window="$(stall_window "$flow" "$flow")" || fail_device "${devices[index]}" "$?"
@@ -868,8 +919,7 @@ if [[ -n "${qa_maestro_shards[*]:-}" ]]; then
   run_declared_shards
   exit $?
 fi
-set_shard_env 0
-qa_maestro_env 0
+use_shard 0
 mkdir -p "$debug_dir"
 cd "$mobile_dir"
 selected="$(select_tagged_flows "${flows[@]}")" || exit
@@ -922,8 +972,7 @@ run_round_robin_shard() {
   for ((flow_index = index; flow_index < flow_count; flow_index += shards)); do
     shard_flows+=("${flows[flow_index]}")
   done
-  set_shard_env "$index"
-  qa_maestro_env "$index"
+  use_shard "$index"
   mkdir -p "$debug_dir/shard-$index"
   run_flows "$device" "during the sharded run" "$debug_dir/shard-$index" "${shard_flows[@]}" ||
     fail_device "$device" "$?"

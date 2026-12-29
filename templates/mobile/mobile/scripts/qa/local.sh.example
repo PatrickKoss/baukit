@@ -39,7 +39,8 @@
 #
 # Flows read ${BAUKIT_QA_SHARD_ID} (1, 2, ...) and ${BAUKIT_QA_SHARD_INDEX} (0, 1, ...) to pick a user of their own
 # for each device. Both are 1 and 0 in a run on one device. Maestro's MAESTRO_SHARD_ID is always 1 here, because every
-# device gets its own maestro process.
+# device gets its own maestro process. When apksim runs beside google for the flows with the tag google-only, the
+# device of google has 2 and 1.
 #
 # run-maestro.sh starts Maestro once per flow. Each flow keeps its output in debug_dir/maestro-output-<flow>.log, on several
 # devices in debug_dir/shard-<index>/. BAUKIT_QA_MAESTRO_DEADLINE_SECONDS (no default) limits each flow, not the whole run.
