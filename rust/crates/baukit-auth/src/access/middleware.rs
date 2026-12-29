@@ -16,7 +16,7 @@ use crate::{
 /// Add it with `Router::route_layer` to the outermost router, after the last route and inside
 /// [`establish_principal`](crate::establish_principal) and CORS. The caller comes from the request
 /// extensions when an outer layer put one there, else from the [`Principal`]. The handler finds it in
-/// the extensions.
+/// the extensions, with the permissions of the rule in [`Caller::needed`].
 ///
 /// An OAuth client whose stored grant lacks a permission gets `403 grant_required`, because only the
 /// user can add it. Every other caller without the right gets `403 permission_denied`. Add
@@ -50,7 +50,8 @@ pub async fn enforce_access(
         return refusal.into_response();
     }
     if let Some(caller) = caller {
-        request.extensions_mut().insert(caller);
+        let needed = rule.and_then(Access::needed).unwrap_or_default();
+        request.extensions_mut().insert(caller.with_needed(needed));
     }
     next.run(request).await
 }
@@ -225,6 +226,61 @@ mod tests {
                 expected,
                 "{method} {path} {caller:?}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_handler_sees_what_the_matched_rule_needs_and_not_what_the_caller_may() {
+        const NEEDED: &str = "/notes/{id}";
+        let document = serde_json::from_value(json!({
+            "openapi": "3.1.0",
+            "info": {"title": "Fixture", "version": "1"},
+            "paths": {},
+        }))
+        .expect("document");
+        let table = AccessTable::new(
+            &[
+                (Method::GET, NEEDED, Access::Granted(&[NOTES_READ])),
+                (
+                    Method::DELETE,
+                    NEEDED,
+                    Access::Granted(&[NOTES_DELETE, NOTES_READ]),
+                ),
+                (Method::POST, NEEDED, Access::SessionOnly),
+            ],
+            &document,
+        )
+        .expect("table");
+        let needed = |Extension(caller): Extension<Caller>| async move {
+            serde_json::to_string(&caller.needed()).expect("JSON")
+        };
+        let app = Router::new()
+            .route(NEEDED, get(needed).delete(needed).post(needed))
+            .route_layer(middleware::from_fn_with_state(table, enforce_access));
+        let session = Principal::new("alice").with_session();
+        let agent =
+            Principal::new("alice").with_scopes(["notes:read", "notes:delete", "pages:fetch"]);
+        let stale = Caller::from_principal(&agent).with_needed(&[PAGES_FETCH]);
+        for (method, caller, expected) in [
+            (Method::GET, stale.clone(), r#"["notes:read"]"#),
+            (Method::DELETE, stale, r#"["notes:delete","notes:read"]"#),
+            (
+                Method::POST,
+                Caller::from_principal(&session).with_needed(&[PAGES_FETCH]),
+                "null",
+            ),
+        ] {
+            let mut request = Request::builder()
+                .method(method)
+                .uri("/notes/1")
+                .body(Body::empty())
+                .expect("request");
+            request.extensions_mut().insert(caller);
+            let response = app.clone().oneshot(request).await.expect("response");
+            let body = to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("body");
+            assert_eq!(body, expected);
         }
     }
 

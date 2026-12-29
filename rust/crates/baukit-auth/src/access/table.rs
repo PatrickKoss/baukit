@@ -231,7 +231,26 @@ impl AccessTable {
             .copied()
     }
 
-    pub(super) fn rule(&self, method: &Method, path: &str) -> Option<Access> {
+    /// Returns the rule of a route, or `None` when the table has none, so refuse the request then.
+    ///
+    /// `path` is the path as the router matches it, such as `/v1/notes/{id}`, with the prefix of a nested
+    /// router. Take it from [`MatchedPath`](axum::extract::MatchedPath), not from the URI. `HEAD` has the
+    /// rule of `GET` when it has none of its own.
+    ///
+    /// ```
+    /// use axum::http::Method;
+    /// use baukit_auth::access::{Access, AccessTable, Permission};
+    ///
+    /// fn needs_write_check(table: &AccessTable, method: &Method, matched_path: &str) -> bool {
+    ///     const NOTES_WRITE: Permission = Permission::new("notes:write");
+    ///     table
+    ///         .rule(method, matched_path)
+    ///         .and_then(Access::needed)
+    ///         .is_none_or(|needed| needed.contains(&NOTES_WRITE))
+    /// }
+    /// ```
+    #[must_use]
+    pub fn rule(&self, method: &Method, path: &str) -> Option<Access> {
         let methods = self.0.get(path)?;
         let declared = |wanted: &Method| {
             methods
@@ -361,6 +380,35 @@ mod tests {
             &document,
         )
         .expect("every operation has a rule");
+    }
+
+    #[test]
+    fn a_rule_is_found_by_method_and_matched_path_only() {
+        const DELETE: Access = Access::Granted(&[Permission::new("notes:delete")]);
+        let table = AccessTable::new(
+            &[
+                (Method::GET, "/v1/notes/{id}", READ),
+                (Method::DELETE, "/v1/notes/{id}", DELETE),
+                (Method::GET, "/healthz", Access::Public),
+                (Method::GET, "/v1/export", READ),
+                (Method::HEAD, "/v1/export", Access::SessionOnly),
+            ],
+            &document(&json!({})),
+        )
+        .expect("table");
+        for (method, path, expected) in [
+            (Method::GET, "/v1/notes/{id}", Some(READ)),
+            (Method::HEAD, "/v1/notes/{id}", Some(READ)),
+            (Method::DELETE, "/v1/notes/{id}", Some(DELETE)),
+            (Method::GET, "/healthz", Some(Access::Public)),
+            (Method::HEAD, "/v1/export", Some(Access::SessionOnly)),
+            (Method::POST, "/v1/notes/{id}", None),
+            (Method::GET, "/v1/notes/7", None),
+            (Method::GET, "/notes/{id}", None),
+            (Method::GET, "/v1/unknown", None),
+        ] {
+            assert_eq!(table.rule(&method, path), expected, "{method} {path}");
+        }
     }
 
     #[test]

@@ -59,6 +59,16 @@ function createDialogStyles(theme: AppTheme) {
       padding: theme.space.medium,
       width: '100%',
     },
+    chosen: {
+      alignItems: 'center',
+      borderBottomWidth: 1,
+      borderColor: theme.color.border,
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: theme.space.small,
+      justifyContent: 'space-between',
+      paddingBottom: theme.space.small,
+    },
     field: { gap: theme.space.small },
     label: { color: theme.color.text, fontSize: 16, fontWeight: '600' },
     input: {
@@ -78,6 +88,8 @@ function createDialogStyles(theme: AppTheme) {
       gap: theme.space.small,
       minHeight: TOUCH_TARGET,
     },
+    disabled: { opacity: 0.5 },
+    checkLabel: { flexShrink: 1 },
     checkText: { color: theme.color.text, flexShrink: 1, fontSize: 16 },
     box: {
       alignItems: 'center',

@@ -22,6 +22,11 @@ const REFUSED: &[&str] = &[
     "UPDATE consent_records SET decision = 'granted'",
     "UPDATE baukit_activity_entries SET action = 'account.login'",
     "UPDATE baukit_activity_feeds SET owner_id = feed",
+    "INSERT INTO baukit_audit_archive_chains (tenant_id, kind) VALUES ('other', 'main')",
+    "UPDATE baukit_audit_archive_segments SET status = 'abandoned'",
+    "DELETE FROM baukit_audit_archive_objects",
+    "DELETE FROM baukit_audit_archived_consents",
+    "UPDATE baukit_audit_archive_owners SET bound = true",
 {% endif %}];
 
 async fn refusal(pool: &PgPool, statement: &'static str) -> Result<Option<String>, sqlx::Error> {

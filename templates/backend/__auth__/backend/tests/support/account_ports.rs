@@ -393,6 +393,12 @@ impl PendingActionStore for TestPendingActions {
 pub enum TestActivityLog {
     InMemory(MemoryActivityLog),
     Postgres(PostgresActivityLog),
+    /// Fails every call.
+    Failing,
+}
+
+fn activity_outage() -> ActivityError {
+    ActivityError::Store("the activity log is down".into())
 }
 
 impl ActivityLog for TestActivityLog {
@@ -404,6 +410,7 @@ impl ActivityLog for TestActivityLog {
         match self {
             Self::InMemory(log) => log.record(activity, at).await,
             Self::Postgres(log) => log.record(activity, at).await,
+            Self::Failing => Err(activity_outage()),
         }
     }
 
@@ -416,6 +423,7 @@ impl ActivityLog for TestActivityLog {
         match self {
             Self::InMemory(log) => log.list(owner, filter, page).await,
             Self::Postgres(log) => log.list(owner, filter, page).await,
+            Self::Failing => Err(activity_outage()),
         }
     }
 
@@ -423,6 +431,7 @@ impl ActivityLog for TestActivityLog {
         match self {
             Self::InMemory(log) => log.forget(owner).await,
             Self::Postgres(log) => log.forget(owner).await,
+            Self::Failing => Err(activity_outage()),
         }
     }
 
@@ -434,6 +443,7 @@ impl ActivityLog for TestActivityLog {
         match self {
             Self::InMemory(log) => log.delete_expired(now, limit).await,
             Self::Postgres(log) => log.delete_expired(now, limit).await,
+            Self::Failing => Err(activity_outage()),
         }
     }
 }

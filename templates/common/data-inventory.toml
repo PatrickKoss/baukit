@@ -314,6 +314,90 @@ payload_digest = { category = "operational", personal = false }
 prev_hash = { category = "operational", personal = false }
 hash = { category = "operational", personal = false }
 
+[tables.baukit_audit_archive_chains]
+purpose = "audit"
+retention = "for the life of the deployment; one row for each audit chain"
+
+[tables.baukit_audit_archive_chains.columns]
+tenant_id = { category = "operational", personal = false }
+kind = { category = "operational", personal = false }
+oldest_at = { category = "operational", personal = false }
+first_seq = { category = "operational", personal = false }
+first_prev_hash = { category = "operational", personal = false }
+not_before = { category = "operational", personal = false }
+checked_at = { category = "operational", personal = false }
+checked_to = { category = "operational", personal = false }
+check_result = { category = "operational", personal = false }
+read_failed_at = { category = "operational", personal = false }
+
+[tables.baukit_audit_archive_segments]
+purpose = "audit"
+retention = "empty until an archive for old audit entries is configured; then until the objects of the segment are deleted"
+
+[tables.baukit_audit_archive_segments.columns]
+id = { category = "identifier", personal = false }
+kind = { category = "operational", personal = false }
+tenant_id = { category = "operational", personal = false }
+status = { category = "operational", personal = false }
+stores = { category = "operational", personal = false }
+deadline = { category = "operational", personal = false }
+first_seq = { category = "operational", personal = false }
+last_seq = { category = "operational", personal = false }
+first_prev_hash = { category = "operational", personal = false }
+last_hash = { category = "operational", personal = false }
+first_at = { category = "operational", personal = false }
+last_at = { category = "operational", personal = false }
+ended_at = { category = "operational", personal = false }
+
+[tables.baukit_audit_archive_objects]
+purpose = "audit"
+retention = "as long as the object it describes"
+
+[tables.baukit_audit_archive_objects.columns]
+segment = { category = "identifier", personal = false }
+part = { category = "operational", personal = false }
+length = { category = "operational", personal = false }
+sha256 = { category = "operational", personal = false }
+last_at = { category = "operational", personal = false }
+removing = { category = "operational", personal = false }
+consents = { category = "operational", personal = false }
+checked_at = { category = "operational", personal = false }
+check_result = { category = "operational", personal = false }
+read_failed_at = { category = "operational", personal = false }
+
+[tables.baukit_audit_archived_consents]
+purpose = "audit"
+retention = "empty until an archive for old audit entries is configured; then 3 years after the consent ends"
+legal_basis = "Art. 6(1)(f) GDPR"
+erasure = { exempt = "the rows hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so they no longer link to the person" }
+export = { exempt = "pseudonymous security records; the rows hold no data the user provided" }
+
+[tables.baukit_audit_archived_consents.columns]
+tenant_id = { category = "operational", personal = false }
+seq = { category = "operational", personal = false }
+subject = { category = "pseudonymous", personal = true }
+event_type = { category = "operational", personal = false }
+data_class = { category = "operational", personal = false }
+purpose = { category = "operational", personal = true }
+change = { category = "operational", personal = true }
+occurred_at = { category = "operational", personal = true }
+ended_at = { category = "operational", personal = true }
+
+[tables.baukit_audit_archive_owners]
+purpose = "audit"
+retention = "empty until an archive for old audit entries is configured; then one row for each store"
+
+[tables.baukit_audit_archive_owners.columns]
+store = { category = "identifier", personal = false }
+owner = { category = "identifier", personal = false }
+bound = { category = "operational", personal = false }
+number = { category = "operational", personal = false }
+value = { category = "operational", personal = false }
+next_value = { category = "operational", personal = false }
+forgotten_to = { category = "operational", personal = false }
+origin = { category = "operational", personal = false }
+waits_until = { category = "operational", personal = false }
+
 [tables.baukit_activity_feeds]
 purpose = "activity"
 retention = "until the account is erased"

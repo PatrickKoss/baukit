@@ -1,5 +1,5 @@
 //! Tests of the three chains of a tenant together.
-use std::{error::Error, path::PathBuf};
+use std::error::Error;
 
 use baukit_audit::{
     Actor, AuditChain, AuditEvent, AuditLog, BillingChange, BillingReference, ChainVerification,
@@ -17,7 +17,7 @@ type TestError = Box<dyn Error + Send + Sync>;
 const PAGE: u32 = 100;
 
 async fn database() -> Result<(baukit_test::PostgresTestContainer, PgPool), TestError> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let migrations = crate::migrations::migrations()?;
     let container = baukit_test::start_postgres_with_migrations(migrations).await?;
     let pool = PgPool::connect(container.connection_url()).await?;
     Ok((container, pool))

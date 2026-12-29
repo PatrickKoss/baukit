@@ -70,7 +70,7 @@ pub use postgres::{PostgresClientGrantStore, erase_owner_client_grants};
 #[cfg(feature = "sqlx-postgres")]
 pub use recheck::{
     OwnTokenRow, RecheckError, recheck_credential, recheck_credential_objects, recheck_own_token,
-    reserve_spend,
+    recheck_started_job, reserve_spend,
 };
 
 /// Reference PostgreSQL schema of [`PostgresClientGrantStore`].

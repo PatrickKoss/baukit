@@ -5,12 +5,12 @@ use std::{collections::BTreeMap, sync::Arc};
 use axum::{http::StatusCode, response::IntoResponse as _};
 use baukit_audit::Via;
 use baukit_auth::{
-    access::{Caller, ChosenObjects, Permission, Touches},
+    access::{Caller, ChosenObjects, NeededPermissions, Permission, Touches},
     ask_first::AskFirstChange,
     chosen_objects::{CheckedObjects, ResourcesChange},
     client_grant::{
         ClientGrantChange, ClientGrantService, LimitChange, PostgresClientGrantStore, RecheckError,
-        recheck_credential, recheck_credential_objects,
+        recheck_credential, recheck_credential_objects, recheck_started_job,
     },
     credential_usage::Spend,
 };
@@ -304,6 +304,49 @@ async fn a_job_reads_the_choice_of_both_credential_kinds_again() -> Result<(), T
         );
         store_choice(&pool, via, "{}").await?;
         account.job(via, diary).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_started_job_of_a_limited_credential_names_its_objects() -> Result<(), TestError> {
+    let (_container, pool) = fixture().await?;
+    let account = Account::new(&pool).await?;
+    let (work, diary) = ([account.work], [account.diary]);
+    let client = account.assistant(&work).await?;
+    let (token, _, _) = token_caller(&pool, account.owner_id).await?;
+    let token_via = token.via().ok_or("a token")?;
+    let choice = serde_json::json!({ NOTEBOOK: work }).to_string();
+    store_choice(&pool, token_via, &choice).await?;
+    let stored: NeededPermissions = serde_json::from_value(serde_json::json!(["notes:write"]))?;
+    let clock = FixedClock(instant());
+    let mut connection = pool.acquire().await?;
+
+    for via in [client.via().ok_or("a grant")?, token_via] {
+        for needed in [Some(&stored), None] {
+            let mut answers = Vec::new();
+            for touched in [
+                &[][..],
+                &[Touches::new(NOTES_READ, &work)],
+                &[Touches::new(NOTES_WRITE, &diary)],
+                &[Touches::new(NOTES_WRITE, &work)],
+            ] {
+                let checked = recheck_started_job(
+                    &mut connection,
+                    account.owner_id,
+                    via,
+                    needed,
+                    &[NOTES_WRITE],
+                    touched,
+                    &clock,
+                );
+                answers.push(checked.await.map_err(|error| error.refusal_code()));
+            }
+            let unsupported = Err(Some("selection_unsupported"));
+            let expected = [unsupported, unsupported, Err(Some("not_found")), Ok(())];
+            assert_eq!(answers, expected, "{via:?} {needed:?}");
+        }
     }
     Ok(())
 }

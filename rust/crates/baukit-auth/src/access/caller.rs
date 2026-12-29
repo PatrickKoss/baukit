@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use baukit_audit::Via;
 
-use super::{ChosenObjects, Permission, Selection};
+use super::{ChosenObjects, NeededPermissions, Permission, Selection};
 use crate::{
     Principal,
     ask_first::MustAskFirst,
@@ -53,6 +53,7 @@ pub struct Caller {
     token: Rights,
     ask_first: BTreeSet<String>,
     chosen: ChosenObjects,
+    needed: Option<NeededPermissions>,
     has_stored_credential: bool,
     is_approved: bool,
     manage_url: Option<ManageUrl>,
@@ -86,6 +87,7 @@ impl Caller {
                 token: Rights::All,
                 ask_first: BTreeSet::new(),
                 chosen: ChosenObjects::default(),
+                needed: None,
                 has_stored_credential: false,
                 is_approved: false,
                 manage_url: None,
@@ -102,6 +104,7 @@ impl Caller {
             token: Rights::Only(principal.scopes().clone()),
             ask_first: grant.ask_first.clone(),
             chosen: grant.resources.clone(),
+            needed: None,
             has_stored_credential: true,
             is_approved: false,
             manage_url: None,
@@ -116,6 +119,7 @@ impl Caller {
             token: Rights::Only(permissions.clone()),
             ask_first: BTreeSet::new(),
             chosen: ChosenObjects::default(),
+            needed: None,
             has_stored_credential: false,
             is_approved: false,
             manage_url: None,
@@ -128,6 +132,7 @@ impl Caller {
     pub(crate) fn approved(via: Via, permissions: &BTreeSet<String>, approver: &Self) -> Self {
         Self {
             user: approver.user.clone(),
+            needed: NeededPermissions::of_names(permissions.iter().cloned()),
             has_stored_credential: true,
             is_approved: true,
             ..Self::agent(Some(via), permissions)
@@ -175,6 +180,28 @@ impl Caller {
     {
         self.token.limit_to(permissions);
         self
+    }
+
+    /// Remembers the permissions of the rule that let this caller in.
+    ///
+    /// [`enforce_access`](super::enforce_access) and the MCP router call it. Call it only in a
+    /// dispatcher of your own, with the permissions of the matched rule. It gives no right.
+    #[must_use]
+    pub fn with_needed(mut self, needed: &[Permission]) -> Self {
+        self.needed = NeededPermissions::of_rule(needed);
+        self
+    }
+
+    /// Returns the permissions that the matched rule needs from an agent, to store with a job that this
+    /// request starts.
+    ///
+    /// `None` when no rule was matched, or when the rule names no permission, as
+    /// [`Access::Public`](super::Access::Public) and
+    /// [`Access::SessionOnly`](super::Access::SessionOnly). Do not start a job for an agent then. An
+    /// approved [pending action](crate::pending_action) returns the permissions of the action.
+    #[must_use]
+    pub const fn needed(&self) -> Option<&NeededPermissions> {
+        self.needed.as_ref()
     }
 
     /// Returns whether the user, the grant and the token all allow `permission`.
@@ -457,6 +484,7 @@ mod tests {
                 token: token.clone(),
                 ask_first: BTreeSet::new(),
                 chosen: chosen.clone(),
+                needed: None,
                 has_stored_credential: false,
                 is_approved: false,
                 manage_url: None,

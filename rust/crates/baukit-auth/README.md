@@ -352,7 +352,8 @@ it, because a preflight request has no rule. A rule may name a route that is not
 assistant for these permissions first. `AccessTable::new` refuses the mark on any other action.
 
 `baukit_test::check_access_table` calls every route of the table without its right and names each
-handler that sits outside the layer. `AccessTable::rules` lists the rules for a check of your own.
+handler that sits outside the layer. `AccessTable::rules` lists the rules for a check of your own, and
+`AccessTable::rule` finds the one of a method and a matched path. It returns `None` for an unknown route.
 
 `document_access` writes the rules into the OpenAPI document: `x-access` on every operation, and the
 permissions of a granted one as the scopes of its bearer scheme. `permissions_schema` turns
@@ -599,9 +600,13 @@ async fn delete_note(
   such a scope, keep the row in step 5. A counted write then holds its credential and waits for the row.
   A cascade from the owner row does not keep that order, so delete the product's rows first.
 - `RecheckError` is an answer: 403 `grant_required`, 401 for an API token that ended, 403
-  `permission_denied` or `selection_unsupported`, 404 for an object that is not chosen, 429 `grant_limit_reached`, or 503 when the row cannot be read.
-- A job stores `Caller::via` in its payload and calls `recheck_credential` in the transaction that does
-  its work. End the job as cancelled when that fails with anything but `RecheckError::Database` and
+  `permission_denied` or `selection_unsupported`, 404 for an object that is not chosen, 429
+  `grant_limit_reached`, or 503 when the row cannot be read.
+- A job stores the account id, `Caller::via` and `Caller::needed` in its payload and calls
+  `recheck_started_job` in the transaction that does its work. `needed` has the permissions of the matched
+  access rule or MCP tool. A job without that list is checked against the permissions that the job kind
+  declares. It also takes the containers that the job touches, see
+  [chosen objects](#limit-a-credential-to-chosen-objects). End the job as cancelled when that fails with anything but `RecheckError::Database` and
   `RecheckError::LimitReached`. After `LimitReached`, run the job again from `resets_at`.
 - For a mail or a call to another service, check in the transaction that claims the send. A revoke
   stops new actions at once. It does not undo what was sent.
@@ -728,7 +733,8 @@ never stores one.
 3. Mark a route with `Access::selects` once **every** query behind it takes the selection. Every other route
    answers 403 `selection_unsupported` to a limited credential. Leave sync, exports, statistics and bulk
    routes unmarked.
-4. End its writes with `Caller::recheck_objects`, and its jobs with `recheck_credential_objects`.
+4. End its writes with `Caller::recheck_objects`. A job passes the containers that it touches to
+   `recheck_started_job`.
 
 ```rust
 use axum::http::Method;
@@ -760,7 +766,8 @@ fn second_parameter(caller: &Caller) -> Option<&[uuid::Uuid]> {
   the locked row, so a selection that the user made smaller during the request stops the write with
   `RecheckError::OutsideSelection`. Answer it like a missing object.
 - `recheck`, `recheck_credential` and `reserve_spend` name no object. They refuse a limited credential with
-  `RecheckError::SelectionUnsupported`.
+  `RecheckError::SelectionUnsupported`. So does `recheck_started_job` when `touched` leaves out a permission that
+  the start needed.
 - An action that waits for the user keeps no selection. `ActionRunner::touched` names its containers, and the
   approval compares them with the selection of that moment. Without that method nobody can approve an action
   of a limited credential. `recheck_approved_send` takes the containers too.

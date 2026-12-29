@@ -1,0 +1,2 @@
+{"format":"baukit-audit-headers/v1","segment":"00000000-0000-0000-0000-000000000007","tenant":"tenant-1","chain":"main","entries":1,"first_prev_hash":"0000000000000000000000000000000000000000000000000000000000000000"}
+{"seq":1,"occurred_at":"2023-11-14T22:13:20.000005Z","data_class":"security","event_type":"login","event_version":2,"subject":"00000000-0000-0000-0000-000000000001","payload_digest":"4336a76cb75f4b3c7b14b271a0a6c37ba3f6726582bc648ca27732da96760701","hash":"69c0320b066f1c92eb461d44b212091357f57d6cd2a2f8ac881c8925dec849e5","payload":true}

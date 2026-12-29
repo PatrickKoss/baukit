@@ -15,7 +15,7 @@ use crate::{
     JwtClaims, MockOidcServer, rs256_token_with_key_id,
     security_probe::{
         Operation, OperationFixtures, RouteExclusion, SecurityTarget, bearer, operations,
-        substitute, validate_exclusions,
+        validate_exclusions,
     },
     unsigned_token,
 };
@@ -380,7 +380,7 @@ async fn probe(
             .entry(name.to_owned())
             .or_insert_with(|| PLACEHOLDER_PATH_VALUE.to_owned());
     }
-    let uri = match substitute(&operation.path, &values) {
+    let uri = match fixtures.uri_with(operation, &values) {
         Ok(uri) => uri,
         Err(message) => {
             violations.push(format!("{label}: {message}"));

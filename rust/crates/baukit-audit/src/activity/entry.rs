@@ -1,6 +1,7 @@
 use std::num::{NonZeroU32, NonZeroU64};
 
 use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
@@ -36,14 +37,14 @@ pub enum FeedOwner {
 }
 
 impl FeedOwner {
-    pub(super) const fn kind(self) -> &'static str {
+    pub(crate) const fn kind(self) -> &'static str {
         match self {
             Self::Account(_) => "account",
             Self::Organization(_) => "organization",
         }
     }
 
-    pub(super) const fn id(self) -> Uuid {
+    pub(crate) const fn id(self) -> Uuid {
         match self {
             Self::Account(id) | Self::Organization(id) => id,
         }
@@ -77,7 +78,12 @@ pub enum RecordedActor {
 
 /// What the owner of the feed answered to an agent that had to ask first, with the id of the pending
 /// action. Only the owner's own session can answer, never a token or an agent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "decision",
+    content = "pending_action_id",
+    rename_all = "snake_case"
+)]
 pub enum ActivityDecision {
     /// The owner approved the action, and the entry records that it ran.
     Approved(Uuid),

@@ -70,8 +70,15 @@ impl Principal {
         self
     }
 
+    /// The caller remembers what the called tool needs, for a job that the tool starts.
+    pub(crate) fn with_needed(mut self, needed: &[Permission]) -> Self {
+        self.caller = self.caller.map(|caller| caller.with_needed(needed));
+        self
+    }
+
     /// The caller with its stored grant, for the check inside a write transaction and for activity
-    /// entries. `None` when the policy read no grant.
+    /// entries. In a tool call, [`Caller::needed`] has the permissions of the tool. `None` when the
+    /// policy read no grant.
     pub const fn caller(&self) -> Option<&Caller> {
         self.caller.as_ref()
     }

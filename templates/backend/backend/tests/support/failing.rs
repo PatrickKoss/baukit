@@ -10,10 +10,11 @@ use baukit_test::{InMemoryApiTokenStore, InMemoryClientGrantStore, InMemorySelec
 {% endif %}use uuid::Uuid;
 
 {% if context.auth_enabled %}use super::ports::{
-    TestApiTokens, TestClientGrants, TestCredentials, TestPendingActions, TestSelectableObjects,
-    in_memory_actions, pending_actions_over,
+    TestActivityLabels, TestActivityLog, TestApiTokens, TestClientGrants, TestCredentials,
+    TestPendingActions, TestSelectableObjects, in_memory_actions, pending_actions_over,
 };
-{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_api::PendingActionApi;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_api::ActivityApi;
+use {{ context.app_crate }}_api::PendingActionApi;
 use {{ context.app_crate }}_bin::credential_api;
 use {{ context.app_crate }}_domain::InternalUser;
 {% endif %}use {{ context.app_crate }}_domain::Item;
@@ -111,6 +112,14 @@ pub fn failing_credentials() -> Result<TestCredentials, Box<dyn Error>> {
         TestClientGrants::InMemory(grants),
         TestSelectableObjects::InMemory(InMemorySelectableObjects::new()),
     )
+}
+
+/// An activity feed over a log that fails every call.
+pub fn failing_activity() -> ActivityApi<TestActivityLog, TestActivityLabels> {
+    ActivityApi {
+        log: TestActivityLog::Failing,
+        labels: TestActivityLabels::None,
+    }
 }
 
 /// Pending actions over a store that fails every call.

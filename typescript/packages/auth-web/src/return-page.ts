@@ -76,14 +76,24 @@ export class ReturnPage {
     return route;
   }
 
-  /** Forgets the key of the last sign-in, whose page then opens for nobody. */
-  public forgetKey(): void {
-    this.browser.sessionStorage.removeItem(this.storageKey);
+  /** Forgets the key of the last sign-in, and for another account also its page. */
+  public forgetSignIn({ isOtherAccount }: { readonly isOtherAccount: boolean }): void {
+    this.forgetKey();
+    if (isOtherAccount) this.forgetRoute();
+  }
+
+  /** Forgets the page of a finished sign-in that the app did not take. */
+  public forgetRoute(): void {
+    this.route = undefined;
   }
 
   public clear(): void {
-    this.route = undefined;
+    this.forgetRoute();
     this.forgetKey();
+  }
+
+  private forgetKey(): void {
+    this.browser.sessionStorage.removeItem(this.storageKey);
   }
 
   private lastKey(): string | undefined {

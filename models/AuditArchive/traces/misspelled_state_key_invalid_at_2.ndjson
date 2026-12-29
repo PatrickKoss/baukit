@@ -1,0 +1,2 @@
+{"v":1,"model":"AuditArchive","seq":1,"clock":1,"node":"chain","event":"Write","args":{"entry":1},"state":{"hot":"1","anchor":1,"stored":"","objects":0}}
+{"v":1,"model":"AuditArchive","seq":2,"clock":2,"node":"chain","event":"Write","args":{"entry":2},"state":{"hott":"1 2","anchor":1,"stored":"","objects":0}}
