@@ -29,7 +29,10 @@ const step: fc.Arbitrary<Step> = fc.oneof(
   { weight: 4, arbitrary: fc.record({ type: fc.constant('meet'), fate, pick: fc.nat() }) },
   { weight: 2, arbitrary: fc.record({ type: fc.constantFrom('end-run', 'crash'), tab }) },
   { weight: 1, arbitrary: fc.record({ type: fc.constant('withdraw'), tab }) },
-  { weight: 2, arbitrary: fc.record({ type: fc.constant('days'), days: fc.constantFrom(8, 31) }) },
+  {
+    weight: 2,
+    arbitrary: fc.record({ type: fc.constant('days'), days: fc.constantFrom(2, 8, 31) }),
+  },
   { weight: 2, arbitrary: fc.constant({ type: 'no-token' }) },
 );
 const run = (name: TabName): Step => ({ type: 'run', tab: name });
@@ -44,6 +47,7 @@ const days = (count: number): Step => ({ type: 'days', days: count });
 /** Runs that random steps reach too seldom. Each step ends before the next one starts. */
 const STORIES: readonly (readonly Step[])[] = [
   [run('a'), meets('commit', 'breaks-off'), run('b'), meets('commit', 'arrives')],
+  [run('a'), meets('commit', 'breaks-off'), days(2), run('b'), meets('commit', 'arrives')],
   [run('a'), meets('lose', 'breaks-off'), run('b'), meets('refuse', 'arrives')],
   [
     run('a'),

@@ -19,7 +19,7 @@ CONSTANTS
     Missing     \* the part of the design that is left out, or "nothing"
 
 ASSUME Missing \in {"nothing", "turns", "mark before send", "question after refusal",
-                    "question before new key"}
+                    "question before new key", "question after expired"}
 
 Has(part) == Missing # part
 
@@ -36,7 +36,7 @@ VARIABLES
     sends,      \* number of sends so far
     carries,    \* send -> its key
     pending,    \* sends that may still arrive
-    answer,     \* send -> "none", "ok" or "refused"
+    answer,     \* send -> "none", "ok", "refused" or "expired"
     old,        \* keys older than repeatForMs
     receipts,   \* keys whose receipt the server holds
     effects     \* how often the request happened
@@ -121,6 +121,16 @@ HearRefusal(t) ==
            /\ cause' = IF StillStored(t) THEN "refused" ELSE cause
     /\ UNCHANGED <<key, turn, sent, network, old, server>>
 
+HearExpired(t) ==
+    /\ doing[t] # "nothing"
+    /\ answer[sent[t]] = "expired"
+    /\ doing' = [doing EXCEPT ![t] = "nothing"]
+    /\ LET next == IF Has("question after expired") THEN "unknown" ELSE "refused"
+           why == IF Has("question after expired") THEN "late" ELSE "refused"
+       IN  /\ state' = IF StillStored(t) THEN next ELSE state
+           /\ cause' = IF StillStored(t) THEN why ELSE cause
+    /\ UNCHANGED <<key, turn, sent, network, old, server>>
+
 NeedsQuestion == state = "unknown" \/ (state = "uncertain" /\ key \in old)
 
 \* The app says "unknown" while an earlier send can still arrive. Then nothing
@@ -174,6 +184,13 @@ Refuse(i) ==
     /\ answer' = [answer EXCEPT ![i] = "refused"]
     /\ UNCHANGED <<state, cause, key, turn, doing, sent, sends, carries, old, server>>
 
+\* A 409 for an expired receipt. The server knows the key and no longer has the answer.
+SayExpired(i) ==
+    /\ Arrive(i)
+    /\ carries[i] \in receipts
+    /\ answer' = [answer EXCEPT ![i] = "expired"]
+    /\ UNCHANGED <<state, cause, key, turn, doing, sent, sends, carries, old, server>>
+
 Lose(i) ==
     /\ Arrive(i)
     /\ UNCHANGED <<state, cause, key, turn, doing, sent, sends, carries, answer, old, server>>
@@ -193,10 +210,11 @@ Next ==
         \/ NeverLeft(t)
         \/ HearOk(t)
         \/ HearRefusal(t)
+        \/ HearExpired(t)
         \/ Ask(t)
     \/ Withdraw
     \/ Expire
-    \/ \E i \in 1..MaxSends : Commit(i) \/ Refuse(i) \/ Lose(i)
+    \/ \E i \in 1..MaxSends : Commit(i) \/ Refuse(i) \/ SayExpired(i) \/ Lose(i)
     \/ \E k \in Keys : Forget(k)
 
 Spec == Init /\ [][Next]_vars

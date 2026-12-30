@@ -21,7 +21,7 @@ moment, requests arrive late or never, and the server forgets old receipts.
 | `Send` | `RequestList.claim` and then `send` of the kind |
 | `NeverLeft` | `neverLeft` in `RequestSender.send`, from `requestsSent` |
 | `HearOk` | `RequestSender.finish` |
-| `HearRefusal`, `Ask` | `RequestSender.send` and `ask`, with the answer of `isApplied` |
+| `HearRefusal`, `HearExpired`, `Ask` | `RequestSender.send` and `ask`, with the answer of `isApplied` |
 | `StillStored` | the comparison of the key in `RequestList.settle` |
 | `Withdraw` | `RequestList.withdraw` |
 | `Expire`, `Forget` | `repeatForMs` passes, and later the `forget_at` of the server |
@@ -41,6 +41,7 @@ moment, requests arrive late or never, and the server forgets old receipts.
 | `RequestQueue_no_turns_current.cfg` | violation of `RefusedHasNoEffect`: one tab hears a 4xx for its first send while another tab sends the same request |
 | `RequestQueue_mark_after_send_current.cfg` | violation of `WithdrawnHasNoEffect`: the user withdraws a request that is on its way |
 | `RequestQueue_refusal_unasked_current.cfg` | violation of `RefusedHasNoEffect`: the first send worked, and its repeat gets a 4xx |
+| `RequestQueue_expired_unasked_current.cfg` | violation of `RefusedHasNoEffect`: the first send worked, and its repeat gets a 409 for an expired receipt |
 | `RequestQueue_new_key_in_doubt_current.cfg` | violation of `AtMostOneEffect`: the queue takes a new key while a send with the old one can still arrive |
 
 ## Trace validation
@@ -57,11 +58,11 @@ silent. The request is stored before the first line.
 | `Send` | the storage: the mark | `send`, `tab` | `key`, `state` |
 | `CallSend` | the `fetch` of the app | `key`, `tab` | none |
 | `NeverLeft`, `HearOk`, `HearRefusal` | the storage | `tab` | `key`, `state` |
-| `HearRefusalOfRepeat` | the storage, together with the next `Ask` | `tab` | none, the queue stores nothing yet |
+| `HearRefusalOfRepeat`, `HearExpired` | the storage, together with the next `Ask` | `tab` | none, the queue stores nothing yet |
 | `Ask` | the server for the answer, the storage for what follows | `said`, `tab` | `key`, `state`, and `cause` of an unknown request |
 | `Withdraw` | the storage | none | `key`, `state` |
 | `Commit` | the test's server | `send` | `effects` |
-| `Refuse`, `Lose` | the test's server and network | `send` | none |
+| `Refuse`, `SayExpired`, `Lose` | the test's server and network | `send` | none |
 | `Expire`, `Forget` | the test's clock | `key` | none |
 
 `Send` of the model is the mark and the call in one step. The trace has both, and `CallSend` must follow its mark and
@@ -70,6 +71,7 @@ carry the stored key. A mark whose request never leaves the device ends as `Lose
 | File | Expect | Shows |
 |---|---|---|
 | `lost_answer_repeats_key.ndjson` | accepted | the answer gets lost, and the other tab repeats the request with the same key |
+| `expired_key_is_asked.ndjson` | accepted | the server says the key expired, and the queue asks the app at once |
 | `refused_repeat_is_asked.ndjson` | accepted | a 4xx for a repeat leads to a question, and "not applied" makes it a refusal |
 | `refusal_waits_for_late_send.ndjson` | accepted | the first send is still on its way, so the request stays unknown until it is lost |
 | `old_key_finds_late_effect.ndjson` | accepted | the first send arrives after a week, and the next question finds its effect |
@@ -78,6 +80,7 @@ carry the stored key. A mark whose request never leaves the device ends as `Lose
 | `two_turns_at_once_rejected_at_4.ndjson` | rejected at 4 | `takeTurn` with another lock name for each call |
 | `send_before_mark_rejected_at_2.ndjson` | rejected at 2 | `claim` without the mark, which is stored after the send. The user withdraws a request that happened |
 | `refused_repeat_unasked_rejected_at_10.ndjson` | rejected at 10 | `send` that takes a 4xx for a repeat as a refusal |
+| `expired_key_unasked_rejected_at_10.ndjson` | rejected at 10 | `send` that takes an expired key as a refusal |
 | `new_key_unasked_rejected_at_7.ndjson` | rejected at 7 | `ask` that takes a new key without a question. The request happens twice |
 | `repeat_never_left_rejected_at_9.ndjson` | rejected at 9 | a repeat that never left makes the request `waiting` again |
 | `marked_request_withdrawn_rejected_at_3.ndjson` | rejected at 3 | `withdraw` of an uncertain request, which happens afterwards |
@@ -92,6 +95,6 @@ key of a request that is on its way.
 - `Forget` waits until the key is old and no send with it is on its way. `repeatForMs` must keep that distance.
 - One request only. The property tests cover lanes, their order and the clock of the device.
 - Requests that repeat by their ID are not modelled. The server recognises them by the ID, whatever the key.
-- The server of the model answers a repeat of a committed key with success. A real one can say that the key expired,
-  and then the queue asks at once. The traces leave that answer out, and `requests.property.test.ts` covers it.
+- In the model a key stays old for good, while the real queue sends a key again after a first send that never left,
+  with a new start time.
 - The traces use Web Locks. The turns inside one process, for a device without Web Locks, write no trace.

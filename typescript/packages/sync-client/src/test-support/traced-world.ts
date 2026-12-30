@@ -21,6 +21,7 @@ import {
 } from '../requests/conformance-world.js';
 import { RequestTrace, type TabName } from './request-trace.js';
 
+const EXPIRED = 409;
 const REFUSED = 422;
 const NETWORK = 'network';
 const SERVER = 'server';
@@ -178,6 +179,10 @@ export class TracedWorld extends ConformanceWorld {
 
   private commit({ send, key }: Flight, commit: () => Response): Response {
     const answer = commit();
+    if (answer.status === EXPIRED) {
+      this.trace.log(SERVER, 'SayExpired', { send });
+      return answer;
+    }
     if (!this.committedAt.has(key)) this.committedAt.set(key, this.server.now);
     this.trace.log(SERVER, 'Commit', { send }, { effects: this.server.effects.length });
     return answer;
