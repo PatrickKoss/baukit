@@ -5,24 +5,24 @@ appId: dev.baukit.deviceconformance
     permissions:
       notifications: unset
 - extendedWaitUntil:
-    visible: "0 lines, 0 characters, 0 blocks, 0 drags, keyboard closed, still at .*"
+    visible: '0 lines, 0 characters, 0 blocks, 0 drags, keyboard closed, still at .*'
     timeout: 300000
 - tapOn:
     id: field
 - extendedWaitUntil:
-    visible: "0 lines, 0 characters, 0 blocks, 0 drags, keyboard open, still at .*"
+    visible: '0 lines, 0 characters, 0 blocks, 0 drags, keyboard open, still at .*'
     timeout: 60000
 - repeat:
     times: 3
     commands:
       - pressKey: Enter
 - extendedWaitUntil:
-    visible: "3 lines, 0 characters, 0 blocks, 0 drags, keyboard open, still at .*"
+    visible: '3 lines, 0 characters, 0 blocks, 0 drags, keyboard open, still at .*'
     timeout: 60000
 - tapOn:
     id: add-above
 - extendedWaitUntil:
-    visible: "3 lines, 0 characters, 1 blocks, 0 drags, keyboard open, still at .*"
+    visible: '3 lines, 0 characters, 1 blocks, 0 drags, keyboard open, still at .*'
     timeout: 60000
 - repeat:
     times: 3
@@ -31,13 +31,13 @@ appId: dev.baukit.deviceconformance
           start: 50%, 25%
           end: 50%, 55%
 - extendedWaitUntil:
-    visible: "3 lines, 0 characters, 1 blocks, [1-9][0-9]* drags, keyboard open, still at .*"
+    visible: '3 lines, 0 characters, 1 blocks, [1-9][0-9]* drags, keyboard open, still at .*'
     timeout: 60000
-- inputText: "1"
+- inputText: '1'
 - extendedWaitUntil:
-    visible: "3 lines, 1 characters, 1 blocks, [1-9][0-9]* drags, keyboard open, still at .*"
+    visible: '3 lines, 1 characters, 1 blocks, [1-9][0-9]* drags, keyboard open, still at .*'
     timeout: 60000
 - pressKey: Enter
 - extendedWaitUntil:
-    visible: "4 lines, 1 characters, 1 blocks, [1-9][0-9]* drags, keyboard open, still at .*"
+    visible: '4 lines, 1 characters, 1 blocks, [1-9][0-9]* drags, keyboard open, still at .*'
     timeout: 60000
