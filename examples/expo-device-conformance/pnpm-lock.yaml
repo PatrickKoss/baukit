@@ -186,12 +186,12 @@ overrides:
   '@baukit/async': file:../../typescript/packages/async
   '@baukit/localization-core': file:../../typescript/packages/localization-core
   '@baukit/type-guards': file:../../typescript/packages/type-guards
-  glob@^13: ^14.0.7
+  glob@^13: ^14.0.9
   minimatch@^10: ^11.0.30
   minimatch@^11: ^11.0.30
   terser@^5: ^5.51.4
-  ws@^7: ^7.5.14
-  ws@^8: ^8.23.1
+  ws@^7: ^7.5.15
+  ws@^8: ^8.23.4
   node-forge@^1: ^1.5.0
   plist@^3: 5.2.2
   semver@^6: ^6.3.2
@@ -888,7 +888,7 @@ packages:
   '@expo/ws-tunnel@2.1.2':
     resolution: {integrity: sha512-rL1m6Foo2nsgjT2FTXGJv29ctNopCfNxiP1TRntI4ZJt2+CVAi4S91+9eRHyoBdp/0sAM9XGFEt5poVaiHPziQ==}
     peerDependencies:
-      ws: ^8.23.1
+      ws: ^8.23.4
 
   '@expo/xcpretty@4.4.7':
     resolution: {integrity: sha512-EbxYllZ7/ozONVZd425cm4XnolfW+AmSFT5aP7Jdno6oc3WrYQcHz2CO20z/2rwWwYgztmV2PXvYH+BQ8YFjqg==}
@@ -2613,8 +2613,8 @@ packages:
       utf-8-validate:
         optional: true
 
-  ws@8.23.3:
-    resolution: {integrity: sha512-ezVYJPCegmCKBHT601xMRCmEkPIfkpOPwDjbAtrqG2JTYl5BlJgC5EUDoHRCq81oSMoqA0Tr0S4pns1xtL+PSg==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -3236,7 +3236,7 @@ snapshots:
       '@expo/router-server': 57.0.16(5f2a100a6b967e7a6a2c784555f878cf)
       '@expo/schema-utils': 57.0.3
       '@expo/spawn-async': 1.8.0
-      '@expo/ws-tunnel': 2.1.2(typescript@6.0.3)(ws@8.23.3)
+      '@expo/ws-tunnel': 2.1.2(typescript@6.0.3)(ws@8.23.4)
       '@expo/xcpretty': 4.4.7
       '@react-native/dev-middleware': 0.86.3(supports-color@8.1.1)
       accepts: 1.3.9
@@ -3274,7 +3274,7 @@ snapshots:
       terminal-link: 2.1.1
       toqr: 0.1.1
       wrap-ansi: 7.0.0
-      ws: 8.23.3
+      ws: 8.23.4
     optionalDependencies:
       react-native: 0.86.3(@babel/core@7.29.20(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1)
     transitivePeerDependencies:
@@ -3555,11 +3555,11 @@ snapshots:
 
   '@expo/sudo-prompt@9.3.2': {}
 
-  '@expo/ws-tunnel@2.1.2(typescript@6.0.3)(ws@8.23.3)':
+  '@expo/ws-tunnel@2.1.2(typescript@6.0.3)(ws@8.23.4)':
     dependencies:
       2g: 1.0.1(typescript@6.0.3)
       fetch-nodeshim: 0.4.12
-      ws: 8.23.3
+      ws: 8.23.4
     transitivePeerDependencies:
       - typescript
 
@@ -5489,7 +5489,7 @@ snapshots:
 
   ws@7.5.15: {}
 
-  ws@8.23.3: {}
+  ws@8.23.4: {}
 
   xcode@4.0.0:
     dependencies:

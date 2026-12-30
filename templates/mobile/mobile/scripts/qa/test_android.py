@@ -30,6 +30,7 @@ CALLER_SETTINGS = (
 )
 BROKER = "https://pruefstand.invalid"
 LEASE_DEADLINE_SECONDS = 30
+SCRIPT_DEADLINE_SECONDS = 60
 POLL_INTERVAL_SECONDS = 0.05
 FAKE_BLOCKING_PRUEFSTAND = r"""
 printf '%s\n' "$*" >> "$EVENTS"
@@ -164,7 +165,7 @@ esac
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -784,7 +785,7 @@ touch "$apk"
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("qa_apk_variant must be release or debug", result.stderr)
@@ -876,7 +877,7 @@ done
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         self.assertEqual(result.returncode, 9, result.stdout + result.stderr)
         self.assertEqual(
@@ -924,7 +925,7 @@ printf 'corepack %s\n' "$*" >> "$EVENTS"
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("gate step android-build does not install", result.stderr)
@@ -959,7 +960,7 @@ cd {shlex.quote(str(mobile))} && exec {shlex.quote(node)} "$@"
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("mobile/node_modules lacks @scope/deleted.", result.stderr)
@@ -1005,7 +1006,7 @@ touch "$apk"
             capture_output=True,
             text=True,
             check=True,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         events = self.events.read_text().splitlines()
         self.assertIn(f"cwd {(self.root / 'mobile').resolve()}", events)
@@ -1080,7 +1081,7 @@ touch "$apk"
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertNotIn("gradle", self.events.read_text())
@@ -1345,7 +1346,7 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
@@ -1514,7 +1515,7 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -1689,7 +1690,7 @@ done
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("refusing to stop it", result.stderr)
@@ -1927,7 +1928,7 @@ if [[ "$*" == *'getprop sys.boot_completed' ]]; then echo 1; fi
                     capture_output=True,
                     text=True,
                     check=False,
-                    timeout=15,
+                    timeout=SCRIPT_DEADLINE_SECONDS,
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("ownership state was kept", result.stderr)

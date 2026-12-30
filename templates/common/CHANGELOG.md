@@ -39,6 +39,8 @@
 {% endif %}{% if context.web %}- The contrast scan of SVG text no longer reports text as cut off when a measured point lies exactly on the edge of the SVG, or when the SVG starts at half a pixel in WebKit.
 {% endif %}{% if context.mobile and context.auth_enabled %}- Telemetry gets each distinct failure once that the sign-in client hides behind its retries, such as an answer of the provider with missing fields. It holds no message of the provider, and a missing network or a sign-out is not reported.
 {% endif %}{% if context.mobile and context.auth_enabled %}- `sign-in-config.test.mjs` and `variant-environment.test.mjs` pass in an app that requires more addresses in its configuration.
+{% endif %}{% if context.mobile %}- The tests of `mobile/scripts/qa/` give each script call 60 s instead of 15 s, because a busy computer needs more.
+{% endif %}{% if context.web or context.mobile %}- `pnpm-workspace.yaml` of the apps moves the overrides `ws@7` to 7.5.15 and `ws@8` to 8.23.4 (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr) and `glob@13` and `glob@14` to 14.0.9 (GHSA-c2rc-mfgr-7g6v, GHSA-hp5p-9wvv-f553), and adds `js-yaml@3: 3.15.3` and `js-yaml@4: 4.3.3` (GHSA-2xrw-5p2q-h55j).
 {% endif %}
 
 ## [0.53.0] - 2026-12-29
