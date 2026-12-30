@@ -121,7 +121,7 @@
 {% endif %}{% if context.web %}- `make ui-explore` opens `http://127.0.0.1:PORT`, the address its server listens on. With `localhost` the browser could reach another program that holds the same port on `::1`.
 {% endif %}{% if context.mobile and context.auth_enabled %}- `mobile/README.md` says how long the QA session token of a Maestro flow lasts, and that nested flows share it.
 {% endif %}{% if context.mobile %}- `mobile/.maestro/shared/open-screen.yaml` finds "Something went wrong" inside a longer text. Maestro compares a pattern with the whole text of an element, so the check passed when the words were part of a longer message.
-{% endif %}{% if context.web or context.mobile %}- `pnpm-workspace.yaml` of the apps moves the `node-forge@1` override to 1.5.0 (GHSA-4f24-j528-49r3).
+{% endif %}{% if context.web or context.mobile %}- `pnpm-workspace.yaml` of the apps moves the `node-forge@1` override to 1.5.0 (GHSA-4f24-j528-49r3) and the overrides `minimatch@10` and `minimatch@11` to 11.0.30 (GHSA-p9q2-3w37-w9wr).
 {% endif %}{% if context.quality_strict %}- A remote gate step whose build the kernel stops for its memory runs again with half the cargo jobs, down to one. A step stopped while a test ran still fails. The end of the gate names each such step with its last job count, and `timings.json` has it as `rerun_jobs`.
 - `docs/gate-remote-hosts.md` says how to measure the memory of a build and when to set `workers` and `memory-gib`.
 {% endif %}{% if context.backend %}- `backend/scripts/mutants.py` keeps to `CARGO_BUILD_JOBS` when cargo-mutants builds. Before, those builds used every CPU.

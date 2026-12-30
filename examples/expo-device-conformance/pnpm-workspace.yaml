@@ -10,8 +10,8 @@ overrides:
   '@baukit/localization-core': file:../../typescript/packages/localization-core
   '@baukit/type-guards': file:../../typescript/packages/type-guards
   glob@^13: ^14.0.7
-  minimatch@^10: ^11.0.10
-  minimatch@^11: ^11.0.10
+  minimatch@^10: ^11.0.30
+  minimatch@^11: ^11.0.30
   terser@^5: ^5.51.4
   ws@^7: ^7.5.14
   ws@^8: ^8.23.1
