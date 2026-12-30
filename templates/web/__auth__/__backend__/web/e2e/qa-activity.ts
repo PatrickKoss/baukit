@@ -4,6 +4,7 @@ const HOUR_MS = 3_600_000;
 const hoursAgo = (hours: number): string => new Date(Date.now() - hours * HOUR_MS).toISOString();
 
 export const ACTIVITY_URL = '**/me/activity?*';
+const ARCHIVE_REQUESTS_URL = '**/me/activity/archive-requests';
 
 type StubEntry = Readonly<Record<string, unknown>>;
 
@@ -21,7 +22,7 @@ export function stubEntry(number: number, entry: StubEntry = {}): StubEntry {
   };
 }
 
-/** The feed of an account whose only item has this name. */
+/** The feed of an account whose only item has this name. It has asked for no archived entries. */
 export function activityStubs(item: string): readonly QaApiStub[] {
   const agent = { kind: 'oauth_client', id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1a01' };
   const items = [
@@ -30,7 +31,10 @@ export function activityStubs(item: string): readonly QaApiStub[] {
     stubEntry(30, { action: 'data.opened', actor: { kind: 'support' }, via: undefined }),
     stubEntry(31, { action: 'reports.renamed' }),
   ];
-  return [{ url: ACTIVITY_URL, status: 200, body: { items, nextCursor: 'older' } }];
+  return [
+    { url: ACTIVITY_URL, status: 200, body: { items, nextCursor: 'older' } },
+    { url: ARCHIVE_REQUESTS_URL, status: 200, body: { items: [] } },
+  ];
 }
 
 export const ACTIVITY_API_STUBS = activityStubs('Owner item');
