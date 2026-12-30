@@ -44,7 +44,8 @@ export function buildDebugAttributes(
   routeHistory: readonly string[],
 ): TelemetryAttribute[] {
   const message = error instanceof Error ? error.message : undefined;
-  const stack = error instanceof Error ? error.stack?.replace(QUERY_OR_ADDRESS_FRAGMENT, '$1') : undefined;
+  const stack =
+    error instanceof Error ? error.stack?.replace(QUERY_OR_ADDRESS_FRAGMENT, '$1') : undefined;
   const steps = routeHistory.slice(-MAX_NAVIGATION_STEPS).join(' > ');
   return [
     ...attribute('exception.message', message),
