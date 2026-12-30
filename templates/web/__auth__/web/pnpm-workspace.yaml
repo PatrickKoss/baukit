@@ -19,5 +19,5 @@ overrides:
   semver@7: 7.8.6
   terser@5: 5.51.4
   ws@7: 7.5.14
-  ws@8: 8.23.1
-{{ context.baukit_pnpm_overrides }}
+  ws@8: 8.23.1{% if context.baukit_pnpm_overrides %}
+{{ context.baukit_pnpm_overrides }}{% endif %}

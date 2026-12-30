@@ -26,5 +26,5 @@ overrides:
   terser@5: 5.51.4
   ws@7: 7.5.14
   ws@8: 8.23.1
-  react-dom: 19.2.3
-{{ context.baukit_pnpm_overrides }}
+  react-dom: 19.2.3{% if context.baukit_pnpm_overrides %}
+{{ context.baukit_pnpm_overrides }}{% endif %}
