@@ -53,24 +53,30 @@ binaries.
 11. Web apps with browser sessions: error reports can show new names such as `OidcError token_exchange_failed 400` or
     `OidcError refresh_failed 403 not_json`. A test server that answers a refresh or a sign-out with 401 should send the
     API error body with the code `session_expired` or `profile_erased`. Otherwise the app reports the 401 as a failure.
-12. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
+12. Strict products with a phone app: the new gate step `native-unit` runs the JVM unit tests of your Expo modules. Add
+    `testImplementation 'junit:junit:4.13.2'` to the `build.gradle` of each module with tests, and remove a step of your
+    own for them from `scripts/quality-gate.local.sh`. Tests that never ran in the gate run now, so expect old failures.
+    If you changed `scripts/quality-gate.sh`, take over the `native-unit` line of the step table and `step_native_unit`.
+    Copy `scripts/gate_counts.py`, `scripts/gate_remote.py`, `mobile/scripts/qa/build-android.sh` and
+    `mobile/scripts/qa/module-tests.init.gradle`.
+13. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
     a damaged registry. Custom registry stores also need `setAside` and should add the optional `dropAside` so the
     damaged copy is removed on the next account deletion or `purgeSignedOutPartitions` run.
-13. Optional: web and mobile apps using `ScopedPersistenceLifecycle` can set `deleteDamagedStore` and offer
+14. Optional: web and mobile apps using `ScopedPersistenceLifecycle` can set `deleteDamagedStore` and offer
     `replaceDamaged` to recover from a damaged store. Check `state.error` first, because a failed migration or a newer
     database version also counts as damaged.
-14. Optional: web apps with a custom `Dexie` subclass can call `classifyDexieOpenFailure` in the catch of `open()` to
+15. Optional: web apps with a custom `Dexie` subclass can call `classifyDexieOpenFailure` in the catch of `open()` to
     report a full disk on WebKit as `storage_quota_exceeded`, and wrap `.upgrade()` callbacks that add a unique index
     in `reportIndexFailure`. Apps using `openDexieStore` get this without changes.
-15. Optional: apps adopting the offline request queue from `@baukit/sync-client/requests` must install the optional
+16. Optional: apps adopting the offline request queue from `@baukit/sync-client/requests` must install the optional
     peer dependencies `@baukit/api-runtime` and `@baukit/data-contracts`, use `countUnsentRequests` in
     `countUnsentChanges`, and keep `repeatForMs` below the server's receipt retention window. See
     [Offline requests](../guide/offline-requests.md).
-16. Optional: mobile apps using `@baukit/a11y-core/native` that want pages to follow a growing text field can replace
+17. Optional: mobile apps using `@baukit/a11y-core/native` that want pages to follow a growing text field can replace
     `<ScrollView {...keyboardAwareScrollProps}>` with `<KeyboardAwareScrollView>`, wrap the field and its button in
     `<KeyboardGroup>`, and remove custom scroll-to-field code. Give a multiline field its text as `value`, because on
     iOS an empty field without `value` never grows.
-17. Optional: backends tracing transactions that take several sync revisions can call `SyncTrace::commit_writes` with
+18. Optional: backends tracing transactions that take several sync revisions can call `SyncTrace::commit_writes` with
     one `RevisionWrite` per revision. Backends whose pull merges more than two tables can call
     `check_pull_conformance_with` or `assert_pull_conformance_with` with `PullConformanceOptions`.
 
