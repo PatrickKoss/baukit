@@ -29,7 +29,7 @@ emulator or Simulator session. On Android the same build also shows the keyboard
   content above, and after each step the field and its button must be above the keyboard. Then it
   scrolls to the top by hand and types one character. The page must stay where it is until the next
   new line brings the group back. With `off` every one of these checks must fail. The probe runs `off`
-  only for `group`, because `list` has the same page without its wrapper.
+  only for `group`, because without the wrappers both layouts are plain scroll views.
 - **Keyboard group on iOS.** `maestro/keyboard-group.yaml` does the same steps on the layout `group`,
   first `off`, then `on`. iOS asks before it opens a link, so the run script leaves the link in the
   app's `conformance-link.txt`. The page writes its scroll offset, the frames of the field and the
