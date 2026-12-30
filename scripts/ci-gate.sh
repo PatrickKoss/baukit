@@ -543,7 +543,7 @@ step_model_traces() {
     --filter @baukit/sync-client)
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/data-contracts exec \
     vitest run --config ../../vitest.config.ts src/scoped-lifecycle.property.test.ts \
-    src/partition-owner-trace.property.test.ts
+    src/partition-owner-trace.property.test.ts src/revisioned-writes-trace.property.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/sync-client exec \
     vitest run --config ../../vitest.config.ts src/conformance.test.ts
   BAUKIT_TRACE_DIR=$traces corepack pnpm --dir typescript --filter @baukit/auth-native exec \

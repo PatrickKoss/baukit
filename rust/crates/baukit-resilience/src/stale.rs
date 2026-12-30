@@ -167,7 +167,11 @@ impl<T: Clone, C: Clock> StaleCache<T, C> {
     ///
     /// While a fetch is in flight or cooling down, callers get the stale
     /// value if there is one. Callers without any usable value wait for the
-    /// in-flight fetch and share its result.
+    /// in-flight fetch and get the value it brings. If it fails, only the
+    /// fetching caller gets the error and the waiting ones get
+    /// [`StaleCacheError::CoolingDown`]. Without a `failure_cooldown` they
+    /// fetch one after another instead. If the fetching caller is dropped, a
+    /// waiting one fetches.
     ///
     /// # Errors
     ///

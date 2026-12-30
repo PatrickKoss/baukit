@@ -1,5 +1,5 @@
+import { parseApiErrorEnvelope } from '@baukit/api-runtime';
 import { withTimeLimit } from '@baukit/async';
-import { isRecord } from '@baukit/type-guards';
 
 import {
   isIssuedSession,
@@ -34,9 +34,8 @@ export type SessionEnd = 'refresh_rejected' | 'profile_erased';
 
 /** A 401 ends the session whatever its body says. */
 export async function readSessionEnd(response: Response): Promise<SessionEnd> {
-  const body = await readJson(response);
-  const isErased = isRecord(body) && body['code'] === 'profile_erased';
-  return isErased ? 'profile_erased' : 'refresh_rejected';
+  const error = parseApiErrorEnvelope(await readJson(response), response.status);
+  return error?.code === 'profile_erased' ? 'profile_erased' : 'refresh_rejected';
 }
 
 export interface ExchangedSession extends IssuedSession {

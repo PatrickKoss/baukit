@@ -168,7 +168,7 @@ describe('an answer that must not delete the data of somebody else', () => {
   it.each([
     ['another code', () => problem(401, 'session_expired')],
     ['no JSON', () => new Response('profile_erased', { status: 401 })],
-    ['a code that is no text', () => jsonResponse({ code: ['profile_erased'] }, 401)],
+    ['a code outside the envelope', () => jsonResponse({ code: 'profile_erased' }, 401)],
   ])('is an ordinary end with %s', async (_name, refuse) => {
     const { server, restart } = await signedIn();
     const { client, events } = restart();
