@@ -9,43 +9,6 @@ function asideKey(key: string): string {
   return `${key}.damaged`;
 }
 
-/** Keeps the registry in one Web Storage item and updates it under a Web Lock. */
-export class WebStorageScopedPersistenceRegistryStore implements ScopedPersistenceRegistryStore {
-  readonly #storage: () => Pick<WebStorageLike, 'getItem' | 'setItem'>;
-  readonly #key: string;
-
-  /** `storage` is a function because reading `localStorage` can throw. */
-  public constructor(storage: () => Pick<WebStorageLike, 'getItem' | 'setItem'>, key: string) {
-    this.#storage = storage;
-    this.#key = key;
-  }
-
-  public async read(): Promise<string | null> {
-    return Promise.resolve(this.#storage().getItem(this.#key));
-  }
-
-  public async write(serialized: string): Promise<void> {
-    this.#storage().setItem(this.#key, serialized);
-    return Promise.resolve();
-  }
-
-  public async compareAndSet(expected: string | null, next: string): Promise<boolean> {
-    const storage = this.#storage();
-    if (storage.getItem(this.#key) !== expected) return Promise.resolve(false);
-    storage.setItem(this.#key, next);
-    return Promise.resolve(true);
-  }
-
-  public withLock<TResult>(operation: () => Promise<TResult>): Promise<TResult> {
-    return withWebLock(this.#key, operation);
-  }
-
-  public async setAside(): Promise<void> {
-    const text = await this.read();
-    if (text !== null) this.#storage().setItem(asideKey(this.#key), text);
-  }
-}
-
 /** Durable text storage of a device. `get` returns `null` when nothing is stored. */
 export interface RegistryItemStorage {
   get(key: string): Promise<string | null>;
@@ -80,6 +43,37 @@ export class KeyValueScopedPersistenceRegistryStore implements ScopedPersistence
   public async setAside(): Promise<void> {
     const text = await this.read();
     if (text !== null) await this.#storage.set(asideKey(this.#key), text);
+  }
+}
+
+type WebStorageItems = Pick<WebStorageLike, 'getItem' | 'setItem'>;
+
+/** Keeps the registry in one Web Storage item and updates it under a Web Lock. */
+export class WebStorageScopedPersistenceRegistryStore extends KeyValueScopedPersistenceRegistryStore {
+  readonly #storage: () => WebStorageItems;
+  readonly #key: string;
+
+  /** `storage` is a function because reading `localStorage` can throw. */
+  public constructor(storage: () => WebStorageItems, key: string) {
+    super(
+      {
+        get: async (item) => Promise.resolve(storage().getItem(item)),
+        set: async (item, value) => {
+          storage().setItem(item, value);
+          return Promise.resolve();
+        },
+      },
+      key,
+    );
+    this.#storage = storage;
+    this.#key = key;
+  }
+
+  public async compareAndSet(expected: string | null, next: string): Promise<boolean> {
+    const storage = this.#storage();
+    if (storage.getItem(this.#key) !== expected) return Promise.resolve(false);
+    storage.setItem(this.#key, next);
+    return Promise.resolve(true);
   }
 }
 
