@@ -191,7 +191,7 @@ class WebImageSmokeTests(unittest.TestCase):
             calls = log.read_text()
         started = re.search(r"^run -d --name (\S+) ", calls, re.MULTILINE)
         assert started
-        self.assertIn(f"\nrm -f {started[1]}\n", calls)
+        self.assertIn(f"\nrm --force --volumes {started[1]}\n", calls)
         self.assertIn("image rm -f ", calls)
 
     def test_a_cleanup_without_a_container_list_still_removes_the_image(self) -> None:
