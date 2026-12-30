@@ -17,7 +17,7 @@ results:
   - isValidatingPolicy: true
     policy: require-priorityclass-production
     kind: Pod
-    resources: [no-class, platform-class]
+    resources: [no-class, platform-class, platform-check-class]
     result: fail
   - isValidatingPolicy: true
     policy: require-priorityclass-production

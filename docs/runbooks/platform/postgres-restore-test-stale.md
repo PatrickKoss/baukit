@@ -60,7 +60,12 @@ kubectl -n postgres get objectstores.barmancloud.cnpg.io postgres-backups -o yam
 - `not enough free storage` in the log: the node needs free disk for a volume as large as the one of
   `postgres-cluster`, plus the free disk below which k3s evicts pods (`RESTORE_DISK_RESERVE_PERCENT`). Free space, or use a StorageClass with Delete policy
   whose volumes lie elsewhere and set `RESTORE_VOLUME_ON_NODE_DISK` to `"false"`.
-- The restored cluster never reaches `Ready`: read the `postgres-cluster-restore-test` pod logs
+- The Job failed with `DeadlineExceeded` or `BackoffLimitExceeded`, or its pod is `Pending`: the test evicts
+  nothing and is evicted first (`platform-batch`), so the node had no room for the 512 MiB of the job and
+  the 512 MiB of the restored cluster. `kubectl -n postgres describe job/<latest-job>` names the reason, and
+  `kubectl -n postgres get events --field-selector reason=Preempted` lists evictions of the last hour. Free
+  memory, then run it by hand as above.
+- The restored cluster never reaches `Ready`: check for room as above, then read the `postgres-cluster-restore-test` pod logs
   before the job's cleanup deletes it, and fix the object store credentials or the missing WAL.
 
 ## Escalation

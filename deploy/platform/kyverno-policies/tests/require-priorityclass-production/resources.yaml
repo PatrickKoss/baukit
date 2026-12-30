@@ -32,6 +32,14 @@ spec:
   containers:
     - {name: api, image: ghcr.io/example/shop:1.0.0}
 ---
+apiVersion: v1
+kind: Pod
+metadata: {name: platform-check-class, namespace: shop}
+spec:
+  priorityClassName: platform-batch
+  containers:
+    - {name: api, image: ghcr.io/example/shop:1.0.0}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: no-class-deploy, namespace: shop}

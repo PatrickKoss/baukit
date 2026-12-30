@@ -865,7 +865,7 @@ class PriorityClassTest(unittest.TestCase):
         self.assertIn("StatefulSet app/db has priorityClassName 'high'", problems[1])
 
     def test_platform_and_system_classes_pass(self) -> None:
-        cron = {"jobTemplate": {"spec": {"template": pod_template("platform-standard")}}}
+        cron = {"jobTemplate": {"spec": {"template": pod_template("platform-batch")}}}
         ctx = context(
             workload("Deployment", template=pod_template("platform-critical")),
             workload("DaemonSet", "node", template=pod_template("system-node-critical")),
@@ -876,6 +876,38 @@ class PriorityClassTest(unittest.TestCase):
             resource("Service", "web", "app"),
         )
         self.assertEqual(violations("priority-class", ctx), [])
+
+    def test_scheduled_work_that_may_evict_fails(self) -> None:
+        for priority in ("platform-standard", "platform-critical", "system-node-critical"):
+            with self.subTest(priority=priority):
+                cron = {"jobTemplate": {"spec": {"template": pod_template(priority)}}}
+                problems = violations(
+                    "priority-class", context(workload("CronJob", "check", **cron))
+                )
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(f"CronJob app/check has priorityClassName '{priority}'", problems[0])
+
+    def test_cluster_that_a_cron_job_creates_with_an_evicting_class_fails(self) -> None:
+        template = pod_template("platform-batch")
+        template["spec"]["containers"][0]["args"] = [
+            "kubectl apply -f - <<EOF\nkind: Cluster\nspec:\n"
+            "  priorityClassName: platform-standard\nEOF\n"
+        ]
+        cron = {"jobTemplate": {"spec": {"template": template}}}
+        problems = violations("priority-class", context(workload("CronJob", "restore", **cron)))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("creates pods with priorityClassName 'platform-standard'", problems[0])
+
+    def test_the_class_for_scheduled_work_evicts_nothing_and_goes_first(self) -> None:
+        path = cc.REPO_ROOT / "deploy/platform/cluster-baseline/priority-classes.yaml"
+        documents = cc.helm_yaml.split_documents(path.read_text())
+        classes = {
+            obj["metadata"]["name"]: obj for obj in cc.helm_yaml.parse_documents(documents) if obj
+        }
+        batch = classes.pop("platform-batch")
+        self.assertEqual(batch["preemptionPolicy"], "Never")
+        self.assertGreater(batch["value"], 0)
+        self.assertLess(batch["value"], min(other["value"] for other in classes.values()))
 
 
 class PdbMultiReplicaTest(unittest.TestCase):

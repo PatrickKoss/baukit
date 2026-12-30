@@ -28,3 +28,14 @@ value: 10000
 globalDefault: false
 preemptionPolicy: Never
 description: Product workloads in tenant namespaces. Ranks below every platform class and preempts nothing.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: platform-batch
+  labels:
+    app.kubernetes.io/part-of: baukit-platform
+value: 1000
+globalDefault: false
+preemptionPolicy: Never
+description: Scheduled platform checks that can wait for room. Preempts nothing and is evicted before product workloads.

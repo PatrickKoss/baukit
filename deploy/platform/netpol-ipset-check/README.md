@@ -19,6 +19,11 @@ CronJob owner reference (which `kubectl create job --from` sets) or the name pre
 must use it:
 `kubectl -n observability-agents create job --from=cronjob/netpol-ipset-check netpol-ipset-check-probe`.
 
+The pod runs as `platform-batch`: it evicts nothing and is evicted before product pods. A Job that
+finds no room within 5 minutes, or whose pod is evicted, fails too, and the next one starts at the
+next 10-minute mark. `kubectl -n observability-agents describe job/<failed job>` then shows
+`DeadlineExceeded` or `BackoffLimitExceeded`, and no log names a pod.
+
 The Job reads the ipsets of whichever node it lands on. kube-router fills the target sets with pods
 from every node, so one node is enough to catch a missing pod, but not a node whose own sets are
 stale.
