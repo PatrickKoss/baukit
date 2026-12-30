@@ -195,7 +195,7 @@ step = "ts-browser"
 files = ["typescript/packages/**/*.browser.test.{ts,tsx}"]
 evidence = [
   "scripts/ts-browser.sh",
-  "{package}",
+  { file = "scripts/ts-browser.sh", text = "{package}" },
   { nearest = "package.json", text = "vitest run --config vitest.browser.config.ts" },
   { nearest = "vitest.browser.config.ts", text = "include: ['src/**/*.browser.test.ts" },
 ]
