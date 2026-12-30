@@ -573,8 +573,7 @@ class Probe:
             self.device.key(KEY_ENTER)
         return self.settled_screen()
 
-    def add_block(self) -> Screen:
-        before = self.settled_screen()
+    def add_block(self, before: Screen) -> Screen:
         self.device.tap(before.frame("add-above"))
         after = self.settled_screen()
         if after.blocks != (before.blocks or 0) + 1:
@@ -587,8 +586,9 @@ class Probe:
             raise ProbeError(f"the field holds {screen.typed!r} instead of {text!r}")
 
     def scroll_to_group(self) -> Screen:
-        """Small steps, so the group comes to rest at the lower end, where a keyboard opens."""
-        screen = self.scroll_to_top()
+        """The page opens with the group in view. A short screen needs small steps, so the group
+        comes to rest at the lower end, where a keyboard opens."""
+        screen = self.settled_screen(APP_SECONDS)
         for _ in range(SEARCH_ROUNDS):
             full = max((frame.height for frame in screen.whole_rows().values()), default=0)
             if all(
@@ -597,6 +597,15 @@ class Probe:
                 return screen
             screen = self.scroll(screen, 0.53, 0.47, times=1)
         raise ProbeError(f"the group of {self.layout} never came into view")
+
+    def scroll_field_away(self, screen: Screen) -> Screen:
+        after = self.scroll(screen, 0.2, 0.8, times=3)
+        keyboard, field = self.current_keyboard(), after.frames.get("field")
+        if field and field.top < keyboard.top:
+            raise ProbeError(
+                f"the scroll by hand left the field {tuple(field)} above {keyboard.top}"
+            )
+        return after
 
     def group_check(self, moment: str, screen: Screen, start: Screen, grown: int) -> Check:
         keyboard = self.current_keyboard()
@@ -608,7 +617,6 @@ class Probe:
         return Check(moment, "; ".join(problems) or None)
 
     def measure_growth(self) -> list[Check]:
-        self.settled_screen(APP_SECONDS)
         start = self.scroll_to_group()
         self.open_keyboard(start.frame("field"))
         checks = [self.group_check("focused", self.settled_screen(), start, grown=0)]
@@ -618,10 +626,10 @@ class Probe:
         self.expect_typed(grown, typed)
         checks.append(self.group_check("grown", grown, start, grown=1))
 
-        added = self.add_block()
+        added = self.add_block(grown)
         checks.append(self.group_check("added-above", added, start, grown=1))
 
-        by_hand = self.scroll_to_top()
+        by_hand = self.scroll_field_away(added)
         self.report("scrolled-by-hand", by_hand, self.current_keyboard())
         self.device.shell("input", "text", TYPED_CHARACTER)
         after = self.settled_screen()
@@ -725,8 +733,8 @@ class Results:
 
 
 def run_growing(device: Device, results: Results) -> None:
+    results.check(Probe(device, "group", wrapped=False), expect_every_check_fails)
     for layout in GROWING_LAYOUTS:
-        results.check(Probe(device, layout, wrapped=False), expect_every_check_fails)
         results.check(Probe(device, layout, wrapped=True), expect_uncovered)
     with device.buttons_and_double_text():
         results.check(

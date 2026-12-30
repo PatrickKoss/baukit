@@ -20,9 +20,10 @@ import {
 } from 'react-native';
 
 import type { ProbeSettings } from './keyboard-probe-link';
+import { ProbeRecorder, useRecorded } from './keyboard-recorder';
 
 const BOTTOM_INSET = 48;
-const BLOCK = 96;
+const BLOCK = 192;
 const STATUS_BAR = 64;
 
 LogBox.ignoreAllLogs();
@@ -138,6 +139,7 @@ function DialogForm(): ReactElement {
 
 function MessageForm({ wrapped }: { readonly wrapped: boolean }): ReactElement {
   const Group = wrapped ? KeyboardGroup : View;
+  const { fieldRef, onText, submitRef } = useRecorded();
   return (
     <>
       <Group testID="group">
@@ -147,10 +149,14 @@ function MessageForm({ wrapped }: { readonly wrapped: boolean }): ReactElement {
           autoCorrect={false}
           disableFullscreenUI
           multiline
+          onChangeText={onText}
+          ref={fieldRef}
           style={styles.growing}
           testID="field"
         />
-        <SubmitButton />
+        <View ref={submitRef}>
+          <SubmitButton />
+        </View>
       </Group>
       <View style={styles.betweenFields} />
       <Field id="second" />
@@ -159,12 +165,13 @@ function MessageForm({ wrapped }: { readonly wrapped: boolean }): ReactElement {
   );
 }
 
-const ROWS_ABOVE = Array.from({ length: 16 }, (_, index) => `row-${String(index + 1)}`);
+const ROWS_ABOVE = Array.from({ length: 10 }, (_, index) => `row-${String(index + 1)}`);
 
 /** A row whose place on the screen tells how far the page is scrolled. */
 function Row({ id }: { readonly id: string }): ReactElement {
+  const { firstRowRef } = useRecorded();
   return (
-    <View style={styles.control} testID={id}>
+    <View ref={id === ROWS_ABOVE[0] ? firstRowRef : undefined} style={styles.control} testID={id}>
       <Text>{id}</Text>
     </View>
   );
@@ -180,7 +187,7 @@ function GrowingPage({
 }): ReactElement {
   const [blocks, setBlocks] = useState(0);
   return (
-    <View style={styles.growingPage}>
+    <ProbeRecorder blocks={blocks} style={styles.growingPage}>
       <Pressable
         accessibilityRole="button"
         onPress={() => {
@@ -192,23 +199,43 @@ function GrowingPage({
         <Text>{`Blocks above ${String(blocks)}`}</Text>
       </Pressable>
       <Frame wrapped={wrapped}>{children(<View style={{ height: blocks * BLOCK }} />)}</Frame>
-    </View>
+    </ProbeRecorder>
+  );
+}
+
+/** Without the wrapper the page has nothing that brings a field above the keyboard. */
+const plainScrollProps = { keyboardShouldPersistTaps: 'handled' } as const;
+
+function GroupScroll({
+  added,
+  wrapped,
+}: {
+  readonly added: ReactElement;
+  readonly wrapped: boolean;
+}): ReactElement {
+  const Scroll = wrapped ? KeyboardAwareScrollView : ScrollView;
+  const { onDrag, onScroll } = useRecorded();
+  return (
+    <Scroll
+      {...(wrapped ? keyboardAwareScrollProps : plainScrollProps)}
+      onScroll={onScroll}
+      onScrollBeginDrag={onDrag}
+      scrollEventThrottle={16}
+      testID="scroll"
+    >
+      {added}
+      {ROWS_ABOVE.map((id) => (
+        <Row id={id} key={id} />
+      ))}
+      <MessageForm wrapped={wrapped} />
+    </Scroll>
   );
 }
 
 function GroupPage({ wrapped }: { readonly wrapped: boolean }): ReactElement {
-  const Scroll = wrapped ? KeyboardAwareScrollView : ScrollView;
   return (
     <GrowingPage wrapped={wrapped}>
-      {(added) => (
-        <Scroll {...keyboardAwareScrollProps} testID="scroll">
-          {added}
-          {ROWS_ABOVE.map((id) => (
-            <Row id={id} key={id} />
-          ))}
-          <MessageForm wrapped={wrapped} />
-        </Scroll>
-      )}
+      {(added) => <GroupScroll added={added} wrapped={wrapped} />}
     </GrowingPage>
   );
 }
@@ -222,7 +249,7 @@ function GroupList({ wrapped }: { readonly wrapped: boolean }): ReactElement {
     <GrowingPage wrapped={wrapped}>
       {(added) => (
         <FlatList
-          {...keyboardAwareScrollProps}
+          {...(wrapped ? keyboardAwareScrollProps : plainScrollProps)}
           {...(wrapped ? { renderScrollComponent: renderScrollView } : {})}
           data={ROWS_ABOVE}
           keyExtractor={(id) => id}

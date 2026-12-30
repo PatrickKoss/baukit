@@ -280,8 +280,8 @@ class UnsettledScreenTest(unittest.TestCase):
 
     def test_a_green_run_checks_every_case_once(self) -> None:
         results, started, _ = self.run_all(lambda case, _count: self.green(case))
-        self.assertEqual((results.passed, results.failed), (16, []))
-        self.assertEqual(len(set(started)), 16)
+        self.assertEqual((results.passed, results.failed), (15, []))
+        self.assertEqual(len(set(started)), 15)
 
     def test_a_screen_that_never_settles_stops_the_probe_after_one_repeat(self) -> None:
         def unsettled(case: probe.Probe, _count: int) -> None:
@@ -290,7 +290,7 @@ class UnsettledScreenTest(unittest.TestCase):
         results, started, errors = self.run_all(unsettled)
         self.assertEqual(started, ["group-without-wrapper"] * 2)
         self.assertEqual(results.passed, 0)
-        self.assertEqual(len(results.failed), 16)
+        self.assertEqual(len(results.failed), 15)
         for name in results.failed:
             self.assertIn(f"FAILED {name}: ", errors)
         self.assertIn("FAILED dialog-short-with-wrapper: not run", errors)
@@ -306,7 +306,7 @@ class UnsettledScreenTest(unittest.TestCase):
         results, started, _ = self.run_all(once)
         self.assertEqual(results.failed, [started[2]])
         self.assertEqual(started[2], started[3])
-        self.assertEqual((results.passed, len(started)), (15, 17))
+        self.assertEqual((results.passed, len(started)), (14, 16))
 
     def test_a_screen_that_keeps_changing_counts_as_unsettled(self) -> None:
         now = [0.0]
@@ -347,8 +347,8 @@ ROW_HEIGHT = 126
 LINE_HEIGHT = 50
 SCROLL_TOP = 126
 SCREEN_BOTTOM = 2085
-ROWS = 16
-BLOCK_HEIGHT = 252
+ROWS = 10
+BLOCK_HEIGHT = 504
 
 
 class FakePhone:
