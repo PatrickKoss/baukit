@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 from process_runner import run_process, start_process
-from test_android_host_lock import RELEASE_TIMEOUT_SECONDS
+from test_android_host_lock import HOST_LOCK, RELEASE_TIMEOUT_SECONDS
 from test_android_qa import free_relay_console_port, listen_on, process_running
 
 SCRIPT = Path(__file__).resolve().parent / "expo-android-conformance.sh"
@@ -401,6 +401,7 @@ esac
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+        self.addCleanup(self.end_lock_keeper)
         self.serial = f"emulator-{free_relay_console_port()}"
         self.events = self.root / "events"
         self.avd = self.root / "avd/test-api-36.avd"
@@ -416,6 +417,11 @@ esac
             path.parent.mkdir(parents=True)
             path.write_text(body)
             path.chmod(0o755)
+
+    def end_lock_keeper(self) -> None:
+        """A boot without cleanup leaves the keeper, which would write its log while the folder goes."""
+        lock = self.root / "cache/baukit/android-emulators.lock"
+        self.assertEqual(HOST_LOCK.release(lock, str(self.root / "examples/conformance")), 0)
 
     def boot(
         self, save_reply: str, before: str = "", after: str = "", trap: str = "-", **settings: str
