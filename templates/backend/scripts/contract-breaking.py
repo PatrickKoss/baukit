@@ -3,8 +3,8 @@
 
 oasdiff compares `[openapi] schema` at the newest `v*` tag below HEAD with the working tree.
 Without a tag it compares with the merge base with `origin/main`, or with the first parent when
-HEAD is on `main`. While the backend version is 0.x and `[release] live` is unset, a breaking
-change is reported and passes. From 1.0, or once the product is live, it fails unless an
+`origin/main` already has HEAD. While the backend version is 0.x and `[release] live` is unset, a
+breaking change is reported and passes. From 1.0, or once the product is live, it fails unless an
 `[openapi] breaking_waivers` entry names its oasdiff rule id and operation, with a reason and a
 date. oasdiff installs into .tools/bin on first use.
 """
@@ -125,11 +125,9 @@ def default_base() -> str:
     if tag:
         return tag
     head = git_optional("rev-parse", "--verify", "--quiet", "HEAD")
-    branch = git_optional("symbolic-ref", "--short", "HEAD")
-    if branch != "main":
-        merge_base = git_optional("merge-base", "HEAD", "origin/main")
-        if merge_base and merge_base != head:
-            return merge_base
+    merge_base = git_optional("merge-base", "HEAD", "origin/main")
+    if merge_base and merge_base != head:
+        return merge_base
     return git_optional("rev-parse", "--verify", "--quiet", "HEAD^")
 
 

@@ -187,18 +187,33 @@ class BaseSelectionTest(unittest.TestCase):
             self.assertEqual(log.read_text(encoding="utf-8"), '{"v": 1}\n')
             self.assertIn("checked 1 OpenAPI schemas", recorded)
 
-    def test_no_tag_on_main_compares_with_first_parent(self) -> None:
+    def test_unpushed_commits_on_main_compare_with_origin_main(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            _, repo, first_sha = self.init_repo_with_origin(work)
+            for version in (2, 3):
+                write_product_files(repo, schema=f'{{"v": {version}}}\n')
+                commit_all(repo, f"version {version}")
+            oasdiff, log = make_fake_oasdiff(work)
+
+            _, output, _ = self.run_contract(repo, oasdiff)
+
+            self.assertIn(f"since {first_sha}", output)
+            self.assertEqual(log.read_text(encoding="utf-8"), '{"v": 1}\n')
+
+    def test_pushed_main_compares_with_first_parent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             _, repo, first_sha = self.init_repo_with_origin(work)
             write_product_files(repo, schema='{"v": 2}\n')
-            commit_all(repo, "second on main")
+            pushed = commit_all(repo, "second on main")
+            git(repo, "update-ref", "refs/remotes/origin/main", pushed)
             oasdiff, log = make_fake_oasdiff(work)
 
             status, output, recorded = self.run_contract(repo, oasdiff)
 
             self.assertEqual(status, 0)
-            self.assertIn(f"contract-breaking: backend/openapi.json since {first_sha}", output)
+            self.assertIn(f"since {first_sha}", output)
             self.assertEqual(log.read_text(encoding="utf-8"), '{"v": 1}\n')
             self.assertIn("checked 1 OpenAPI schemas", recorded)
 
