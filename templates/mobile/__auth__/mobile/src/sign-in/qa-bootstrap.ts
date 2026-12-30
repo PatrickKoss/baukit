@@ -123,6 +123,7 @@ export function decorateSignInClient(
       };
     },
     subscribeSessionExpired: (listener) => base.subscribeSessionExpired(listener),
+    subscribeFailure: (listener) => base.subscribeFailure(listener),
     accessToken: (tokenOptions) => {
       if (bootstrapped !== undefined && tokenOptions?.forceRefresh !== true) {
         return Promise.resolve(bootstrapped.accessToken);

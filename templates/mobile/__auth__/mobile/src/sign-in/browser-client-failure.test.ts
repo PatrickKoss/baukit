@@ -33,8 +33,8 @@ it('tells why the session could not be confirmed, also to a listener from before
   const client = browserSignInClient(create);
   const told: Error[] = [];
   const stopped: Error[] = [];
-  client.subscribeFailure?.((failure) => told.push(failure));
-  client.subscribeFailure?.((failure) => stopped.push(failure))();
+  client.subscribeFailure((failure) => told.push(failure));
+  client.subscribeFailure((failure) => stopped.push(failure))();
   expect(create).not.toHaveBeenCalled();
 
   await expect(client.accessToken()).rejects.toMatchObject({ code: 'refresh_failed' });

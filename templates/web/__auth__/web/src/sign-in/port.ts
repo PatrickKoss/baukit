@@ -39,6 +39,6 @@ export interface SignInPort {
    * Tells once about each distinct failure that the client hides behind its retries and that neither the
    * network nor a sign-out explains. The error holds no message of the provider.
    */
-  readonly subscribeFailure?: (listener: (failure: Error) => void) => () => void;
+  readonly subscribeFailure: (listener: (failure: Error) => void) => () => void;
   readonly clearSession: (options?: ClearSessionOptions) => void;
 }

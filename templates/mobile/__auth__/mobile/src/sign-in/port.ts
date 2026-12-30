@@ -59,7 +59,7 @@ export interface SignInClient {
    * Tells once about each distinct failure that the client hides behind its retries and that neither the
    * network nor a sign-out explains. The error holds no message of the provider.
    */
-  readonly subscribeFailure?: (listener: (failure: Error) => void) => () => void;
+  readonly subscribeFailure: (listener: (failure: Error) => void) => () => void;
   /**
    * Tells that another tab signed in another account. The session of the one before is over then.
    * `restore` loads the next one and rejects like `initialize`. Only the web build has it.
