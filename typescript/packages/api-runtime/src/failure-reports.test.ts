@@ -33,6 +33,15 @@ it.each([
   ['no network behind the Clerk SDK', networkErrorOfClerk],
   ['the code of the Clerk SDK for no network', { clerkError: true, code: 'network_error' }],
   ['a fetch without network', new TypeError('Failed to fetch')],
+  [
+    'a fetch without network in Firefox',
+    new TypeError('NetworkError when attempting to fetch resource.'),
+  ],
+  ['a fetch without network in Safari', new TypeError('Load failed')],
+  ['a connection that Safari lost', new TypeError('The network connection was lost.')],
+  ['an answer that Firefox lost halfway', new TypeError('Error in input stream')],
+  ['a browser that knows it is offline', { clerkRuntimeError: true, code: 'clerk_offline' }],
+  ['an outage of WorkOS', Object.assign(new Error('x'), { status: 503, isTransient: true })],
   ['no answer in time', new TimeLimitError(45_000)],
   ['a login page of a network', new SyntaxError(`Unexpected token '<', "<html>"`)],
   ['an outage of Clerk', clerkError(503)],
@@ -67,6 +76,45 @@ it.each([
 
 it('names the place of the failure', () => {
   expect(told(new TypeError('x'))[0]?.stack).toContain('failure-reports.test');
+});
+
+function withStack(...lines: readonly string[]): Error {
+  return Object.assign(new TypeError('x'), { stack: lines.join('\n') });
+}
+
+const SCRIPT = 'https://app.example.test/assets/index-1a.js';
+
+it.each([
+  ['Firefox', [`load@${SCRIPT}:1:2345`, `async*refresh/<@${SCRIPT}:1:99`, `@${SCRIPT}:2:1`]],
+  ['Safari', [`load@${SCRIPT}:1:2345`, `global code@${SCRIPT}:2:1`]],
+])('names the places in the stack of %s', (_browser, frames) => {
+  const [report] = told(withStack(...frames, `token ${TOKEN}`, 'person@example.test:1:2'));
+  expect(report?.stack?.split('\n').slice(1)).toEqual(frames);
+});
+
+it('tells failures at two places of Firefox apart', () => {
+  expect(told(withStack(`a@${SCRIPT}:1:1`), withStack(`b@${SCRIPT}:1:9`))).toHaveLength(2);
+});
+
+it.each([
+  ['    at load (https://app.example.test/', ':1:23)'],
+  ['    at https://app.example.test/', ':1:23'],
+  ['load@https://app.example.test/', ':1:23'],
+  ['    at eval (eval at load (https://app.example.test/', ''],
+])('takes the query of a page out of the frame %s', (before, after) => {
+  for (const query of [
+    `?code=${TOKEN}&state=a:b(c)`,
+    `#access_token=${TOKEN}`,
+    `?next=/?a#${TOKEN}`,
+  ]) {
+    const [report] = told(withStack('TypeError: x', `${before}${query}${after}`));
+    expect(report?.stack?.split('\n').at(-1)).toBe(`${before}${after}`);
+  }
+});
+
+it('keeps the private methods in a frame', () => {
+  const frame = `    at Client.#refresh (${SCRIPT}:1:23)`;
+  expect(told(withStack('TypeError: x', frame))[0]?.stack).toContain(frame);
 });
 
 it('tells about each distinct failure once', () => {

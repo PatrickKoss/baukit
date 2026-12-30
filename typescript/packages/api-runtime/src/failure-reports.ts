@@ -13,8 +13,28 @@ const CONNECTION_ERROR_NAMES: ReadonlySet<unknown> = new Set([
   'TimeLimitError',
 ]);
 
-/** The Clerk SDK throws a plain `Error` whose message says `Network error at`. */
-const CONNECTION_ERROR_MESSAGE = /network ?error|network request failed|failed to fetch/iu;
+const CONNECTION_ERROR_CODES: ReadonlySet<unknown> = new Set(['clerk_offline', 'network_error']);
+
+/**
+ * Each engine words a lost request in its own way: Chromium and React Native `Failed to fetch`, `network
+ * error` and `Network request failed`, Firefox `NetworkError` and `Error in input stream`, Safari the rest.
+ * The Clerk SDK throws a plain `Error` whose message says `Network error at`.
+ */
+const CONNECTION_ERROR_MESSAGE = new RegExp(
+  [
+    'network ?error',
+    'network request failed',
+    'failed to fetch',
+    'error in input stream',
+    '^load failed',
+    'network connection was lost',
+    'connection appears to be offline',
+    'could not connect to the server',
+    'hostname could not be found',
+    '^the request timed out',
+  ].join('|'),
+  'iu',
+);
 
 /** Says that an answer is no JSON without quoting it, as the error of the engine does. */
 export function notJson(): SyntaxError {
@@ -48,7 +68,8 @@ function isExpected(cause: unknown): boolean {
   }
   return (
     CONNECTION_ERROR_NAMES.has(name) ||
-    cause['code'] === 'network_error' ||
+    CONNECTION_ERROR_CODES.has(cause['code']) ||
+    cause['isTransient'] === true ||
     (typeof message === 'string' && CONNECTION_ERROR_MESSAGE.test(message))
   );
 }
@@ -69,9 +90,19 @@ function describe(cause: unknown): string {
   return safe.length === 0 ? 'Error' : safe.join(' ');
 }
 
+/** `    at load (https://host/app.js:1:2)` in Chromium and Hermes, `load@https://…` in Firefox and Safari. */
+const STACK_FRAME = /^\s*at |^[\w$.<>/*[\] ]{0,200}@[a-z][a-z+.-]*:\S+:\d+:\d+$/u;
+
+/** A script inside the page has the address of the page, whose query can hold a code. */
+const ADDRESS_QUERY = /(:\/\/[^\s?#]*)[?#].*?(:\d+:\d+\)?)?$/u;
+
 function stackFrames(cause: unknown): readonly string[] {
   const stack = isRecord(cause) ? cause['stack'] : undefined;
-  return typeof stack === 'string' ? stack.split('\n').filter((line) => /^\s*at /u.test(line)) : [];
+  if (typeof stack !== 'string') return [];
+  return stack
+    .split('\n')
+    .filter((line) => STACK_FRAME.test(line))
+    .map((line) => line.replace(ADDRESS_QUERY, '$1$2'));
 }
 
 /**
@@ -90,7 +121,7 @@ export class FailureReports {
     };
   };
 
-  public report(failure: unknown): void {
+  public readonly report = (failure: unknown): void => {
     const cause = rootOf(failure);
     if (isExpected(cause)) return;
     const name = describe(cause);
@@ -108,5 +139,5 @@ export class FailureReports {
         // A listener cannot stop the next attempt.
       }
     }
-  }
+  };
 }
