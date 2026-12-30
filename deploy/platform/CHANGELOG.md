@@ -7,6 +7,8 @@
 - `lint/image-findings.toml` allows CVE-2026-159083, CVE-2026-161284 and CVE-2026-161286 for PostHog 1.43.1. Its
   node-forge 1.3.1 has these flaws in TLS connections and certificate chains, and PostHog uses it only to convert a
   Google key file. No fixed image exists.
+- The local platform, the e2e cluster and `deploy/smoke/k3d-smoke.sh` pull the images that k3d starts through
+  `scripts/docker-retry.sh`. Before, k3d pulled them itself, and one reset connection ended the run.
 
 ## [0.53.0] - 2026-12-29
 
