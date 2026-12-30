@@ -328,6 +328,26 @@ class IosCrashTests(IosQaTests):
     def test_a_failed_flow_keeps_its_status(self):
         self.assertEqual(self.run_flows(maestro_status=7).returncode, 7)
 
+    def driver_seconds(self, **environment):
+        limit = self.root / "driver-limit"
+        self.tool("maestro", f'echo "${{MAESTRO_DRIVER_STARTUP_TIMEOUT:-120000}}" > "{limit}"')
+        self.environment |= environment
+        result = self.run_script("run-maestro.sh", "ios")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return int(limit.read_text()) / 1000
+
+    def test_a_slow_driver_may_start_until_shortly_before_the_run_counts_as_stalled(self):
+        slowest_start_on_a_hosted_mac = 133
+        self.assertGreater(self.driver_seconds(), slowest_start_on_a_hosted_mac)
+        for stall in (300, 900):
+            with self.subTest(stall=stall):
+                seconds = self.driver_seconds(BAUKIT_QA_MAESTRO_STALL_SECONDS=str(stall))
+                self.assertLess(seconds, stall)
+                self.assertGreater(seconds, stall * 0.8)
+
+    def test_the_caller_can_set_the_time_for_the_driver(self):
+        self.assertEqual(self.driver_seconds(MAESTRO_DRIVER_STARTUP_TIMEOUT="200000"), 200)
+
 
 class IosEnvironmentTests(IosQaTests):
     def test_start_approves_the_deep_links_of_the_app_before_it_launches(self):
