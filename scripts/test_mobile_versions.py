@@ -117,7 +117,8 @@ class MobileReactVersionsTest(unittest.TestCase):
                     r"^  react-dom: (.+)$", (base / "pnpm-workspace.yaml").read_text(), re.MULTILINE
                 )
                 self.assertIsNotNone(override)
-                self.assertEqual(override[1], published["bundledNativeModules"]["react-dom"])
+                version = override[1].partition("{%")[0]
+                self.assertEqual(version, published["bundledNativeModules"]["react-dom"])
         matrix = (ROOT / "docs/platform/compatibility-matrix.md").read_text()
         self.assertIn(
             f"{published['expo']} (RN {published['bundledNativeModules']['react-native']}, "

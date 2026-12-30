@@ -13,6 +13,7 @@ The [guide index](guide/README.md) also lists every crate and package.
 - [Backend](guide/backend.md)
 - [Authentication](guide/auth.md)
 - [Data and sync](guide/data-and-sync.md)
+- [Offline requests](guide/offline-requests.md)
 - [Jobs](guide/jobs.md)
 - [Lease tables](guide/lease-tables.md)
 - [Remote MCP](guide/mcp.md)

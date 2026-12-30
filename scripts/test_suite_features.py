@@ -72,6 +72,8 @@ class SuiteFeaturesScriptTests(unittest.TestCase):
                 " --no-default-features --features jobs",
                 "check --manifest-path rust/Cargo.toml -p baukit-suite --lib"
                 " --no-default-features --features platform",
+                "check --manifest-path rust/Cargo.toml -p baukit-suite --lib"
+                " --no-default-features --features member-copy",
                 "clippy --manifest-path rust/Cargo.toml -p baukit-suite --lib"
                 " --no-default-features --all-features -- -D warnings",
             ],
@@ -81,7 +83,7 @@ class SuiteFeaturesScriptTests(unittest.TestCase):
             " -- -D warnings",
             calls,
         )
-        self.assertEqual(self.counts.read_text().strip(), "checked 8 feature sets")
+        self.assertEqual(self.counts.read_text().strip(), "checked 9 feature sets")
 
 
 if __name__ == "__main__":
