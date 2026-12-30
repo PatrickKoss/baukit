@@ -667,23 +667,27 @@ jobs:
     needs: fuzz-nightly
     if: failure()
     runs-on: ubuntu-latest
+    outputs:
+      reported: ${{ steps.report.outputs.reported }}
     permissions:
+      contents: read # checkout
+      actions: read # lists crash artifacts of this run
       issues: write # files the crash issue
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Open or update the crash issue
+        id: report
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          title="Nightly fuzzing found a crash"
-          body="Run: $RUN_URL. Crash inputs are in the fuzz-crash-shard-<n> artifacts of that run."
-          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
-          if [ -n "$existing" ]; then
-            gh issue comment "$existing" --body "$body"
-          else
-            gh issue create --title "$title" --body "$body"
-          fi
+          PYTHONPATH: templates/common/scripts
+        run: >-
+          python3 templates/common/__strict__/__backend__/scripts/nightly-issue.py
+          --crash-artifact-prefix fuzz-crash-shard-
 
   report-run:
     name: Keep the issue about red nightly runs
