@@ -18354,7 +18354,7 @@ export function decorateSignInClient(
   return base;
 }
 
-=== 3807 mobile/src/sign-in/port.ts
+=== 3886 mobile/src/sign-in/port.ts
 import type {
   AuthorizationFailureReason,
   ClearSessionOptions,
@@ -18414,9 +18414,10 @@ export interface SignInClient {
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;
   /**
    * Tells once about each distinct failure that the client hides behind its retries and that neither the
-   * network nor a sign-out explains. The error holds no message of the provider. The web build has none.
+   * network nor a sign-out explains. The error holds no message of the provider. A client without it says
+   * `undefined`, so that a wrapper cannot forget to pass it on.
    */
-  readonly subscribeFailure?: (listener: (failure: Error) => void) => () => void;
+  readonly subscribeFailure: ((listener: (failure: Error) => void) => () => void) | undefined;
   /**
    * Tells that another tab signed in another account. The session of the one before is over then.
    * `restore` loads the next one and rejects like `initialize`. Only the web build has it.
@@ -25830,7 +25831,7 @@ describe('currentUser', () => {
   });
 });
 
-=== 2502 web/src/api.ts
+=== 2620 web/src/api.ts
 import {
   OriginCooldown,
   type AccountBoundFetch,
@@ -25861,6 +25862,9 @@ export interface CurrentUser {
 export const apiCooldown = new OriginCooldown({}, Date.now);
 
 export const telemetry = createAppTelemetry(apiBaseUrl);
+authClient.subscribeFailure?.((failure) => {
+  void telemetry.captureError(failure, { componentName: 'SignIn' });
+});
 
 const api = createAuthenticatedApiRuntime({
   auth: authClient,
@@ -30432,7 +30436,60 @@ it('opens the sign-in page of the next visit in the last used mode', async () =>
   await expect(sentState(nextVisit.createSignInPort)).resolves.toMatch(/^ap1\.d\./u);
 });
 
-=== 1811 web/src/sign-in/port.ts
+=== 1700 web/src/sign-in/failure.test.ts
+// @vitest-environment jsdom
+import { BrowserSessionClient } from '@baukit/auth-web';
+import { expect, it, vi } from 'vitest';
+
+import { createSignInPort } from './provider-client';
+
+const APP = 'https://app.example.test/';
+
+function openTab(answer: () => Response) {
+  const create = vi.fn(
+    () =>
+      new BrowserSessionClient(
+        {
+          apiBaseUrl: 'https://api.example.test',
+          issuer: 'https://login.example.test/realms/product',
+          clientId: 'product-web',
+          redirectUri: APP,
+        },
+        {
+          fetch: () => Promise.resolve(answer()),
+          crypto: globalThis.crypto,
+          localStorage,
+          sessionStorage,
+          currentUrl: () => APP,
+          navigate: () => undefined,
+          replaceUrl: () => undefined,
+          now: () => Date.now(),
+        },
+      ),
+  );
+  return { port: createSignInPort('test provider', create), create };
+}
+
+it.each([
+  ['an answer of the wrong shape once', () => Response.json({}), 1],
+  ['no login page of a network', () => new Response('<html>Sign in</html>'), 0],
+  ['no outage', () => new Response('{}', { status: 503 }), 0],
+])('tells %s, also to a listener from before the first use', async (_what, answer, times) => {
+  const { port, create } = openTab(answer);
+  const listener = vi.fn();
+  const stopped = vi.fn();
+  port.subscribeFailure?.(listener);
+  port.subscribeFailure?.(stopped)();
+  expect(create).not.toHaveBeenCalled();
+
+  await expect(port.signIn()).rejects.toMatchObject({ name: 'OidcError' });
+  await expect(port.signIn()).rejects.toMatchObject({ name: 'OidcError' });
+
+  expect(listener).toHaveBeenCalledTimes(times);
+  expect(stopped).not.toHaveBeenCalled();
+});
+
+=== 2093 web/src/sign-in/port.ts
 import type { SignInSession } from '@baukit/api-runtime';
 import type {
   BrowserLoginOptions,
@@ -30470,10 +30527,15 @@ export interface SignInPort {
   }) => Promise<string | undefined>;
   readonly session: () => Promise<SignInSession | undefined>;
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;
+  /**
+   * Tells once about each distinct failure that the client hides behind its retries and that neither the
+   * network nor a sign-out explains. The error holds no message of the provider.
+   */
+  readonly subscribeFailure?: (listener: (failure: Error) => void) => () => void;
   readonly clearSession: (options?: ClearSessionOptions) => void;
 }
 
-=== 3545 web/src/sign-in/provider-client.ts
+=== 3953 web/src/sign-in/provider-client.ts
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
 import {
   appearanceStateDecoration,
@@ -30502,6 +30564,7 @@ export interface ProviderClient {
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void;
+  subscribeFailure?(listener: (failure: Error) => void): () => void;
   /** Left out by the vendor SDKs, which send no erasure to other tabs. */
   onOtherProfileErased?(listener: (erased: ErasedProfile) => void): () => void;
   /** The vendor SDKs take only `onSignedOut`, WorkOS also `thenLogin` without its `entry`. */
@@ -30526,9 +30589,13 @@ function withAppMode(options: LogoutOptions = {}): LogoutOptions {
 /** Builds the client on first use in a browser and maps it onto the port. */
 export function createSignInPort(providerLabel: string, create: () => ProviderClient): SignInPort {
   let instance: ProviderClient | undefined;
+  const failureListeners = new Set<(failure: Error) => void>();
   const open = (): ProviderClient => {
     const opened = create();
     opened.onOtherProfileErased?.(otherErasures.report);
+    opened.subscribeFailure?.((failure) => {
+      for (const listener of failureListeners) listener(failure);
+    });
     return opened;
   };
   const client = (): ProviderClient => (instance ??= open());
@@ -30551,6 +30618,12 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
     },
     subscribeSessionExpired: (listener) =>
       inBrowser() ? client().subscribeSessionExpired(listener) : () => undefined,
+    subscribeFailure: (listener) => {
+      failureListeners.add(listener);
+      return () => {
+        failureListeners.delete(listener);
+      };
+    },
     clearSession: (options) => {
       client().clearSession(options);
     },
@@ -30658,6 +30731,26 @@ export function SignInChoice({
     </>
   );
 }
+
+=== 706 web/src/sign-in-failure.test.ts
+import { expect, it, vi } from 'vitest';
+
+type Listener = (failure: Error) => void;
+
+const app = vi.hoisted(() => ({ listeners: [] as Listener[], captureError: vi.fn() }));
+vi.mock('./auth', () => ({
+  authClient: { subscribeFailure: (listener: Listener) => app.listeners.push(listener) },
+}));
+vi.mock('./telemetry', () => ({
+  createAppTelemetry: () => ({ captureError: app.captureError }),
+}));
+
+it('reports a failure that the sign-in client hides behind its retries', async () => {
+  await import('./api');
+  const failure = new Error('unexpected');
+  for (const listener of app.listeners) listener(failure);
+  expect(app.captureError.mock.calls).toEqual([[failure, { componentName: 'SignIn' }]]);
+});
 
 === 2147 web/src/sign-in-refusal.ts
 import { useSyncExternalStore } from 'react';
