@@ -438,7 +438,7 @@ dbca6b98616d452dfeafeae092a4b98fe1a52fcf541826f2a36b5291566e0f8e  scripts/with-l
 809226c5e62da0973ca07db61f5e6163d2aec3d63d2f6683ccc809a1e3a26d26  tests/fixtures/resource-budget-measurements-v1.json
 0dab677fd54b432cec51226b96212300a04ebde2c2b1ae2974b2b37d1a3f118c  web/.env.example
 47c933de52850d2c48336263ecb711985e7a565595745987392d83b0b8a76eda  web/.gitignore
-ae74a61599f549d2a720d4a9a45fcee0677344b3979fa7e899e4ab8147c9c6cc  web/CHANGELOG.md
+312c37cfa4a38468f25c6de7a2ad1e7a8e023a59d5d21051a4cf4c32bf98f735  web/CHANGELOG.md
 92d74534fa25ccc5c78189a4bbd84fff305e4edb42f7df8e0753e82a802827e7  web/Dockerfile
 8f0f99bd4961828329d37c523043cf3969188f1aedb3d0fb3207b4b9b5b91e0a  web/Dockerfile.dockerignore
 211c3902ff7e1c69a48568dc12ba452fe6ac5579654a2ece7eb05bcf35bf079e  web/README.md
@@ -470,7 +470,7 @@ af5c927ec1cf277064db15f7127f59456bf4934be70d9fc2ebad301e5ad9a2fe  web/e2e/playwr
 bbedbd482569086cc45709a3cdc162acb5415b33940e68748a301dd001eb3d43  web/e2e/playwright.screenshots.config.ts
 7be2fd2a247d29547d1c579e9dcd7ab16b4663cfdb5c4bc961fe4df05406da23  web/e2e/playwright.stack.config.ts
 dd480913b36fa3e9192494e4bf8a07d7cf5f7aab2cbe3a9058a52209662d7d11  web/e2e/qa-account-pages.ts
-b3c8cab9bddc34ed59a3def1c1c996af51c65e67dad60e33bb094653e7ea21ea  web/e2e/qa-activity.ts
+43fd4bed2a0a41c19649a49be7254022a16a33915bcbca1a2396c73dad6374ff  web/e2e/qa-activity.ts
 0c664eea97f8e2d6531e7b4b69fa30fab489fe19bcde575f2e1d6887fa796696  web/e2e/qa-permissions.ts
 bd0215e64525099cb97038292bb9454b95317dfc738510d69afa048a72fd3a7f  web/e2e/qa.config.ts
 30a72921f85f26f8ebdb2f3ad340e66c213e73da90c981867f3a799d3c31dc99  web/e2e/screenshots/baselines/dialog-dark.png
@@ -522,7 +522,7 @@ fc28ba756f3280a45f3f5f3564afc868d20f4c866f5fcc13aeeac267292ccaa7  web/e2e/tests/
 926334db689c7f0c2e0c47b56a9ec6f50e5705b35c0f21649e5fb1d42dbbead0  web/e2e/tests/qa-keyboard.spec.ts
 c20ed4ce46243e3d13bb7ce4328639c63cd7c67b5e895f6566966383ccb97bf6  web/e2e/tests/qa-navigation.spec.ts
 0f46257e2f47a127727f9b15b079cde7fdb7dc1b5d47bf043291de1a04172d39  web/e2e/tests/qa-overlay-dismiss.spec.ts
-e01e435466461a6d4ce6f80b63c3e1137ba40c64133df6c3c8eed1880f0147fd  web/e2e/tests/qa-popup-contrast.spec.ts
+e8429feba6114674a9e03970a03f307dfe1a298936f7e231837620645d7f973d  web/e2e/tests/qa-popup-contrast.spec.ts
 7f3b2b4af5d50d7fcbb6542e18610b3ac27a2061202b8b03b37e4974bd249e69  web/e2e/tests/qa-route-state.spec.ts
 1bd6358d38270ebe5e17c4b847fb1214a824cbe86e2dd6b5ac666f35a6804af5  web/e2e/tests/qa-scroll.spec.ts
 c95ed0bb964aaf8b87f07b2c9fbb7528809d8f458717d4c8233649e5963456ee  web/e2e/tests/qa-sign-in.spec.ts
@@ -530,7 +530,7 @@ c95ed0bb964aaf8b87f07b2c9fbb7528809d8f458717d4c8233649e5963456ee  web/e2e/tests/
 f38b8f2871951b3c4f55248c11454384b2aeddc9558cfef64778ea1c3b5783af  web/e2e/tests/qa-smoke.spec.ts
 c4822bf2613ffb0b8e3943c12c7aa279932f8adb1d2298e1cde49775affa76c4  web/e2e/tests/qa-submit-guards.spec.ts
 d819f7aae132b501636f4b55b24487a0c079cc1fcf89452d0acc460c28fb7e33  web/e2e/tests/qa-svg-contrast.spec.ts
-e416a746f0f829582d6cbe782830afe1bf0193f5a0ffdd213f4b38ef0ffa5779  web/e2e/tests/qa.ts
+fa76662a0bfc534ea26f2d7d1732eb903f3f1f3075ad4dd1297ea7b922e61dbc  web/e2e/tests/qa.ts
 b0651f2e359e002f91bfd78b7596c14b0e45371685298ef508f8623d355abb99  web/e2e/tests/questions.spec.ts
 c990bcaac868a6b44e8596c6793d2bacf96753f9c7285b148857c003f89c379f  web/e2e/tests/stored.ts
 0d76ebed356c5b32b600d93ff17c22acd75e316cf51b2fd5c568d9f77eedfa88  web/e2e/tests/svg-text-contrast.ts
