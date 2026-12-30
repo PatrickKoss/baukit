@@ -14,6 +14,7 @@ A step appends records to the file in BAUKIT_GATE_COUNTS, one per line:
 
 Scripts write these lines themselves. `gate_counts.py` writes them from a tool's report:
 `files WHAT PATTERN...`, `lines WHAT`, `cargo-targets MANIFEST`, `junit FILE...`, `jest FILE`,
+`junit-of WHAT FILE...`, which counts the tests as WHAT,
 `playwright FILE`, `playwright-shard LIST FILE`, `turbo DIRECTORY`, and
 `cargo-tests MANIFEST [ARGUMENT...]`, which lists the tests those `cargo test` arguments select.
 `playwright-covered FILE PROJECTS SPEC...` writes a `covered` record for each spec file, relative to
@@ -315,8 +316,8 @@ def cargo_tests(manifest: str, arguments: list[str]) -> int:
     return sum(line.endswith(": test") for line in listing.splitlines())
 
 
-def tests_and_skips(total: int, skipped: int) -> list[Record]:
-    records = [Record("checked", total - skipped, "tests")]
+def tests_and_skips(total: int, skipped: int, what: str = "tests") -> list[Record]:
+    records = [Record("checked", total - skipped, what)]
     return [*records, Record("skipped", skipped, SKIPPED_TESTS)] if skipped else records
 
 
@@ -335,9 +336,9 @@ def junit_elements(path: str) -> Counter[str]:
     return elements
 
 
-def junit_records(paths: list[str]) -> list[Record]:
+def junit_records(paths: list[str], what: str = "tests") -> list[Record]:
     elements = sum(map(junit_elements, paths), Counter())
-    return tests_and_skips(elements["testcase"], elements["skipped"])
+    return tests_and_skips(elements["testcase"], elements["skipped"], what)
 
 
 def jest_records(path: str) -> list[Record]:
@@ -477,6 +478,7 @@ REPORTS: dict[str, Callable[[list[str]], list[Record]]] = {
     "cargo-targets": lambda words: [Record("checked", cargo_targets(words[0]), "cargo targets")],
     "cargo-tests": lambda words: [Record("checked", cargo_tests(words[0], words[1:]), "tests")],
     "junit": junit_records,
+    "junit-of": lambda words: junit_records(words[1:], words[0]),
     "jest": lambda words: jest_records(words[0]),
     "playwright": lambda words: playwright_records(words[0]),
     "playwright-shard": lambda words: playwright_shard_records(*words),
