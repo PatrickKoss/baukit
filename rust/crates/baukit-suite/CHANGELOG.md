@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `platform::member_copy` behind the feature `member-copy` keeps a copy of who may use the product in which hub organization. An event stores a request, and a job reads the hub after the commit. `test-support` adds `FakeDirectory`. New metrics: `platform_member_reads_total`, `platform_member_requests_oldest_age_seconds` and `platform_member_requests_checked_timestamp_seconds`. New alert: `BaukitMemberCopyBehind`.
+
 ## [0.54.0] - 2026-12-31
 
 ### Breaking
