@@ -5,6 +5,7 @@
 ### Added
 
 - `baukit check` knows the `baukit_auth_erased_sessions` table and its purge through `baukit_auth::purges`.
+- New platform products get `backend/migrations/0046_platform.sql`.
 
 ## [0.54.0] - 2026-12-31
 

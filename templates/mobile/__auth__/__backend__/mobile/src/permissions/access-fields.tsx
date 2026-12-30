@@ -23,7 +23,7 @@ export function AccessFields({
   credential,
   form,
   onChange,
-  errors: { errorOf, limitInputs, searchInput },
+  errors: { errorOf, isRefused, limitInputs, searchInput },
   permissionsError,
 }: {
   readonly known: readonly Permission[];
@@ -35,10 +35,11 @@ export function AccessFields({
   readonly permissionsError: string;
 }): ReactElement {
   const saved = { ...form, permissions: usablePermissions(known, form) };
+  const isPermissionMissing = saved.permissions.length === 0 || isRefused('permissions');
   return (
     <>
       <PermissionFields
-        error={errorOf('permissions', permissionsError)}
+        error={isPermissionMissing ? errorOf('permissions', permissionsError) : undefined}
         held={credential?.permissions ?? []}
         known={known}
         onChange={(permissions) => {
@@ -54,6 +55,7 @@ export function AccessFields({
         onChange={(objects) => {
           onChange({ objects });
         }}
+        refused={isRefused('resources')}
         searchRef={searchInput}
       />
       <AskFirstFields

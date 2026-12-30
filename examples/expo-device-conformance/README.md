@@ -35,8 +35,10 @@ emulator or Simulator session. On Android the same build also shows the keyboard
   app's `conformance-link.txt`. The page writes its scroll offset, the frames of the field and the
   button and the keyboard's top edge to the result file whenever one of them changes, and shows the
   current step as text for Maestro. `scripts/expo_ios_keyboard_probe.py` judges these numbers and
-  prints them in every run. A page that jumps and comes back also fails the check after the typed
-  character. The recorded samples and a screenshot are in `artifacts/keyboard-group-*`.
+  prints them in every run. With `off` every check must fail except the one after the typed character,
+  because iOS leaves the page where it is even without the wrapper. A page that jumps and comes back
+  also fails the check after the typed character. The recorded samples and a screenshot are in
+  `artifacts/keyboard-group-*`.
 
 On Linux with Temurin 25.0.4.1+1 and KVM available:
 

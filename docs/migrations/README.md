@@ -12,6 +12,11 @@ binaries.
 1. Backends with browser sessions: apply `baukit-auth` `0011_baukit_auth_erased_sessions.sql` (template
    `0045_baukit_auth_erased_sessions.sql`) before the new binary serves. Without `baukit_auth_erased_sessions`, a
    refresh with an ended session fails with HTTP 503.
+   - Platform products: keep your existing platform migration file and its path in `baukit.toml`. Only newly generated
+     platform products use `0046_platform.sql`.
+   - If your product already uses the number 0045, give the file your next free number. This is the case for every
+     platform product generated with 0.54.0, which has `0045_platform.sql`. sqlx refuses two migrations with one
+     version. Then correct the file name in `docs/threat-model.md` and in your own docs.
 2. Backends with browser sessions: call `erase_profile_browser_sessions` instead of `erase_subject_browser_sessions`
    in `ProductErasure`, and keep `erase_subject_browser_sessions` for "sign out everywhere". Run `baukit_auth::purges`
    and copy the `baukit_auth_erased_sessions` entry from `templates/common/data-inventory.toml` into your
@@ -42,24 +47,27 @@ binaries.
    and a typed fake may set it to `undefined`.
 9. Mobile apps with Clerk: give the fake of `useClerk` in `mobile/src/sign-in/production.test.tsx` a session with a
    user, `session: { user: { id: 'user_clerk' }, getToken }`. The native client reads the account from the session.
-10. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
+10. Products with a Keycloak realm file: copy `scripts/keycloak_policy.py`. If the file has `userProfile`, set the realm
+    attribute `userProfileEnabled` to `"true"`. Without it, keycloak-config-cli never applied the profile, so compare
+    the profile with the realm before you turn it on.
+11. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
     a damaged registry. Custom registry stores also need `setAside` and should add the optional `dropAside` so the
     damaged copy is removed on the next account deletion or `purgeSignedOutPartitions` run.
-11. Optional: web and mobile apps using `ScopedPersistenceLifecycle` can set `deleteDamagedStore` and offer
+12. Optional: web and mobile apps using `ScopedPersistenceLifecycle` can set `deleteDamagedStore` and offer
     `replaceDamaged` to recover from a damaged store. Check `state.error` first, because a failed migration or a newer
     database version also counts as damaged.
-12. Optional: web apps with a custom `Dexie` subclass can call `classifyDexieOpenFailure` in the catch of `open()` to
+13. Optional: web apps with a custom `Dexie` subclass can call `classifyDexieOpenFailure` in the catch of `open()` to
     report a full disk on WebKit as `storage_quota_exceeded`, and wrap `.upgrade()` callbacks that add a unique index
     in `reportIndexFailure`. Apps using `openDexieStore` get this without changes.
-13. Optional: apps adopting the offline request queue from `@baukit/sync-client/requests` must install the optional
+14. Optional: apps adopting the offline request queue from `@baukit/sync-client/requests` must install the optional
     peer dependencies `@baukit/api-runtime` and `@baukit/data-contracts`, use `countUnsentRequests` in
     `countUnsentChanges`, and keep `repeatForMs` below the server's receipt retention window. See
     [Offline requests](../guide/offline-requests.md).
-14. Optional: mobile apps using `@baukit/a11y-core/native` that want pages to follow a growing text field can replace
+15. Optional: mobile apps using `@baukit/a11y-core/native` that want pages to follow a growing text field can replace
     `<ScrollView {...keyboardAwareScrollProps}>` with `<KeyboardAwareScrollView>`, wrap the field and its button in
     `<KeyboardGroup>`, and remove custom scroll-to-field code. Give a multiline field its text as `value`, because on
     iOS an empty field without `value` never grows.
-15. Optional: backends tracing transactions that take several sync revisions can call `SyncTrace::commit_writes` with
+16. Optional: backends tracing transactions that take several sync revisions can call `SyncTrace::commit_writes` with
     one `RevisionWrite` per revision. Backends whose pull merges more than two tables can call
     `check_pull_conformance_with` or `assert_pull_conformance_with` with `PullConformanceOptions`.
 
@@ -423,6 +431,10 @@ Without the CLI of your old version, compare the new render with your own files 
     - Your own iOS flows that launch with `clearState: true` need `stopApp: false`. Step 55 of
       [Upgrading 0.52.0 to 0.53.0](#upgrading-0520-to-0530) explains why.
     - With a backend, copy `services.sh` from the same folder too. It finds the backend when `CARGO_TARGET_DIR` is set.
+41. Mobile apps: copy `mobile/src/settings/choice-group.tsx`. Its choices now have the border color `theme.color.muted`,
+    because `theme.color.border` is close to the background color. Use `muted` for the border of your own input fields and
+    choices too. With a backend and sign-in, also copy `mobile/src/permissions/`: its pages end above an open keyboard,
+    and the first tap on a button works while the keyboard is open.
 
 ## Upgrading 0.52.0 to 0.53.0
 

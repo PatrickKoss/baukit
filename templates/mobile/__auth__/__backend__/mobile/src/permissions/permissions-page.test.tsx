@@ -222,6 +222,8 @@ it('keeps the token form open and names what is missing', async () => {
     expect.stringMatching(/name/u),
   );
   expect(api.sent('POST /api-tokens')).toEqual([]);
+  await fireEvent.press(box('See your items'));
+  expect(dialog().queryByText('Choose at least one permission.')).toBeNull();
 });
 
 it('keeps the form and the reason when the server refuses a token', async () => {

@@ -157,6 +157,8 @@ it('keeps the token form open and names the field when something is missing', as
   expect(document.activeElement).toBe(name);
   expect(within(dialog).getByText('Choose at least one permission.')).toBeTruthy();
   expect(api.sent('POST /api-tokens')).toEqual([]);
+  fireEvent.click(box(dialog, 'See your items'));
+  expect(within(dialog).queryByText('Choose at least one permission.')).toBeNull();
 });
 
 it('keeps the form and the reason when the server refuses a token', async () => {

@@ -27,6 +27,7 @@ const PATCH = 'PATCH /agent-grants/grant-1';
 const SELECTABLE = 'GET /selectable/item';
 const CHANGE = `Change: ${AGENT.label}`;
 const NEEDED = 'Choose at least one item, or select "All items".';
+const REFUSED = /^The server did not accept this choice/u;
 const TEA = { id: 'a', name: 'TEA' };
 const MILK = { id: 'b', name: 'MILK' };
 const COCOA = { id: 'c', name: 'COCOA' };
@@ -124,6 +125,8 @@ it('does not save "Only chosen items" without an item, and says why', async () =
   expect(api.sent(CREATE)).toEqual([]);
 
   await toggle('TEA');
+  expect(dialog().queryByText(NEEDED)).toBeNull();
+  expect(dialog().queryByText(REFUSED)).toBeNull();
   await pressIn('Remove: TEA');
   await pressIn('Create token');
   expect(api.sent(CREATE)).toEqual([]);
@@ -201,7 +204,7 @@ it('says when the server refuses the choice', async () => {
   await openForm(CHANGE);
   await toggle('MILK');
   await pressIn('Save');
-  expect(await dialog().findByText(/^The server did not accept this choice/u)).toBeOnTheScreen();
+  expect(await dialog().findByText(REFUSED)).toBeOnTheScreen();
 });
 
 it('stops at 100 items', async () => {

@@ -9,6 +9,7 @@
 {% endif %}### Fixed
 
 {% if context.backend %}- The account pages keep a text field and its button above the keyboard, also while the field grows.
+- "Choose at least one permission." disappears as soon as one is ticked. Before, it stayed until the next attempt to save. Copy `mobile/src/permissions/access-fields.tsx`.
 {% endif %}- The start of local data has its own texts for a damaged account list and for a deletion that did not finish.
 - A QA build passes on the failures that the sign-in client hides behind its retries.
 
@@ -31,7 +32,10 @@
 {% endif %}- In the web build the title in the bar of the navigator is plain text and no longer a second `h1`. iOS and Android keep it. Copy `mobile/src/bar-title.tsx` and its test, and merge `mobile/app/_layout.tsx`.
 - The start page has a heading, the name of the product, and focus moves to it when the page opens. Merge `mobile/app/(tabs)/index.tsx`.
 - The settings page of the web build has one `h1`, and its groups are `h2`. Copy `mobile/src/settings/settings-screen.tsx`.
-{% if context.backend %}- In the web build focus moves to the title of the permissions and activity pages when they open. Before, it stayed where it was. Copy `mobile/src/permissions/account-page.tsx`.
+- The choices in the settings have a border with at least 3:1 contrast. Before, it was close to the background color. Copy `mobile/src/settings/choice-group.tsx`.
+{% if context.backend %}- The permissions and activity pages end above an open keyboard, and the first tap on a button works while it is open. Before, the keyboard covered the end of the page, and the first tap only closed the keyboard. Copy `mobile/src/permissions/`.
+- The input fields of the permissions page have a border with at least 3:1 contrast. Copy `mobile/src/permissions/styles.ts`.
+- In the web build focus moves to the title of the permissions and activity pages when they open. Before, it stayed where it was. Copy `mobile/src/permissions/account-page.tsx`.
 - In the web build a screen reader finds a dialog of the permissions page once, with its title as the name. Before, a dialog without a name lay around it. On iOS and Android nothing changes.
 - In the web build the sections of the permissions and activity pages and the title of a dialog are `h2`, and the entries and groups in them are `h3`. Before, every heading was an `h1`. Copy `mobile/src/permissions/` and `mobile/src/activity/`.
 {% endif %}

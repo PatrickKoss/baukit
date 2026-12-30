@@ -5,6 +5,7 @@ import { useRouteHeadingFocus } from '@baukit/a11y-core';
 import { KeyboardAwareScrollView, KeyboardAwareView } from '@baukit/a11y-core/native';
 import { useGoUp } from '@baukit/navigation/expo-router';
 import { useTranslation } from 'react-i18next';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionButton } from '../action-button';
 import { useApiSessionSubject } from '../api-session';
@@ -52,12 +53,13 @@ export function AccountPage({
   readonly children: ReactNode;
 }): ReactElement {
   const styles = usePermissionStyles();
+  const { bottom } = useSafeAreaInsets();
   const { subject } = useAuth();
   const heading = useRef<Text>(null);
   useFocusEffect(useRouteHeadingFocus(heading, true));
   return (
-    <KeyboardAwareView>
-      <KeyboardAwareScrollView contentContainerStyle={styles.page} style={styles.screen}>
+    <KeyboardAwareView style={[styles.screen, { paddingBottom: bottom }]} testID="account-page">
+      <KeyboardAwareScrollView contentContainerStyle={styles.page} testID="account-page-scroll">
         <Text
           accessibilityRole="header"
           ref={heading}
