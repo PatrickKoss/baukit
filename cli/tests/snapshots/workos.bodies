@@ -9434,7 +9434,7 @@ function withVariantBadge(config) {
 module.exports = withVariantBadge;
 module.exports.badgedIcon = badgedIcon;
 
-=== 590 mobile/pnpm-workspace.yaml
+=== 629 mobile/pnpm-workspace.yaml
 allowBuilds:
   core-js: false
 
@@ -9447,8 +9447,10 @@ overrides:
   '@react-native/metro-config': 0.86.3
   expo-constants: 'catalog:'
   cross-spawn@7: 7.1.2
-  glob@13: 14.0.7
-  glob@14: 14.0.7
+  glob@13: 14.0.9
+  glob@14: 14.0.9
+  js-yaml@3: 3.15.3
+  js-yaml@4: 4.3.3
   minimatch@10: 11.0.30
   minimatch@11: 11.0.30
   node-forge@1: 1.5.0
@@ -9458,8 +9460,8 @@ overrides:
   semver@6: 6.3.2
   semver@7: 7.8.6
   terser@5: 5.51.4
-  ws@7: 7.5.14
-  ws@8: 8.23.1
+  ws@7: 7.5.15
+  ws@8: 8.23.4
   react-dom: 19.2.3
 
 peerDependencyRules:
@@ -24601,7 +24603,7 @@ add_header Referrer-Policy "no-referrer" always;
   "packageManager": "pnpm@12.30.1"
 }
 
-=== 452 web/pnpm-workspace.yaml
+=== 491 web/pnpm-workspace.yaml
 packages:
   - .
 
@@ -24611,8 +24613,10 @@ allowBuilds:
 
 overrides:
   cross-spawn@7: 7.1.2
-  glob@13: 14.0.7
-  glob@14: 14.0.7
+  glob@13: 14.0.9
+  glob@14: 14.0.9
+  js-yaml@3: 3.15.3
+  js-yaml@4: 4.3.3
   minimatch@10: 11.0.30
   minimatch@11: 11.0.30
   node-forge@1: 1.5.0
@@ -24620,8 +24624,8 @@ overrides:
   semver@6: 6.3.2
   semver@7: 7.8.6
   terser@5: 5.51.4
-  ws@7: 7.5.14
-  ws@8: 8.23.1
+  ws@7: 7.5.15
+  ws@8: 8.23.4
 
 peerDependencyRules:
   allowedVersions:
