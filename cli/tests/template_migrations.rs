@@ -216,6 +216,10 @@ fn auth_template_credential_migrations_match_the_crate_sql() -> Result<()> {
             "0044_baukit_auth_chosen_objects.sql",
             "0010_baukit_auth_chosen_objects.sql",
         ),
+        (
+            "0045_baukit_auth_erased_sessions.sql",
+            "0011_baukit_auth_erased_sessions.sql",
+        ),
     ] {
         let copy = fs::read_to_string(repository_path(TEMPLATE_MIGRATIONS).join(template))?;
         let original = fs::read_to_string(repository_path(CRATE_MIGRATIONS).join(source))?;
