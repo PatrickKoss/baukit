@@ -7,6 +7,10 @@
 - A `memory` route can set `opensAt` so the web build opens that page after sign-in.
 - `createHeldRouteGuard` and `useHeldParams` separate the address from one-time codes and pass the codes to the page from memory.
 
+### Fixed
+
+- In a web build, the dialog around an opened menu of `@baukit/navigation/native` has the name of the menu. Before, a screen reader found a dialog without a name.
+
 ## 0.53.0
 
 - `useOpenLink` uses the tabs that are already there when pages lie above them, such as `settings` above `(tabs)`. The pages above close, Back shows what it shows after a start with the link, and the other tabs keep their state. Before, the link opened a second tab navigator above the first one.

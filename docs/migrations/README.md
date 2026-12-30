@@ -325,6 +325,25 @@ Without the CLI of your old version, compare the new render with your own files 
     - Replace a copied consent lock query with `consent::lock_consents` (or `consent::try_lock_consents`).
     - If you pass `next_revision` or `current_revision_for_update` as a function value with the old `&mut Transaction`
       signature, wrap it in a closure. Direct calls stay the same.
+35. Phone apps: give each page one main heading in the web build. Copy `mobile/src/bar-title.tsx` and its test, and
+    add `...barTitleOptions()` to the `screenOptions` in `mobile/app/_layout.tsx`. On the web the title in the bar is
+    then plain text, so give each page its own heading with `accessibilityRole="header"`. A page that showed its title
+    only in the bar has no `h1` without it. iOS and Android keep the title of the system.
+
+    Copy `mobile/src/settings/settings-screen.tsx`. With sign-in, also merge `mobile/app/(tabs)/index.tsx`: the
+    product name is the heading of the start page, and focus moves to it when the page opens. A Jest test that renders
+    this screen without a router needs a mock for `useFocusEffect` from `expo-router`. With a backend and sign-in,
+    also copy `mobile/src/permissions/` and `mobile/src/activity/`. On the web, focus now moves to the title of these
+    pages when they open. A heading of your own that you pass to `useRouteHeadingFocus` needs `tabIndex: -1` on the
+    web, as in `account-page.tsx`.
+
+    Give your own headings below the page title `aria-level={2}` or `{3}`. Without it each one is an `h1` on the web.
+    A browser test that looks for the dialog of a page by its role now finds one, with its title as the name.
+36. Phone apps with sign-in and a web build, but without the web app: copy `mobile/src/session-wait.tsx` and its test,
+    and merge `mobile/app/_layout.tsx`. `AuthGate` calls `useSessionWait(auth)`, and `AppNavigator` shows
+    `SessionWait` in place of the `Stack` until the first session restore is over. A direct link then no longer mounts
+    the start tab behind the page. A Jest test that renders the root layout on the web needs `initializeI18n` first,
+    and a signed-out link reports `/sign-in` as its path.
 
 ## Upgrading 0.52.0 to 0.53.0
 
