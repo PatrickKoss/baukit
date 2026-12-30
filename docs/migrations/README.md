@@ -36,7 +36,8 @@ Without the CLI of your old version, compare the new render with your own files 
      `0043_baukit_audit_archive.sql`). Apply it also if you do not archive, because it validates the check of
      `0003_baukit_activity_decisions.sql` for the old rows. Keep it in a file of its own, after that one. Copy the
      template's file, not the crate's: it also revokes `INSERT, UPDATE, DELETE` on the five archive tables from the
-     app login, and `backend/tests/app_role.rs` checks that.
+     app login. Add the five statements on `baukit_audit_archive*` tables from the template to `REFUSED` in
+     `backend/tests/app_role.rs`, which checks that.
    - Chosen objects: `baukit-auth` `0010_baukit_auth_chosen_objects.sql` (template
      `0044_baukit_auth_chosen_objects.sql`).
    - Platform products: keep your existing platform migration file and its path in `baukit.toml`. Only newly generated
@@ -74,7 +75,8 @@ Without the CLI of your old version, compare the new render with your own files 
    - Copy the new files `pending_actions.rs` and `selectable.rs` of `<app>-api`, `pending_actions.rs` of
      `<app>-ports`, `pending_actions.rs` and `selectable_items.rs` of `<app>-postgres`, and the tests
      `chosen_objects.rs`, `pending_actions.rs` and `write_fence.rs`. Declare them in each `lib.rs` and in
-     `backend/tests/main.rs`.
+     `backend/tests/main.rs`. In a product without a worker, add `serde.workspace = true` to the `Cargo.toml` of
+     `<app>-ports`.
    - Wire them: `ApiPorts` has the new types `SelectableObjects` and `PendingActions`, `ApiState` has the new field
      `pending_actions`, and `credential_api` takes the selectable objects as its third argument. In `<app>-bin`, take
      over `credentials.rs` and pass `product_pending_actions(items, manage_url(config)?)` in `bin/api.rs`.
@@ -173,9 +175,9 @@ Without the CLI of your old version, compare the new render with your own files 
       `resources`. Always display `lostChoices`. Add selectable object texts in `src/permissions/object-copy.ts`, and
       add texts for any custom pending-action `kind` in `question-labels.ts`.
     - The choice "Ask me first" shows for each permission that the backend marks as `.askable()`, and its route needs
-      the rule `Access::AsksFirst`. Code that builds a `TokenForm` or `GrantForm` by hand adds `askFirst: {}`. Finish
-      the backend rollout before you publish the new web or mobile version, because an old pod drops `askFirst` without
-      an error.
+      the rule `Access::AsksFirst`. Code that builds a `TokenForm` or `GrantForm` by hand adds `writeLimitPerDay: ''`,
+      `spendLimitPerDay: ''`, `objects: {}` and `askFirst: {}`. Finish the backend rollout before you publish the new
+      web or mobile version, because an old pod drops `askFirst` without an error.
 11. Web and mobile apps with `@baukit/data-contracts`: update custom `ProfileErasureMarkerStore` implementations and
     handle unanswered erasures.
     - Replace a custom marker store with `StoredProfileErasureMarkers`, or update it to implement
@@ -185,7 +187,7 @@ Without the CLI of your old version, compare the new render with your own files 
     - Show the unanswered-erasure notice on the signed-out page. Copy `src/unanswered-erasure.tsx` and its test in web
       and render `<UnansweredErasure>` in `identity-panel.tsx`. In mobile, also copy
       `src/unanswered-erasure-context.ts` and take over `src/local-data.ts` and `app/(auth)/sign-in.tsx`. Take over the
-      new texts in `delete-profile-copy.ts`.
+      new texts in `delete-profile-copy.ts`, and update your `docs/local-data-retention.md` from the render.
     - If you implement `SessionPersistence` in test doubles or wrappers, add `hasUnansweredErasure` and
       `deleteUnansweredErasures`.
 12. Web and mobile apps with `@baukit/api-runtime` and `sessionSubject`: update late-answer handling. With
@@ -231,6 +233,8 @@ Without the CLI of your old version, compare the new render with your own files 
       `("POST", "/auth/session/return")` to `LATE_ROUTES` (length 10).
     - Take over the changes in `src/sign-in-return.ts` and `src/routes.ts` in web and mobile. In web, also take
       `src/auth-session.ts`, `src/sign-in/port.ts`, `src/sign-in/provider-client.ts` and `src/held-page.test.tsx`.
+      In a phone app that also runs in the browser, without a separate web app, copy `src/held-page.ts` and take over
+      `src/web-sign-in-return.ts` and `src/sign-in/browser-client.ts`.
     - For each page with a one-time code: in web, name the query parameter in `SIGN_IN_SECRETS`; in Expo, add `opensAt`
       to its `memory` route and add that address as a screen. Read the code with `useHeldParams` and redeem it only
       after a button press.
