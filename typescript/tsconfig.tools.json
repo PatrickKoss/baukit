@@ -6,6 +6,7 @@
   },
   "include": [
     "vitest.config.ts",
+    "vitest.mutation.config.ts",
     "vitest.gate-reports.ts",
     "vitest.browsers.ts",
     "packages/*/vitest*.config.ts"

@@ -179,6 +179,8 @@ the inputs the proof should check.
 otherwise satisfy the Babel 7 peers of the React Native tooling in the workspace). `rust/.cargo/mutants.toml` and `cli/.cargo/mutants.toml` set the test
 tool to nextest and the timeout multiplier. `typescript/stryker.config.json` sets the Vitest runner
 and incremental mode; each package with a `mutate` script runs it through the turbo task `mutate`.
+Its tests run about five times slower under Stryker, so `typescript/vitest.mutation.config.ts` gives
+each of them 30 seconds instead of Vitest's 5. Stryker stops a hanging mutant by its own timer.
 
 The gate steps `mutants` and `ts-mutants` run on every change in their workspaces:
 
@@ -242,9 +244,14 @@ Within the budget of the `mutants` step these mutants go last. The step names ea
 time for as `not tested against the workspace`, and the next run tests them. `cli/` is one
 package, so it has no second call.
 
-A failing test catches a mutant only when that test also passed without it. All tests of a run share
-one PostgreSQL server, so a test that leaves a role behind can pass in the baseline of cargo-mutants
-and fail for every mutant after it. After each call the script therefore runs the tests that failed
+`scripts/shared-server.sh` holds the servers that all tests of a run share: one PostgreSQL server, and
+one Keycloak server from the first package that starts Keycloak on. Tests that each start their own
+Keycloak do so at the same time and add minutes to every caught mutant. Redis is not shared, because a
+test that is killed keeps its database, and a server without a free one would fail every later mutant.
+
+A failing test catches a mutant only when that test also passed without it. The tests share their
+servers, so a test that leaves a role behind can pass in the baseline of cargo-mutants and fail for
+every mutant after it. After each call the script therefore runs the tests that failed
 on the unmutated code, against the same server. They run alone five times. Then the call's whole
 suite starts in its usual order, so they also run once next to all other tests. It ends as soon as
 each of them has a result. Then they run alone up to 100 times more, within a tenth of the time that

@@ -2,6 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import { contrastRatio, hexToRgb, relativeLuminance, rgbToHex } from './contrast.js';
+import { luminanceContrast } from './luminance-contrast.js';
 import { deriveSwitchColors, type SwitchColorInput } from './switch-colors.js';
 
 const CARDS = { light: '#ffffff', dark: '#1c1c1e' } as const;
@@ -14,11 +15,14 @@ const channel = fc.integer({ min: 0, max: 255 });
 const color = fc.record({ r: channel, g: channel, b: channel }).map(rgbToHex);
 const card = fc.constantFrom(CARDS.light, '#f4f6f8', CARDS.dark, '#000000', '#111111');
 const GRAYS = Array.from({ length: 256 }, (_, level) => rgbToHex({ r: level, g: level, b: level }));
+const GRAY_LUMINANCES = GRAYS.map(relativeLuminance);
 
-function grayKnobFits(track: string, on: string, ratio: number): boolean {
+function grayKnobFits(track: number, on: number, ratio: number): boolean {
   return (
-    contrastRatio(track, on) >= ratio &&
-    GRAYS.some((gray) => contrastRatio(gray, track) >= ratio && contrastRatio(gray, on) >= ratio)
+    luminanceContrast(track, on) >= ratio &&
+    GRAY_LUMINANCES.some(
+      (gray) => luminanceContrast(gray, track) >= ratio && luminanceContrast(gray, on) >= ratio,
+    )
   );
 }
 
@@ -56,8 +60,9 @@ describe('deriveSwitchColors', () => {
       fc.property(card, color, color, (background, track, knob) => {
         const moved =
           deriveSwitchColors({ card: background, on: track, off: track, knob }).on.track !== track;
-        if (grayKnobFits(track, background, CLEARLY_ABOVE)) expect(moved).toBe(false);
-        if (!grayKnobFits(track, background, CLEARLY_BELOW)) expect(moved).toBe(true);
+        const luminances = [relativeLuminance(track), relativeLuminance(background)] as const;
+        if (grayKnobFits(...luminances, CLEARLY_ABOVE)) expect(moved).toBe(false);
+        if (!grayKnobFits(...luminances, CLEARLY_BELOW)) expect(moved).toBe(true);
       }),
       RUNS,
     );
@@ -128,8 +133,10 @@ describe('deriveSwitchColors', () => {
       off: '#8e8e93',
       knob: '#ffffff',
     });
-    const allowsSwitch = (background: string, ratio: number) =>
-      GRAYS.some((track) => grayKnobFits(track, background, ratio));
+    const allowsSwitch = (background: string, ratio: number) => {
+      const on = relativeLuminance(background);
+      return GRAY_LUMINANCES.some((track) => grayKnobFits(track, on, ratio));
+    };
     const possible = GRAYS.filter((gray) => allowsSwitch(gray, CLEARLY_ABOVE));
     const impossible = GRAYS.filter((gray) => !allowsSwitch(gray, CLEARLY_BELOW));
 

@@ -104,7 +104,12 @@ from mutants_build import (
 )
 from mutants_progress import InUse, recorded_process
 from process_runner import run_process, running_process, wait_for_end
-from shared_postgres import URL_VARIABLE, SharedPostgres, remove_leftover_containers
+from shared_postgres import (
+    URL_VARIABLE,
+    SharedFixture,
+    SharedPostgres,
+    remove_leftover_containers,
+)
 from step_count import environment_without_counts, note
 from stryker_results import (
     job_summary,
@@ -749,10 +754,49 @@ class CargoRun:
         return ROOT / self.workspace / "target" / "mutants" / self.label / "copy"
 
 
-def shared_postgres() -> SharedPostgres:
-    name = f"baukit-mutants-postgres-{os.getpid()}-{secrets.token_hex(4)}"
-    command = ["sh", "scripts/shared-postgres.sh", name]
-    return SharedPostgres(command, ROOT)
+def server_holder(kind: str) -> list[str]:
+    name = f"baukit-mutants-{kind}-{os.getpid()}-{secrets.token_hex(4)}"
+    return ["sh", "scripts/shared-server.sh", kind, name]
+
+
+@cache
+def packages_that_start_keycloak() -> set[str]:
+    listing = ". scripts/nextest-keycloak.sh && packages_that_start_keycloak"
+    return set(
+        run_process(
+            ["sh", "-c", listing], cwd=ROOT, capture_output=True, text=True, check=True
+        ).stdout.split()
+    )
+
+
+@dataclass(frozen=True)
+class SharedServers:
+    """The servers the tests of every package share. Each starts when a package first needs it.
+
+    Tests that each start their own Keycloak do so at the same time and take minutes.
+    """
+
+    postgres: SharedPostgres
+    keycloak: SharedFixture
+
+    def environment(self, package: str | None, deadline: float | None) -> dict[str, str] | None:
+        """The variables of the package's tests, or None when a server is not ready in time."""
+        address = self.postgres.url(deadline)
+        if address is None:
+            return None
+        if package is not None and package not in packages_that_start_keycloak():
+            return {URL_VARIABLE: address}
+        keycloak = self.keycloak.environment(deadline)
+        return None if keycloak is None else {URL_VARIABLE: address, **keycloak}
+
+
+@contextlib.contextmanager
+def shared_servers() -> Iterator[SharedServers]:
+    with (
+        SharedPostgres(server_holder("postgres"), ROOT) as postgres,
+        SharedFixture(server_holder("keycloak"), ROOT, "Keycloak") as keycloak,
+    ):
+        yield SharedServers(postgres, keycloak)
 
 
 def pull_test_images(package: str | None, deadline: float | None) -> None:
@@ -882,7 +926,7 @@ def wait_for_mutants(
 
 
 def run_cargo_mutants(
-    database: SharedPostgres, run: CargoRun, budget: Budget | None = None
+    servers: SharedServers, run: CargoRun, budget: Budget | None = None
 ) -> int | None:
     workspace, copy = run.workspace, run.copy
     sync_copy(copy)
@@ -890,13 +934,13 @@ def run_cargo_mutants(
     run.output.parent.mkdir(parents=True, exist_ok=True)
     environment = cargo_environment(run)
     if workspace == DATABASE_WORKSPACE:
-        address = database.url(end_of(budget))
-        if address is None:
+        variables = servers.environment(run.package, end_of(budget))
+        if variables is None:
             if not budget.started:
-                budget.late = f"the shared PostgreSQL server was not ready in {budget.limit:.0f} s"
-            print("mutants: the shared PostgreSQL server was not ready in time", file=sys.stderr)
+                budget.late = f"the shared test servers were not ready in {budget.limit:.0f} s"
+            print("mutants: the shared test servers were not ready in time", file=sys.stderr)
             return None
-        environment[URL_VARIABLE] = address
+        environment.update(variables)
         pull_test_images(run.package, end_of(budget))
     if workspace == POLICY_WORKSPACE:
         environment.update(policy_tools())
@@ -1071,10 +1115,10 @@ def replace_outcomes(
 
 
 def run_with_every_feature(
-    database: SharedPostgres, run: CargoRun, budget: Budget | None = None
+    servers: SharedServers, run: CargoRun, budget: Budget | None = None
 ) -> int | None:
     """Run cargo-mutants, then test survivors in code behind left-out features with these on."""
-    status = run_cargo_mutants(database, run, budget)
+    status = run_cargo_mutants(servers, run, budget)
     hidden = survivors_behind_left_out_features(run)
     if not hidden:
         return status
@@ -1091,7 +1135,7 @@ def run_with_every_feature(
             f"mutants: the {len(hidden)} missed above may be code that was not compiled; "
             f"testing again with {features}, and that result counts"
         )
-        again = run_cargo_mutants(database, second, budget)
+        again = run_cargo_mutants(servers, second, budget)
         status = status if again in CARGO_FINISHED else again
     replace_outcomes(cargo_outcomes(run.output), set(hidden), cargo_outcomes(second.output))
     return status
@@ -1116,7 +1160,7 @@ def unmutated_seconds(runs: Iterable[CargoRun]) -> float:
 
 
 def test_missed_against_workspace(
-    database: SharedPostgres,
+    servers: SharedServers,
     runs: list[CargoRun],
     budget: Budget | None = None,
     *,
@@ -1162,7 +1206,7 @@ def test_missed_against_workspace(
     )
     shutil.rmtree(output, ignore_errors=True)
     in_time = budget is None or time.monotonic() < budget.ends
-    status = run_cargo_mutants(database, second, budget) if in_time else None
+    status = run_cargo_mutants(servers, second, budget) if in_time else None
     for run, found in missed:
         if not found:
             continue
@@ -1240,7 +1284,7 @@ def name_pattern(name: str) -> str:
 class DiffRuns:
     """What every call of cargo-mutants for the diff uses."""
 
-    database: SharedPostgres
+    servers: SharedServers
     shared: Build | None
 
 
@@ -1265,7 +1309,7 @@ def rust_batch(
     run = replace(run, shared=uses.shared)
     status = None
     try:
-        status = test(uses.database, run, budget)
+        status = test(uses.servers, run, budget)
     finally:
         missed: set[str] = set()
         if not second and has_other_packages(workspace):
@@ -1336,10 +1380,10 @@ def rust_diff(arguments: argparse.Namespace) -> int:
         defer("rust", found, budget, "make mutants-diff")
         return 0
     try:
-        with diff_build() as shared, shared_postgres() as database:
+        with diff_build() as shared, shared_servers() as servers:
             if budgeted:
-                return budgeted_rust_diff(database, shared, listed, arguments.budget)
-            return complete_rust_diff(database, shared, diffs, listed)
+                return budgeted_rust_diff(servers, shared, listed, arguments.budget)
+            return complete_rust_diff(servers, shared, diffs, listed)
     except (InUse, DiskShort) as short:
         if arguments.no_budget:
             raise SystemExit(f"mutants: {short}") from None
@@ -1352,7 +1396,7 @@ def rust_diff(arguments: argparse.Namespace) -> int:
 
 
 def budgeted_rust_diff(
-    database: SharedPostgres,
+    servers: SharedServers,
     shared: Build | None,
     listed: dict[str, list[dict]],
     override: float | None,
@@ -1362,7 +1406,7 @@ def budgeted_rust_diff(
     run = BudgetedRun(
         "rust",
         rust_candidates(listed, guarded),
-        partial(rust_batch, DiffRuns(database, shared)),
+        partial(rust_batch, DiffRuns(servers, shared)),
         "make mutants-diff",
         "mutants",
         shared or Build(state, state),
@@ -1372,7 +1416,7 @@ def budgeted_rust_diff(
 
 
 def complete_rust_diff(
-    database: SharedPostgres,
+    servers: SharedServers,
     shared: Build | None,
     diffs: dict[str, Path],
     listed: dict[str, list[dict]],
@@ -1390,8 +1434,8 @@ def complete_rust_diff(
         for workspace, diff in diffs.items()
         for package in mutated_crates(listed[workspace])
     ]
-    statuses = [run_with_every_feature(database, run) for run in runs]
-    statuses += [test_missed_against_workspace(database, part) for part in by_workspace(runs)]
+    statuses = [run_with_every_feature(servers, run) for run in runs]
+    statuses += [test_missed_against_workspace(servers, part) for part in by_workspace(runs)]
     if shared:
         shared.forget_empty_runs()
     print(f"rust mutants: ran in {time.monotonic() - started:.0f} s")
@@ -1445,7 +1489,7 @@ class ShardRun:
     def covered(self) -> bool:
         return self.finished and CARGO_FINISHED.issuperset(self.statuses)
 
-    def test(self, database: SharedPostgres, budget: Budget | None, stopped: Event) -> None:
+    def test(self, servers: SharedServers, budget: Budget | None, stopped: Event) -> None:
         workspaces = by_workspace(self.runs)
         for workspace_runs in workspaces:
             completed: list[CargoRun] = []
@@ -1453,7 +1497,7 @@ class ShardRun:
                 for run in workspace_runs:
                     if stopped.is_set():
                         return
-                    status = run_with_every_feature(database, run, budget)
+                    status = run_with_every_feature(servers, run, budget)
                     self.statuses.append(status)
                     completed.append(run)
                     if status is None:
@@ -1463,7 +1507,7 @@ class ShardRun:
                 if completed:
                     self.statuses.append(
                         test_missed_against_workspace(
-                            database, completed, budget, blocking_only=True, keep_missed=True
+                            servers, completed, budget, blocking_only=True, keep_missed=True
                         )
                     )
                 if stopped.is_set():
@@ -1709,11 +1753,11 @@ def rust_full(arguments: argparse.Namespace) -> int:
         ]
     try:
         with (
-            shared_postgres() as database,
+            shared_servers() as servers,
             ThreadPoolExecutor(max_workers=len(shards)) as pool,
         ):
             try:
-                list(pool.map(lambda run: run.test(database, budget, stopped), shard_runs))
+                list(pool.map(lambda run: run.test(servers, budget, stopped), shard_runs))
             finally:
                 stopped.set()
     finally:

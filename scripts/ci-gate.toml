@@ -387,6 +387,7 @@ migrations = 30
 "scripts/cargo_target.py" = ["proof-mutants", "suite-features"]
 "scripts/mutants.py" = ["mutants", "ts-mutants"]
 "scripts/pull-test-images.sh" = ["mutants"]
+"scripts/shared-server.sh" = ["mutants"]
 "scripts/stryker_results.py" = ["mutants", "ts-mutants"]
 "scripts/mutant-survivors.py" = ["mutants", "ts-mutants"]
 "rust/.cargo/mutants.toml" = ["mutants"]
