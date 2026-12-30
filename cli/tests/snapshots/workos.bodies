@@ -10784,8 +10784,8 @@ case "$action:$#" in
   *) usage ;;
 esac
 
-=== 2184 mobile/scripts/qa/apksim.Dockerfile
-FROM ghcr.io/aglose/apksim:0.109.0@sha256:ad9f0f5b9ed614f973fedb362cb98e87bb9efb13c47a89011eb89847084b6997
+=== 2200 mobile/scripts/qa/apksim.Dockerfile
+FROM ghcr.io/aglose/apksim:0.110.0@sha256:3b92eacab2dbd4b9d294a0a6756246b9cb4fc6ac6c8d68b1452de031f29d7799
 ARG MAESTRO_VERSION
 ARG MAESTRO_SHA256
 RUN set -eu; \
@@ -10814,6 +10814,7 @@ RUN set -eu; \
     cd /; \
     rm -rf /tmp/tools
 ENV PATH="/opt/maestro/bin:/opt/platform-tools:${PATH}" \
+    HOME=/tmp \
     MAESTRO_CLI_NO_ANALYTICS=1 \
     MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true \
     MAESTRO_OPTS="-Xmx768m -XX:ActiveProcessorCount=2 -Duser.home=/tmp"
