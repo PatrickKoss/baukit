@@ -29,6 +29,7 @@ export class SessionBackend {
   public constructor(
     apiBaseUrl: string,
     private readonly fetch: BrowserSessionEnvironment['fetch'],
+    private readonly report: (failure: unknown) => void,
   ) {
     this.baseUrl = `${requiredUrl(apiBaseUrl, 'API base URL').replace(/\/+$/u, '')}${BROWSER_SESSION_PATH}`;
   }
@@ -47,7 +48,7 @@ export class SessionBackend {
       if (!response.ok) {
         throw new OidcError('token_exchange_failed', { status: response.status });
       }
-      return readSession(readExchangedSession(response), signal, failed);
+      return this.readSession(readExchangedSession(response), signal, failed);
     });
   }
 
@@ -65,7 +66,7 @@ export class SessionBackend {
           retryable: isRetryableStatus(response.status),
         });
       }
-      return readSession(readIssuedSession(response), signal, failed);
+      return this.readSession(readIssuedSession(response), signal, failed);
     });
   }
 
@@ -76,6 +77,18 @@ export class SessionBackend {
 
   public logout(signal: AbortSignal): Promise<Response> {
     return this.post('logout', signal);
+  }
+
+  private readSession<Session extends IssuedSession>(
+    session: Promise<Session>,
+    signal: AbortSignal,
+    failed: () => OidcError,
+  ): Promise<Session> {
+    return session.catch((error: unknown) => {
+      if (signal.aborted) throw failed();
+      this.report(error);
+      throw error;
+    });
   }
 
   private post(endpoint: string, signal: AbortSignal, body?: object): Promise<Response> {
@@ -91,14 +104,4 @@ export class SessionBackend {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   }
-}
-
-function readSession<Session extends IssuedSession>(
-  session: Promise<Session>,
-  signal: AbortSignal,
-  failed: () => OidcError,
-): Promise<Session> {
-  return session.catch((error: unknown) => {
-    throw signal.aborted ? failed() : error;
-  });
 }

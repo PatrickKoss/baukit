@@ -60,6 +60,7 @@ export class ClerkWebClient extends VendorClient {
         signUpForceRedirectUrl: redirectUri,
       });
     } catch (cause) {
+      this.failures.report(cause);
       throw new OidcError('authorization_failed', { retryable: !isClerkSignedOutError(cause) });
     }
   }
@@ -139,6 +140,7 @@ export class ClerkWebClient extends VendorClient {
       await withTimeLimit(this.loaded(), VENDOR_ANSWER_MS);
       return true;
     } catch (cause) {
+      this.failures.report(cause);
       if (isClerkSignedOutError(cause)) {
         this.local.follow(undefined);
         return false;
@@ -169,6 +171,7 @@ export class ClerkWebClient extends VendorClient {
     try {
       return await withTimeLimit(token, VENDOR_ANSWER_MS);
     } catch (cause) {
+      this.failures.report(cause);
       if (!isCurrent() || isClerkSessionRefusal(cause)) return undefined;
       throw refreshFailed();
     }

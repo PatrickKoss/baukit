@@ -123,7 +123,8 @@ export class WorkOsWebClient extends VendorClient {
       const sdk = await withTimeLimit(this.loading(), VENDOR_ANSWER_MS);
       this.local.reopen(sdk.getUser()?.id);
       await sdk.signIn();
-    } catch {
+    } catch (cause) {
+      this.failures.report(cause);
       throw new OidcError('authorization_failed', { retryable: true });
     }
   }
@@ -145,8 +146,10 @@ export class WorkOsWebClient extends VendorClient {
       const token = await withTimeLimit(sdk.getAccessToken({ forceRefresh }), VENDOR_ANSWER_MS);
       return this.local.user === user ? token : undefined;
     } catch (cause) {
+      const isRefused = isRefusal(cause);
+      if (!isRefused) this.failures.report(cause);
       if (this.local.user !== user) return undefined;
-      if (!isRefusal(cause)) throw refreshFailed();
+      if (!isRefused) throw refreshFailed();
       this.local.refuse();
       return undefined;
     }
@@ -178,7 +181,8 @@ export class WorkOsWebClient extends VendorClient {
   private async loaded(): Promise<AuthKit> {
     try {
       return await withTimeLimit(this.loading(), VENDOR_ANSWER_MS);
-    } catch {
+    } catch (cause) {
+      this.failures.report(cause);
       throw refreshFailed();
     }
   }

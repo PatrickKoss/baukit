@@ -333,6 +333,25 @@ Display `safeAuthErrorMessage(error)` at the UI boundary. It returns only librar
 allowlisted messages and never provider descriptions, response bodies, authorization codes, or
 token content.
 
+### Report failures that a retry does not cure
+
+The clients try again after a failed load or refresh, and their errors do not say what went wrong inside.
+`subscribeFailure` of `BrowserSessionClient`, `OidcClient`, `ClerkWebClient` and `WorkOsWebClient` tells about
+the failures that a retry will probably not cure, such as an answer of the wrong shape. Send them to your error
+reporter:
+
+```ts
+auth.subscribeFailure((failure) => {
+  void telemetry.captureError(failure, { componentName: 'SignIn' });
+});
+```
+
+Each distinct failure arrives once. A missing network, a time limit, a 429 or 5xx, an HTML page in place of JSON
+and a sign-out are never told. The name says what happened, such as `OidcError invalid_token_response` or
+`ClerkError api_response_error 400 host_invalid`. The error also holds stack frames without the query of an
+address, but not the message of the provider. Subscribe before the first call, because an earlier failure is told
+only when it happens again.
+
 ### `OidcClient`
 
 `OidcClient` is the redirect half on its own: `discover()`, `login()`, `hasCallback()`, `opensRegistration()`,
@@ -384,8 +403,8 @@ emits `refresh_rejected`. A bare 401 is not enough, because a proxy can send one
 `@workos-inc/authkit-js` peer. Supply the public AuthKit client ID and redirect
 URI. Network refresh failures retain the session; terminal rejection emits the
 same session-expired event as `BrowserSessionClient`. Both adapters implement `hasSession`,
-`account`, `handleCallback`, `login`, `accessToken`, `clearSession`, `logout` and
-`subscribeSessionExpired`.
+`account`, `handleCallback`, `login`, `accessToken`, `clearSession`, `logout`,
+`subscribeSessionExpired` and `subscribeFailure`.
 
 `account()` names the account that signed in last in this browser and was not signed out. The adapters
 keep `{ subject, signedInAt }` without a token in `localStorage[baukit-clerk:<publishableKey>:account]` and

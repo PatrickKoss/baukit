@@ -3,10 +3,14 @@
  * that, so a reload can only report that the sign-in stopped.
  */
 export class UnfinishedSignIn {
+  private readonly key: string;
+
   public constructor(
     private readonly storage: Storage,
-    private readonly key: string,
-  ) {}
+    storageKeyPrefix: string,
+  ) {
+    this.key = `${storageKeyPrefix}:unfinished-sign-in`;
+  }
 
   public begin(): void {
     this.storage.setItem(this.key, '1');

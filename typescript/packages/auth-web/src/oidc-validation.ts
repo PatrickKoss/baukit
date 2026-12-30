@@ -1,5 +1,6 @@
 import { isRecord } from '@baukit/type-guards';
 
+import { notJson } from '@baukit/api-runtime/failure-reports';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { normalizeIssuer, requiredUrl } from './oidc-helpers.js';
 import type { OidcProviderMetadata } from './oidc-client.js';
@@ -65,7 +66,8 @@ async function readProvider(
   try {
     value = await response.json();
   } catch {
-    throw new OidcError(signal.aborted ? 'discovery_failed' : 'invalid_discovery_document');
+    if (signal.aborted) throw new OidcError('discovery_failed');
+    throw new OidcError('invalid_discovery_document', { cause: notJson() });
   }
   if (!isProviderMetadata(value)) {
     throw new OidcError('invalid_discovery_document');

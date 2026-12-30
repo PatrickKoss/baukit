@@ -13,6 +13,7 @@ import {
   signedOutEvent,
   signedOutMessage,
 } from './browser-session-support.js';
+import { FailureReports } from '@baukit/api-runtime/failure-reports';
 import { ErasureReports } from './erasure-reports.js';
 import {
   LOGOUT_TIMEOUT_MS,
@@ -79,27 +80,27 @@ export class BrowserSessionClient {
   private revision = 0;
   /** Counts the sign-outs that began in this tab. */
   private clearings = 0;
+  private readonly failures = new FailureReports();
+  /**
+   * Tells once about each distinct answer of the wrong shape that ended a refresh, a code exchange or the
+   * provider discovery. A missing network, an outage, an HTML page and a sign-out are never told.
+   */
+  public readonly subscribeFailure = this.failures.subscribe;
 
   public constructor(
     config: BrowserSessionClientConfig,
     environment: BrowserSessionEnvironment = browserSessionEnvironment(),
   ) {
-    this.oidc = new OidcClient(config, environment);
+    this.oidc = new OidcClient(config, environment, this.failures);
     this.environment = environment;
-    this.providerSignOut = new ProviderSignOut(this.oidc, environment, {
-      clientId: config.clientId,
-      postLogoutRedirectUri: config.postLogoutRedirectUri ?? config.redirectUri,
-    });
-    this.backend = new SessionBackend(config.apiBaseUrl, environment.fetch);
+    this.providerSignOut = new ProviderSignOut(this.oidc, environment, config);
+    this.backend = new SessionBackend(config.apiBaseUrl, environment.fetch, this.failures.report);
     this.refreshLeewayMs = refreshLeewayMs(config.refreshLeewaySeconds);
     const prefix = this.oidc.storageKeyPrefix;
     this.record = new SessionRecord(environment.localStorage, prefix);
     this.order = new SessionOrder(this.record);
     this.erasures = new ErasureReports(environment.localStorage, prefix);
-    this.unfinished = new UnfinishedSignIn(
-      environment.sessionStorage,
-      `${prefix}:unfinished-sign-in`,
-    );
+    this.unfinished = new UnfinishedSignIn(environment.sessionStorage, prefix);
     this.returnPage = new ReturnPage(this.backend, environment, `${prefix}:return-key`);
     this.turns = new SessionTurns(environment.locks, `${prefix}:refresh`);
     this.logoutTransport = logoutTransport(this.backend, environment, this.turns);
@@ -443,9 +444,7 @@ export class BrowserSessionClient {
       this.order.hold(message.generation);
       const accountChanged = this.remember(message);
       this.handoff.arrived();
-      if (accountChanged) {
-        this.listeners.notify(sessionExpiredEvent('account_changed'));
-      }
+      if (accountChanged) this.listeners.notify(sessionExpiredEvent('account_changed'));
       return;
     }
     this.order.end(message.generation);
