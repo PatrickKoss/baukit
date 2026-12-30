@@ -4966,6 +4966,33 @@ ALTER TABLE IF EXISTS api_tokens
     ADD COLUMN IF NOT EXISTS resources JSONB NOT NULL DEFAULT '{}'
     CHECK (jsonb_typeof(resources) = 'object');
 
+=== 1255 backend/migrations/0045_baukit_auth_erased_sessions.sql
+-- Reference schema for the browser sessions that ended because their profile was erased, which
+-- baukit-auth's browser session backend reads. Copy it after 0002_baukit_auth_browser_sessions.sql.
+--
+-- erase_profile_browser_sessions keeps a row for each cookie that a browser may still send, so that
+-- its next refresh answers profile_erased. A row holds two random ids and SHA-256 of the random
+-- cookie secret, and names neither a subject nor a profile. expires_at is the earlier
+-- one of the idle end and the absolute end of the session. The purge deletes the row after that.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+CREATE TABLE IF NOT EXISTS baukit_auth_erased_sessions (
+    id UUID PRIMARY KEY,
+    family_id UUID NOT NULL,
+    secret_hash BYTEA NOT NULL CHECK (octet_length(secret_hash) = 32),
+    expires_at TIMESTAMPTZ NOT NULL
+);
+
+COMMENT ON TABLE baukit_auth_erased_sessions IS
+    'Cookies of browser sessions that a profile erasure ended; secret_hash is SHA-256 of the cookie secret';
+
+CREATE INDEX IF NOT EXISTS baukit_auth_erased_sessions_family_idx
+    ON baukit_auth_erased_sessions (family_id);
+CREATE INDEX IF NOT EXISTS baukit_auth_erased_sessions_expires_at_idx
+    ON baukit_auth_erased_sessions (expires_at);
+
 === 421 backend/permissions.json
 {
   "permissions": [
@@ -4992,7 +5019,7 @@ ALTER TABLE IF EXISTS api_tokens
   "version": 1
 }
 
-=== 1221 backend/tests/browser_session_erasure.rs
+=== 1426 backend/tests/browser_session_erasure.rs
 use std::error::Error;
 
 use baukit_erasure::ProductErasure as _;
@@ -5030,6 +5057,11 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
             .fetch_all(&pool)
             .await?;
     assert_eq!(subjects, [KEPT]);
+    let told_of_the_erasure: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM baukit_auth_erased_sessions")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(told_of_the_erasure, 2);
     Ok(())
 }
 
@@ -14355,7 +14387,7 @@ export function useLinksAfterDeletion(
   }, []);
 }
 
-=== 1822 mobile/src/local-data-blocked.test.tsx
+=== 1941 mobile/src/local-data-blocked.test.tsx
 import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import TodayScreen from '../app/(tabs)/index';
@@ -14383,28 +14415,35 @@ jest.mock('./theme', () => {
 });
 
 beforeEach(async () => {
+  mockRetry.mockClear();
   await initializeI18n('en');
 });
 
-it('opens local data again on request after it could not be opened', async () => {
-  mockReason = 'initialization-failed';
-  await render(<TodayScreen />);
-  expect(screen.getByText('Could not open your local data.')).toBeOnTheScreen();
+it.each(['initialization-failed', 'unfinished-erasure-failed'])(
+  'opens local data again on request after %s',
+  async (reason) => {
+    mockReason = reason;
+    await render(<TodayScreen />);
+    expect(screen.getByText('Could not open your local data.')).toBeOnTheScreen();
 
-  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
 
-  expect(mockRetry).toHaveBeenCalledTimes(1);
-});
+    expect(mockRetry).toHaveBeenCalledTimes(1);
+  },
+);
 
-it('offers no retry for data of another account', async () => {
-  mockReason = 'identity-mismatch';
-  await render(<TodayScreen />);
+it.each(['identity-mismatch', 'account-erasure-failed'])(
+  'offers no retry after %s',
+  async (reason) => {
+    mockReason = reason;
+    await render(<TodayScreen />);
 
-  expect(screen.getByText(/Local data is blocked/u)).toBeOnTheScreen();
-  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
-});
+    expect(screen.getByText(/Local data is blocked/u)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  },
+);
 
-=== 783 mobile/src/local-data-failure.ts
+=== 1177 mobile/src/local-data-failure.ts
 import type {
   ClosableScopedPersistence,
   ScopedPersistenceLifecycleState,
@@ -14427,123 +14466,17 @@ export function reportLocalDataFailure(
   });
 }
 
-=== 4017 mobile/src/local-data.ts
-import {
-  createContext,
-  createElement,
-  type PropsWithChildren,
-  useCallback,
-  useContext,
-  useEffect,
-  type ReactElement,
-} from 'react';
-import * as Crypto from 'expo-crypto';
-import { ignoreFailure } from '@baukit/async';
-import type {
-  OpenScopedPersistenceContext,
-  TransactionalStorageStore,
-} from '@baukit/data-contracts';
-import {
-  type PersistenceSession,
-  type SessionPersistence,
-  useSessionPersistence,
-} from '@baukit/data-contracts/react';
-
-import { type Item, telemetry } from './api';
-import { loadAnalytics } from './analytics';
-import { loadAccountConsent } from './consent';
-import { createProductPersistenceLifecycle } from './persistence-lifecycle';
-import { otherErasures } from './erased-profiles';
-import { profileErasureMarker } from './erasure-marker';
-import { forgetErasureRequest } from './erasure-request';
-import { reportLocalDataFailure } from './local-data-failure';
-import { deletePartition, openPartition, partitionRegistry } from './partition-storage';
-import { openAppPreferenceStore } from './record-store';
-import { eraseSuiteConnection } from './suite-connection';
-import { UnansweredErasureContext } from './unanswered-erasure-context';
-
-function digest(value: string): Promise<string> {
-  return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, value);
-}
-
-async function erasePreferences(profileId: string): Promise<void> {
-  const store = await openAppPreferenceStore();
-  try {
-    await store.records.delete(profileId);
-  } finally {
-    await store.close();
-  }
-}
-
-async function erasePartition({ subject, storeName }: OpenScopedPersistenceContext): Promise<void> {
-  const results = await Promise.allSettled([
-    deletePartition(storeName).then(async () => {
-      (await loadAccountConsent()).forget(subject);
-    }),
-    erasePreferences(subject),
-    eraseSuiteConnection(subject),
-  ]);
-  const failure = results.find((result) => result.status === 'rejected');
-  if (failure !== undefined) throw failure.reason;
-  await forgetErasureRequest(subject);
-}
-
-const localDataLifecycle = createProductPersistenceLifecycle<TransactionalStorageStore<Item>>({
-  registry: partitionRegistry,
-  digest,
-  erasureMarker: profileErasureMarker,
-  erase: erasePartition,
-  open: ({ storeName }) => openPartition(storeName),
-  resetUserScopedState: async () => {
-    const analytics = await loadAnalytics();
-    analytics.reset();
-  },
-});
-
-export interface AuthenticatedLocalData extends SessionPersistence<
-  TransactionalStorageStore<Item>
-> {
-  /** Opens the partition again after it failed with "initialization-failed". */
-  readonly retry: () => void;
-}
-
-const AuthenticatedLocalDataContext = createContext<AuthenticatedLocalData | undefined>(undefined);
-
-type AuthenticatedLocalDataProviderProps = PropsWithChildren<PersistenceSession>;
-
-/** Retain is the generated default; see docs/local-data-retention.md. */
-export function AuthenticatedLocalDataProvider({
-  children,
-  ...session
-}: AuthenticatedLocalDataProviderProps): ReactElement {
-  const localData = useSessionPersistence(localDataLifecycle, { ...session, otherErasures });
-  useEffect(() => {
-    reportLocalDataFailure(localData.state, telemetry);
-  }, [localData.state]);
-  const { profileId, account } = session;
-  const retry = useCallback(() => {
-    if (profileId === undefined) return;
-    void ignoreFailure(
-      localDataLifecycle.selectSubject(profileId, account),
-      'the lifecycle state shows the failure',
-    );
-  }, [account, profileId]);
-  const value = { ...localData, retry };
-  return createElement(
-    AuthenticatedLocalDataContext.Provider,
-    { value },
-    createElement(UnansweredErasureContext.Provider, { value: localData }, children),
-  );
-}
-
-export function useAuthenticatedLocalData(): AuthenticatedLocalData {
-  const localData = useContext(AuthenticatedLocalDataContext);
-  if (localData === undefined) {
-    throw new Error(
-      'useAuthenticatedLocalData must be used within AuthenticatedLocalDataProvider.',
-    );
-  }
-  return localData;
+/** Reports that a new list of accounts replaced a damaged one. */
+export function reportDamagedRegistry(
+  error: Error,
+  telemetry: Pick<TelemetryClient, 'captureError'>,
+): void {
+  reportStorageFailure(telemetry, {
+    message:
+      'The list of accounts was damaged and is replaced. Marks of unfinished deletions are lost.',
+    error,
+    componentName: 'local data registry',
+  });
 }
 
 === 1192 mobile/src/localization/catalogs.test.ts
@@ -15090,11 +15023,12 @@ export function AccessFields({
   );
 }
 
-=== 2597 mobile/src/permissions/account-page.tsx
+=== 2773 mobile/src/permissions/account-page.tsx
 import { useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Platform, ScrollView, Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useRouteHeadingFocus } from '@baukit/a11y-core';
+import { KeyboardAwareScrollView, KeyboardAwareView } from '@baukit/a11y-core/native';
 import { useGoUp } from '@baukit/navigation/expo-router';
 import { useTranslation } from 'react-i18next';
 
@@ -15148,19 +15082,21 @@ export function AccountPage({
   const heading = useRef<Text>(null);
   useFocusEffect(useRouteHeadingFocus(heading, true));
   return (
-    <ScrollView contentContainerStyle={styles.page} style={styles.screen}>
-      <Text
-        accessibilityRole="header"
-        ref={heading}
-        style={styles.title}
-        {...routeHeadingFocusProps}
-      >
-        {title}
-      </Text>
-      <Text style={styles.text}>{intro}</Text>
-      <SettingsButton />
-      <ConfirmedAccount key={subject}>{children}</ConfirmedAccount>
-    </ScrollView>
+    <KeyboardAwareView>
+      <KeyboardAwareScrollView contentContainerStyle={styles.page} style={styles.screen}>
+        <Text
+          accessibilityRole="header"
+          ref={heading}
+          style={styles.title}
+          {...routeHeadingFocusProps}
+        >
+          {title}
+        </Text>
+        <Text style={styles.text}>{intro}</Text>
+        <SettingsButton />
+        <ConfirmedAccount key={subject}>{children}</ConfirmedAccount>
+      </KeyboardAwareScrollView>
+    </KeyboardAwareView>
   );
 }
 
@@ -19912,89 +19848,6 @@ PATH="$BAUKIT_TOOLS_DIR/bin:$PATH" cargo run --quiet --locked \
   release check --root "$repo_root" --baukit-root "$BAUKIT_ROOT" \
   ${BAUKIT_REGISTRY_ADDRESS:+--registry-address "$BAUKIT_REGISTRY_ADDRESS"} "$@"
 
-=== 3230 scripts/contract-breaking.test.py
-#!/usr/bin/env python3
-
-import importlib.util
-import sys
-import unittest
-from pathlib import Path
-
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).parent))
-SPEC = importlib.util.spec_from_file_location(
-    "contract_breaking", Path(__file__).with_name("contract-breaking.py")
-)
-contract = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = contract
-SPEC.loader.exec_module(contract)
-
-DROPPED = (
-    "error at released.json, in API GET /items removed the required property `items/name` "
-    "from the response with the `200` status [response-required-property-removed]."
-)
-WAIVER = {
-    "id": "response-required-property-removed",
-    "operation": "GET /items",
-    "reason": "no client reads name since the 0.4 web release",
-    "date": "2026-12-11",
-}
-
-
-class VerdictTest(unittest.TestCase):
-    def test_a_dropped_field_reports_and_passes_during_0x(self) -> None:
-        lines, status = contract.verdict([DROPPED], {}, "0.3.0")
-        self.assertEqual(status, 0)
-        self.assertIn(f"breaking {DROPPED}", lines)
-
-    def test_a_dropped_field_fails_once_the_product_is_live(self) -> None:
-        lines, status = contract.verdict([DROPPED], {"release": {"live": True}}, "0.3.0")
-        self.assertEqual(status, 1)
-        self.assertIn("[release] live is set", lines[-1])
-
-    def test_a_dropped_field_fails_from_1_0(self) -> None:
-        _, status = contract.verdict([DROPPED], {}, "1.0.0")
-        self.assertEqual(status, 1)
-
-    def test_a_waiver_lets_a_live_product_pass(self) -> None:
-        manifest = {"release": {"live": True}, "openapi": {"breaking_waivers": [WAIVER]}}
-        lines, status = contract.verdict([DROPPED], manifest, "1.2.0")
-        self.assertEqual(status, 0)
-        self.assertTrue(lines[0].startswith("waived (2026-12-11: no client reads name"))
-
-    def test_a_waiver_for_another_operation_does_not_cover_the_change(self) -> None:
-        other = {**WAIVER, "operation": "GET /orders"}
-        manifest = {"release": {"live": True}, "openapi": {"breaking_waivers": [other]}}
-        _, status = contract.verdict([DROPPED], manifest, "0.3.0")
-        self.assertEqual(status, 1)
-
-    def test_a_waiver_without_reason_or_date_is_refused(self) -> None:
-        for broken in ({**WAIVER, "reason": " "}, {**WAIVER, "date": "soon"}):
-            with self.assertRaises(SystemExit):
-                contract.waivers({"openapi": {"breaking_waivers": [broken]}})
-
-    def test_no_changes_pass(self) -> None:
-        self.assertEqual(contract.verdict([], {"release": {"live": True}}, "2.0.0")[1], 0)
-
-
-class NamedSidesTest(unittest.TestCase):
-    def test_both_sides_print_without_absolute_paths(self) -> None:
-        released = Path("work") / "released.json"
-        line = (
-            f"error at {released}, in API GET /items removed `name` "
-            f"(working tree {contract.ROOT / 'backend/openapi.json'})"
-        )
-        named = contract.with_named_sides(line, released, "v1.2.0", "backend/openapi.json")
-        self.assertEqual(
-            named,
-            "error at v1.2.0:backend/openapi.json, in API GET /items removed `name` "
-            "(working tree backend/openapi.json)",
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()
-
 === 2509 scripts/docker-retry.sh
 #!/usr/bin/env bash
 # Usage: docker-retry.sh COMMAND [ARGUMENT ...]
@@ -22889,6 +22742,62 @@ export const stack = keycloakStack({
   url: 'http://localhost:8081',
   realm: PRODUCT_NAME,
   webClientId: `${PRODUCT_NAME}-web`,
+});
+
+=== 2263 web/e2e/stack/lost-deletion.spec.ts
+import { randomUUID } from 'node:crypto';
+
+import { recordIssuedTokens } from '@baukit/auth-node/session-testing';
+import { isRecord, isString } from '@baukit/type-guards';
+import { expect, test, type Page } from '@playwright/test';
+
+import { PRODUCT_NAME } from '../../src/product';
+import { apiUrl, refreshUrl, signedIn, signInButton, signInNewUser } from './session';
+
+const REGISTRY_KEY = `${PRODUCT_NAME}:local-data-registry:v1`;
+
+/** Signs a new user in and returns them with the access token and the profile of their session. */
+async function openAccount(page: Page) {
+  const issuedTokens = recordIssuedTokens(page.context(), apiUrl);
+  const user = await signInNewUser(page);
+  const headers = { authorization: `Bearer ${(await issuedTokens()).at(-1) ?? ''}` };
+  const response = await page.request.get(`${apiUrl}/me`, { headers });
+  const profile: unknown = await response.json();
+  if (!isRecord(profile) || !isString(profile['id'])) throw new Error('the profile has no id');
+  return { user, headers, profileId: profile['id'] };
+}
+
+function registry(page: Page): Promise<string> {
+  return page.evaluate((key) => localStorage.getItem(key) ?? '', REGISTRY_KEY);
+}
+
+test('a browser that heard nothing of the deletion deletes its data at the next start', async ({
+  browser,
+  page,
+}) => {
+  const other = await browser.newPage();
+  const { user: otherUser, profileId: otherProfile } = await openAccount(other);
+  const { headers, profileId } = await openAccount(page);
+  await expect.poll(() => registry(page)).toContain(profileId);
+  await page.goto('about:blank');
+
+  const erased = await page.request.delete(`${apiUrl}/me`, {
+    headers: { ...headers, 'idempotency-key': `erase-${randomUUID()}` },
+  });
+  expect([200, 202]).toContain(erased.status());
+  const refusal = page.waitForResponse(refreshUrl);
+  await page.goto('/');
+
+  const answer = await refusal;
+  expect(answer.status()).toBe(401);
+  expect(await answer.text()).toContain('"profile_erased"');
+  await expect(signInButton(page)).toBeVisible();
+  await expect.poll(() => registry(page)).not.toContain(profileId);
+
+  await other.reload();
+  await expect(signedIn(other, otherUser)).toBeVisible();
+  expect(await registry(other)).toContain(otherProfile);
+  await other.close();
 });
 
 === 1794 web/e2e/stack/session.ts
@@ -27164,7 +27073,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 3037 web/src/identity-panel.tsx
+=== 3085 web/src/identity-panel.tsx
 import type { ReactElement } from 'react';
 
 import { DELETE_PROFILE_HREF } from './account-deletion-link';
@@ -27233,7 +27142,7 @@ function LocalDataBlocked({
 }: Pick<AuthSession, 'localData'>): ReactElement | null {
   const copy = useCatalog().account;
   if (state.status !== 'blocked') return null;
-  if (state.reason === 'initialization-failed') {
+  if (state.reason === 'initialization-failed' || state.reason === 'unfinished-erasure-failed') {
     return <LoadFailure onRetry={retry}>{copy.localDataNotOpened}</LoadFailure>;
   }
   return (
@@ -27257,7 +27166,7 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
   );
 }
 
-=== 2501 web/src/local-data.ts
+=== 2754 web/src/local-data.ts
 import { useCallback, useMemo } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { ignoreFailure } from '@baukit/async';
@@ -27272,6 +27181,7 @@ import {
 } from '@baukit/data-contracts/react';
 
 import { analytics } from './analytics';
+import { telemetry } from './api';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { accountConsent } from './consent';
 import { PRODUCT_NAME } from './product';
@@ -27285,13 +27195,17 @@ const registry = new WebStorageScopedPersistenceRegistryStore(
   `${PRODUCT_NAME}:local-data-registry:v1`,
 );
 
+function reportDamagedRegistry(error: Error): void {
+  void telemetry.captureError(error, { componentName: 'local data registry' });
+}
+
 interface CachePartition {
   close(): Promise<void>;
 }
 
 export type LocalDataState = ScopedPersistenceLifecycleState<CachePartition>;
 export interface AuthenticatedLocalData extends SessionPersistence<CachePartition> {
-  /** Opens the partition again after it failed with "initialization-failed". */
+  /** Opens the partition again after "initialization-failed" or "unfinished-erasure-failed". */
   readonly retry: () => void;
 }
 
@@ -27304,6 +27218,7 @@ export function useAuthenticatedLocalData(
     () =>
       createProductPersistenceLifecycle<CachePartition>({
         registry,
+        repairDamagedRegistry: { report: reportDamagedRegistry },
         erasureMarker: profileErasureMarker,
         open: () => Promise.resolve({ close: () => Promise.resolve() }),
         erase: async ({ subject }) => {
