@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import fcntl
-import json
 import os
 import shutil
 import signal
@@ -659,7 +658,7 @@ esac
 
     def assert_host_lock_waits_for_the_container(self, stubborn: Path) -> None:
         deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
-        while "command" not in (holder := json.loads(self.host_lock.read_text())):
+        while "command" not in (holder := HOST_LOCK.read_lock_file(self.host_lock)):
             self.assertLess(time.monotonic(), deadline, "no command is named")
             time.sleep(0.05)
         self.assertEqual(len(self.containers()), 1)

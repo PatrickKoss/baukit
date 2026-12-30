@@ -173,7 +173,11 @@ def kyverno_policies(sandbox: Sandbox) -> list[str]:
 
 
 def platform_images(sandbox: Sandbox) -> list[str]:
-    sandbox.copy("scripts/platform-images.sh", "deploy/platform/registry-mirrors.sh")
+    sandbox.copy(
+        "scripts/platform-images.sh",
+        "deploy/platform/pull-images.sh",
+        "deploy/platform/registry-mirrors.sh",
+    )
     deploy_tools(sandbox, "kustomize", "kubeconform", "helm", "flux", "kyverno", "trivy")
     program(sandbox.root / "deploy/platform/validate.sh", FAKE_RENDER)
     program(sandbox.root / "deploy/platform/lint/platform_images.py", "")
