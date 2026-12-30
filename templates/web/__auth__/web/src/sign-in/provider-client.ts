@@ -26,6 +26,7 @@ export interface ProviderClient {
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void;
+  subscribeFailure?(listener: (failure: Error) => void): () => void;
   /** Left out by the vendor SDKs, which send no erasure to other tabs. */
   onOtherProfileErased?(listener: (erased: ErasedProfile) => void): () => void;
   /** The vendor SDKs take only `onSignedOut`, WorkOS also `thenLogin` without its `entry`. */
@@ -50,9 +51,13 @@ function withAppMode(options: LogoutOptions = {}): LogoutOptions {
 /** Builds the client on first use in a browser and maps it onto the port. */
 export function createSignInPort(providerLabel: string, create: () => ProviderClient): SignInPort {
   let instance: ProviderClient | undefined;
+  const failureListeners = new Set<(failure: Error) => void>();
   const open = (): ProviderClient => {
     const opened = create();
     opened.onOtherProfileErased?.(otherErasures.report);
+    opened.subscribeFailure?.((failure) => {
+      for (const listener of failureListeners) listener(failure);
+    });
     return opened;
   };
   const client = (): ProviderClient => (instance ??= open());
@@ -75,6 +80,12 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
     },
     subscribeSessionExpired: (listener) =>
       inBrowser() ? client().subscribeSessionExpired(listener) : () => undefined,
+    subscribeFailure: (listener) => {
+      failureListeners.add(listener);
+      return () => {
+        failureListeners.delete(listener);
+      };
+    },
     clearSession: (options) => {
       client().clearSession(options);
     },

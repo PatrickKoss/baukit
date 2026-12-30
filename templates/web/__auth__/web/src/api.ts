@@ -28,6 +28,9 @@ export interface CurrentUser {
 export const apiCooldown = new OriginCooldown({}, Date.now);
 
 export const telemetry = createAppTelemetry(apiBaseUrl);
+authClient.subscribeFailure?.((failure) => {
+  void telemetry.captureError(failure, { componentName: 'SignIn' });
+});
 
 const api = createAuthenticatedApiRuntime({
   auth: authClient,
