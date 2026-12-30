@@ -1,5 +1,6 @@
-import { type ReactElement, useCallback, useEffect } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { type ReactElement, useCallback, useEffect, useRef } from 'react';
+import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useRouteHeadingFocus } from '@baukit/a11y-core';
 import { isAccountChangedError } from '@baukit/api-runtime';
 import { useAsyncData } from '@baukit/async/react';
 import {
@@ -7,6 +8,7 @@ import {
   recheckServerSubjectBeforeSyncAdoption,
 } from '@baukit/data-contracts';
 import { CodedError, hasErrorCode } from '@baukit/type-guards';
+import { useFocusEffect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { ActionButton } from '../../src/action-button';
@@ -22,6 +24,8 @@ import { useSpokenHint } from '../../src/spoken-hint';
 import { useTheme, type AppTheme } from '../../src/theme';
 import { AnalyticsChoice } from '../../src/settings/analytics-choice';
 import { PRODUCT_NAME } from '../../src/product';
+
+const routeHeadingFocusProps = Platform.OS === 'web' ? { tabIndex: -1 } : {};
 
 type Styles = ReturnType<typeof createStyles>;
 type LocalData = ReturnType<typeof useAuthenticatedLocalData>;
@@ -202,6 +206,7 @@ export default function TodayScreen(): ReactElement {
   const { theme } = useTheme();
   const styles = createStyles(theme);
   const { t } = useTranslation('home');
+  const headingRef = useRef<Text>(null);
   const auth = useAuth();
   const localData = useAuthenticatedLocalData();
   const partition =
@@ -217,11 +222,20 @@ export default function TodayScreen(): ReactElement {
     analytics?.capture({ name: 'items_viewed', properties: { count: viewedCount } });
   }, [analytics, consent, viewedCount]);
 
+  useFocusEffect(useRouteHeadingFocus(headingRef));
+
   return (
     <View style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.page}>
         <Text style={styles.eyebrow}>BAUKIT MOBILE</Text>
-        <Text style={styles.title}>{PRODUCT_NAME}</Text>
+        <Text
+          ref={headingRef}
+          accessibilityRole="header"
+          style={styles.title}
+          {...routeHeadingFocusProps}
+        >
+          {PRODUCT_NAME}
+        </Text>
         <Text style={styles.subtitle}>{t('subtitle')}</Text>
 
         <IdentityCard localData={localData} user={data.user} styles={styles} />

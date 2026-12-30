@@ -233,6 +233,7 @@ it('keeps a custom native avatar decorative with subtitle, typography and menu f
   await expect.element(page.getByRole('img', { name: 'Product glyph' })).not.toBeInTheDocument();
   await expect.element(page.getByText('Ada, synced', { exact: true })).not.toBeInTheDocument();
   await click(trigger);
+  await expect.element(page.getByRole('dialog')).toHaveAccessibleName('Account, Ada, synced');
   const menu = page.getByRole('menu', { name: 'Account, Ada, synced' });
   await expect.element(menu.getByText('Ada, synced', { exact: true })).toBeVisible();
   const settings = document.querySelector<HTMLElement>('[role="menuitem"]');

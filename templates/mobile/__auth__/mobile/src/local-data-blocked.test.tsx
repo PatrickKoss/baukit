@@ -5,6 +5,7 @@ import { initializeI18n } from './localization/i18n';
 
 let mockReason: string;
 const mockRetry = jest.fn();
+jest.mock('expo-router', () => ({ useFocusEffect: jest.fn() }));
 jest.mock('./auth', () => ({
   useAuth: () => ({ accessToken: 'token', subject: 'subject-123', sessionExpired: false }),
 }));

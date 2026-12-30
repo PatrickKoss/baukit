@@ -6,6 +6,7 @@ import { pageOfOneRecord, useWebHistorySnapshot } from '@baukit/navigation/expo-
 
 import { telemetry } from '../src/api';
 import { AppShell } from '../src/app-shell';
+import { barTitleOptions } from '../src/bar-title';
 import { useTheme } from '../src/theme';
 
 const tabOptions = { headerShown: false };
@@ -28,6 +29,7 @@ function RootNavigator() {
     contentStyle: { backgroundColor: theme.color.background },
     headerStyle: { backgroundColor: theme.color.surface },
     headerTintColor: theme.color.text,
+    ...barTitleOptions(),
   };
   return (
     <Stack screenOptions={screenOptions} screenLayout={pageOfOneRecord}>

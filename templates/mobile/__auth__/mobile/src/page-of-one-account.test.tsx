@@ -104,6 +104,7 @@ jest.mock('./theme', () => {
 import RootLayout from '../app/_layout';
 import AuthLayout from '../app/(auth)/_layout';
 import * as nativeIntent from '../app/+native-intent';
+import { initializeI18n } from './localization/i18n';
 import { flowOfOneAccount, pageOfOneAccount } from './page-of-one-account';
 import { PRODUCT_NAME } from './product';
 
@@ -263,7 +264,8 @@ afterEach(() => {
 });
 
 describe.each(['android', 'ios', 'web'] as const)('a page with a code on %s', (os) => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await initializeI18n('en');
     jest.replaceProperty(Platform, 'OS', os);
   });
 

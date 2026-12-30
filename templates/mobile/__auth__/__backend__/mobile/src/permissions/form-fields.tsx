@@ -178,7 +178,7 @@ export function PermissionFields({
     <View style={styles.field}>
       {groupPermissions(known, [...held, ...selected]).map(({ action, scopes }) => (
         <View key={action}>
-          <Text accessibilityRole="header" style={styles.label}>
+          <Text accessibilityRole="header" aria-level={3} style={styles.label}>
             {t(`groups.${action}`)}
           </Text>
           {action === 'unknown' ? <Text style={styles.muted}>{t('form.unknownHelp')}</Text> : null}

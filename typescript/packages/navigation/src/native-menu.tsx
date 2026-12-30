@@ -299,6 +299,10 @@ function motionState(resolved: boolean, reducedMotion: boolean): string {
   return reducedMotion ? 'reduced' : 'standard';
 }
 
+function menuName({ label, subtitle }: { label: string; subtitle?: string | undefined }): string {
+  return subtitle === undefined ? label : `${label}, ${subtitle}`;
+}
+
 interface MenuPanelProps<Route extends string> {
   readonly menu: MenuProps<Route>;
   readonly containerRef: RefObject<View | null>;
@@ -338,7 +342,7 @@ function MenuPanel<Route extends string>({
       }}
       ref={containerRef}
       accessibilityViewIsModal={Platform.OS !== 'web'}
-      accessibilityLabel={subtitle === undefined ? label : `${label}, ${subtitle}`}
+      accessibilityLabel={menuName(menu)}
       role="menu"
       nativeID={menu.id}
       testID="navigation-menu"
@@ -420,6 +424,7 @@ export function Menu<Route extends string>(props: MenuProps<Route>): ReactNode {
     <>
       {props.renderBackground(backgroundProps)}
       <Modal
+        {...(Platform.OS === 'web' ? { 'aria-label': menuName(props) } : {})}
         visible={visible}
         transparent
         animationType="none"

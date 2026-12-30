@@ -43,7 +43,7 @@ function ChosenObjects({
   const heading = useRef<Text>(null);
   return (
     <>
-      <Text accessibilityRole="header" ref={heading} style={styles.label}>
+      <Text accessibilityRole="header" aria-level={3} ref={heading} style={styles.label}>
         {count(type, ids.length)}
       </Text>
       {names.failed ? <LoadFailure onRetry={names.retry} text={t('namesFailed')} /> : null}
@@ -117,7 +117,7 @@ function ObjectResults({
   const isFull = isChoiceFull(choice);
   return (
     <>
-      <Text accessibilityRole="header" ref={heading} style={styles.label}>
+      <Text accessibilityRole="header" aria-level={3} ref={heading} style={styles.label}>
         {ofType(type, 'results')}
       </Text>
       {objects.map((object) => {

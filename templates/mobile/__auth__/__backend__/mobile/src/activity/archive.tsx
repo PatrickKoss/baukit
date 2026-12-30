@@ -122,7 +122,7 @@ function RequestList({
   if (latest.length === 0) return null;
   return (
     <>
-      <Text accessibilityRole="header" style={styles.label}>
+      <Text accessibilityRole="header" aria-level={3} style={styles.label}>
         {t('archive.requests')}
       </Text>
       {latest.map((request) => {
@@ -167,7 +167,7 @@ export function Archive({ texts, timeZone }: ListTexts): ReactElement {
 
   return (
     <View style={styles.section}>
-      <Text accessibilityRole="header" ref={heading} style={styles.sectionTitle}>
+      <Text accessibilityRole="header" aria-level={2} ref={heading} style={styles.sectionTitle}>
         {t('archive.title')}
       </Text>
       <Text style={styles.text}>{t('archive.intro')}</Text>

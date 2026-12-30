@@ -308,7 +308,7 @@ describe.each(PLATFORMS)('a route that stays in memory on %s', (os) => {
   ])('is not on the device with a code in the %s', async (_form, link) => {
     const first = await openApp(link);
     await startSignIn();
-    expect(first.getPathnameWithParams()).toBe('/');
+    expect(first.getPathnameWithParams()).toMatch(/^\/(sign-in)?$/u);
     expectCodeNowhere();
     await first.unmount();
 

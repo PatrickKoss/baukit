@@ -39,7 +39,7 @@ export function LimitFields({
   };
   return (
     <View style={styles.field}>
-      <Text accessibilityRole="header" style={styles.label}>
+      <Text accessibilityRole="header" aria-level={3} style={styles.label}>
         {t('limits.title')}
       </Text>
       <Text style={styles.muted}>{t('limits.reset', { time: resetTime() })}</Text>
