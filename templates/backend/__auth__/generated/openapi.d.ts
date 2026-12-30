@@ -435,12 +435,12 @@ export interface components {
             /** Format: date-time */
             revokedAt?: string | null;
             /**
-             * Format: int32
+             * Format: int64
              * @description Most units to spend on one day in UTC. Without it there is no limit.
              */
             spendLimitPerDay?: number | null;
             /**
-             * Format: int32
+             * Format: int64
              * @description Most writes on one day in UTC. Without it there is no limit.
              */
             writeLimitPerDay?: number | null;
@@ -469,12 +469,12 @@ export interface components {
             /** Format: date-time */
             revokedAt?: string | null;
             /**
-             * Format: int32
+             * Format: int64
              * @description Most units to spend on one day in UTC. Without it there is no limit.
              */
             spendLimitPerDay?: number | null;
             /**
-             * Format: int32
+             * Format: int64
              * @description Most writes on one day in UTC. Without it there is no limit.
              */
             writeLimitPerDay?: number | null;
@@ -501,31 +501,29 @@ export interface components {
         /** @description Replaces the label, the permissions and the expiry. Without `label` the client has no name. */
         ChangeAgentGrantRequest: {
             /** @description The permissions whose every use needs the approval of the user. Without it they stay. */
-            askFirst?: string[] | null;
+            askFirst?: components["schemas"]["PermissionName"][] | null;
             /**
              * Format: date-time
              * @description In the future and at most 365 days away.
              */
             expiresAt: string;
             label?: string | null;
-            permissions: string[];
+            permissions: components["schemas"]["PermissionName"][];
+            resources?: components["schemas"]["ChosenResources"] | null;
             /**
-             * @description 1 to 100 objects for each type that `permissions` can be limited to. Without it the objects stay,
-             *     and `null` removes the limit.
-             */
-            resources?: {
-                [key: string]: string[];
-            } | null;
-            /**
-             * Format: int32
+             * Format: int64
              * @description Most units to spend on one day in UTC. Without it the limit stays, and `null` removes it.
              */
             spendLimitPerDay?: number | null;
             /**
-             * Format: int32
+             * Format: int64
              * @description Most writes on one day in UTC. Without it the limit stays, and `null` removes it.
              */
             writeLimitPerDay?: number | null;
+        };
+        /** @description 1 to 100 objects for each type */
+        ChosenResources: {
+            [key: string]: string[];
         };
         /**
          * @description A decision as the API returns it.
@@ -569,28 +567,22 @@ export interface components {
              * @description The permissions whose every use needs the approval of the user. Without it the product
              *     decides.
              */
-            askFirst?: string[] | null;
+            askFirst?: components["schemas"]["PermissionName"][] | null;
             /**
              * Format: int64
              * @description Offer 90 days as the default of the form.
              */
             expiresInDays: number;
             name: string;
-            permissions: string[];
+            permissions: components["schemas"]["PermissionName"][];
+            resources?: components["schemas"]["ChosenResources"] | null;
             /**
-             * @description 1 to 100 objects for each type that `permissions` can be limited to. Without it the token reaches
-             *     every object.
-             */
-            resources?: {
-                [key: string]: string[];
-            } | null;
-            /**
-             * Format: int32
+             * Format: int64
              * @description Most units to spend on one day in UTC. Without it there is no limit.
              */
             spendLimitPerDay?: number | null;
             /**
-             * Format: int32
+             * Format: int64
              * @description Most writes on one day in UTC. Without it there is no limit.
              */
             writeLimitPerDay?: number | null;
@@ -614,14 +606,14 @@ export interface components {
                 [key: string]: string[];
             } | null;
             /**
-             * Format: int32
+             * Format: int64
              * @description Most units to spend on one day in UTC. Without it there is no limit.
              */
             spendLimitPerDay?: number | null;
             /** @description The secret. The server keeps only its hash, so show it once. */
             token: string;
             /**
-             * Format: int32
+             * Format: int64
              * @description Most writes on one day in UTC. Without it there is no limit.
              */
             writeLimitPerDay?: number | null;
@@ -743,6 +735,8 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description The `scope` of a permission that `GET /permissions` lists */
+        PermissionName: string;
         /** @description An approved send that did not go out, because the token or client lost its access before. */
         RefusedSendDto: {
             /** Format: date-time */
@@ -2617,7 +2611,6 @@ export interface operations {
                 from: string;
                 /** @description End of the period, excluded, at most 92 days after `from`. */
                 to: string;
-                /** @description Only these action codes. Repeat the parameter for more than one. */
                 action?: string[];
                 via?: "session";
                 /** @description Only actions made with this API token or client grant. Not with `via`. */
@@ -3889,10 +3882,6 @@ export interface operations {
             query?: {
                 /** @description A part of the name. */
                 search?: string;
-                /**
-                 * @description At most 100 ids, separated by commas. The answer has the names of those that still exist, on one
-                 *     page.
-                 */
                 ids?: string;
                 /** @description The `nextCursor` of the page before. */
                 cursor?: string;

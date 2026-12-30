@@ -15,7 +15,7 @@ use axum::{
 };
 use baukit_auth::{
     ApiToken, ApiTokenError, ApiTokenService, MAX_API_TOKEN_LIFETIME, NewApiToken, Principal,
-    access::{ChosenObjects, Permission, permissions_schema},
+    access::{ChosenObjects, MAX_PERMISSION_LENGTH, Permission, permissions_schema},
     ask_first::AskFirstChange,
     chosen_objects::ResourcesChange,
     client_grant::{
@@ -27,12 +27,15 @@ use baukit_http::{ApiError, ApiJson, ApiPath, ErrorEnvelope};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use utoipa::{OpenApi, ToSchema};
+use utoipa::{
+    OpenApi, PartialSchema, ToSchema,
+    openapi::{ObjectBuilder, RefOr, Schema, Type},
+};
 use uuid::Uuid;
 
 use crate::{
     ApiPorts, ApiState, map_service_error,
-    selectable::{ChosenIds, checked, invalid_resources},
+    selectable::{ChosenIds, ChosenResources, checked, invalid_resources},
 };
 
 pub(crate) const RETRY_AFTER: Duration = Duration::from_secs(5);
@@ -133,11 +136,11 @@ pub struct ApiTokenDto {
     pub ask_first: BTreeSet<String>,
     /// Most writes on one day in UTC. Without it there is no limit.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<u32>, minimum = 1)]
+    #[schema(value_type = Option<u32>, format = Int64, minimum = 1, maximum = 4_294_967_295_i64)]
     pub write_limit_per_day: Option<NonZeroU32>,
     /// Most units to spend on one day in UTC. Without it there is no limit.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<u32>, minimum = 1)]
+    #[schema(value_type = Option<u32>, format = Int64, minimum = 1, maximum = 4_294_967_295_i64)]
     pub spend_limit_per_day: Option<NonZeroU32>,
     /// The objects that the permissions reach, by type. `null` is every object.
     #[schema(value_type = Option<BTreeMap<String, Vec<Uuid>>>)]
@@ -187,11 +190,11 @@ pub struct CreatedApiTokenDto {
     pub ask_first: BTreeSet<String>,
     /// Most writes on one day in UTC. Without it there is no limit.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<u32>, minimum = 1)]
+    #[schema(value_type = Option<u32>, format = Int64, minimum = 1, maximum = 4_294_967_295_i64)]
     pub write_limit_per_day: Option<NonZeroU32>,
     /// Most units to spend on one day in UTC. Without it there is no limit.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<u32>, minimum = 1)]
+    #[schema(value_type = Option<u32>, format = Int64, minimum = 1, maximum = 4_294_967_295_i64)]
     pub spend_limit_per_day: Option<NonZeroU32>,
     /// The objects that the permissions reach, by type. `null` is every object.
     #[schema(value_type = Option<BTreeMap<String, Vec<Uuid>>>)]
@@ -203,26 +206,48 @@ pub struct CreatedApiTokenDto {
     pub token: String,
 }
 
+/// A permission of the product in a request, in the schema only.
+enum PermissionName {}
+
+impl ToSchema for PermissionName {}
+
+impl PartialSchema for PermissionName {
+    fn schema() -> RefOr<Schema> {
+        ObjectBuilder::new()
+            .schema_type(Type::String)
+            .description(Some(
+                "The `scope` of a permission that `GET /permissions` lists",
+            ))
+            .max_length(Some(MAX_PERMISSION_LENGTH))
+            .pattern(Some("^[a-z0-9._-]+:(read|write|delete|send|spend|fetch)$"))
+            .into()
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateApiTokenRequest {
-    #[schema(min_length = 1, max_length = 100)]
+    #[schema(
+        min_length = 1,
+        max_length = 100,
+        pattern = r"^[^\u0000]*[^\s\u0000\u0085][^\u0000]*$"
+    )]
     pub name: String,
-    #[schema(min_items = 1, max_items = 64)]
+    #[schema(value_type = BTreeSet<PermissionName>, min_items = 1, max_items = 64)]
     pub permissions: BTreeSet<String>,
     /// The permissions whose every use needs the approval of the user. Without it the product
     /// decides.
-    #[schema(max_items = 64)]
+    #[schema(value_type = Option<BTreeSet<PermissionName>>, max_items = 64)]
     pub ask_first: Option<BTreeSet<String>>,
     /// Most writes on one day in UTC. Without it there is no limit.
-    #[schema(value_type = Option<u32>, minimum = 1)]
+    #[schema(value_type = Option<u32>, format = Int64, minimum = 1, maximum = 4_294_967_295_i64)]
     pub write_limit_per_day: Option<NonZeroU32>,
     /// Most units to spend on one day in UTC. Without it there is no limit.
-    #[schema(value_type = Option<u32>, minimum = 1)]
+    #[schema(value_type = Option<u32>, format = Int64, minimum = 1, maximum = 4_294_967_295_i64)]
     pub spend_limit_per_day: Option<NonZeroU32>,
     /// 1 to 100 objects for each type that `permissions` can be limited to. Without it the token reaches
     /// every object.
-    #[schema(value_type = Option<BTreeMap<String, Vec<Uuid>>>)]
+    #[schema(value_type = Option<ChosenResources>)]
     pub resources: Option<ChosenIds>,
     /// Offer 90 days as the default of the form.
     #[schema(minimum = 1, maximum = 365)]
@@ -242,11 +267,11 @@ pub struct AgentGrantDto {
     pub ask_first: BTreeSet<String>,
     /// Most writes on one day in UTC. Without it there is no limit.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<u32>, minimum = 1)]
+    #[schema(value_type = Option<u32>, format = Int64, minimum = 1, maximum = 4_294_967_295_i64)]
     pub write_limit_per_day: Option<NonZeroU32>,
     /// Most units to spend on one day in UTC. Without it there is no limit.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<u32>, minimum = 1)]
+    #[schema(value_type = Option<u32>, format = Int64, minimum = 1, maximum = 4_294_967_295_i64)]
     pub spend_limit_per_day: Option<NonZeroU32>,
     /// The objects that the permissions reach, by type. `null` is every object.
     #[schema(value_type = Option<BTreeMap<String, Vec<Uuid>>>)]
@@ -286,26 +311,30 @@ impl AgentGrantDto {
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeAgentGrantRequest {
-    #[schema(min_length = 1, max_length = 100)]
+    #[schema(
+        min_length = 1,
+        max_length = 100,
+        pattern = r"^[^\u0000]*[^\s\u0000\u0085][^\u0000]*$"
+    )]
     pub label: Option<String>,
-    #[schema(max_items = 64)]
+    #[schema(value_type = BTreeSet<PermissionName>, max_items = 64)]
     pub permissions: BTreeSet<String>,
     /// The permissions whose every use needs the approval of the user. Without it they stay.
     #[serde(default)]
-    #[schema(value_type = Option<BTreeSet<String>>, max_items = 64)]
+    #[schema(value_type = Option<BTreeSet<PermissionName>>, max_items = 64)]
     pub ask_first: AskFirstChange,
     /// Most writes on one day in UTC. Without it the limit stays, and `null` removes it.
     #[serde(default)]
-    #[schema(value_type = Option<u32>, minimum = 1)]
+    #[schema(value_type = Option<u32>, format = Int64, minimum = 1, maximum = 4_294_967_295_i64)]
     pub write_limit_per_day: LimitChange,
     /// Most units to spend on one day in UTC. Without it the limit stays, and `null` removes it.
     #[serde(default)]
-    #[schema(value_type = Option<u32>, minimum = 1)]
+    #[schema(value_type = Option<u32>, format = Int64, minimum = 1, maximum = 4_294_967_295_i64)]
     pub spend_limit_per_day: LimitChange,
     /// 1 to 100 objects for each type that `permissions` can be limited to. Without it the objects stay,
     /// and `null` removes the limit.
     #[serde(default)]
-    #[schema(value_type = Option<BTreeMap<String, Vec<Uuid>>>)]
+    #[schema(value_type = Option<ChosenResources>)]
     pub resources: LimitChange<ChosenIds>,
     /// In the future and at most 365 days away.
     pub expires_at: Timestamp,
