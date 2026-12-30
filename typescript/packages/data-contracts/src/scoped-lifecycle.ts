@@ -2,6 +2,7 @@ import { ignoreFailure } from '@baukit/async';
 
 import { closeAndResetState } from './close-persistence.js';
 import { DamagedStore, type ReplaceDamagedResult } from './damaged-store.js';
+import { eraseSelectedProfile } from './erase-selected-profile.js';
 import {
   accountErasureFailure,
   erasureFailure,
@@ -443,47 +444,23 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   }
 
   /** Returns whether this device had a partition of `subject`. */
-  private async eraseProfile(subject: string): Promise<boolean> {
-    const last = this.lastSelectedPartition;
-    const { partition, registryError } =
-      last?.subject === subject ? { partition: last } : await this.registry.findErased(subject);
-    if (partition === undefined) return false;
-    const { erase } = this.options;
-    let dataDeleted = false;
-    try {
-      if (registryError !== undefined) await erase?.(partition);
-      const left = registryError ?? (await this.closeAndErase(partition));
-      dataDeleted = left !== undefined && erase !== undefined;
-      if (left !== undefined) throw left;
-    } catch (cause) {
-      if (this.states.isAnotherRequested(subject)) {
-        this.erasures.recordFailure(partition, { error: erasureFailure(cause), dataDeleted });
-      }
-      throw cause;
-    }
-    return true;
-  }
-
-  /**
-   * The mark starts first, so the next start finishes what stops here. No deletion depends on it. Returns
-   * the error of the mark or the registry entry when the data was deleted.
-   */
-  private async closeAndErase(partition: OpenScopedPersistenceContext): Promise<Error | undefined> {
-    const { subject } = partition;
-    const { erase, resetUserScopedState } = this.options;
-    const marking = this.registry.markErased(subject);
-    const marked = ignoreFailure(marking, 'reported below, after the deletion');
-    const active = this.activePartition;
-    this.activePartition = undefined;
-    await closeAndResetState(active?.persistence, resetUserScopedState);
-    await marked;
-    const marker = this.registry.isMarkedErased(subject);
-    if ((await ignoreFailure(marker, 'an unreadable marker counts as set')) !== false) {
-      this.erasures.tryAgainLater(partition);
-    }
-    const entryError =
-      erase === undefined ? undefined : await this.erasures.deletePartition(partition, erase);
-    return (await marking.then(() => undefined, erasureFailure)) ?? entryError;
+  private eraseProfile(subject: string): Promise<boolean> {
+    return eraseSelectedProfile(
+      {
+        registry: this.registry,
+        erasures: this.erasures,
+        erase: this.options.erase,
+        resetUserScopedState: this.options.resetUserScopedState,
+        lastSelectedPartition: this.lastSelectedPartition,
+        takeActivePartition: () => {
+          const active = this.activePartition;
+          this.activePartition = undefined;
+          return active;
+        },
+        isAnotherRequested: (erased) => this.states.isAnotherRequested(erased),
+      },
+      subject,
+    );
   }
 
   private async closeAndReset(): Promise<void> {
