@@ -87,8 +87,10 @@ const fn name_of(found: Held) -> &'static str {
     }
 }
 
-pub(in super::super) fn claim_started() {
-    write(OWNER, |run| TraceRecord::new(OWNER, run.node, "Start"));
+pub(in super::super) fn claim_started(block: i64) {
+    write(OWNER, |run| {
+        TraceRecord::new(OWNER, run.node, "Start").arg("block", block)
+    });
 }
 
 /// `fresh` is false for a value that was in the row already.
@@ -117,20 +119,9 @@ pub(in super::super) fn next_checked(found: Held) {
     });
 }
 
-fn check_last(found: &'static str) {
+pub(in super::super) fn block_checked(closed: bool) {
     write(OWNER, |run| {
-        TraceRecord::new(OWNER, run.node, "CheckLast").state("found", found)
-    });
-}
-
-pub(in super::super) fn last_checked(found: Held) {
-    check_last(name_of(found));
-}
-
-pub(in super::super) fn marker_checked(found: Held) {
-    check_last(match found {
-        Held::Nothing => "first",
-        Held::Own | Held::Other => "marker",
+        TraceRecord::new(OWNER, run.node, "CheckBlock").state("closed", closed)
     });
 }
 
@@ -140,7 +131,7 @@ pub(in super::super) fn claim_recorded(number: i64) {
     });
 }
 
-pub(in super::super) fn marked(made: bool) {
+pub(in super::super) fn block_closed(made: bool) {
     write(OWNER, |run| {
         TraceRecord::new(OWNER, run.node, "Mark").arg("made", made)
     });

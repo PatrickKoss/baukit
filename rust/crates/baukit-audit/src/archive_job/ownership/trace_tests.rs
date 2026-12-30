@@ -29,12 +29,16 @@ type Failure = Box<dyn std::error::Error>;
 const MODEL: &str = "ArchiveOwner";
 const SEEDS: u64 = 24;
 const STEPS: usize = 14;
+/// Most seeds start shortly before the first block of claims closes.
+const CLAIMS_BEFORE: i64 = CLAIMS_PER_BLOCK - 2;
+/// The claims of a time without a fault. They delete a whole block that can go.
+const QUIET_CLAIMS: i64 = CLAIMS_PER_BLOCK / 10 + 3;
 const ORIGINAL: &str = "original";
 const COPY: &str = "copy";
 /// Runs stop before one of their first calls of the store, or after it.
 const CALLS: u64 = 16;
 /// The seeds together have to meet each of these, or a green trace says nothing about it.
-const EVENTS: [&str; 10] = [
+const EVENTS: [&str; 11] = [
     "copy during a run",
     "crash",
     "late put",
@@ -44,7 +48,8 @@ const EVENTS: [&str; 10] = [
     "copy refused",
     "copy waits",
     "copy runs",
-    "marker refused",
+    "closed block refused",
+    "late put to a deleted claim",
 ];
 
 /// Lets a run wait before or after one call.
@@ -69,8 +74,7 @@ enum Pause {
     After,
 }
 
-/// What happens to the next put of a claim. One to a name that is taken cannot arrive late here: the model has no
-/// put on its way to a name whose claim goes.
+/// What happens to the next put of a claim.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ClaimFault {
     LosesAnswer,
@@ -100,10 +104,6 @@ impl PausingStore {
 
     fn fault(&self, key: &ArchiveKey) -> Option<ClaimFault> {
         let mut plan = self.planned();
-        let taken = self.inner.keys().contains(key);
-        if taken && plan.claim == Some(ClaimFault::ArrivesLate) {
-            return None;
-        }
         key.as_str()
             .starts_with("owner/run-")
             .then(|| plan.claim.take())
@@ -217,14 +217,28 @@ impl World {
     }
 
     /// The numbers of the claims in the store.
-    fn claims(&self) -> String {
+    fn numbers(&self) -> BTreeSet<u32> {
         let keys = self.store.inner.keys();
-        let numbers = keys
-            .iter()
-            .filter_map(|key| key.as_str().strip_prefix("owner/run-")?.parse().ok());
-        let numbers: BTreeSet<u32> = numbers.collect();
-        let words: Vec<String> = numbers.iter().map(ToString::to_string).collect();
+        keys.iter()
+            .filter_map(|key| key.as_str().strip_prefix("owner/run-")?.parse().ok())
+            .collect()
+    }
+
+    fn claims(&self) -> String {
+        let words: Vec<String> = self.numbers().iter().map(ToString::to_string).collect();
         words.join(" ")
+    }
+
+    /// Claims of the original without a fault.
+    async fn quiet(&mut self, claims: i64) -> TestResult {
+        self.store.plan(None, None);
+        let recorder = self.recorder.at(ORIGINAL);
+        for _ in 0..claims {
+            let run = Self::work(self.fixture.pool.clone(), self.store.clone(), Work::Claim);
+            let result = recorder.during(run).await;
+            self.judge(ORIGINAL, self.copy.is_some(), false, &result);
+        }
+        Ok(())
     }
 
     fn line(&self, line: TraceRecord) {
@@ -263,7 +277,11 @@ impl World {
 
     fn land(&mut self) {
         if std::mem::take(&mut self.late) {
+            let oldest = self.numbers().first().copied();
             self.store.inner.land_delayed_puts();
+            if self.numbers().first().copied() < oldest {
+                self.met.insert("late put to a deleted claim");
+            }
             self.line(TraceRecord::new(MODEL, "test", "Land"));
             self.met.insert("late put");
         }
@@ -302,9 +320,24 @@ impl World {
         Ok(())
     }
 
+    fn draw_fault(&mut self) -> Option<ClaimFault> {
+        match self.rng.below(8) {
+            0 => Some(ClaimFault::LosesAnswer),
+            1 if !self.late => Some(ClaimFault::ArrivesLate),
+            _ => None,
+        }
+    }
+
     /// One run of the job in one of the databases, with at most one fault.
-    async fn run(&mut self, side: &'static str, work: Work) -> TestResult {
-        self.land();
+    async fn run(
+        &mut self,
+        side: &'static str,
+        work: Work,
+        fault: Option<ClaimFault>,
+    ) -> TestResult {
+        if self.rng.chance(1, 2) {
+            self.land();
+        }
         let pool = match (&self.copy, side) {
             (Some(copy), COPY) => copy.clone(),
             _ => self.fixture.pool.clone(),
@@ -312,11 +345,6 @@ impl World {
         if matches!(work, Work::Clean) {
             Self::pass_grace(&pool).await?;
         }
-        let fault = match self.rng.below(12) {
-            0 => Some(ClaimFault::LosesAnswer),
-            1 => Some(ClaimFault::ArrivesLate),
-            _ => None,
-        };
         let quarters = if matches!(work, Work::Archive) { 3 } else { 1 };
         let copies = side == ORIGINAL && self.copy.is_none() && self.rng.chance(1, 4);
         let meanwhile = match fault {
@@ -360,11 +388,17 @@ impl World {
             self.met.insert("crash");
             return Ok(());
         };
-        if let (Some(fault), None) = (fault, self.store.left().claim) {
-            self.late = fault == ClaimFault::ArrivesLate;
+        let fault = fault.filter(|_| self.store.left().claim.is_none());
+        if let Some(fault) = fault {
+            self.late |= fault == ClaimFault::ArrivesLate;
             self.met.insert("lost answer");
         }
-        self.judge(side, copied_before, &result);
+        self.judge(
+            side,
+            copied_before,
+            fault == Some(ClaimFault::ArrivesLate),
+            &result,
+        );
         Ok(())
     }
 
@@ -372,6 +406,7 @@ impl World {
         &mut self,
         side: &'static str,
         copied_before: bool,
+        may_fail: bool,
         result: &Result<(), AuditArchiveError>,
     ) {
         match result {
@@ -384,11 +419,11 @@ impl World {
                 } else {
                     "copy refused"
                 });
-                if *reason == "this database claimed it before" {
-                    self.met.insert("marker refused");
+                if *reason == "another copy of this database went on for many claims" {
+                    self.met.insert("closed block refused");
                 }
             }
-            Err(error) => assert!(self.late, "{side}: {error}"),
+            Err(error) => assert!(may_fail, "{side}: {error}"),
         }
     }
 
@@ -412,7 +447,8 @@ impl World {
         } else {
             Work::Clean
         };
-        self.run(COPY, work).await
+        let fault = self.draw_fault();
+        self.run(COPY, work, fault).await
     }
 
     async fn run_original(&mut self) -> TestResult {
@@ -424,7 +460,8 @@ impl World {
         if matches!(work, Work::Archive) {
             self.original = Original::Archived;
         }
-        self.run(ORIGINAL, work).await
+        let fault = self.draw_fault();
+        self.run(ORIGINAL, work, fault).await
     }
 
     async fn step(&mut self) -> TestResult {
@@ -438,6 +475,9 @@ impl World {
             self.copy_waits = false;
             self.line(TraceRecord::new(MODEL, "test", "StopForGood"));
             return Ok(());
+        }
+        if self.original != Original::Stopped && (drawn > 7 || (self.late && drawn > 3)) {
+            return self.quiet(QUIET_CLAIMS).await;
         }
         if self.original == Original::Stopped || (self.copy.is_some() && drawn < 6) {
             return self.run_copy().await;
@@ -461,6 +501,13 @@ async fn archive_owner_trace_matches_the_model() -> TestResult {
     let mut met = BTreeSet::new();
     for seed in 0..SEEDS {
         let mut world = World::new(seed).await?;
+        if !seed.is_multiple_of(3) {
+            world.quiet(CLAIMS_BEFORE).await?;
+        }
+        if seed % 3 == 1 {
+            let late = Some(ClaimFault::ArrivesLate);
+            world.run(ORIGINAL, Work::Claim, late).await?;
+        }
         for _ in 0..STEPS {
             world.step().await?;
         }

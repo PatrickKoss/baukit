@@ -3,14 +3,13 @@ use uuid::Uuid;
 use super::super::ownership::Held;
 use crate::ArchiveError;
 
-pub(in super::super) const fn claim_started() {}
+pub(in super::super) const fn claim_started(_: i64) {}
 pub(in super::super) const fn value_proposed(_: Uuid, _: bool) {}
 pub(in super::super) const fn claim_put(_: &Result<(), ArchiveError>) {}
 pub(in super::super) const fn next_checked(_: Held) {}
-pub(in super::super) const fn last_checked(_: Held) {}
-pub(in super::super) const fn marker_checked(_: Held) {}
+pub(in super::super) const fn block_checked(_: bool) {}
 pub(in super::super) const fn claim_recorded(_: i64) {}
-pub(in super::super) const fn marked(_: bool) {}
+pub(in super::super) const fn block_closed(_: bool) {}
 pub(in super::super) const fn claim_deleted(_: i64) {}
 pub(in super::super) const fn claim_forgotten(_: i64) {}
 pub(in super::super) const fn claimed(_: bool) {}
