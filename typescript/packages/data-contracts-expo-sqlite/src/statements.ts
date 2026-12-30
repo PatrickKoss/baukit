@@ -11,10 +11,10 @@ import {
   type StoredRecord,
   decodeRecordCursor,
   encodeRecordCursor,
-  normalizeStorageError,
 } from '@baukit/data-contracts';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { normalizeSqliteError } from './full-disk.js';
 import { deleteRecords, idRange, insertRecords } from './record-batches.js';
 
 interface StoredRow {
@@ -68,7 +68,7 @@ export async function write<TResult>(operation: () => Promise<TResult>): Promise
   try {
     return await operation();
   } catch (cause) {
-    throw normalizeStorageError(cause);
+    throw normalizeSqliteError(cause);
   }
 }
 
