@@ -209,8 +209,9 @@ export interface RemoveOptions {
 /** Keeps requests on the device and sends each of them once in effect. */
 export interface RequestQueue<Bodies, Results extends ResultsOf<Bodies> = ResultsOf<Bodies>> {
   /**
-   * Stores a request and resolves to its ID. Call `requestFollowUp` of the scheduler after it. Rejects with
-   * the `StorageError` `storage_quota_exceeded` when the storage is full, and then nothing is stored.
+   * Stores a request and resolves to its ID. Call `trigger` and then `requestFollowUp` of the
+   * scheduler after it. Rejects with the `StorageError` `storage_quota_exceeded` when the storage is full, and
+   * then nothing is stored.
    */
   add(request: NewRequest<Bodies>): Promise<string>;
   /**
@@ -218,6 +219,9 @@ export interface RequestQueue<Bodies, Results extends ResultsOf<Bodies> = Result
    * where `add` does. It waits 10 seconds for another tab that sends, or up to 20 when a run of this queue
    * ended meanwhile. `signal` ends the wait with `kept`, and a send that already left goes on. After `kept`
    * wake the scheduler as after `add`.
+   *
+   * This queue calls `onSent` before it resolves with `sent`, and does not wait for it. When another tab sent
+   * the request, `onSent` ran in that tab. `sent` then comes without a result, before or after that call.
    */
   addAndSend<Kind extends keyof Bodies>(
     request: SentRequest<Bodies, Kind>,

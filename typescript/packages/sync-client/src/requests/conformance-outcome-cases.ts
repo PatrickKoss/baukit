@@ -1,3 +1,5 @@
+import { IDEMPOTENCY_KEY_EXPIRED_CODE } from '@baukit/api-runtime/idempotency';
+
 import { errorAnswer } from './conformance-server.js';
 import {
   ACCOUNT_B,
@@ -67,6 +69,16 @@ export const outcomeCases: readonly [string, Scenario][] = [
     assert(outcome.name === 'refused', `the outcome is ${outcome.name}`);
     assertEqual((outcome.error as { code?: unknown }).code, 'text_too_long', 'the code');
     assertEqual(app.states(), ['refused'], 'the list');
+    await app.stop();
+  }),
+  scenario('tries a request once, also when the server refuses its key', async (world) => {
+    const app = await world.openApp();
+    world.server.next(() => errorAnswer(409, IDEMPOTENCY_KEY_EXPIRED_CODE));
+    assertEqual((await app.addAndSend('one')).name, 'kept', 'the outcome');
+    assertEqual(world.server.posts.length, 1, 'the number of sent requests');
+    assertEqual(app.states(), ['waiting'], 'the list');
+    await app.run();
+    assertEqual(world.server.effects.length, 1, 'the number of effects');
     await app.stop();
   }),
   scenario('rejects a request that it could not store, and sends nothing', async (world) => {

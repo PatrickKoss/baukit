@@ -2,6 +2,7 @@ import { ignoreFailure } from '@baukit/async';
 import { InMemoryStore } from '@baukit/data-contracts';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
+import { SyncNetworkError } from './error.js';
 import { note, open, type NoteQueue } from './test-support/note-queue.js';
 
 const TURN_WAIT_MS = 10_000;
@@ -87,4 +88,118 @@ describe('addAndSend while a run is active', () => {
 
     await expect(outcome).resolves.toMatchObject({ name: 'kept' });
   });
+});
+
+describe('addAndSend when another queue takes the request', () => {
+  /** Another queue waits for its first answer while this one stores a request behind it. */
+  async function behindAnother(second: () => Promise<void>, reads: () => Promise<void>) {
+    const [partition, storage] = [crypto.randomUUID(), new InMemoryStore()];
+    const held = heldSend();
+    const send = vi
+      .fn<() => Promise<unknown>>()
+      .mockImplementationOnce(held.send)
+      .mockImplementationOnce(second);
+    const other = open({ send }, { partition, storage });
+    await startRun(other.queue, send);
+    let transactions = 0;
+    const own = open(
+      { send },
+      {
+        partition,
+        storage: {
+          withTransaction: async (operation) => {
+            transactions += 1;
+            if (transactions > 2) await reads();
+            return storage.withTransaction(operation);
+          },
+        },
+      },
+    );
+    await vi.waitFor(() => {
+      expect(own.states()).toHaveLength(1);
+    });
+    const outcome = own.queue.addAndSend(note);
+    await vi.waitFor(() => {
+      expect(other.states()).toHaveLength(2);
+    });
+    held.answer();
+    return { send, outcome, other };
+  }
+
+  it('does not try it again after the other queue got no answer', async () => {
+    const { send, outcome } = await behindAnother(
+      () => Promise.reject(new SyncNetworkError('The connection was lost.')),
+      () => Promise.resolve(),
+    );
+
+    await expect(outcome).resolves.toMatchObject({ name: 'kept' });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('hears that the other queue sent it while this one still reads its list', async () => {
+    let read: () => void = () => undefined;
+    const reading = new Promise<void>((resolve) => {
+      read = resolve;
+    });
+    const { outcome, other } = await behindAnother(
+      () => Promise.resolve(),
+      () => reading,
+    );
+    await vi.waitFor(() => {
+      expect(other.states()).toEqual([]);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    read();
+
+    expect(await outcome).toEqual({
+      name: 'sent',
+      id: expect.any(String) as string,
+      result: undefined,
+    });
+  });
+});
+
+describe('onSent and the outcome of addAndSend', () => {
+  it('calls onSent before the outcome arrives', async () => {
+    const calls: string[] = [];
+    const { queue } = open({
+      onSent: () => {
+        calls.push('onSent');
+      },
+    });
+
+    await queue.addAndSend(note).then(({ name }) => calls.push(name));
+
+    expect(calls).toEqual(['onSent', 'sent']);
+  });
+
+  it('does not wait for an onSent that never ends', async () => {
+    const onSent = vi.fn(() => new Promise<void>(() => undefined));
+    const { queue } = open({ onSent });
+
+    await expect(queue.addAndSend(note)).resolves.toMatchObject({ name: 'sent' });
+    expect(onSent).toHaveBeenCalledOnce();
+  });
+
+  const failure = new Error('The view is gone.');
+  it.each([
+    [
+      'throws',
+      () => {
+        throw failure;
+      },
+    ],
+    ['rejects', () => Promise.reject(failure)],
+  ])(
+    'tells reportError about an onSent that %s, and the outcome stays sent',
+    async (_how, onSent) => {
+      const reportError = vi.fn();
+      const { queue } = open({ onSent }, { reportError });
+
+      await expect(queue.addAndSend(note)).resolves.toMatchObject({ name: 'sent' });
+      await vi.waitFor(() => {
+        expect(reportError).toHaveBeenCalledExactlyOnceWith(failure);
+      });
+    },
+  );
 });

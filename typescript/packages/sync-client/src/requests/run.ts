@@ -210,8 +210,8 @@ export class RequestSender {
   private async finish(request: ReadableRequest, result: unknown): Promise<Outcome> {
     const isRemoved = await stored(this.options.list.settle(request, 'done'));
     await this.options.changed(isRemoved ? request.id : undefined);
-    this.options.outcomes.settle({ name: 'sent', id: request.id, result });
     if (isRemoved) void this.tellApp(request, result);
+    this.options.outcomes.settle({ name: 'sent', id: request.id, result });
     return 'next';
   }
 

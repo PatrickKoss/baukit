@@ -133,6 +133,10 @@ tells the true outcome, even when that run sends the request. The run may be bus
 queue ended during the wait. The other tab reports a request that it sent, without the result. A request that
 the other tab refused is `kept` here, and the snapshot shows it as `refused`.
 
+`onSent` is called before `addAndSend` resolves with `sent`. The queue does not wait for it, so a slow or failing
+`onSent` changes nothing about the outcome. When another tab sent the request, `onSent` ran in that tab. `sent` then
+comes without a result, and nothing says which of the two was first.
+
 ## Show the list
 
 `getSnapshot` and `subscribe` fit `useSyncExternalStore`. The snapshot is `loading` until the storage was read.
