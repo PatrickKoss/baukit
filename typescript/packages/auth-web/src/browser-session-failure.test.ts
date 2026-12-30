@@ -130,3 +130,22 @@ it.each([
     expect(names(told)).toEqual(expected);
   }
 });
+
+it.each([
+  ['no page', () => jsonResponse({}), ['OidcError invalid_logout_response']],
+  [
+    'a page that is no web address',
+    () => jsonResponse({ endSessionUrl: `javascript:${SECRET}` }),
+    ['OidcError invalid_logout_response'],
+  ],
+  ['a login page', loginPage, []],
+  ['no content', () => new Response(null, { status: 204 }), []],
+])('signs out and tells about an answer with %s', async (_what, answer, expected) => {
+  const { browser, server } = setup();
+  const client = await signIn(browser.tab());
+  const told = follow(client);
+  server.logout = answer;
+  await expect(client.logout()).resolves.toBe(false);
+  expect(client.hasSession()).toBe(false);
+  expect(names(told)).toEqual(expected);
+});

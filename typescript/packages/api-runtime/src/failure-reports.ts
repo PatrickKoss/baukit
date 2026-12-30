@@ -67,6 +67,7 @@ export async function refusalCause(
 
 const UNEXPECTED_ANSWERS: ReadonlySet<OidcErrorCode> = new Set<OidcErrorCode>([
   'invalid_discovery_document',
+  'invalid_logout_response',
   'invalid_token_response',
   'issuer_mismatch',
 ]);

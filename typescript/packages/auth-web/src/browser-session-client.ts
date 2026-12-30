@@ -320,7 +320,7 @@ export class BrowserSessionClient {
     if (answer.status === 'replaced') return false;
     onEnded();
     await options.onSignedOut?.();
-    const endSessionUrl = await readLogoutAnswer(answer.response);
+    const endSessionUrl = await readLogoutAnswer(answer.response, this.failures.report);
     return this.providerSignOut.leave(endSessionUrl, options);
   }
 
