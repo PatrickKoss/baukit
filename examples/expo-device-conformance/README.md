@@ -24,8 +24,11 @@ emulator or Simulator session. On Android the same build also shows the keyboard
   closes the keyboard and expects the frames from before. It repeats this after a rotation and, for
   the dialog, on a short screen with large text. Each screen has to fail without the wrapper.
   The layouts `group` and `list` show a field that grows with its text, in a `KeyboardGroup` with the
-  button below it, once in a `KeyboardAwareScrollView` and once in a `FlatList`. On `group` the button
-  `add-above` adds content above the field. The script does not open these two yet, so open the link by hand.
+  button below it, once in a `KeyboardAwareScrollView` and once in a `FlatList`. The button
+  `add-above` adds content above the field. The script focuses the field, adds three lines and adds
+  content above, and after each step the field and its button must be above the keyboard. Then it
+  scrolls to the top by hand and types one character. The page must stay where it is until the next
+  new line brings the group back. With `off` every one of these checks must fail.
 
 On Linux with Temurin 25.0.4.1+1 and KVM available:
 
