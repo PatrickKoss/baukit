@@ -232,9 +232,9 @@ boundary. The wrong account must not read another account's local data before sy
   `SecureStoreScopedPersistenceRegistryStore` or `KeyValueScopedPersistenceRegistryStore`. They bring the
   lock that keeps two tabs from overwriting each other's accounts. When store names derive from the
   subject, set `repairDamagedRegistry` on the lifecycle, so a damaged text does not lock every account out.
-  The damaged copy (`<key>.damaged`) is deleted after a successful account erasure on the device or when
-  `purgeSignedOutPartitions` runs after the retention window. Custom registry stores that implement `setAside`
-  should also implement optional `dropAside` so that copy can be removed.
+  The store keeps the damaged text under `<key>.damaged`. The next account deletion on the device deletes
+  that copy, or `purgeSignedOutPartitions` once the repair is older than its `unusedForMs`. In your own
+  registry store with `setAside`, also write `dropAside`, or the copy stays.
 - `ScopedPersistenceLifecycle` closes the old store before it opens another, resets user-scoped
   memory, and publishes only a hydrated partition. `handleSessionExpired` and
   `handleProfileErased` handle the terminal cases. `handleAccountErased` erases the partition of an

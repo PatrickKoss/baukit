@@ -19,12 +19,13 @@ function slowStorage() {
   };
   const get = (key: string) => slow(() => items.get(key) ?? null);
   const set = (key: string, value: string) => slow(() => void items.set(key, value));
+  const remove = (key: string) => slow(() => void items.delete(key));
   return {
-    keyValue: { get, set },
+    keyValue: { get, set, delete: remove },
     secure: {
       getItemAsync: get,
       setItemAsync: set,
-      deleteItemAsync: (key: string) => slow(() => void items.delete(key)),
+      deleteItemAsync: remove,
     },
   };
 }

@@ -26,10 +26,8 @@ interface PersistenceRegistry {
   readonly namespaces: RegistryNamespace[];
   /** The registry replaced a damaged one, so an account without an entry can still have a partition. */
   readonly rebuilt?: unknown;
-  /** Milliseconds since the epoch when a damaged registry was replaced. */
-  readonly rebuiltAt?: unknown;
-  /** The damaged copy that `setAside` wrote has been deleted. */
-  asideDropped?: unknown;
+  /** Epoch milliseconds of the replacement. Without it the next clean-up deletes the damaged copy. */
+  rebuiltAt?: unknown;
 }
 
 function emptyRegistry(): PersistenceRegistry {
@@ -237,14 +235,12 @@ export function restoreRegistryEntry(
   );
 }
 
-/** Records that the damaged copy written by `setAside` has been deleted. */
-export function markAsideDropped(store: ScopedPersistenceRegistryStore): Promise<void> {
+/** Lets the next clean-up delete the damaged copy, whatever its age. Call it under the registry lock. */
+export function expireDamagedCopy(store: ScopedPersistenceRegistryStore): Promise<void> {
   return updateRegistry(store, (document) => {
-    if (document.rebuilt !== true || document.asideDropped === true) {
-      return { result: undefined, changed: false };
-    }
-    document.asideDropped = true;
-    return { result: undefined, changed: true };
+    const changed = document.rebuiltAt !== undefined;
+    delete document.rebuiltAt;
+    return { result: undefined, changed };
   });
 }
 

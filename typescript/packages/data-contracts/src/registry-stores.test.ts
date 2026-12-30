@@ -17,6 +17,9 @@ function itemStorage() {
     setItem: (key: string, value: string) => {
       items.set(key, value);
     },
+    removeItem: (key: string) => {
+      items.delete(key);
+    },
   };
 }
 

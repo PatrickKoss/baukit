@@ -25,17 +25,19 @@ function items(entries: readonly (readonly [string, string])[]) {
   const stored = new Map(entries);
   const get = (key: string) => Promise.resolve(stored.get(key) ?? null);
   const set = (key: string, value: string) => Promise.resolve(void stored.set(key, value));
+  const remove = (key: string) => Promise.resolve(void stored.delete(key));
   return {
     stored,
-    keyValue: { get, set },
+    keyValue: { get, set, delete: remove },
     web: {
       getItem: (key: string) => stored.get(key) ?? null,
       setItem: (key: string, value: string) => void stored.set(key, value),
+      removeItem: (key: string) => void stored.delete(key),
     },
     secure: {
       getItemAsync: get,
       setItemAsync: set,
-      deleteItemAsync: (key: string) => Promise.resolve(void stored.delete(key)),
+      deleteItemAsync: remove,
     },
   };
 }
@@ -112,6 +114,17 @@ describe.each(damagedStorages)('a damaged registry in %s', (_name, makeStorage) 
     await start().selectSubject('profile-a');
     expect(report).toHaveBeenCalledOnce();
     expect(report.mock.calls[0]?.[0]).toMatchObject({ code: 'persistence_registry_damaged' });
+  });
+
+  it('leaves nothing of the damaged text after an account is erased', async () => {
+    const { open, stored } = makeStorage();
+    const app = device().start({ ...repairing().options, registry: open() });
+    await app.selectSubject('profile-a');
+    expect([...stored.keys()].some((key) => key.includes('damaged'))).toBe(true);
+
+    await app.handleProfileErased('profile-b');
+
+    expect([...stored.keys()].filter((key) => key.includes('damaged'))).toEqual([]);
   });
 
   it('blocks with its own reason without the option and changes nothing', async () => {
@@ -431,7 +444,7 @@ describe('removing the damaged copy', () => {
     expect(report).toHaveBeenCalledOnce();
     expect(report.mock.calls[0]?.[0]).toMatchObject({ code: 'persistence_registry_damaged' });
 
-    await app.purgeSignedOutPartitions({ unusedForMs: 0 });
+    await app.purgeSignedOutPartitions({ unusedForMs: DAY });
     expect(stored.has(`${KEY}.damaged`)).toBe(false);
   });
 

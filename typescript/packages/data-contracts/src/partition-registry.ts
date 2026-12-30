@@ -24,8 +24,8 @@ import {
   type RefusedOwner,
 } from './partition-owner.js';
 import {
+  expireDamagedCopy,
   isMissingAfterRepair,
-  markAsideDropped,
   parseRegistry,
   restoreRegistryEntry,
   withRegistryLock,
@@ -355,34 +355,33 @@ export class PartitionRegistry {
     return undefined;
   }
 
-  /** Deletes the damaged copy written by `setAside`, if the store supports it. */
-  public async dropDamagedCopy(): Promise<void> {
+  /** Every erasure counts, because the damaged copy can name accounts that the registry no longer knows. */
+  private dropDamagedCopy(): Promise<void> {
     const { registry } = this.options;
-    if (registry.dropAside === undefined) return;
-    const dropAside = registry.dropAside.bind(registry);
-    await this.tryDropAside(async () => {
+    return this.tryDropAside(async (dropAside) => {
+      await limited(expireDamagedCopy(registry));
       await limited(dropAside());
-      await ignoreFailure(limited(markAsideDropped(registry)), 'the damaged copy is already gone');
     });
   }
 
-  /** Deletes the damaged copy when it is older than `unusedForMs` or has no recorded replacement time. */
-  public async dropExpiredDamagedCopy(now: number, unusedForMs: number): Promise<void> {
+  /** Deletes the damaged copy when it is older than `unusedForMs`, or when nobody knows its age. */
+  public dropExpiredDamagedCopy(now: number, unusedForMs: number): Promise<void> {
     const { registry } = this.options;
-    if (registry.dropAside === undefined) return;
-    const dropAside = registry.dropAside.bind(registry);
-    await this.tryDropAside(async () => {
-      const document = parseRegistry(await limited(registry.read()));
-      if (document.rebuilt !== true || document.asideDropped === true) return;
-      if (typeof document.rebuiltAt === 'number' && now - document.rebuiltAt < unusedForMs) return;
-      await limited(dropAside());
-      await ignoreFailure(limited(markAsideDropped(registry)), 'the damaged copy is already gone');
+    return this.tryDropAside(async (dropAside) => {
+      const { rebuilt, rebuiltAt } = parseRegistry(await limited(registry.read()));
+      const isRecent = typeof rebuiltAt === 'number' && now - rebuiltAt < unusedForMs;
+      if (rebuilt === true && !isRecent) await limited(dropAside());
     });
   }
 
-  private async tryDropAside(operation: () => Promise<void>): Promise<void> {
+  private async tryDropAside(
+    drop: (dropAside: () => Promise<void>) => Promise<void>,
+  ): Promise<void> {
+    const { registry } = this.options;
+    if (registry.dropAside === undefined) return;
+    const dropAside = registry.dropAside.bind(registry);
     try {
-      await withRegistryLock(this.options.registry, operation);
+      await withRegistryLock(registry, () => drop(dropAside));
     } catch (cause) {
       const report = this.options.repairDamagedRegistry?.report;
       if (report === undefined) return;
