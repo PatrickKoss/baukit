@@ -19,11 +19,14 @@ const sdk = vi.hoisted(() => ({
   signOut: vi.fn<() => Promise<void>>(),
   hosted: vi.fn<() => Promise<{ createdSessionId: string | null }>>(),
 }));
+const instance = vi.hoisted(() => ({
+  get client() {
+    return { id: sdk.answered ? 'client_123' : undefined, signedInSessions: sdk.remaining };
+  },
+  load: () => sdk.load(),
+}));
 vi.mock('@clerk/expo', () => ({
-  getClerkInstance: () => ({
-    client: { id: sdk.answered ? 'client_123' : undefined, signedInSessions: sdk.remaining },
-    load: sdk.load,
-  }),
+  getClerkInstance: () => instance,
   ClerkProvider: (props: ProviderProps) => {
     sdk.provider(props);
     return props.children;
@@ -237,6 +240,57 @@ it('loads the SDK again after a failure and mounts only the SDK anew', async () 
   view.unmount();
   await vi.advanceTimersByTimeAsync(60_000);
   expect(sdk.load).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ['its load', false],
+  ['a render after its load', true],
+])(
+  'tells once that the client of the SDK has a wrong shape and goes on after %s',
+  async (_when, rendersLoaded) => {
+    vi.useFakeTimers();
+    Object.assign(sdk, { loaded: false, status: 'error', answered: true, remaining: undefined });
+    sdk.load.mockReset().mockImplementation(() => {
+      sdk.loaded = rendersLoaded;
+      return Promise.resolve();
+    });
+    const { client, Provider } = createClerkExpoClient('pk_test', lockedStorage());
+    const bind = vi.spyOn(client, 'bind');
+    const failure = vi.fn<(cause: Error) => void>();
+    client.subscribeFailure(failure);
+    const view = render(createElement(Provider, {}, 'content'));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    view.rerender(createElement(Provider, {}, 'content'));
+    expect(view.container.textContent).toBe('content');
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(sdk.load.mock.calls.length).toBeGreaterThan(2);
+    expect(failure).toHaveBeenCalledTimes(1);
+    expect(failure.mock.calls[0]?.[0].name).toBe('TypeError');
+    expect(bind).not.toHaveBeenCalled();
+
+    sdk.load.mockResolvedValue();
+    Object.assign(sdk, { loaded: true, status: 'ready', remaining: [] });
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(bind).toHaveBeenCalled();
+  },
+);
+
+it('tells nothing about loads without network', async () => {
+  vi.useFakeTimers();
+  Object.assign(sdk, { loaded: false, status: 'error', answered: false });
+  sdk.load
+    .mockReset()
+    .mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockRejectedValueOnce(new Error('ClerkJS: Network error at "https://clerk.example.test"'))
+    .mockReturnValue(new Promise<never>(() => undefined));
+  const { client, Provider } = createClerkExpoClient('pk_test', lockedStorage());
+  const failure = vi.fn();
+  client.subscribeFailure(failure);
+  render(createElement(Provider, {}, 'content'));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(sdk.load.mock.calls.length).toBeGreaterThan(2);
+  expect(failure).not.toHaveBeenCalled();
 });
 
 it('loads the SDK again when a load never ends', async () => {

@@ -13,6 +13,7 @@
 
 ### Added
 
+- `OidcError` takes a `cause`, an `OidcError` or a `SyntaxError` that explains it.
 - Daily write and spend limits on credentials and forms: `writeLimitPerDay`, `spendLimitPerDay`, `newToken`, `limitFields`, `needsSpendLimit`, `nextLimitReset`, `limitResetAt`, `MAX_DAILY_LIMIT` and types `TokenForm`, `LimitTexts` and `LimitField`.
 - Chosen objects for tokens and assistants: `within` on permissions, `resources` on tokens and grants, `selectableObjects` and `chosenObjects` on the client, and `hasUnknownLimit` so forms preserve limits and permissions from a newer server.
 - `Permission.askable`, `askFirst` on credentials, `NewApiToken` and `AgentGrantChange`, and `askFirstChoices` for forms that let a person choose which permissions ask first.

@@ -4,6 +4,7 @@ import type { NativeOidcEnvironment } from './native-oidc-types.js';
 import {
   isTerminalRefreshRejection,
   isTokenResponse,
+  notJson,
   readProviderError,
   type ReceivedTokenResponse,
 } from './oidc-support.js';
@@ -43,8 +44,11 @@ async function requestTokens(
         body,
         signal,
       }));
-  } catch {
-    throw new OidcError(failureCode, { retryable: failureCode === 'refresh_failed' });
+  } catch (cause) {
+    throw new OidcError(failureCode, {
+      retryable: failureCode === 'refresh_failed',
+      ...(cause instanceof OidcError ? { cause } : {}),
+    });
   }
   const receivedAt = environment.now();
   if (!response.ok) {
@@ -60,7 +64,7 @@ async function requestTokens(
   try {
     value = await response.json();
   } catch {
-    throw new OidcError('invalid_token_response');
+    throw new OidcError('invalid_token_response', { cause: notJson() });
   }
   if (!isTokenResponse(value)) {
     throw new OidcError('invalid_token_response');
