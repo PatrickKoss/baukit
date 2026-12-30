@@ -3,17 +3,17 @@ appId: dev.baukit.deviceconformance
 - launchApp:
     clearState: true
 - extendedWaitUntil:
-    visible: "starts: 1"
+    visible: 'starts: 1'
     timeout: 60000
-- assertVisible: "link: none"
+- assertVisible: 'link: none'
 - openLink: baukit-conformance://engine/warm
 - extendedWaitUntil:
-    visible: "link: baukit-conformance://engine/warm"
+    visible: 'link: baukit-conformance://engine/warm'
     timeout: 30000
-- assertVisible: "starts: 1"
+- assertVisible: 'starts: 1'
 - stopApp
 - openLink: baukit-conformance://engine/cold
 - extendedWaitUntil:
-    visible: "link: baukit-conformance://engine/cold"
+    visible: 'link: baukit-conformance://engine/cold'
     timeout: 60000
-- assertVisible: "starts: 2"
+- assertVisible: 'starts: 2'

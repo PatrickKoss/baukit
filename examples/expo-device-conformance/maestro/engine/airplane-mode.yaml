@@ -5,16 +5,16 @@ onFlowComplete:
 - launchApp:
     clearState: true
 - extendedWaitUntil:
-    visible: "starts: 1"
+    visible: 'starts: 1'
     timeout: 60000
 - extendedWaitUntil:
-    visible: "network: connected"
+    visible: 'network: connected'
     timeout: 30000
 - setAirplaneMode: enabled
 - extendedWaitUntil:
-    visible: "network: offline"
+    visible: 'network: offline'
     timeout: 30000
 - setAirplaneMode: disabled
 - extendedWaitUntil:
-    visible: "network: connected"
+    visible: 'network: connected'
     timeout: 60000

@@ -3,11 +3,11 @@ appId: dev.baukit.deviceconformance
 - launchApp:
     clearState: true
 - extendedWaitUntil:
-    visible: "starts: 1"
+    visible: 'starts: 1'
     timeout: 60000
 - tapOn:
     id: details
 - assertVisible: details page
 - back
-- assertVisible: "starts: 1"
+- assertVisible: 'starts: 1'
 - assertNotVisible: details page

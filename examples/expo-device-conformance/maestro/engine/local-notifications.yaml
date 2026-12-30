@@ -5,7 +5,7 @@ appId: dev.baukit.deviceconformance
     permissions:
       notifications: allow
 - extendedWaitUntil:
-    visible: "starts: 1"
+    visible: 'starts: 1'
     timeout: 60000
 - tapOn:
     id: local-notifications
