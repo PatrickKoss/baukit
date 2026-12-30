@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 import shlex
 import shutil
 import signal
@@ -29,15 +28,13 @@ SCRIPTS = (
     "process_runner.py",
     "stop_signals.py",
 )
-ISSUE = "https://github.com/aglose/apksim/issues/1272"
-SPINNER_ERROR = "Maestro instrumentation could not be initialized"
 DEADLINE_SECONDS = 20
 TERMINATED = 128 + signal.SIGTERM
 
 RUN_FLOW = """flow="$(basename "${!#}" .yaml)"
 echo "$flow" >> "$ROOT/flows"
 [[ "${HANGS:-}" != "$flow" ]] || { touch "$ROOT/hangs"; exec sleep 60; }
-if [[ " ${FAILS:-} " == *" $flow "* ]]; then echo "${FAILS_WITH:-Assertion is false}"; exit 1; fi
+if [[ " ${FAILS:-} " == *" $flow "* ]]; then echo "Assertion is false"; exit 1; fi
 """
 DOCKER = f"""printf 'docker %q' "$1" >> "$ROOT/docker"; printf ' %q' "${{@:2}}" >> "$ROOT/docker"
 echo >> "$ROOT/docker"
@@ -143,22 +140,19 @@ class EngineEntryTest(unittest.TestCase):
         name = started[started.index("--name") + 1]
         self.assertIn(["rm", "--force", "--volumes", name], self.docker_calls("rm"))
 
-    def test_apksim_passes_and_still_names_the_known_failure(self) -> None:
-        result = self.run_script(
-            "apksim", str(self.apk), FAILS="endless-spinner", FAILS_WITH=SPINNER_ERROR
-        )
+    def test_apksim_runs_every_check_and_reports_the_engine(self) -> None:
+        result = self.run_script("apksim", str(self.apk))
 
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
         self.assertRegex(lines[0], r"^qa: Android engine apksim \d+\.\d+\.\d+$")
         self.assertEqual(lines[-1], lines[0])
         self.assertEqual(set(self.lines("flows")), self.checks)
-        for check in self.checks - {"endless-spinner"}:
+        for check in self.checks:
             self.assertIn(f"PASS {check}", lines)
-        self.assertRegex(result.stdout, rf"FAIL endless-spinner \(known, {re.escape(ISSUE)}")
-        self.assertIn("failed: none, known failures: endless-spinner", result.stdout)
+        self.assertIn("12 of 12 checks passed, failed: none", result.stdout)
         self.assertEqual((self.reports / "android-engine.txt").read_text().strip(), lines[0])
-        self.assertIn("FAIL endless-spinner", (self.reports / "engine-entry.txt").read_text())
+        self.assertIn("PASS endless-spinner", (self.reports / "engine-entry.txt").read_text())
         self.assert_container_is_gone()
 
     def test_the_container_has_no_network_and_stays_in_its_limits_and_slice(self) -> None:
@@ -188,13 +182,8 @@ class EngineEntryTest(unittest.TestCase):
         self.assertIn(
             "The deciding checks are timers animation-frames, failed: timers", result.stdout
         )
-        self.assertIn("failed: timers endless-spinner, known failures: none", result.stdout)
+        self.assertIn("failed: timers endless-spinner\n", result.stdout)
         self.assert_container_is_gone()
-
-    def test_a_spinner_that_works_again_says_so(self) -> None:
-        result = self.run_script("apksim", str(self.apk))
-
-        self.assertIn(f"PASS endless-spinner (no longer fails, see {ISSUE})", result.stdout)
 
     def test_only_the_spinner_check_gets_a_silent_server(self) -> None:
         self.run_script("apksim", str(self.apk))
@@ -250,14 +239,6 @@ class EngineEntryTest(unittest.TestCase):
         self.assertIn(f"-s emulator-5554 install -r {self.apk}", self.lines("adb"))
         self.assertRegex("\n".join(self.lines("adb")), r"reverse tcp:18080 tcp:\d+")
         self.assertEqual(self.lines("docker"), [])
-
-    def test_google_has_no_known_failures(self) -> None:
-        result = self.run_script(
-            "google", str(self.apk), FAILS="endless-spinner", FAILS_WITH=SPINNER_ERROR
-        )
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("failed: endless-spinner, known failures: none", result.stdout)
 
     def test_without_an_apk_it_builds_the_entry_app_with_its_bundle_inside(self) -> None:
         result = self.run_script("google")

@@ -80,7 +80,7 @@ elif action == "exec" and "/qa/flow.sh" in arguments:
     if failure == "flow-hangs":
         (world / "hangs").touch()
         time.sleep(600)
-    if failure == "spinner":
+    if failure == "no-start":
         sys.exit("RuntimeError: Maestro instrumentation could not be initialized")
     if failure == "wrong-text":
         print("Assertion is false: \"Nowhere\" is visible")
@@ -370,17 +370,19 @@ class ApksimEngineTests(unittest.TestCase):
         self.assertEqual(checked.returncode, 1)
         self.assertIn("noise of the app", checked.stderr)
 
-    def test_a_flow_that_fails_never_moves_to_google_and_a_spinner_gets_its_reason(self):
+    def test_a_flow_that_fails_prints_its_error_and_never_moves_to_google(self):
         self.passes("boot")
         device = self.device()
-        issue = "https://github.com/aglose/apksim/issues/1272"
-        for failure, known in (("spinner", True), ("wrong-text", False)):
+        for failure, error in (
+            ("no-start", "Maestro instrumentation could not be initialized"),
+            ("wrong-text", 'Assertion is false: "Nowhere" is visible'),
+        ):
             with self.subTest(failure):
                 result = self.run_engine(
                     "maestro", device, "test", ".maestro/smoke.yaml", DOCKER_FAILURE=failure
                 )
                 self.assertEqual(result.returncode, 1)
-                self.assertEqual(issue in result.stderr, known)
+                self.assertIn(error, result.stdout + result.stderr)
                 self.assertNotIn("noise of the app", result.stdout + result.stderr)
         self.assertNotIn("google maestro", self.product.google_calls())
 

@@ -71,6 +71,7 @@ BAUKIT_ENGINE_ENTRY_CGROUP_PARENT=tests.slice scripts/android-engine-entry-test.
 check fails. Timers and animation frames decide: without them the mobile tests cannot run on the engine.
 apksim runs in a container without network, with 4 cores and 6 GiB, in the slice you name. It uses
 the image that `bash templates/mobile/mobile/scripts/qa/android-apksim-image.sh build` builds once per host,
-with Maestro and `adb` inside. The spinner check is expected to fail on apksim because of
-[issue 1272](https://github.com/aglose/apksim/issues/1272). The run prints it as a known failure and does not
-fail for it. Any other error in that check fails the run.
+with Maestro and `adb` inside.
+
+A check prints its steps as `app: GET /step?...` in its log, so the last line of a failed run names the step
+that did not end.

@@ -26,8 +26,6 @@ readonly CHECKS=(
   endless-spinner
 )
 readonly DECIDING_CHECKS=(timers animation-frames)
-readonly SPINNER_ISSUE=https://github.com/aglose/apksim/issues/1272
-readonly SPINNER_ERROR="Maestro instrumentation could not be initialized"
 
 scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$scripts/.." && pwd)"
@@ -146,15 +144,11 @@ end_on_signals() {
 record() { echo "$1" | tee -a "$results/results.txt"; }
 
 run_check() {
-  local check="$1" server=answering note="" log="$results/$1.log"
+  local check="$1" server=answering log="$results/$1.log"
   [[ "$check" != endless-spinner ]] || server=silent
   if run_stoppable "flow_on_$engine" "$check" "$server" >"$log" 2>&1; then
     passed+=("$check")
-    [[ "$engine:$check" != apksim:endless-spinner ]] || note=" (no longer fails, see $SPINNER_ISSUE)"
-    record "PASS $check$note"
-  elif [[ "$engine:$check" == apksim:endless-spinner ]] && grep -Fq "$SPINNER_ERROR" "$log"; then
-    known+=("$check")
-    record "FAIL $check (known, $SPINNER_ISSUE, log $log)"
+    record "PASS $check"
   else
     failed+=("$check")
     record "FAIL $check (log $log)"
@@ -166,7 +160,7 @@ report() {
   for check in "${DECIDING_CHECKS[@]}"; do
     [[ " ${failed[*]-} " != *" $check "* ]] || broken+=("$check")
   done
-  record "$engine: ${#passed[@]} of ${#CHECKS[@]} checks passed, failed: ${failed[*]:-none}, known failures: ${known[*]:-none}"
+  record "$engine: ${#passed[@]} of ${#CHECKS[@]} checks passed, failed: ${failed[*]:-none}"
   record "The deciding checks are ${DECIDING_CHECKS[*]}, failed: ${broken[*]:-none}"
   if [[ -n "${BAUKIT_GATE_TEST_REPORT_DIR:-}" ]]; then
     mkdir -p "$BAUKIT_GATE_TEST_REPORT_DIR"
@@ -209,7 +203,6 @@ container=""
 has_emulator=""
 passed=()
 failed=()
-known=()
 end_on_signals
 [[ -n "$apk" ]] || build_in_own_session
 "start_$engine"

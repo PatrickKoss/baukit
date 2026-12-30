@@ -224,10 +224,6 @@ The device on `google` counts as the second one, so its flows read
 their own. `qa_maestro_flows` still gets 0. `qa_maestro_shards` names flows per device
 and cannot run beside `apksim` when one of them has the tag.
 
-Maestro waits until the screen is at rest. An animation that never ends, such as a
-spinner, keeps `apksim` busy, so the flow fails and the run prints
-[issue 1272](https://github.com/aglose/apksim/issues/1272) as the reason.
-
 Both containers carry the label `dev.baukit.qa.apksim` with a key of the state
 folder. `start`, `boot` and `stop` remove what has that label, so they also find
 the containers of a run that was killed. Without a next call the containers end
