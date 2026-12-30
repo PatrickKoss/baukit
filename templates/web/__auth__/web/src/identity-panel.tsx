@@ -66,7 +66,7 @@ function LocalDataBlocked({
 }: Pick<AuthSession, 'localData'>): ReactElement | null {
   const copy = useCatalog().account;
   if (state.status !== 'blocked') return null;
-  if (state.reason === 'initialization-failed') {
+  if (state.reason === 'initialization-failed' || state.reason === 'unfinished-erasure-failed') {
     return <LoadFailure onRetry={retry}>{copy.localDataNotOpened}</LoadFailure>;
   }
   return (

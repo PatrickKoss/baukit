@@ -2,12 +2,15 @@ import { throwIfAborted } from '@baukit/api-runtime';
 import type { MaybePromise } from './contracts.js';
 import {
   isPersistenceIdentityMismatchError,
+  isPersistenceRegistryDamagedError,
   PersistenceIdentityMismatchError,
+  PersistenceRegistryDamagedError,
   requiredIdentityPart,
 } from './identity-error.js';
 import { lengthPrefixed, sha256 } from './identity-digest.js';
 import {
-  corruptRegistry,
+  addRegistryEntry,
+  conflictingRegistry,
   findNamespace,
   parseRegistry,
   updateRegistry,
@@ -15,7 +18,12 @@ import {
   withRegistryLock,
 } from './registry-document.js';
 
-export { isPersistenceIdentityMismatchError, PersistenceIdentityMismatchError };
+export {
+  isPersistenceIdentityMismatchError,
+  isPersistenceRegistryDamagedError,
+  PersistenceIdentityMismatchError,
+  PersistenceRegistryDamagedError,
+};
 
 const SCOPED_STORE_PREFIX = 'baukit-scoped-v1-';
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/u;
@@ -29,11 +37,40 @@ export interface ScopedPersistenceRegistryStore {
   write(serialized: string): Promise<void>;
   /** Writes `next` only if the stored document still equals `expected`. Preferred over `write`. */
   compareAndSet?(expected: string | null, next: string): Promise<boolean>;
-  /** Cross-context mutual exclusion, such as Web Locks, held around each registry update. */
-  withLock?<TResult>(operation: () => Promise<TResult>): Promise<TResult>;
+  /**
+   * Mutual exclusion with every other tab and store of the same registry, held around each update. Without
+   * it two tabs overwrite each other's accounts. `withWebLock` implements it.
+   */
+  withLock<TResult>(operation: () => Promise<TResult>): Promise<TResult>;
+  /**
+   * Copies the stored text, also a damaged one, to another key of the same storage and replaces an earlier
+   * copy. `repairDamagedRegistry` of the lifecycle requires it.
+   */
+  setAside?(): Promise<void>;
 }
 
-/** Runs `operation` under a Web Lock named `name` when `navigator.locks` exists. */
+const processQueues = new Map<string, Promise<void>>();
+
+function inProcessQueue<TResult>(
+  name: string,
+  operation: () => Promise<TResult>,
+): Promise<TResult> {
+  const result = (processQueues.get(name) ?? Promise.resolve()).then(operation);
+  const settled = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  processQueues.set(name, settled);
+  void settled.then(() => {
+    if (processQueues.get(name) === settled) processQueues.delete(name);
+  });
+  return result;
+}
+
+/**
+ * Runs `operation` under a Web Lock named `name`. Without `navigator.locks`, as on a phone, the operations of
+ * one name wait for each other in this process.
+ */
 export function withWebLock<TResult>(
   name: string,
   operation: () => Promise<TResult>,
@@ -43,9 +80,9 @@ export function withWebLock<TResult>(
     typeof navigatorValue === 'object' && navigatorValue !== null
       ? Reflect.get(navigatorValue, 'locks')
       : undefined;
-  if (typeof locks !== 'object' || locks === null) return operation();
+  if (typeof locks !== 'object' || locks === null) return inProcessQueue(name, operation);
   const request = Reflect.get(locks, 'request') as unknown;
-  if (typeof request !== 'function') return operation();
+  if (typeof request !== 'function') return inProcessQueue(name, operation);
   return (request as (name: string, callback: () => Promise<TResult>) => Promise<TResult>).call(
     locks,
     name,
@@ -72,6 +109,9 @@ export type ScopedPersistenceResolver = (subject: string) => MaybePromise<Resolv
 
 /** Small deterministic registry adapter for tests and non-persistent products. */
 export class InMemoryScopedPersistenceRegistryStore implements ScopedPersistenceRegistryStore {
+  /** The last text that `setAside` copied. */
+  public aside: string | null = null;
+
   public constructor(private serialized: string | null = null) {}
 
   public read(): Promise<string | null> {
@@ -80,6 +120,16 @@ export class InMemoryScopedPersistenceRegistryStore implements ScopedPersistence
 
   public write(serialized: string): Promise<void> {
     this.serialized = serialized;
+    return Promise.resolve();
+  }
+
+  /** The operations on one store object already wait for each other. */
+  public withLock<TResult>(operation: () => Promise<TResult>): Promise<TResult> {
+    return operation();
+  }
+
+  public setAside(): Promise<void> {
+    this.aside = this.serialized;
     return Promise.resolve();
   }
 }
@@ -117,21 +167,13 @@ async function resolveScopedStoreLocked(
   parseRegistry(await options.registry.read());
   const storeName = await deriveScopedStoreName(namespaceName, subject, options.digest ?? sha256);
   return updateRegistry(options.registry, (registry) => {
-    let namespace = findNamespace(registry, namespaceName);
+    const namespace = findNamespace(registry, namespaceName);
     const existing = namespace?.subjects.find((entry) => entry.subject === subject);
     if (existing !== undefined) {
-      if (existing.storeName !== storeName) throw corruptRegistry();
+      if (existing.storeName !== storeName) throw conflictingRegistry();
       return { result: { storeName }, changed: false };
     }
-    if (namespace === undefined) {
-      namespace = { namespace: namespaceName, subjects: [] };
-      registry.namespaces.push(namespace);
-    }
-    const storeAlreadyRegistered = registry.namespaces.some((candidate) =>
-      candidate.subjects.some((entry) => entry.storeName === storeName),
-    );
-    if (storeAlreadyRegistered) throw corruptRegistry();
-    namespace.subjects.push({ subject, storeName });
+    addRegistryEntry(registry, namespaceName, { subject, storeName });
     return { result: { storeName }, changed: true };
   });
 }

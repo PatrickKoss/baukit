@@ -30,6 +30,7 @@ class SharedDocument {
         this.value = next;
         return true;
       },
+      withLock: (operation) => operation(),
     };
   }
 }

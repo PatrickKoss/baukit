@@ -217,7 +217,7 @@ export const identityCases: readonly Case[] = [
           'corrupt identity registry',
         );
         assert(
-          errorCode(cause) === 'persistence_identity_mismatch',
+          errorCode(cause) === 'persistence_registry_damaged',
           'corrupt registry error code mismatch',
         );
         assert(opens === 0, 'corrupt registry opened a domain database');
