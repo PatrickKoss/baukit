@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `classifyDexieOpenFailure` (`DexieOpenProbeOptions`), also used by `openDexieStore`, writes 4 MiB into a temporary database when `open()` fails and reports `storage_quota_exceeded` on a full disk where WebKit otherwise reports a damaged database.
+- `reportIndexFailure` (`DexieUpgrade`) wraps `.upgrade()` callbacks so `open()` rejects with `ConstraintError` when stored rows break a new unique index.
+
 ## 0.54.0
 
 ### Minor Changes
