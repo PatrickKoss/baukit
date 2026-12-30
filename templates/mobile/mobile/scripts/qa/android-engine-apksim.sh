@@ -74,11 +74,19 @@ read_hooks() {
   [[ ! -f "$local_hooks" ]] || source "$local_hooks"
 }
 
+# Rootless Docker maps root in the container to the user who runs it; another user there could not
+# write the checkout.
+container_user() {
+  local security
+  security="$(docker info --format '{% raw %}{{json .SecurityOptions}}{% endraw %}')"
+  if [[ "$security" == *rootless* ]]; then echo 0:0; else echo "$(id -u):$(id -g)"; fi
+}
+
 run_relay_side() {
   local side="$1" name="$2"
   shift 2
   docker run --detach --rm --init --name "$name" --label "$owner" \
-    --user "$(id -u):$(id -g)" --env HOME=/tmp \
+    --user "$user" --env HOME=/tmp \
     --cap-drop ALL --security-opt no-new-privileges --pids-limit "$container_pids" \
     ${BAUKIT_QA_APKSIM_CGROUP_PARENT:+--cgroup-parent "$BAUKIT_QA_APKSIM_CGROUP_PARENT"} \
     --volume "$engine_dir/relay:/qa/relay" \
@@ -117,10 +125,11 @@ clean_up_and_exit() {
 }
 
 boot_device() {
-  local image
+  local image user
   local -a flows=()
   require_docker
   stop_device
+  user="$(container_user)"
   image="$(bash "$scripts/android-apksim-image.sh" require)"
   mkdir -p "$engine_dir/relay" "$engine_dir/app" "$debug_dir"
   [[ ! -d "$mobile/.maestro" ]] || flows=(--volume "$mobile/.maestro:$mobile/.maestro:ro")

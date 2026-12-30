@@ -80,6 +80,8 @@ elif action == "rm":
     for name in arguments:
         if not name.startswith("--"):
             (world / "containers" / name).unlink()
+elif action == "info":
+    print(os.environ.get("DOCKER_SECURITY", '["name=seccomp,profile=builtin"]'))
 elif action == "image":
     sys.exit(1 if failure == "no-image" else 0)
 elif action == "buildx":
@@ -218,6 +220,15 @@ class ApksimEngineTests(unittest.TestCase):
                 self.assertEqual(arguments.count("--env"), 1)
                 self.assertNotIn("hidden", text)
                 self.assertNotIn("--publish", arguments)
+
+    def test_the_containers_run_as_the_user_who_owns_the_checkout(self):
+        caller = f"{os.getuid()}:{os.getgid()}"
+        rootless = '["name=seccomp,profile=builtin","name=rootless","name=cgroupns"]'
+        for security, user in (('["name=seccomp"]', caller), (rootless, "0:0")):
+            with self.subTest(security):
+                self.passes("boot", DOCKER_SECURITY=security)
+                for arguments in self.containers().values():
+                    self.assertEqual(arguments[arguments.index("--user") + 1], user)
 
     def test_only_a_container_that_ends_at_once_may_add_the_wifi_of_the_device(self):
         self.passes("boot", BAUKIT_QA_APKSIM_CGROUP_PARENT="tests.slice")
