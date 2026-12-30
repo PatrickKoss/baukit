@@ -30,8 +30,8 @@ interleaving of a small instance.
 | M-21 | [SuiteDelivery](SuiteDelivery/README.md) | `rust/crates/baukit-suite/src/domain/probe.rs`, `services/delivery.rs` and `adapters/postgres/probe.rs` | none | `support/delivery_trace.rs`, `delivery_probe_wait.rs` and `support/delivery_probe.rs` in `baukit-suite` |
 | M-22 | [DataSubjectOperation](DataSubjectOperation/README.md) | `rust/crates/baukit-data-subject` | none | `server/operation_trace.rs` in `baukit-data-subject` |
 | M-23 | [PendingAction](PendingAction/README.md) | `rust/crates/baukit-auth/src/client_grant/recheck.rs`, `recheck/postgres.rs`, `pending_action/postgres.rs`, `pending_action/postgres/send.rs` and `pending_action/postgres/cleanup.rs` | none | `pending_action_trace.rs` in `baukit-auth` |
-| M-24 | [ArchiveOwner](ArchiveOwner/README.md) | `rust/crates/baukit-audit/src/archive_job/ownership.rs` and `postgres_ownership.rs` | none | `archive_job/ownership_tests.rs` in `baukit-audit` |
-| M-25 | [ArchiveHoldBack](ArchiveHoldBack/README.md) | `rust/crates/baukit-audit/src/archive_job/service.rs` and `partial.rs` | none | `archive_job/service_tests.rs` in `baukit-audit` |
+| M-24 | [ArchiveOwner](ArchiveOwner/README.md) | `rust/crates/baukit-audit/src/archive_job/ownership.rs` and `postgres_ownership.rs` | none | `archive_job/ownership/trace_tests.rs` in `baukit-audit` |
+| M-25 | [ArchiveHoldBack](ArchiveHoldBack/README.md) | `rust/crates/baukit-audit/src/archive_job/service.rs` and `partial.rs` | none | `archive_job/service/trace_tests.rs` in `baukit-audit` |
 | M-26 | [ClientSyncBase](ClientSyncBase/README.md) | `typescript/packages/data-contracts/src/revisioned-writes.ts` and `rust/crates/baukit-http/src/precondition.rs` | none | `revisioned-writes.test.ts` and `revisioned-writes-trace.property.test.ts` in `data-contracts` |
 | M-27 | [RequestQueue](RequestQueue/README.md) | `typescript/packages/sync-client/src/requests` | none | `requests-send.property.test.ts` in `sync-client` |
 

@@ -2,10 +2,11 @@
 \* M-24: an archive store serves one database, and a copy of the database deletes nothing in it.
 \* Guards: rust/crates/baukit-audit/src/archive_job/ownership.rs
 \* Guards: rust/crates/baukit-audit/src/archive_job/postgres_ownership.rs
-\* Mutant: models/ArchiveOwner/ArchiveOwner.tla: `IF claims[n] = row[d].value THEN "record"` -> `IF TRUE THEN "record"`
+\* Mutant: models/ArchiveOwner/ArchiveOwner.tla: `IF Block(row[d].number) \in closed` -> `IF FALSE`
 \* Mutant: models/ArchiveOwner/ArchiveOwner.tla: `IF fresh[d] = row[d].value THEN "act"` -> `IF TRUE THEN "act"`
-\* Mutant: models/ArchiveOwner/ArchiveOwner.tla: `/\ <<k, claims[k]>> \notin flying` -> `/\ TRUE`
-\* Synced: 3c5e3021d34bef5299f183ed85dd0e529b783d66
+\* Mutant: models/ArchiveOwner/ArchiveOwner.tla: `/\ Block(k) \in closed` -> `/\ Closable(d)`
+\* Mutant: models/ArchiveOwner/ArchiveOwner.tla: `(Block(row[d].forgotten + 1) + 1) * BlockSize < row[d].number` -> `row[d].forgotten + 1 < row[d].number`
+\* Synced: e314662e471dc415ef00ae9b2f42c79b5e422592
 (* Two databases that began as one use one store. Each moves the entries of one
    segment into the store or gives the segment up and deletes its object. See
    README.md. *)
@@ -13,18 +14,23 @@ EXTENDS Naturals, FiniteSets
 
 CONSTANTS
     MaxNumber,  \* the claims that all runs together can make
+    BlockSize,  \* the claims of one block
     MaxFaults,  \* crashes, and puts whose answer gets lost
     Waits,      \* a restored database waits before its first claim
     MidRun,     \* the copy can also be taken while a run of the original goes on
     Design      \* "fixed" or the name of one rejected design
 
-ASSUME Design \in {"fixed", "no_claim", "no_marker", "last_before_put",
+ASSUME Design \in {"fixed", "no_claim", "no_marker", "marker_before_put",
     "old_value_counts"}
+ASSUME BlockSize \in Nat \ {0}
 ASSUME Waits \in BOOLEAN /\ MidRun \in BOOLEAN
 
 Sides == {"original", "copy"}
 Numbers == 1..MaxNumber
 None == 0
+
+\* A database without a claim belongs to the first block.
+Block(n) == (IF n = 0 THEN 0 ELSE n - 1) \div BlockSize
 
 VARIABLES
     row,      \* database -> what is committed there: the claims and the state of the segment
@@ -32,7 +38,7 @@ VARIABLES
     wait,     \* of the copy: until the "run" ends that it was taken in, until the "next" claim, or "over"
     stopped,  \* a person stopped the original for good
     claims,   \* number -> the value of the object, or None
-    marker,   \* the object owner/claimed
+    closed,   \* the blocks that have a marker
     object,   \* the store holds the entries of the segment
     flying,   \* puts whose answer got lost and that can still land
     made,     \* the values made so far, so each is new
@@ -40,8 +46,8 @@ VARIABLES
     fresh,    \* database -> the value that this run made
     faults
 
-vars == <<row, copied, wait, stopped, claims, marker, object, flying, made, pc, plan, fresh, faults>>
-store == <<claims, marker, object, flying>>
+vars == <<row, copied, wait, stopped, claims, closed, object, flying, made, pc, plan, fresh, faults>>
+store == <<claims, closed, object, flying>>
 run == <<pc, plan, fresh>>
 
 New == [number |-> 0, value |-> None, next |-> None, forgotten |-> 0, segment |-> "none"]
@@ -52,7 +58,7 @@ Init ==
     /\ wait = "over"
     /\ stopped = FALSE
     /\ claims = [n \in Numbers |-> None]
-    /\ marker = FALSE
+    /\ closed = {}
     /\ object = FALSE
     /\ flying = {}
     /\ made = 0
@@ -85,7 +91,7 @@ PutObject ==
     /\ row["original"].segment = "writing"
     /\ ~object
     /\ object' = TRUE
-    /\ UNCHANGED <<row, copied, wait, stopped, claims, marker, flying, made, run, faults>>
+    /\ UNCHANGED <<row, copied, wait, stopped, claims, closed, flying, made, run, faults>>
 
 GiveUp(d) ==
     /\ Exists(d)
@@ -102,6 +108,7 @@ Plans(d) ==
 (* One claim. *)
 
 \* The run is over long before the wait is.
+\* trace: not observed (the end of a run writes nothing. Silent, only before the next Start of the original)
 RunEnded ==
     /\ wait = "run"
     /\ Resting
@@ -134,7 +141,7 @@ Propose(d) ==
             /\ row' = [row EXCEPT ![d].next = made + 1]
             /\ fresh' = [fresh EXCEPT ![d] = made + 1]
        ELSE UNCHANGED <<made, row, fresh>>
-    /\ Goto(d, IF Design = "last_before_put" THEN "last" ELSE "put")
+    /\ Goto(d, IF Design = "marker_before_put" THEN "block" ELSE "put")
     /\ UNCHANGED <<copied, wait, stopped, store, plan, faults>>
 
 Filled(n, value) == [claims EXCEPT ![n] = IF @ = None THEN value ELSE @]
@@ -149,13 +156,13 @@ Put(d) ==
           /\ flying' = flying \cup {<<n, row[d].next>>}
           /\ UNCHANGED claims
     /\ Goto(d, "next")
-    /\ UNCHANGED <<row, copied, wait, stopped, marker, object, made, plan, fresh>>
+    /\ UNCHANGED <<row, copied, wait, stopped, closed, object, made, plan, fresh>>
 
 Land(put) ==
     /\ put \in flying
     /\ claims' = Filled(put[1], put[2])
     /\ flying' = flying \ {put}
-    /\ UNCHANGED <<row, copied, wait, stopped, marker, object, made, run, faults>>
+    /\ UNCHANGED <<row, copied, wait, stopped, closed, object, made, run, faults>>
 
 CheckNext(d) ==
     LET n == row[d].number + 1 IN
@@ -163,49 +170,51 @@ CheckNext(d) ==
     /\ Goto(d,
         IF claims[n] = None THEN "idle"
         ELSE IF claims[n] # row[d].next THEN "refused"
-        ELSE IF Design = "last_before_put" THEN "record"
-        ELSE "last")
+        ELSE IF Design = "marker_before_put" THEN "record"
+        ELSE "block")
     /\ UNCHANGED <<row, copied, wait, stopped, store, made, plan, fresh, faults>>
 
-\* A database without a claim of its own looks for the marker.
-LastIsOwn(d) ==
-    LET n == row[d].number IN
-    IF n = 0 THEN "first"
-    ELSE IF claims[n] = row[d].value THEN "record" ELSE "refused"
-
-CheckLast(d) ==
-    /\ pc[d] = "last"
-    /\ LET found == LastIsOwn(d) IN
-        Goto(d,
-            IF found = "refused" THEN "refused"
-            ELSE IF found = "first" /\ marker /\ Design # "no_marker" THEN "refused"
-            ELSE IF Design = "last_before_put" THEN "put"
-            ELSE "record")
+\* A late put can fill a name again whose claim is deleted, but it opens no block.
+CheckBlock(d) ==
+    /\ pc[d] = "block"
+    /\ Goto(d,
+        IF Block(row[d].number) \in closed /\ Design # "no_marker" THEN "refused"
+        ELSE IF Design = "marker_before_put" THEN "put"
+        ELSE "record")
     /\ UNCHANGED <<row, copied, wait, stopped, store, made, plan, fresh, faults>>
 
 Record(d) ==
     /\ pc[d] = "record"
     /\ row' = [row EXCEPT ![d].number = @ + 1, ![d].value = row[d].next, ![d].next = None]
-    /\ Goto(d, "mark")
+    /\ Goto(d, "forget")
     /\ UNCHANGED <<copied, wait, stopped, store, made, plan, fresh, faults>>
 
-\* The marker is there before the first claim goes.
-Mark(d) ==
-    /\ pc[d] = "mark"
-    /\ marker' = TRUE
-    /\ Goto(d, "forget")
-    /\ UNCHANGED <<row, copied, wait, stopped, claims, object, flying, made, plan, fresh, faults>>
+\* The whole block of the oldest claim lies before the last claim.
+Closable(d) == (Block(row[d].forgotten + 1) + 1) * BlockSize < row[d].number
 
-\* Deletes the claims before the last one in order. An object lock keeps them, then nothing changes.
-\* No put to the name may be on its way.
+\* Nothing deletes a marker. A put of one that fails is no step, and the claims stay for now.
+Mark(d) ==
+    /\ pc[d] = "forget"
+    /\ Closable(d)
+    /\ closed' = closed \cup {Block(row[d].forgotten + 1)}
+    /\ UNCHANGED <<row, copied, wait, stopped, claims, object, flying, made, run, faults>>
+
+\* Deletes the claims of a closed block in order. An object lock keeps them, then nothing changes.
 Forget(d) ==
     LET k == row[d].forgotten + 1 IN
     /\ pc[d] = "forget"
     /\ k < row[d].number
-    /\ <<k, claims[k]>> \notin flying
+    /\ Block(k) \in closed
     /\ claims' = [claims EXCEPT ![k] = None]
-    /\ row' = [row EXCEPT ![d].forgotten = k]
-    /\ UNCHANGED <<copied, wait, stopped, marker, object, flying, made, run, faults>>
+    /\ Goto(d, "forgotten")
+    /\ UNCHANGED <<row, copied, wait, stopped, closed, object, flying, made, plan, fresh, faults>>
+
+\* A transaction of its own. A run that stops before it, or a copy from before it, deletes the claim again.
+Forgotten(d) ==
+    /\ pc[d] = "forgotten"
+    /\ row' = [row EXCEPT ![d].forgotten = @ + 1]
+    /\ Goto(d, "forget")
+    /\ UNCHANGED <<copied, wait, stopped, store, made, plan, fresh, faults>>
 
 Claimed(d) ==
     /\ pc[d] = "forget"
@@ -219,7 +228,7 @@ Claimed(d) ==
 
 Finish(d) ==
     /\ Goto(d, "idle")
-    /\ UNCHANGED <<copied, wait, stopped, claims, marker, flying, made, plan, fresh, faults>>
+    /\ UNCHANGED <<copied, wait, stopped, claims, closed, flying, made, plan, fresh, faults>>
 
 \* The transaction that deletes the rows of the entries.
 Commit(d) ==
@@ -236,6 +245,7 @@ Delete(d) ==
     /\ row' = [row EXCEPT ![d].segment = "gone"]
     /\ Finish(d)
 
+\* trace: not observed (the claim at the start of a run protects nothing. Silent, before the next step)
 Nothing(d) ==
     /\ pc[d] = "act"
     /\ plan[d] = "nothing"
@@ -250,6 +260,7 @@ Crash(d) ==
     /\ UNCHANGED <<row, copied, wait, stopped, store, made, plan, fresh>>
 
 \* The next daily run tries again.
+\* trace: not observed (the next Start or GiveUp of the database implies it. Silent, only before them)
 Retry(d) ==
     /\ pc[d] = "refused"
     /\ Exists(d)
@@ -269,10 +280,11 @@ Next ==
         \/ Propose(d)
         \/ Put(d)
         \/ CheckNext(d)
-        \/ CheckLast(d)
+        \/ CheckBlock(d)
         \/ Record(d)
         \/ Mark(d)
         \/ Forget(d)
+        \/ Forgotten(d)
         \/ Claimed(d)
         \/ Commit(d)
         \/ Delete(d)

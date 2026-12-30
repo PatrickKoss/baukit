@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import fcntl
-import json
 import os
 import shutil
 import signal
@@ -12,7 +11,7 @@ import unittest
 from pathlib import Path
 
 from process_runner import run_process, start_process
-from test_android_host_lock import RELEASE_TIMEOUT_SECONDS
+from test_android_host_lock import HOST_LOCK, RELEASE_TIMEOUT_SECONDS
 from test_android_qa import free_relay_console_port, listen_on, process_running
 
 SCRIPT = Path(__file__).resolve().parent / "expo-android-conformance.sh"
@@ -401,6 +400,7 @@ esac
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+        self.addCleanup(self.end_lock_keeper)
         self.serial = f"emulator-{free_relay_console_port()}"
         self.events = self.root / "events"
         self.avd = self.root / "avd/test-api-36.avd"
@@ -416,6 +416,11 @@ esac
             path.parent.mkdir(parents=True)
             path.write_text(body)
             path.chmod(0o755)
+
+    def end_lock_keeper(self) -> None:
+        """A boot without cleanup leaves the keeper, which would write a log into the folder."""
+        lock = self.root / "cache/baukit/android-emulators.lock"
+        self.assertEqual(HOST_LOCK.release(lock, str(self.root / "examples/conformance")), 0)
 
     def boot(
         self, save_reply: str, before: str = "", after: str = "", trap: str = "-", **settings: str
@@ -653,7 +658,7 @@ esac
 
     def assert_host_lock_waits_for_the_container(self, stubborn: Path) -> None:
         deadline = time.monotonic() + RELEASE_TIMEOUT_SECONDS
-        while "command" not in (holder := json.loads(self.host_lock.read_text())):
+        while "command" not in (holder := HOST_LOCK.read_lock_file(self.host_lock)):
             self.assertLess(time.monotonic(), deadline, "no command is named")
             time.sleep(0.05)
         self.assertEqual(len(self.containers()), 1)

@@ -2,7 +2,6 @@
 
 import concurrent.futures
 import fcntl
-import json
 import os
 import re
 import shutil
@@ -300,21 +299,31 @@ class HostLockOutlivesItsOwnerTests(unittest.TestCase):
             f'mv "{original}" "$0"\nexec bash "$0" "$@"\n'
         )
 
+    def await_named_command(self):
+        holders = []
+
+        def command_is_named():
+            holders.append(host_lock.HOST_LOCK.read_lock_file(self.lock))
+            return "command" in holders[-1]
+
+        await_true(self, command_is_named, "no command is named")
+        return holders[-1]
+
     def test_a_stop_that_keeps_failing_keeps_the_lock_and_names_the_way_out(self):
         self.boot()
         services = self.scripts / "services.sh"
         original = services.read_text()
         services.write_text("exit 3\n")
         self.stop_owner()
-        await_true(
-            self, lambda: "command" in json.loads(self.lock.read_text()), "no command is named"
-        )
-        holder = json.loads(self.lock.read_text())
+        holder = self.await_named_command()
         self.owner = qa.start_sleeper(self)
         blocked = self.android("project-b", "boot")
         self.assertEqual(blocked.returncode, 1)
         for part in (str(self.root / "project-a"), f"pid {holder['pid']}", "make qa-android-down"):
             self.assertIn(part, blocked.stderr)
+        written = self.lock.stat().st_mtime_ns
+        time.sleep(3 * host_lock.HOST_LOCK.POLL_SECONDS)
+        self.assertEqual(self.lock.stat().st_mtime_ns, written, "the same text is written again")
         services.write_text(original)
         self.assertEqual(self.android("project-a", "stop").returncode, 0)
         self.assertTrue(lock_is_free(self.lock))
@@ -323,10 +332,7 @@ class HostLockOutlivesItsOwnerTests(unittest.TestCase):
         self.boot()
         (self.scripts / "services.sh").write_text("exit 3\n")
         self.stop_owner()
-        await_true(
-            self, lambda: "command" in json.loads(self.lock.read_text()), "no command is named"
-        )
-        holder = int(json.loads(self.lock.read_text())["pid"])
+        holder = int(self.await_named_command()["pid"])
         self.lock.unlink()
         await_true(self, lambda: not qa.process_running(holder), "the holder runs on")
 

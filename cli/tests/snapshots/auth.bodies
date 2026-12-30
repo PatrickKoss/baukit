@@ -10452,6 +10452,27 @@ if __name__ == "__main__":
     signal.alarm(int(seconds))
     asyncio.run(main(side, Path(folder), sorted({int(port) for port in ports})))
 
+=== 806 mobile/scripts/qa/android-apksim-wifi.sh
+#!/usr/bin/env bash
+# Usage: android-apksim-wifi.sh CONTAINER IMAGE [DOCKER_OPTION...]
+# Gives a running container without a network an interface that leads nowhere. apksim shows the app
+# the interfaces of its container, so without one the phone is offline.
+set -euo pipefail
+
+[[ $# -ge 2 ]] || { echo "usage: $0 CONTAINER IMAGE [DOCKER_OPTION...]" >&2; exit 2; }
+container="$1" image="$2"
+shift 2
+
+docker run --rm --name "$container-wifi" --network "container:$container" --user 0:0 \
+  --cap-drop ALL --cap-add NET_ADMIN --security-opt no-new-privileges \
+  --cpus 1 --memory 64m --memory-swap 64m --pids-limit 32 \
+  "$@" --entrypoint sh "$image" -ec '
+    ip link add eth0 type veth peer name wifi-peer
+    ip link set wifi-peer up
+    ip link set eth0 up
+    ip address add 192.0.2.1/32 dev eth0
+  '
+
 === 3487 mobile/scripts/qa/android-app-log.py
 """Fail when a saved logcat holds a crash or a JavaScript error of the app under test.
 
@@ -10899,8 +10920,8 @@ case "$action:$#" in
   *) usage ;;
 esac
 
-=== 2167 mobile/scripts/qa/apksim.Dockerfile
-FROM ghcr.io/aglose/apksim:0.109.0@sha256:ad9f0f5b9ed614f973fedb362cb98e87bb9efb13c47a89011eb89847084b6997
+=== 2200 mobile/scripts/qa/apksim.Dockerfile
+FROM ghcr.io/aglose/apksim:0.110.0@sha256:3b92eacab2dbd4b9d294a0a6756246b9cb4fc6ac6c8d68b1452de031f29d7799
 ARG MAESTRO_VERSION
 ARG MAESTRO_SHA256
 RUN set -eu; \
@@ -10929,9 +10950,11 @@ RUN set -eu; \
     cd /; \
     rm -rf /tmp/tools
 ENV PATH="/opt/maestro/bin:/opt/platform-tools:${PATH}" \
+    HOME=/tmp \
     MAESTRO_CLI_NO_ANALYTICS=1 \
     MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true \
     MAESTRO_OPTS="-Xmx768m -XX:ActiveProcessorCount=2 -Duser.home=/tmp"
+USER 65534:65534
 
 === 2840 mobile/scripts/qa/build-cache.init.gradle
 // Keep the local build cache in a caller-provided directory, or fall back to a shared
@@ -11367,6 +11390,95 @@ case "$action" in
     exit 2
     ;;
 esac
+
+=== 3460 mobile/scripts/qa/maestro-dead-driver.py
+"""Explain why Maestro lost its iOS driver, and tell whether the flow may run once more.
+
+Usage: maestro-dead-driver.py SESSION_DIR
+
+SESSION_DIR is one directory below .maestro/tests. Without a lost driver the exit code is 1.
+Otherwise stderr gets the lost request, the driver's own last lines and the load of the host, and
+stdout gets one word:
+
+fresh     The driver's process is gone, no step of the flow has ended, and the lost request is one
+          that Maestro sends before it launches the app. A repeat starts from the same state.
+started   The driver's process is gone, and the flow may have changed something already.
+unproven  A request got no answer, and nothing shows that the driver's process is gone.
+"""
+
+import os
+import re
+import sys
+from pathlib import Path
+
+USAGE_ERROR = 2
+ARGUMENT_COUNT = 1
+DRIVER_LINES = 8
+LINE_WIDTH = 300
+LOST_REQUEST = re.compile(r"Transport unreachable while processing (\w+), latching")
+PORT_CLOSED = "Connection refused"
+STEP_STARTED = re.compile(r" RUNNING$")
+STEP_ENDED = re.compile(r" (COMPLETED|FAILED|SKIPPED|WARNED)$")
+SETUP_STEP = re.compile(r": (Define variables|Apply configuration) [A-Z]+$")
+REQUESTS_BEFORE_THE_LAUNCH = {"setPermissions", "terminateApp"}
+DRIVER_FAILURE = re.compile(r": error: -\[|^Restarting after unexpected exit")
+
+
+def read_lines(path: Path) -> list[str]:
+    return path.read_text(encoding="utf-8", errors="replace").splitlines()
+
+
+def driver_state(request: str, log: list[str], after_the_loss: list[str]) -> str:
+    if not any(PORT_CLOSED in line for line in after_the_loss):
+        return "unproven"
+    steps = [line for line in log if not SETUP_STEP.search(line)]
+    if any(STEP_ENDED.search(line) for line in steps):
+        return "started"
+    if request in REQUESTS_BEFORE_THE_LAUNCH:
+        return "fresh"
+    return "started" if any(STEP_STARTED.search(line) for line in steps) else "fresh"
+
+
+def driver_ending(session: Path) -> list[str]:
+    lines = [
+        line for path in sorted(session.glob("xctest_runner_*.log")) for line in read_lines(path)
+    ]
+    failure = next((i for i, line in enumerate(lines) if DRIVER_FAILURE.search(line)), len(lines))
+    ending = lines[: failure + 1][-DRIVER_LINES:]
+    return [line.strip()[:LINE_WIDTH] for line in ending if line.strip()]
+
+
+def report_lost_driver(session: Path, request: str, state: str) -> None:
+    ended = "did not answer" if state == "unproven" else "died"
+    one, five, fifteen = os.getloadavg()
+    lines = [
+        f"qa: Maestro's iOS driver {ended} during {request}",
+        *(f"qa:   driver: {line}" for line in driver_ending(session)),
+        f"qa:   host: load {one:.1f}, {five:.1f}, {fifteen:.1f} on {os.cpu_count()} cores",
+    ]
+    print("\n".join(lines), file=sys.stderr)
+
+
+def main(arguments: list[str]) -> int:
+    if len(arguments) != ARGUMENT_COUNT:
+        print(f"usage: {sys.argv[0]} SESSION_DIR", file=sys.stderr)
+        return USAGE_ERROR
+    session = Path(arguments[0])
+    maestro_log = session / "maestro.log"
+    log = read_lines(maestro_log) if maestro_log.is_file() else []
+    losses = ((n, lost) for n, line in enumerate(log) if (lost := LOST_REQUEST.search(line)))
+    number, lost = next(losses, (0, None))
+    if lost is None:
+        return 1
+    request = lost.group(1)
+    state = driver_state(request, log, log[number:])
+    report_lost_driver(session, request, state)
+    print(state)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
 
 === 3306 mobile/scripts/qa/maestro-left-out.py
 """Name the flows in `.maestro` that a run leaves out, and stop the run when one is generated.
@@ -12748,7 +12860,7 @@ export function formatRetryTime(retryAt: number, locale: string): string {
   return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(retryAt);
 }
 
-=== 2735 mobile/src/api.ts
+=== 2853 mobile/src/api.ts
 import * as Network from 'expo-network';
 import {
   OriginCooldown,
@@ -12787,6 +12899,9 @@ const connectivity = trackNetworkConnectivity(Network, () => {
 });
 
 export const telemetry = createAppTelemetry(apiBaseUrl);
+authClient.subscribeFailure?.((failure) => {
+  void telemetry.captureError(failure, { componentName: 'SignIn' });
+});
 
 const api = createAuthenticatedApiRuntime({
   auth: authClient,
@@ -18239,7 +18354,7 @@ export function decorateSignInClient(
   return base;
 }
 
-=== 3501 mobile/src/sign-in/port.ts
+=== 3807 mobile/src/sign-in/port.ts
 import type {
   AuthorizationFailureReason,
   ClearSessionOptions,
@@ -18297,6 +18412,11 @@ export interface SignInClient {
   readonly initialize: () => Promise<OidcSession | undefined>;
   readonly subscribe: (listener: (session: OidcSession | undefined) => void) => () => void;
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;
+  /**
+   * Tells once about each distinct failure that the client hides behind its retries and that neither the
+   * network nor a sign-out explains. The error holds no message of the provider. The web build has none.
+   */
+  readonly subscribeFailure?: (listener: (failure: Error) => void) => () => void;
   /**
    * Tells that another tab signed in another account. The session of the one before is over then.
    * `restore` loads the next one and rejects like `initialize`. Only the web build has it.
@@ -18435,6 +18555,27 @@ export function SignInChoice({
     </>
   );
 }
+
+=== 705 mobile/src/sign-in-failure.test.ts
+import { expect, it, jest } from '@jest/globals';
+
+type Listener = (failure: Error) => void;
+
+const mockListeners: Listener[] = [];
+const mockCaptureError = jest.fn();
+jest.mock('./auth', () => ({
+  authClient: { subscribeFailure: (listener: Listener) => mockListeners.push(listener) },
+}));
+jest.mock('./telemetry', () => ({
+  createAppTelemetry: () => ({ captureError: mockCaptureError }),
+}));
+
+it('reports a failure that the sign-in client hides behind its retries', () => {
+  jest.requireActual('./api');
+  const failure = new Error('unexpected');
+  for (const listener of mockListeners) listener(failure);
+  expect(mockCaptureError.mock.calls).toEqual([[failure, { componentName: 'SignIn' }]]);
+});
 
 === 3288 mobile/src/sign-in-layout.test.tsx
 import { fireEvent, render, screen } from '@testing-library/react-native';

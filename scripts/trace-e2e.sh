@@ -758,7 +758,7 @@ lost_attempt() {
   lines=$(sql "SELECT line FROM baukit_trace_events WHERE line LIKE '%\"Complete\"%'") || return 1
   lines+=$'\n'$(cat "$TRACES"/*.ndjson 2>/dev/null || true)
   if grep -F "worker lost the job lease" <<<"$logs" | grep -F "$1" >/dev/null \
-    || grep '"event":"Complete"' <<<"$lines" | grep -F "\"job\":\"$1\"" | grep "\"attempt\":1[,}]" >/dev/null; then
+    || grep '"event":"Complete"' <<<"$lines" | grep -F "\"job\":\"$1\"" | grep "\"claim\":1[,}]" >/dev/null; then
     echo ended
   else
     echo open
@@ -1003,7 +1003,13 @@ closing_events() {
       echo "ErasureSaga EraseCommit Inline"
       echo "JobLease Complete"
       ;;
-    refresh-cancel) echo "BffSessionFamily CommitStore Begin Replay" ;;
+    refresh-cancel)
+      if logged_in_order BffSessionFamily "CommitStore Begin GraceLapse"; then
+        echo "BffSessionFamily CommitStore Begin GraceLapse RecoverHead CommitStore"
+      else
+        echo "BffSessionFamily CommitStore Begin Replay"
+      fi
+      ;;
     two-workers | worker-kill) echo "JobLease Complete" ;;
     f05) echo "JobLease Claim Claim Complete" ;;
     delete-during-sync)

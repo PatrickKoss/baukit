@@ -44,7 +44,18 @@ def values(name):
     return [arguments[index + 1] for index, word in enumerate(arguments) if word == name]
 
 
-if action == "run":
+if action == "run" and values("--network")[0].startswith("container:"):
+    name = values("--network")[0].removeprefix("container:")
+    if not (world / "containers" / name).exists():
+        sys.exit(f"docker: no container {name}")
+    (world / "wifi").write_text(json.dumps(arguments))
+    if failure == "wifi-hangs":
+        (wifi,), (label,) = values("--name"), values("--label")
+        created = {"label": label, "arguments": arguments}
+        (world / "containers" / wifi).write_text(json.dumps(created))
+        (world / "hangs").touch()
+        time.sleep(600)
+elif action == "run":
     (name,), (label,) = values("--name"), values("--label")
     container = world / "containers" / name
     if container.exists():
@@ -69,6 +80,8 @@ elif action == "rm":
     for name in arguments:
         if not name.startswith("--"):
             (world / "containers" / name).unlink()
+elif action == "info":
+    print(os.environ.get("DOCKER_SECURITY", '["name=seccomp,profile=builtin"]'))
 elif action == "image":
     sys.exit(1 if failure == "no-image" else 0)
 elif action == "buildx":
@@ -80,7 +93,7 @@ elif action == "exec" and "/qa/flow.sh" in arguments:
     if failure == "flow-hangs":
         (world / "hangs").touch()
         time.sleep(600)
-    if failure == "spinner":
+    if failure == "no-start":
         sys.exit("RuntimeError: Maestro instrumentation could not be initialized")
     if failure == "wrong-text":
         print("Assertion is false: \"Nowhere\" is visible")
@@ -110,6 +123,7 @@ class Product:
             "android.sh",
             "android-apksim-flow.sh",
             "android-apksim-image.sh",
+            "android-apksim-wifi.sh",
             "android-app-log.py",
             "apksim.Dockerfile",
             "default-build-variant.py",
@@ -179,7 +193,7 @@ class ApksimEngineTests(unittest.TestCase):
 
     def test_start_runs_the_app_beside_the_services_and_logs_prints_its_output(self):
         output = self.passes("start")
-        self.assertIn("qa: Android engine apksim 0.109.0", output)
+        self.assertIn("qa: Android engine apksim 0.110.0", output)
         self.assertEqual(self.product.events.read_text().splitlines(), ["services start", "build"])
         device = self.device()
         self.assertEqual(self.passes("logs", device), "I MainActivity: first frame\n")
@@ -207,6 +221,27 @@ class ApksimEngineTests(unittest.TestCase):
                 self.assertNotIn("hidden", text)
                 self.assertNotIn("--publish", arguments)
 
+    def test_the_containers_run_as_the_user_who_owns_the_checkout(self):
+        caller = f"{os.getuid()}:{os.getgid()}"
+        rootless = '["name=seccomp,profile=builtin","name=rootless","name=cgroupns"]'
+        for security, user in (('["name=seccomp"]', caller), (rootless, "0:0")):
+            with self.subTest(security):
+                self.passes("boot", DOCKER_SECURITY=security)
+                for arguments in self.containers().values():
+                    self.assertEqual(arguments[arguments.index("--user") + 1], user)
+
+    def test_only_a_container_that_ends_at_once_may_add_the_wifi_of_the_device(self):
+        self.passes("boot", BAUKIT_QA_APKSIM_CGROUP_PARENT="tests.slice")
+        wifi = " ".join(json.loads((self.world / "wifi").read_text()))
+        self.assertIn(f"--network container:{self.device()} ", wifi)
+        self.assertIn("--rm", wifi)
+        self.assertIn("--cap-drop ALL --cap-add NET_ADMIN --security-opt no-new-privileges", wifi)
+        self.assertIn("--cgroup-parent tests.slice", wifi)
+        self.assertNotIn("--detach", wifi)
+        self.assertNotIn("--volume", wifi)
+        for arguments in self.containers().values():
+            self.assertNotIn("--cap-add", arguments)
+
     def test_the_relay_passes_only_the_ports_of_the_test_services(self):
         (self.product.scripts / "local.sh").write_text("qa_reverse_ports=(4000)\n")
         with_sign_in = Product(self.root / "sign-in", auth=True)
@@ -222,11 +257,16 @@ class ApksimEngineTests(unittest.TestCase):
                 self.assertEqual(arguments[seconds + 1 :], ports)
 
     def test_a_killed_caller_leaves_containers_that_the_next_boot_or_stop_removes(self):
-        for action in ("boot", "stop"):
-            with self.subTest(action):
+        for action, hang, count in (
+            ("boot", "hang", 1),
+            ("stop", "hang", 1),
+            ("boot", "wifi-hangs", 3),
+            ("stop", "wifi-hangs", 3),
+        ):
+            with self.subTest(action=action, hang=hang):
                 process = start_process(
                     ["bash", str(self.product.scripts / "android.sh"), "boot"],
-                    env=self.environment | {"DOCKER_FAILURE": "hang"},
+                    env=self.environment | {"DOCKER_FAILURE": hang},
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     start_new_session=True,
@@ -239,7 +279,7 @@ class ApksimEngineTests(unittest.TestCase):
                 process.wait()
                 (self.world / "hangs").unlink()
                 left = self.containers()
-                self.assertEqual(len(left), 1)
+                self.assertEqual(len(left), count)
                 self.passes(action)
                 expected = 2 if action == "boot" else 0
                 self.assertEqual(len(self.containers()), expected)
@@ -284,7 +324,7 @@ class ApksimEngineTests(unittest.TestCase):
         result = self.run_engine("install", DOCKER_FAILURE="no-frame")
         self.assertEqual(result.returncode, 1)
         self.assertIn("I MainActivity: first frame", result.stderr)
-        self.assertIn("the app drew no first frame on apksim 0.109.0", result.stderr)
+        self.assertIn("the app drew no first frame on apksim 0.110.0", result.stderr)
 
     def test_install_without_a_build_needs_the_apk(self):
         self.passes("boot")
@@ -370,17 +410,19 @@ class ApksimEngineTests(unittest.TestCase):
         self.assertEqual(checked.returncode, 1)
         self.assertIn("noise of the app", checked.stderr)
 
-    def test_a_flow_that_fails_never_moves_to_google_and_a_spinner_gets_its_reason(self):
+    def test_a_flow_that_fails_prints_its_error_and_never_moves_to_google(self):
         self.passes("boot")
         device = self.device()
-        issue = "https://github.com/aglose/apksim/issues/1272"
-        for failure, known in (("spinner", True), ("wrong-text", False)):
+        for failure, error in (
+            ("no-start", "Maestro instrumentation could not be initialized"),
+            ("wrong-text", 'Assertion is false: "Nowhere" is visible'),
+        ):
             with self.subTest(failure):
                 result = self.run_engine(
                     "maestro", device, "test", ".maestro/smoke.yaml", DOCKER_FAILURE=failure
                 )
                 self.assertEqual(result.returncode, 1)
-                self.assertEqual(issue in result.stderr, known)
+                self.assertIn(error, result.stdout + result.stderr)
                 self.assertNotIn("noise of the app", result.stdout + result.stderr)
         self.assertNotIn("google maestro", self.product.google_calls())
 

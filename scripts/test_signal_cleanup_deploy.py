@@ -149,7 +149,8 @@ def k3d_smoke(sandbox: Sandbox) -> list[str]:
         sandbox.root / "deploy/platform/local-git-http.sh",
         "platform_k3s_image() { echo k3s; }\n"
         "platform_local_kubelet_args() { :; }\n"
-        "platform_require_cgroup_v2() { :; }\n",
+        "platform_require_cgroup_v2() { :; }\n"
+        "platform_pull_cluster_images() { :; }\n",
     )
     program(
         sandbox.root / "deploy/platform/registry-mirrors.sh",
@@ -183,6 +184,7 @@ def platform_e2e(sandbox: Sandbox) -> list[str]:
         "deploy/lib/tools.sh",
         "deploy/platform/flux-lockdown.sh",
         "deploy/platform/local-git-http.sh",
+        "deploy/platform/pull-images.sh",
         "deploy/platform/registry-mirrors.sh",
         "deploy/platform/runtime-identity.sh",
         "deploy/platform/e2e/k3s-checks.sh",

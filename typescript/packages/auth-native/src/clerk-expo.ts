@@ -87,20 +87,26 @@ function sessionToActivate({ client, session }: ClerkSdk) {
   return lastActive ?? signedInSessions[0];
 }
 
-async function activateListedSession(sdk: ClerkSdk): Promise<void> {
+/** After a failure the session stays inactive, and the next load activates it. */
+async function activateListedSession(sdk: ClerkSdk, client: ClerkNativeClient): Promise<void> {
   const session = reloaded.has(sdk) ? sessionToActivate(sdk) : undefined;
   if (session === undefined) return;
-  await ignoreFailure(
-    withTimeLimit(sdk.setActive({ session: session.id }), LOAD_STEP_MS, () => {
+  try {
+    await withTimeLimit(sdk.setActive({ session: session.id }), LOAD_STEP_MS, () => {
       session.clearCache();
-    }),
-    'the session stays inactive, and the next load activates it',
-  );
+    });
+  } catch (cause) {
+    client.reportFailure(cause);
+  }
+}
+
+function listsSessions({ client }: { readonly client?: unknown }): boolean {
+  return client === undefined || (isRecord(client) && Array.isArray(client['signedInSessions']));
 }
 
 function hasAnswer(sdk: ClerkSdk): boolean {
   if (!isAnsweredByClerk(sdk)) return false;
-  return !reloaded.has(sdk) || sessionToActivate(sdk) === undefined;
+  return !reloaded.has(sdk) || (listsSessions(sdk) && sessionToActivate(sdk) === undefined);
 }
 
 function retryDelayMs(failures: number): number {
@@ -193,7 +199,7 @@ async function reload(
       ? sdk.__internal_reloadInitialResources()
       : sdk.load({ standardBrowser: false });
     await withTimeLimit(answer, LOAD_STEP_MS);
-    if (isAnsweredByClerk(sdk)) await activateListedSession(sdk);
+    if (isAnsweredByClerk(sdk)) await activateListedSession(sdk, client);
     if (hasAnswer(sdk)) return true;
   } catch (cause) {
     failure = cause;

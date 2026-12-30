@@ -419,6 +419,7 @@ create_local_registry() {
   local_registry_name="${cluster_name}-reg"
   local_registry_port=$(free_ports 1)
   k3d registry delete "$local_registry_name" >/dev/null 2>&1 || true
+  platform_pull_missing_images "$registry_mirror_image"
   local_registry_created=true
   k3d registry create "$local_registry_name" \
     --image "$registry_mirror_image" \
@@ -441,7 +442,6 @@ create_cluster() {
   local image
   image=$(platform_k3s_image)
   printf 'Creating k3d cluster %s with %s\n' "$cluster_name" "$image"
-  cluster_created=true
   create_local_registry
   registry_mirrors_start
   registry_mirrors_k3s_config "localhost=http://k3d-${local_registry_name}:5000" >"$state_dir/registries.yaml"
@@ -454,6 +454,7 @@ create_cluster() {
   local ports api_port http_port https_port
   ports=$(free_ports 3)
   read -r api_port http_port https_port <<<"$ports"
+  cluster_created=true
   create_k3d_cluster "$image" "$api_port" "$http_port" "$https_port" \
     --registry-config "$state_dir/registries.yaml" \
     --registry-use "k3d-${local_registry_name}:5000" \

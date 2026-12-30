@@ -6,7 +6,7 @@
 
 {% if context.web %}- `web/scripts/image-smoke.sh` removes the volumes of its containers too.
 {% endif %}{% if context.quality_strict and context.mobile %}- The gate removes the volumes of the emulator containers too.
-{% endif %}{% if context.mobile %}- `mobile/scripts/qa/android.sh` runs Android QA on `google` (default) or `apksim` (Docker container without KVM or the Android SDK, built with `android-apksim-image.sh build`). With `apksim`, `make e2e-android` also runs `google-only` Maestro flows on a Google emulator, and `test_android.py` requires a reason comment on every `google-only` tag.
+{% endif %}{% if context.mobile %}- `mobile/scripts/qa/android.sh` runs Android QA on `google` (default) or `apksim` (Docker container without KVM or the Android SDK, built with `android-apksim-image.sh build`). With `apksim`, `make e2e-android` also runs `google-only` Maestro flows on a Google emulator, and `test_android.py` requires a reason comment on every `google-only` tag. `apksim` breaks emoji between the app and Expo modules, so tag flows that need them `google-only`.
 {% endif %}{% if context.mobile and context.quality_strict %}- With `apksim`, `android-boot` and `android-e2e` take the emulator lock and slot only when a flow carries `google-only`.
 {% endif %}{% if context.web or context.pwa %}- `build-sw.mjs --list-files dist` writes the build's files into the first line of `dist/sw.js` for `createBuildCache`.
 {% endif %}{% if context.backend and context.auth_enabled %}- `POST /auth/session/return` is listed as a public route; token and agent grant routes support `writeLimitPerDay`, `spendLimitPerDay`, `ask_first` and `resources`; new routes `/pending-actions` and `GET /selectable/{type}` and the ports `ApiPorts::SelectableObjects` and `ApiPorts::PendingActions` are wired.
@@ -29,7 +29,15 @@
 {% endif %}{% if context.platform and not context.auth_enabled %}- An erasure that the hub already closed no longer stays pending or holds back later reports.
 {% endif %}{% if context.web %}- The UI exploration workflow uploads only the trace file of a failed run and keeps it for 7 days.
 {% endif %}{% if context.backend and context.auth_oidc %}- `make keycloak-theme-browser-test` installs Chromium in products without a web app, and its containers start with the administrator in `KEYCLOAK_ADMIN_USERNAME` and `KEYCLOAK_ADMIN_PASSWORD`.
+{% endif %}{% if context.backend and context.mobile %}- `mobile/scripts/qa/services.sh` finds the backend when `CARGO_TARGET_DIR` is set. Before, it stopped with `No such file or directory`.
+{% endif %}{% if context.mobile %}- On iOS, `run-maestro.sh` gives Maestro's driver 270 s to start instead of 120 s, because a slow Mac needs more. `MAESTRO_DRIVER_STARTUP_TIMEOUT` sets another limit.
+- `run-maestro.sh` stops a Maestro whose main thread died, fails the flow with exit code 1 and goes on with the next flow. Before, it waited until the stall limit.
+- When Maestro loses its iOS driver, `run-maestro.sh` prints the lost request, the driver's last lines and the load of the computer. It repeats the flow once, only when the log proves that the driver ended and that the flow had not launched the app. An app crash still fails the run. The new `mobile/scripts/qa/maestro-dead-driver.py` reads the log.
+- After a failed iOS flow, `run-maestro.sh` stops the processes that Maestro left running, such as `xcodebuild`.
 {% endif %}{% if context.quality_strict %}- The gate keeps its stored passes when only a test of the gate changes, such as `scripts/gate.test.py`. Before, such a change reran every step.
+{% endif %}{% if context.web %}- The contrast scan of SVG text no longer reports text as cut off when a measured point lies exactly on the edge of the SVG, or when the SVG starts at half a pixel in WebKit.
+{% endif %}{% if context.mobile and context.auth_enabled %}- Telemetry gets each distinct failure once that the sign-in client hides behind its retries, such as an answer of the provider with missing fields. It holds no message of the provider, and a missing network or a sign-out is not reported.
+{% endif %}{% if context.mobile and context.auth_enabled %}- `sign-in-config.test.mjs` and `variant-environment.test.mjs` pass in an app that requires more addresses in its configuration.
 {% endif %}
 
 ## [0.53.0] - 2026-12-29

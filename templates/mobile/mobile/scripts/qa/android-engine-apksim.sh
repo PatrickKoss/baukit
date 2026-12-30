@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the app on apksim, in a container without a network. A relay in a second container takes
+# Runs the app on apksim, in a container without a way out. A relay in a second container takes
 # connections to the test services, and to nothing else. Both carry a label with a key of this
 # checkout, so `start`, `boot` and `stop` find what a killed run left. Both end on their own too.
 set -euo pipefail
@@ -14,8 +14,6 @@ ready_seconds=30
 removal_seconds=30
 app_start_seconds=180
 label=dev.baukit.qa.apksim
-idle_error="Maestro instrumentation could not be initialized"
-idle_issue=https://github.com/aglose/apksim/issues/1272
 
 scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$scripts/../../.." && pwd)"
@@ -23,7 +21,6 @@ mobile="$root/mobile"
 state_dir="${BAUKIT_QA_STATE_DIR:-$mobile/.qa}"
 engine_dir="$state_dir/apksim"
 app_log="$engine_dir/app.log"
-flow_log="$engine_dir/flow.log"
 debug_dir="$mobile/maestro-debug"
 apksim_version="$(bash "$scripts/android-apksim-image.sh" version)"
 
@@ -77,11 +74,19 @@ read_hooks() {
   [[ ! -f "$local_hooks" ]] || source "$local_hooks"
 }
 
+# Rootless Docker maps root in the container to the user who runs it; another user there could not
+# write the checkout.
+container_user() {
+  local security
+  security="$(docker info --format '{% raw %}{{json .SecurityOptions}}{% endraw %}')"
+  if [[ "$security" == *rootless* ]]; then echo 0:0; else echo "$(id -u):$(id -g)"; fi
+}
+
 run_relay_side() {
   local side="$1" name="$2"
   shift 2
   docker run --detach --rm --init --name "$name" --label "$owner" \
-    --user "$(id -u):$(id -g)" --env HOME=/tmp \
+    --user "$user" --env HOME=/tmp \
     --cap-drop ALL --security-opt no-new-privileges --pids-limit "$container_pids" \
     ${BAUKIT_QA_APKSIM_CGROUP_PARENT:+--cgroup-parent "$BAUKIT_QA_APKSIM_CGROUP_PARENT"} \
     --volume "$engine_dir/relay:/qa/relay" \
@@ -120,10 +125,11 @@ clean_up_and_exit() {
 }
 
 boot_device() {
-  local image
+  local image user
   local -a flows=()
   require_docker
   stop_device
+  user="$(container_user)"
   image="$(bash "$scripts/android-apksim-image.sh" require)"
   mkdir -p "$engine_dir/relay" "$engine_dir/app" "$debug_dir"
   [[ ! -d "$mobile/.maestro" ]] || flows=(--volume "$mobile/.maestro:$mobile/.maestro:ro")
@@ -142,6 +148,8 @@ boot_device() {
     --volume "$engine_dir/app:/qa/app:ro" \
     --volume "$scripts/android-apksim-flow.sh:/qa/flow.sh:ro" \
     --volume "$debug_dir:$debug_dir" "${flows[@]}"
+  bash "$scripts/android-apksim-wifi.sh" "$device" "$image" --label "$owner" \
+    ${BAUKIT_QA_APKSIM_CGROUP_PARENT:+--cgroup-parent "$BAUKIT_QA_APKSIM_CGROUP_PARENT"}
   await_relay
   echo "qa: apksim runs in $device"
 }
@@ -209,9 +217,6 @@ print_flow_failure() {
   local flow="$1" log_start="$2" output
   output="$(tail -c "+$((log_start + 1))" "$app_log" | grep -v '^[VDIWEF]/' | tail -n 40 || true)"
   [[ -z "$output" ]] || echo "$output" >&2
-  if grep -Fq "$idle_error" "$flow_log" <(echo "$output"); then
-    echo "qa: $flow failed because Maestro waits for a screen at rest, and an animation that never ends, such as a spinner, keeps apksim busy: $idle_issue" >&2
-  fi
 }
 
 run_flow() {
@@ -238,10 +243,8 @@ run_flow() {
   trap 'stop_flow_and_exit 129' HUP
   trap 'stop_flow_and_exit 130' INT
   trap 'stop_flow_and_exit 143' TERM
-  {
-    docker exec --workdir "$mobile" --env APKSIM_HOME=/tmp/apksim --env APKSIM_LOGCAT=1 "$device" \
-      setsid --wait bash /qa/flow.sh run "$flow" "${options[@]}" 2>>"$app_log" | tee "$flow_log"
-  } &
+  docker exec --workdir "$mobile" --env APKSIM_HOME=/tmp/apksim --env APKSIM_LOGCAT=1 "$device" \
+    setsid --wait bash /qa/flow.sh run "$flow" "${options[@]}" 2>>"$app_log" &
   wait "$!" || status=$?
   trap - HUP INT TERM
   if [[ -n "$report" && -f "$container_report" ]]; then

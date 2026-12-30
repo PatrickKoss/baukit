@@ -10,6 +10,9 @@
 #
 # Remove the cache with: docker volume rm $(docker volume ls -q --filter name=k3d-baukit-mirror-)
 
+# shellcheck source=deploy/platform/pull-images.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/pull-images.sh"
+
 registry_mirror_image=docker.io/library/registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
 # host=upstream URL=port on 127.0.0.1
 registry_mirror_upstreams=(
@@ -81,6 +84,7 @@ registry_mirrors_start() {
     else
       volume_arg="k3d-$name:/var/lib/registry"
     fi
+    platform_pull_missing_images "$registry_mirror_image" || return 1
     k3d registry create "$name" \
       --image "$registry_mirror_image" \
       --port "127.0.0.1:$mirror_port" \

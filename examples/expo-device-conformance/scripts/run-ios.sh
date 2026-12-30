@@ -12,6 +12,7 @@ run_keyboard_flow() {
   expo_ios_run_flow "$flow" "keyboard-$1" "$output" reuse-driver && return 0
   (($(expo_ios_count_in_maestro_log "$output" "$DEAD_DRIVER_LOG_TEXT") > 0)) || return 1
   echo "Maestro's driver died in the keyboard flow $1. The flow runs once more with a new driver" >&2
+  expo_ios_explain_dead_driver "$output"
   output="$(mktemp -d "$artifacts/maestro-XXXXXX")"
   expo_ios_run_flow "$flow" "keyboard-$1" "$output"
 }

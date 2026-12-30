@@ -1,9 +1,9 @@
-import { ignoreFailure } from '@baukit/async';
 import { useAsyncAction, useAsyncData } from '@baukit/async/react';
 import { useNetworkState } from 'expo-network';
 import { useEffect, useState, type ReactElement } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   BackHandler,
   Linking,
   LogBox,
@@ -22,10 +22,8 @@ LogBox.ignoreAllLogs();
 
 const testServer = connectTestServer(fetch);
 
-function runCheck(check: Check): Promise<CheckResult> {
-  return finishCheck(check, async (text) => {
-    await ignoreFailure(testServer.printResult(text), 'the screen shows the result as well');
-  });
+function runCheck(check: Check, progress: Animated.Value): Promise<CheckResult> {
+  return finishCheck(check, progress, testServer);
 }
 
 async function getFirstLink(): Promise<string | null> {
@@ -83,6 +81,7 @@ function Home({
   const [typed, setTyped] = useState('');
   const { isConnected } = useNetworkState();
   const { run, state } = useAsyncAction(runCheck);
+  const [progress] = useState(() => new Animated.Value(0));
   const result = state.status === 'done' ? state.value : undefined;
 
   return (
@@ -108,10 +107,11 @@ function Home({
           key={check}
           id={check}
           onPress={() => {
-            run(check);
+            run(check, progress);
           }}
         />
       ))}
+      <Animated.View style={[styles.progress, { transform: [{ scaleX: progress }] }]} />
     </ScrollView>
   );
 }
@@ -151,5 +151,6 @@ export function EngineEntry(): ReactElement {
 
 const styles = StyleSheet.create({
   page: { gap: 8, padding: 24, paddingTop: 72 },
+  progress: { borderWidth: 1, height: 8 },
   button: { borderWidth: 1, height: 44, justifyContent: 'center' },
 });

@@ -4,6 +4,10 @@
 
 ## 0.54.0
 
+### Added
+
+- `withTimeLimit` rejects with the exported `TimeLimitError` when the time passes, so callers tell it from a failure of the work.
+
 ### Minor Changes
 
 - Release the coordinated baukit 0.54.0 train.

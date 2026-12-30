@@ -48,12 +48,12 @@ function caseContext(database: SQLite.SQLiteDatabase): CaseContext {
   };
 }
 
-async function runCase({ name, run }: Case, context: CaseContext): Promise<void> {
+async function failureOf({ name, run }: Case, context: CaseContext): Promise<string | undefined> {
   try {
     await run(context);
+    return undefined;
   } catch (cause) {
-    const detail = cause instanceof Error ? cause.message : String(cause);
-    throw new Error(`${name}: ${detail}`, { cause });
+    return `${name}: ${cause instanceof Error ? cause.message : String(cause)}`;
   }
 }
 
@@ -61,11 +61,16 @@ export async function runConformance(): Promise<{ readonly passed: number }> {
   await ignoreFailure(SQLite.deleteDatabaseAsync(DATABASE_NAME), 'the database may not exist');
   const database = await SQLite.openDatabaseAsync(DATABASE_NAME);
   const context = caseContext(database);
+  const failures: string[] = [];
   try {
-    for (const testCase of cases) await runCase(testCase, context);
+    for (const testCase of cases) {
+      const failure = await failureOf(testCase, context);
+      if (failure !== undefined) failures.push(failure);
+    }
   } finally {
     await database.closeAsync();
   }
   await checkReopening();
+  if (failures.length > 0) throw new Error(failures.join('; '));
   return { passed: cases.length + 1 };
 }

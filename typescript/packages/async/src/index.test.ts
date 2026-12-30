@@ -5,6 +5,7 @@ import {
   reportIgnoredFailures,
   retryableOnce,
   runInBackground,
+  TimeLimitError,
   withTimeLimit,
   type IgnoredFailureClient,
 } from './index.js';
@@ -164,7 +165,9 @@ describe('withTimeLimit', () => {
         }, 2000);
       });
       const onLimit = vi.fn();
-      const limited = expect(withTimeLimit(work, 1000, onLimit)).rejects.toThrow('did not finish');
+      const limited = expect(withTimeLimit(work, 1000, onLimit)).rejects.toBeInstanceOf(
+        TimeLimitError,
+      );
       await expect(withTimeLimit(Promise.resolve('value'), 1000, onLimit)).resolves.toBe('value');
       expect(onLimit).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1000);

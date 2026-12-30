@@ -1372,6 +1372,61 @@ class SpeedupBehaviorTests(unittest.TestCase):
         )
         self.assertIn("k3d registry delete baukit-platform-e2e-s1of2-reg", calls)
 
+    RESET_ONCE = (
+        "#!/bin/sh\n"
+        'printf "docker %s\\n" "$*" >>"$CALLS"\n'
+        '[ "$1" = image ] && exit 1\n'
+        '[ "$1" = pull ] || exit 0\n'
+        '[ -e "$TMP/reset" ] && exit 0\n'
+        'touch "$TMP/reset"\n'
+        'echo "read tcp 10.1.0.54:49234: connection reset by peer" >&2\n'
+        "exit 1\n"
+    )
+
+    def run_with_one_reset(self, body):
+        return self.source_run(
+            f"cat >\"$TMP/bin/docker\" <<'STUB'\n{self.RESET_ONCE}STUB\n"
+            'chmod +x "$TMP/bin/docker"\n'
+            'k3d() { if [[ $1 == version ]]; then echo "k3d version v5.9.0"; '
+            'else printf "k3d %s\\n" "$*" >>"$CALLS"; fi; }\n'
+            f"{body}",
+            extra_env={"DOCKER_RETRY_DELAY_SECONDS": "0"},
+        )
+
+    def test_a_reset_connection_does_not_end_the_start_of_the_registry(self):
+        res, calls = self.run_with_one_reset(
+            "free_ports() { echo 39123; }\ncurl() { return 0; }\n"
+            "cluster_name=demo\ncreate_local_registry\n"
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        pulls = [line for line in calls if line.startswith("docker pull ")]
+        self.assertEqual(len(pulls), 2, calls)
+        self.assertIn("/registry:", pulls[1])
+        self.assertTrue(calls[-1].startswith("k3d registry create demo-reg "), calls)
+
+    def test_every_image_of_a_cluster_is_there_before_k3d_starts_it(self):
+        res, calls = self.run_with_one_reset(
+            "platform_require_cgroup_v2() { :; }\nplatform_require_kernel_defaults() { :; }\n"
+            "k3d_create_local_cluster demo rancher/k3s:pinned 1 2 3\n"
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        pulled = [line.split()[-1] for line in calls if line.startswith("docker pull ")]
+        k3s, helpers = "rancher/k3s:pinned", "ghcr.io/k3d-io/k3d-"
+        self.assertEqual(pulled, [k3s, k3s, f"{helpers}proxy:5.9.0", f"{helpers}tools:5.9.0"])
+        self.assertTrue(calls[-1].startswith("k3d cluster create demo "), calls)
+
+    def test_a_run_that_ends_before_its_cluster_exists_collects_no_artifacts(self):
+        res, calls = self.source_run(
+            'collect_artifacts() { echo collected >>"$CALLS"; }\n'
+            "cluster_exists() { return 1; }\n"
+            "create_local_registry() { return 1; }\n"
+            'state_dir="$TMP/state"\nartifacts_dir="$TMP/artifacts"\n'
+            "keep_cluster=false\ncluster_name=demo\n"
+            "trap 'cleanup $?' EXIT\ncreate_cluster\n"
+        )
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertEqual(calls, [])
+
     def cleanup_calls(self, status, attached):
         body = (
             'in_own_session() { "$@"; }\n'

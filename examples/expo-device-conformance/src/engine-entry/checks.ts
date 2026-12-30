@@ -2,7 +2,8 @@ import { canonical } from '../check';
 import { isPermissionGranted, runGranted } from '../notifications';
 import { runConformance } from '../sqlite/conformance';
 import { runVectors } from '../vectors';
-import { runAnimationFrames, runTimers } from './timing';
+import type { TestServer } from './server';
+import { runAnimationFrames, runTimers, type AnimationTools } from './timing';
 
 export const CHECKS = [
   'timers',
@@ -35,12 +36,12 @@ async function runNotifications(): Promise<string> {
   return canonical(await runGranted());
 }
 
-async function runCheck(check: Check): Promise<string> {
+async function runCheck(check: Check, tools: AnimationTools): Promise<string> {
   switch (check) {
     case 'timers':
       return runTimers();
     case 'animation-frames':
-      return runAnimationFrames();
+      return runAnimationFrames(tools);
     case 'sqlite':
       return `${String((await runConformance()).passed)} cases`;
     case 'hermes-vectors':
@@ -55,17 +56,22 @@ export interface CheckResult {
   readonly passed: boolean;
 }
 
-/** Hands the counts of a check that passed, or the reason of one that failed, to `print`. */
+/** Prints each step, then the counts of a check that passed or the reason of one that failed. */
 export async function finishCheck(
   check: Check,
-  print: (text: string) => Promise<void>,
+  progress: AnimationTools['progress'],
+  { printResult, printStep }: Pick<TestServer, 'printResult' | 'printStep'>,
 ): Promise<CheckResult> {
+  const reportStep = (step: string): void => {
+    printStep(`${check} ${step}`);
+  };
+  reportStep('starts');
   try {
-    const detail = await runCheck(check);
-    await print(`${check} passed: ${detail}`);
+    const detail = await runCheck(check, { progress, reportStep });
+    await printResult(`${check} passed: ${detail}`);
     return { check, passed: true };
   } catch (cause) {
-    await print(`${check} failed: ${String(cause)}`);
+    await printResult(`${check} failed: ${String(cause)}`);
     return { check, passed: false };
   }
 }

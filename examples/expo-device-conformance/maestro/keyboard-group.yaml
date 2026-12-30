@@ -1,6 +1,7 @@
 appId: dev.baukit.deviceconformance
 ---
 - launchApp:
+    stopApp: false
     permissions:
       notifications: unset
 - extendedWaitUntil:

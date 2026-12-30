@@ -1,18 +1,21 @@
 use std::{fmt, future::Future, time::Duration};
 
 use testcontainers::{
-    ContainerAsync, ContainerRequest, Image, TestcontainersError,
+    ContainerAsync, ContainerRequest, GenericImage, Image, ImageExt as _, TestcontainersError,
     bollard::{Docker, errors::Error as BollardError},
-    core::ContainerPort,
+    core::{ContainerPort, error::ClientError},
     runners::AsyncRunner,
 };
-use tokio::{sync::Mutex, time::Instant};
+use tokio::{
+    sync::Mutex,
+    time::{Instant, sleep},
+};
 
 static FIRST_START: Mutex<bool> = Mutex::const_new(false);
 
 /// Bounds one `docker image inspect` that checks whether the image is local.
 pub const IMAGE_INSPECT_TIMEOUT: Duration = Duration::from_secs(30);
-/// Bounds an image pull, which runs only when the image is not local.
+/// Bounds an image pull with its retries, which runs only when the image is not local.
 pub const IMAGE_PULL_TIMEOUT: Duration = Duration::from_secs(600);
 /// Bounds container create on top of the request's startup timeout, which
 /// testcontainers applies to start and the readiness wait.
@@ -21,6 +24,9 @@ pub const CONTAINER_CREATE_TIMEOUT: Duration = Duration::from_secs(120);
 pub const CONTAINER_INSPECT_TIMEOUT: Duration = Duration::from_secs(30);
 const TESTCONTAINERS_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const NOT_FOUND: u16 = 404;
+const TOO_MANY_REQUESTS: u16 = 429;
+const FIRST_SERVER_ERROR: u16 = 500;
+const PULL_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(10)];
 
 /// The Docker call a container start was waiting on when its bound ran out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -87,7 +93,8 @@ async fn bounded<T>(
 ///
 /// testcontainers bounds only start and the readiness wait. This pulls a
 /// missing image first and bounds image inspect, pull and create, so a stalled
-/// Docker daemon fails with a [`ContainerStepTimeout`] naming the call.
+/// Docker daemon fails with a [`ContainerStepTimeout`] naming the call. A pull
+/// that a registry error or a dropped connection ended runs again, twice at most.
 ///
 /// testcontainers' `watchdog` feature registers every container in a
 /// `conquer_once::Lazy`. In conquer-once 0.4.0, two threads reaching its first
@@ -151,9 +158,10 @@ async fn ensure_image<I: Image>(
                 ContainerStep::ImagePull,
                 &image,
                 IMAGE_PULL_TIMEOUT,
-                request.pull_image(),
+                pull_with_retries(&image, || pull(&image, request.platform().as_deref())),
             )
-            .await
+            .await?;
+            Ok(request)
         }
         Ok(true) => Ok(request),
         Err(TestcontainersError::Other(error)) if !error.is::<ContainerStepTimeout>() => {
@@ -161,6 +169,45 @@ async fn ensure_image<I: Image>(
             Ok(request)
         }
         Err(error) => Err(error),
+    }
+}
+
+async fn pull(image: &str, platform: Option<&str>) -> Result<(), TestcontainersError> {
+    let (name, tag) = image.rsplit_once(':').unwrap_or((image, "latest"));
+    let request = ContainerRequest::from(GenericImage::new(name, tag));
+    let request = match platform {
+        Some(platform) => request.with_platform(platform),
+        None => request,
+    };
+    request.pull_image().await.map(drop)
+}
+
+async fn pull_with_retries<F: Future<Output = Result<(), TestcontainersError>>>(
+    image: &str,
+    attempt: impl Fn() -> F,
+) -> Result<(), TestcontainersError> {
+    for delay in PULL_RETRY_DELAYS {
+        match attempt().await {
+            Err(error) if is_registry_or_network_failure(&error) => {
+                tracing::warn!(image, %error, ?delay, "image pull failed; trying again");
+                sleep(delay).await;
+            }
+            result => return result,
+        }
+    }
+    attempt().await
+}
+
+const fn is_registry_or_network_failure(error: &TestcontainersError) -> bool {
+    let TestcontainersError::Client(ClientError::PullImage { err, .. }) = error else {
+        return false;
+    };
+    match err {
+        BollardError::DockerStreamError { .. } => true,
+        BollardError::DockerResponseServerError { status_code, .. } => {
+            *status_code == TOO_MANY_REQUESTS || *status_code >= FIRST_SERVER_ERROR
+        }
+        _ => false,
     }
 }
 
@@ -229,6 +276,56 @@ mod tests {
     use super::*;
 
     const LIMIT: Duration = Duration::from_secs(5);
+
+    async fn attempts_until_success(errors: Vec<BollardError>) -> (usize, bool) {
+        let left = std::sync::Mutex::new(errors.into_iter());
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+        let result = pull_with_retries("redis:8", || {
+            attempts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let failure = left.lock().expect("one task").next();
+            async move {
+                failure.map_or(Ok(()), |err| {
+                    let descriptor = "redis:8".to_owned();
+                    Err(ClientError::PullImage { descriptor, err }.into())
+                })
+            }
+        })
+        .await;
+        (attempts.into_inner(), result.is_ok())
+    }
+
+    fn reset_connection() -> BollardError {
+        BollardError::DockerStreamError {
+            error: "failed to copy: read: connection reset by peer".to_owned(),
+        }
+    }
+
+    fn registry_answer(status_code: u16) -> BollardError {
+        BollardError::DockerResponseServerError {
+            status_code,
+            message: "registry".to_owned(),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pull_survives_a_reset_connection_and_a_registry_error() {
+        let failures = vec![reset_connection(), registry_answer(502)];
+        assert_eq!(attempts_until_success(failures).await, (3, true));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pull_gives_up_after_the_third_failure() {
+        let failures = (0..4).map(|_| reset_connection()).collect();
+        assert_eq!(attempts_until_success(failures).await, (3, false));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_missing_image_is_pulled_only_once() {
+        assert_eq!(
+            attempts_until_success(vec![registry_answer(NOT_FOUND)]).await,
+            (1, false)
+        );
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_stalled_call_fails_with_its_step_and_elapsed_time() {

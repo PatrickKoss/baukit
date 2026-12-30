@@ -16,6 +16,8 @@ import {
 
 const START_LIMIT_MS = START_WAIT_MS + 1_000;
 const RECOVERY_LIMIT_MS = 40_000;
+/** The SDK asks four times per load. */
+const REQUESTS_OF_TWO_LOADS = 8;
 /** Without network the SDK repeats its first requests for about 35 s. */
 const OFFLINE_LOAD_LIMIT_MS = 90_000;
 
@@ -48,12 +50,13 @@ function expiries(client) {
 }
 
 /** The person stays signed in and gets a new token of Clerk. */
-async function recovers({ client, session, changeNetwork }, network = 'clerk') {
+async function recovers({ client, session, changeNetwork, failures }, network = 'clerk') {
   const expired = expiries(client);
   changeNetwork(network);
   await until(() => client.session()?.accessToken !== session.accessToken, RECOVERY_LIMIT_MS);
   assert.deepEqual(expired, []);
   const token = await client.accessToken();
+  assert.deepEqual(failures, []);
   assert.equal(typeof token, 'string');
   assert.equal(client.session()?.accessToken, token);
 }
@@ -101,6 +104,12 @@ const STARTS = {
       },
     ]),
   ),
+  offlineForLong: async (storage) => {
+    const app = await startWithout('offline', storage);
+    const asked = () => app.requests.filter((path) => path.endsWith('/environment')).length;
+    await until(() => asked() > REQUESTS_OF_TWO_LOADS, OFFLINE_LOAD_LIMIT_MS);
+    await recovers(app);
+  },
   deviceOffline: async (storage) => recovers(await startOffline(storage)),
   pendingSession: async (storage) => {
     const app = await startOffline(storage);
@@ -131,7 +140,8 @@ const STARTS = {
     assert.equal(savedSessionKey(storage), undefined);
   },
   signedOut: async (storage) => {
-    const { session } = await startWithout('signedOut', storage);
+    const { session, failures } = await startWithout('signedOut', storage);
+    assert.deepEqual(failures, []);
     assert.equal(session, undefined);
     assert.equal(savedSessionKey(storage), undefined);
     assert.equal(storage.values.has(DEVICE_TOKEN_KEY), false);

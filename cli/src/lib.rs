@@ -41,6 +41,7 @@ mod openapi_client;
 pub mod platform;
 pub mod policy;
 mod ports;
+mod rate_limiters;
 mod release_age;
 pub mod release_check;
 mod rust_paths;

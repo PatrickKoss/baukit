@@ -172,26 +172,35 @@ type PaintTools = ReturnType<typeof paintTools>;
 
 function pointTools(tools: PaintTools) {
   const LINE_GAP_PX = 4;
-  const INSET_PX = 0.5;
-  const steps = (length: number, gap: number): number[] => {
-    const inset = Math.min(INSET_PX, length / 2);
+  const EDGE_INSET_PX = 0.5;
+  /**
+   * WebKit looks for text at whole pixels, up to half a pixel beside the painted text in each direction.
+   * Turned text is then up to 0.73 px off. Less than 1 px, so that a cut of a whole pixel is still found.
+   */
+  const ROUNDED_INSET_PX = 0.75;
+  const steps = (length: number, gap: number, insetPx: number): number[] => {
+    const count = Math.max(1, Math.ceil((length - 2 * EDGE_INSET_PX) / gap));
+    const inset = Math.min(insetPx, length / 2);
     const inner = length - 2 * inset;
-    const count = Math.max(1, Math.ceil(inner / gap));
     return Array.from(
       { length: count + 1 },
       (_, step) => (inset + (inner * step) / count) / length,
     );
   };
   /** Crossing lines of points over each glyph, so that a line of one pixel can't slip through. */
-  const pointsOf = (text: SVGTextContentElement, matrix: DOMMatrix): DOMPoint[] =>
+  const pointsAt = (
+    insetPx: number,
+    text: SVGTextContentElement,
+    matrix: DOMMatrix,
+  ): readonly DOMPoint[] =>
     Array.from({ length: text.getNumberOfChars() }, (_, index) => text.getExtentOfChar(index))
       .filter(({ height, width }) => height > 0 && width > 0)
       .flatMap((cell) => {
         const width = cell.width * Math.hypot(matrix.a, matrix.b);
         const height = cell.height * Math.hypot(matrix.c, matrix.d);
         const cross = (columnGap: number, rowGap: number): DOMPoint[] =>
-          steps(width, columnGap).flatMap((x) =>
-            steps(height, rowGap).map((y) =>
+          steps(width, columnGap, insetPx).flatMap((x) =>
+            steps(height, rowGap, insetPx).map((y) =>
               new DOMPoint(cell.x + x * cell.width, cell.y + y * cell.height).matrixTransform(
                 matrix,
               ),
@@ -199,13 +208,24 @@ function pointTools(tools: PaintTools) {
           );
         return [...cross(1, LINE_GAP_PX), ...cross(LINE_GAP_PX, 1)];
       });
+  /** Each point with one a little further inside, for when a browser rounds the text away from the first. */
+  const pointsOf = (
+    text: SVGTextContentElement,
+    matrix: DOMMatrix,
+  ): readonly (readonly DOMPoint[])[] => {
+    const inside = pointsAt(ROUNDED_INSET_PX, text, matrix);
+    return pointsAt(EDGE_INSET_PX, text, matrix).map((point, index) => [
+      point,
+      ...inside.slice(index, index + 1),
+    ]);
+  };
   const outermostSvg = (element: SVGElement): SVGElement =>
     element.ownerSVGElement === null ? element : outermostSvg(element.ownerSVGElement);
   /** Whether the edge of the SVG cuts off this point, so that no letter shows there. */
   const isCutByImage = (text: SVGTextContentElement, { x, y }: DOMPoint): boolean => {
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
     const image = outermostSvg(text).getBoundingClientRect();
-    return x < image.left || x > image.right || y < image.top || y > image.bottom;
+    return x < image.left || x >= image.right || y < image.top || y >= image.bottom;
   };
   return { ...tools, isCutByImage, pointsOf };
 }
@@ -254,12 +274,15 @@ function backgroundTools(tools: PointTools) {
     const points = pointsOf(text, matrix);
     const found = new Map<string, Color>();
     let visible = 0;
-    for (const point of points) {
-      const stack = document.elementsFromPoint(point.x, point.y);
-      if (!stack.some((element) => text.contains(element))) {
-        if (isCutByImage(text, point)) continue;
+    for (const places of points) {
+      const reached = places
+        .map((point) => ({ point, stack: document.elementsFromPoint(point.x, point.y) }))
+        .find(({ stack }) => stack.some((element) => text.contains(element)));
+      if (reached === undefined) {
+        if (places.some((point) => isCutByImage(text, point))) continue;
         return CUT_OFF;
       }
+      const { point, stack } = reached;
       visible += 1;
       const canvas = [document.documentElement, document.body].filter(
         (element) => !stack.includes(element),

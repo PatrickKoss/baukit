@@ -1,0 +1,9 @@
+{"v":1,"model":"ArchiveHoldBack","seq":1,"clock":1,"node":"job","event":"Start","args":{},"state":{}}
+{"v":1,"model":"ArchiveHoldBack","seq":2,"clock":2,"node":"job","event":"Fail","args":{"chain":1},"state":{"ends":false}}
+{"v":1,"model":"ArchiveHoldBack","seq":3,"clock":3,"node":"job","event":"Fail","args":{"chain":2},"state":{"ends":false}}
+{"v":1,"model":"ArchiveHoldBack","seq":4,"clock":4,"node":"job","event":"Archive","args":{"chain":3},"state":{}}
+{"v":1,"model":"ArchiveHoldBack","seq":5,"clock":5,"node":"job","event":"Fail","args":{"chain":4},"state":{"ends":false}}
+{"v":1,"model":"ArchiveHoldBack","seq":6,"clock":6,"node":"job","event":"Fail","args":{"chain":5},"state":{"ends":false}}
+{"v":1,"model":"ArchiveHoldBack","seq":7,"clock":7,"node":"job","event":"Archive","args":{"chain":6},"state":{}}
+{"v":1,"model":"ArchiveHoldBack","seq":8,"clock":8,"node":"job","event":"Archive","args":{"chain":7},"state":{}}
+{"v":1,"model":"ArchiveHoldBack","seq":9,"clock":9,"node":"job","event":"NothingDue","args":{},"state":{}}

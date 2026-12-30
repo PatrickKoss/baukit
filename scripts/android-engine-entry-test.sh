@@ -26,8 +26,10 @@ readonly CHECKS=(
   endless-spinner
 )
 readonly DECIDING_CHECKS=(timers animation-frames)
-readonly SPINNER_ISSUE=https://github.com/aglose/apksim/issues/1272
-readonly SPINNER_ERROR="Maestro instrumentation could not be initialized"
+readonly APKSIM_TEXT_REASON="apksim breaks characters above U+FFFF between the app and Expo modules"
+readonly APKSIM_TEXT_RESULT="app: GET /result?sqlite failed: Error: \
+record prefix is exact and keeps the order of all IDs: The local database contains an invalid record.; \
+record prefix that ends with the last character: The local database contains an invalid record."
 
 scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$scripts/.." && pwd)"
@@ -111,6 +113,8 @@ start_apksim() {
     --volume "$flows:/test/flows:ro" \
     --volume "$scripts:/test/scripts:ro" \
     --workdir /tmp --entrypoint sleep "$image" infinity >/dev/null
+  bash "$repo/templates/mobile/mobile/scripts/qa/android-apksim-wifi.sh" \
+    "$container" "$image" --cgroup-parent "$BAUKIT_ENGINE_ENTRY_CGROUP_PARENT"
 }
 
 flow_on_apksim() {
@@ -120,7 +124,7 @@ flow_on_apksim() {
 }
 
 stop_apksim() {
-  in_own_session docker rm --force --volumes "$container" >/dev/null 2>&1 || true
+  in_own_session docker rm --force --volumes "$container" "$container-wifi" >/dev/null 2>&1 || true
 }
 
 finish() {
@@ -145,16 +149,22 @@ end_on_signals() {
 
 record() { echo "$1" | tee -a "$results/results.txt"; }
 
+last_result() { grep -F "app: GET /result?" "$1" | tail -n 1 || true; }
+
 run_check() {
-  local check="$1" server=answering note="" log="$results/$1.log"
+  local check="$1" server=answering log="$results/$1.log"
   [[ "$check" != endless-spinner ]] || server=silent
   if run_stoppable "flow_on_$engine" "$check" "$server" >"$log" 2>&1; then
-    passed+=("$check")
-    [[ "$engine:$check" != apksim:endless-spinner ]] || note=" (no longer fails, see $SPINNER_ISSUE)"
-    record "PASS $check$note"
-  elif [[ "$engine:$check" == apksim:endless-spinner ]] && grep -Fq "$SPINNER_ERROR" "$log"; then
+    if [[ "$engine:$check" == apksim:sqlite ]]; then
+      failed+=("$check")
+      record "FAIL $check (passes now, so remove its known failure: $APKSIM_TEXT_REASON)"
+    else
+      passed+=("$check")
+      record "PASS $check"
+    fi
+  elif [[ "$engine:$check" == apksim:sqlite && "$(last_result "$log")" == *"$APKSIM_TEXT_RESULT" ]]; then
     known+=("$check")
-    record "FAIL $check (known, $SPINNER_ISSUE, log $log)"
+    record "KNOWN $check ($APKSIM_TEXT_REASON, log $log)"
   else
     failed+=("$check")
     record "FAIL $check (log $log)"
