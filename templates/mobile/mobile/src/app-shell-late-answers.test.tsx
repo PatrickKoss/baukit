@@ -85,9 +85,13 @@ function Shown() {
   return <Text>{`${value.preferences.language} ${value.preferences.primary}`}</Text>;
 }
 
-function shell(subject: string | null) {
+function shell(subject: string | null, syncRevision?: number) {
   return (
-    <AppShell preferenceSubjectId={subject} telemetry={telemetry}>
+    <AppShell
+      preferenceSubjectId={subject}
+      {...(syncRevision === undefined ? {} : { syncRevision })}
+      telemetry={telemetry}
+    >
       <Shown />
     </AppShell>
   );
@@ -267,4 +271,31 @@ it('keeps a change that was saved while the read of the account failed', async (
 
   expect(screen.getByText(/^de /)).toBeTruthy();
   expect(mockLanguage).toBe('de');
+});
+
+it('keeps the saved last used color when a refresh answers during a save that then fails', async () => {
+  const view = await render(shell(plum.id, 1));
+  expect(await screen.findByText('en plum')).toBeTruthy();
+  expect(mockColors.primary).toBe('plum');
+
+  const write = holdWrite();
+  let saving: Promise<unknown> = Promise.resolve();
+  await act(async () => {
+    saving = app.updatePreferences({ primary: 'green' });
+    await waitTurns(20);
+  });
+
+  await mockRecords.put({ ...plum, language: 'de' });
+  await act(async () => {
+    await view.rerender(shell(plum.id, 2));
+    await waitTurns(20);
+  });
+
+  await act(async () => {
+    write.fail();
+    await expect(saving).rejects.toThrow('the database is locked');
+  });
+
+  expect(screen.getByText('de plum')).toBeTruthy();
+  expect(mockColors.primary).toBe('plum');
 });
