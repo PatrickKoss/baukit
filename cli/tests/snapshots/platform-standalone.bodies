@@ -3720,7 +3720,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
 
 REVOKE ALL ON _sqlx_migrations FROM snapshot_app_app;
 
-=== 828 backend/migrations/0046_platform.sql
+=== 828 backend/migrations/0045_platform.sql
 -- Independent of peer-link tables. Copy into the product's forward migrations.
 CREATE TABLE platform_inbound_receipts (
     event_id text PRIMARY KEY,
@@ -5025,7 +5025,7 @@ schema = "backend/openapi.json"
 consumers = ["generated/openapi.d.ts"]
 
 [platform]
-migration = "backend/migrations/0046_platform.sql"
+migration = "backend/migrations/0045_platform.sql"
 
 [gitops]
 domain = "lab.example.com"
@@ -6574,6 +6574,89 @@ PATH="$BAUKIT_TOOLS_DIR/bin:$PATH" cargo run --quiet --locked \
   --manifest-path "$BAUKIT_ROOT/cli/Cargo.toml" --bin baukit -- \
   release check --root "$repo_root" --baukit-root "$BAUKIT_ROOT" \
   ${BAUKIT_REGISTRY_ADDRESS:+--registry-address "$BAUKIT_REGISTRY_ADDRESS"} "$@"
+
+=== 3230 scripts/contract-breaking.test.py
+#!/usr/bin/env python3
+
+import importlib.util
+import sys
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).parent))
+SPEC = importlib.util.spec_from_file_location(
+    "contract_breaking", Path(__file__).with_name("contract-breaking.py")
+)
+contract = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = contract
+SPEC.loader.exec_module(contract)
+
+DROPPED = (
+    "error at released.json, in API GET /items removed the required property `items/name` "
+    "from the response with the `200` status [response-required-property-removed]."
+)
+WAIVER = {
+    "id": "response-required-property-removed",
+    "operation": "GET /items",
+    "reason": "no client reads name since the 0.4 web release",
+    "date": "2026-12-11",
+}
+
+
+class VerdictTest(unittest.TestCase):
+    def test_a_dropped_field_reports_and_passes_during_0x(self) -> None:
+        lines, status = contract.verdict([DROPPED], {}, "0.3.0")
+        self.assertEqual(status, 0)
+        self.assertIn(f"breaking {DROPPED}", lines)
+
+    def test_a_dropped_field_fails_once_the_product_is_live(self) -> None:
+        lines, status = contract.verdict([DROPPED], {"release": {"live": True}}, "0.3.0")
+        self.assertEqual(status, 1)
+        self.assertIn("[release] live is set", lines[-1])
+
+    def test_a_dropped_field_fails_from_1_0(self) -> None:
+        _, status = contract.verdict([DROPPED], {}, "1.0.0")
+        self.assertEqual(status, 1)
+
+    def test_a_waiver_lets_a_live_product_pass(self) -> None:
+        manifest = {"release": {"live": True}, "openapi": {"breaking_waivers": [WAIVER]}}
+        lines, status = contract.verdict([DROPPED], manifest, "1.2.0")
+        self.assertEqual(status, 0)
+        self.assertTrue(lines[0].startswith("waived (2026-12-11: no client reads name"))
+
+    def test_a_waiver_for_another_operation_does_not_cover_the_change(self) -> None:
+        other = {**WAIVER, "operation": "GET /orders"}
+        manifest = {"release": {"live": True}, "openapi": {"breaking_waivers": [other]}}
+        _, status = contract.verdict([DROPPED], manifest, "0.3.0")
+        self.assertEqual(status, 1)
+
+    def test_a_waiver_without_reason_or_date_is_refused(self) -> None:
+        for broken in ({**WAIVER, "reason": " "}, {**WAIVER, "date": "soon"}):
+            with self.assertRaises(SystemExit):
+                contract.waivers({"openapi": {"breaking_waivers": [broken]}})
+
+    def test_no_changes_pass(self) -> None:
+        self.assertEqual(contract.verdict([], {"release": {"live": True}}, "2.0.0")[1], 0)
+
+
+class NamedSidesTest(unittest.TestCase):
+    def test_both_sides_print_without_absolute_paths(self) -> None:
+        released = Path("work") / "released.json"
+        line = (
+            f"error at {released}, in API GET /items removed `name` "
+            f"(working tree {contract.ROOT / 'backend/openapi.json'})"
+        )
+        named = contract.with_named_sides(line, released, "v1.2.0", "backend/openapi.json")
+        self.assertEqual(
+            named,
+            "error at v1.2.0:backend/openapi.json, in API GET /items removed `name` "
+            "(working tree backend/openapi.json)",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
 
 === 2509 scripts/docker-retry.sh
 #!/usr/bin/env bash
@@ -9609,16 +9692,16 @@ add_header Referrer-Policy "no-referrer" always;
   "packageManager": "pnpm@12.30.1"
 }
 
-=== 359 web/pnpm-workspace.yaml
+=== 433 web/pnpm-workspace.yaml
 packages:
   - .
 
 overrides:
-  'eslint-plugin-jsx-a11y>eslint:peer': '10'
-  'eslint-plugin-react-native-a11y>eslint:peer': '10'
   cross-spawn@7: 7.1.2
-  glob@13: 14.0.7
-  glob@14: 14.0.7
+  glob@13: 14.0.9
+  glob@14: 14.0.9
+  js-yaml@3: 3.15.3
+  js-yaml@4: 4.3.3
   minimatch@10: 11.0.30
   minimatch@11: 11.0.30
   node-forge@1: 1.5.0
@@ -9626,8 +9709,13 @@ overrides:
   semver@6: 6.3.2
   semver@7: 7.8.6
   terser@5: 5.51.4
-  ws@7: 7.5.14
-  ws@8: 8.23.1
+  ws@7: 7.5.15
+  ws@8: 8.23.4
+
+peerDependencyRules:
+  allowedVersions:
+    'eslint-plugin-jsx-a11y>eslint': '10'
+    'eslint-plugin-react-native-a11y>eslint': '10'
 
 === 530 web/public/.well-known/security.txt
 # RFC 9116 security contact for snapshot-app. `baukit check security-txt` fails 30 days

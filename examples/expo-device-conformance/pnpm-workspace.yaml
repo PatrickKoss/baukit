@@ -9,12 +9,12 @@ overrides:
   '@baukit/async': file:../../typescript/packages/async
   '@baukit/localization-core': file:../../typescript/packages/localization-core
   '@baukit/type-guards': file:../../typescript/packages/type-guards
-  glob@^13: ^14.0.7
+  glob@^13: ^14.0.9
   minimatch@^10: ^11.0.30
   minimatch@^11: ^11.0.30
   terser@^5: ^5.51.4
-  ws@^7: ^7.5.14
-  ws@^8: ^8.23.1
+  ws@^7: ^7.5.15
+  ws@^8: ^8.23.4
   node-forge@^1: ^1.5.0
   plist@^3: 5.2.2
   semver@^6: ^6.3.2

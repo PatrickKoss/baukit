@@ -4966,33 +4966,6 @@ ALTER TABLE IF EXISTS api_tokens
     ADD COLUMN IF NOT EXISTS resources JSONB NOT NULL DEFAULT '{}'
     CHECK (jsonb_typeof(resources) = 'object');
 
-=== 1255 backend/migrations/0045_baukit_auth_erased_sessions.sql
--- Reference schema for the browser sessions that ended because their profile was erased, which
--- baukit-auth's browser session backend reads. Copy it after 0002_baukit_auth_browser_sessions.sql.
---
--- erase_profile_browser_sessions keeps a row for each cookie that a browser may still send, so that
--- its next refresh answers profile_erased. A row holds two random ids and SHA-256 of the random
--- cookie secret, and names neither a subject nor a profile. expires_at is the earlier
--- one of the idle end and the absolute end of the session. The purge deletes the row after that.
-
-SET lock_timeout = '5s';
-SET statement_timeout = '1min';
-
-CREATE TABLE IF NOT EXISTS baukit_auth_erased_sessions (
-    id UUID PRIMARY KEY,
-    family_id UUID NOT NULL,
-    secret_hash BYTEA NOT NULL CHECK (octet_length(secret_hash) = 32),
-    expires_at TIMESTAMPTZ NOT NULL
-);
-
-COMMENT ON TABLE baukit_auth_erased_sessions IS
-    'Cookies of browser sessions that a profile erasure ended; secret_hash is SHA-256 of the cookie secret';
-
-CREATE INDEX IF NOT EXISTS baukit_auth_erased_sessions_family_idx
-    ON baukit_auth_erased_sessions (family_id);
-CREATE INDEX IF NOT EXISTS baukit_auth_erased_sessions_expires_at_idx
-    ON baukit_auth_erased_sessions (expires_at);
-
 === 421 backend/permissions.json
 {
   "permissions": [
@@ -5019,7 +4992,7 @@ CREATE INDEX IF NOT EXISTS baukit_auth_erased_sessions_expires_at_idx
   "version": 1
 }
 
-=== 1426 backend/tests/browser_session_erasure.rs
+=== 1221 backend/tests/browser_session_erasure.rs
 use std::error::Error;
 
 use baukit_erasure::ProductErasure as _;
@@ -5057,11 +5030,6 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
             .fetch_all(&pool)
             .await?;
     assert_eq!(subjects, [KEPT]);
-    let told_of_the_erasure: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM baukit_auth_erased_sessions")
-            .fetch_one(&pool)
-            .await?;
-    assert_eq!(told_of_the_erasure, 2);
     Ok(())
 }
 
@@ -9466,7 +9434,7 @@ function withVariantBadge(config) {
 module.exports = withVariantBadge;
 module.exports.badgedIcon = badgedIcon;
 
-=== 555 mobile/pnpm-workspace.yaml
+=== 629 mobile/pnpm-workspace.yaml
 allowBuilds:
   core-js: false
 
@@ -9477,12 +9445,12 @@ catalog:
 
 overrides:
   '@react-native/metro-config': 0.86.3
-  'eslint-plugin-jsx-a11y>eslint:peer': '10'
-  'eslint-plugin-react-native-a11y>eslint:peer': '10'
   expo-constants: 'catalog:'
   cross-spawn@7: 7.1.2
-  glob@13: 14.0.7
-  glob@14: 14.0.7
+  glob@13: 14.0.9
+  glob@14: 14.0.9
+  js-yaml@3: 3.15.3
+  js-yaml@4: 4.3.3
   minimatch@10: 11.0.30
   minimatch@11: 11.0.30
   node-forge@1: 1.5.0
@@ -9492,9 +9460,14 @@ overrides:
   semver@6: 6.3.2
   semver@7: 7.8.6
   terser@5: 5.51.4
-  ws@7: 7.5.14
-  ws@8: 8.23.1
+  ws@7: 7.5.15
+  ws@8: 8.23.4
   react-dom: 19.2.3
+
+peerDependencyRules:
+  allowedVersions:
+    'eslint-plugin-jsx-a11y>eslint': '10'
+    'eslint-plugin-react-native-a11y>eslint': '10'
 
 === 2051 mobile/privacy-manifest.json
 {
@@ -11524,26 +11497,6 @@ python3 scripts/qa/maestro-waits.py "${flows[@]}" > /dev/null || status=1
 printf '%s\0' "${flows[@]}" |
   xargs -0 -n 1 -P "${BAUKIT_GATE_WORKERS:-2}" bash scripts/qa/maestro-lint.sh --syntax || status=1
 exit "$status"
-
-=== 1007 mobile/scripts/qa/module-tests.init.gradle
-// Adds the task :testLocalModules, which runs the debug unit tests of the Expo modules that
-// BAUKIT_QA_UNIT_TEST_MODULES names by their folders below mobile/. `expo prebuild` generates the
-// project that links them, so the task cannot live in a build file.
-def modules = System.getenv('BAUKIT_QA_UNIT_TEST_MODULES').tokenize()
-
-gradle.projectsLoaded { build ->
-  if (build.gradle.parent != null) return
-  def mobile = build.rootProject.projectDir.canonicalFile.parentFile
-  def projects = build.rootProject.allprojects.collectEntries { [it.projectDir.canonicalFile, it.path] }
-  def unlinked = modules.findAll { !projects.containsKey(new File(mobile, "$it/android")) }
-  if (unlinked) {
-    throw new GradleException("qa: Expo does not link ${unlinked.join(', ')} for Android; "
-      + 'check platforms in its expo-module.config.json')
-  }
-  build.rootProject.tasks.register('testLocalModules') {
-    dependsOn modules.collect { "${projects[new File(mobile, "$it/android")]}:testDebugUnitTest" }
-  }
-}
 
 === 434 mobile/scripts/qa/native-jobs.init.gradle
 def nativeJobs = System.getenv('BAUKIT_QA_NATIVE_JOBS')
@@ -14510,7 +14463,7 @@ export function useLinksAfterDeletion(
   }, []);
 }
 
-=== 1941 mobile/src/local-data-blocked.test.tsx
+=== 1822 mobile/src/local-data-blocked.test.tsx
 import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import TodayScreen from '../app/(tabs)/index';
@@ -14538,35 +14491,28 @@ jest.mock('./theme', () => {
 });
 
 beforeEach(async () => {
-  mockRetry.mockClear();
   await initializeI18n('en');
 });
 
-it.each(['initialization-failed', 'unfinished-erasure-failed'])(
-  'opens local data again on request after %s',
-  async (reason) => {
-    mockReason = reason;
-    await render(<TodayScreen />);
-    expect(screen.getByText('Could not open your local data.')).toBeOnTheScreen();
+it('opens local data again on request after it could not be opened', async () => {
+  mockReason = 'initialization-failed';
+  await render(<TodayScreen />);
+  expect(screen.getByText('Could not open your local data.')).toBeOnTheScreen();
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
 
-    expect(mockRetry).toHaveBeenCalledTimes(1);
-  },
-);
+  expect(mockRetry).toHaveBeenCalledTimes(1);
+});
 
-it.each(['identity-mismatch', 'account-erasure-failed'])(
-  'offers no retry after %s',
-  async (reason) => {
-    mockReason = reason;
-    await render(<TodayScreen />);
+it('offers no retry for data of another account', async () => {
+  mockReason = 'identity-mismatch';
+  await render(<TodayScreen />);
 
-    expect(screen.getByText(/Local data is blocked/u)).toBeOnTheScreen();
-    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
-  },
-);
+  expect(screen.getByText(/Local data is blocked/u)).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
 
-=== 1177 mobile/src/local-data-failure.ts
+=== 783 mobile/src/local-data-failure.ts
 import type {
   ClosableScopedPersistence,
   ScopedPersistenceLifecycleState,
@@ -14589,17 +14535,123 @@ export function reportLocalDataFailure(
   });
 }
 
-/** Reports that a new list of accounts replaced a damaged one. */
-export function reportDamagedRegistry(
-  error: Error,
-  telemetry: Pick<TelemetryClient, 'captureError'>,
-): void {
-  reportStorageFailure(telemetry, {
-    message:
-      'The list of accounts was damaged and is replaced. Marks of unfinished deletions are lost.',
-    error,
-    componentName: 'local data registry',
-  });
+=== 4017 mobile/src/local-data.ts
+import {
+  createContext,
+  createElement,
+  type PropsWithChildren,
+  useCallback,
+  useContext,
+  useEffect,
+  type ReactElement,
+} from 'react';
+import * as Crypto from 'expo-crypto';
+import { ignoreFailure } from '@baukit/async';
+import type {
+  OpenScopedPersistenceContext,
+  TransactionalStorageStore,
+} from '@baukit/data-contracts';
+import {
+  type PersistenceSession,
+  type SessionPersistence,
+  useSessionPersistence,
+} from '@baukit/data-contracts/react';
+
+import { type Item, telemetry } from './api';
+import { loadAnalytics } from './analytics';
+import { loadAccountConsent } from './consent';
+import { createProductPersistenceLifecycle } from './persistence-lifecycle';
+import { otherErasures } from './erased-profiles';
+import { profileErasureMarker } from './erasure-marker';
+import { forgetErasureRequest } from './erasure-request';
+import { reportLocalDataFailure } from './local-data-failure';
+import { deletePartition, openPartition, partitionRegistry } from './partition-storage';
+import { openAppPreferenceStore } from './record-store';
+import { eraseSuiteConnection } from './suite-connection';
+import { UnansweredErasureContext } from './unanswered-erasure-context';
+
+function digest(value: string): Promise<string> {
+  return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, value);
+}
+
+async function erasePreferences(profileId: string): Promise<void> {
+  const store = await openAppPreferenceStore();
+  try {
+    await store.records.delete(profileId);
+  } finally {
+    await store.close();
+  }
+}
+
+async function erasePartition({ subject, storeName }: OpenScopedPersistenceContext): Promise<void> {
+  const results = await Promise.allSettled([
+    deletePartition(storeName).then(async () => {
+      (await loadAccountConsent()).forget(subject);
+    }),
+    erasePreferences(subject),
+    eraseSuiteConnection(subject),
+  ]);
+  const failure = results.find((result) => result.status === 'rejected');
+  if (failure !== undefined) throw failure.reason;
+  await forgetErasureRequest(subject);
+}
+
+const localDataLifecycle = createProductPersistenceLifecycle<TransactionalStorageStore<Item>>({
+  registry: partitionRegistry,
+  digest,
+  erasureMarker: profileErasureMarker,
+  erase: erasePartition,
+  open: ({ storeName }) => openPartition(storeName),
+  resetUserScopedState: async () => {
+    const analytics = await loadAnalytics();
+    analytics.reset();
+  },
+});
+
+export interface AuthenticatedLocalData extends SessionPersistence<
+  TransactionalStorageStore<Item>
+> {
+  /** Opens the partition again after it failed with "initialization-failed". */
+  readonly retry: () => void;
+}
+
+const AuthenticatedLocalDataContext = createContext<AuthenticatedLocalData | undefined>(undefined);
+
+type AuthenticatedLocalDataProviderProps = PropsWithChildren<PersistenceSession>;
+
+/** Retain is the generated default; see docs/local-data-retention.md. */
+export function AuthenticatedLocalDataProvider({
+  children,
+  ...session
+}: AuthenticatedLocalDataProviderProps): ReactElement {
+  const localData = useSessionPersistence(localDataLifecycle, { ...session, otherErasures });
+  useEffect(() => {
+    reportLocalDataFailure(localData.state, telemetry);
+  }, [localData.state]);
+  const { profileId, account } = session;
+  const retry = useCallback(() => {
+    if (profileId === undefined) return;
+    void ignoreFailure(
+      localDataLifecycle.selectSubject(profileId, account),
+      'the lifecycle state shows the failure',
+    );
+  }, [account, profileId]);
+  const value = { ...localData, retry };
+  return createElement(
+    AuthenticatedLocalDataContext.Provider,
+    { value },
+    createElement(UnansweredErasureContext.Provider, { value: localData }, children),
+  );
+}
+
+export function useAuthenticatedLocalData(): AuthenticatedLocalData {
+  const localData = useContext(AuthenticatedLocalDataContext);
+  if (localData === undefined) {
+    throw new Error(
+      'useAuthenticatedLocalData must be used within AuthenticatedLocalDataProvider.',
+    );
+  }
+  return localData;
 }
 
 === 1192 mobile/src/localization/catalogs.test.ts
@@ -15067,7 +15119,7 @@ export function deletePartition(storeName: string): Promise<void> {
   );
 }
 
-=== 2310 mobile/src/permissions/access-fields.tsx
+=== 2186 mobile/src/permissions/access-fields.tsx
 import type { ReactElement } from 'react';
 import {
   usablePermissions,
@@ -15105,11 +15157,10 @@ export function AccessFields({
   readonly permissionsError: string;
 }): ReactElement {
   const saved = { ...form, permissions: usablePermissions(known, form) };
-  const isPermissionMissing = saved.permissions.length === 0 || isRefused('permissions');
   return (
     <>
       <PermissionFields
-        error={isPermissionMissing ? errorOf('permissions', permissionsError) : undefined}
+        error={errorOf('permissions', permissionsError)}
         held={credential?.permissions ?? []}
         known={known}
         onChange={(permissions) => {
@@ -15202,12 +15253,12 @@ it('takes the first tap on a button while the keyboard is open', () => {
   });
 });
 
-=== 2963 mobile/src/permissions/account-page.tsx
+=== 3011 mobile/src/permissions/account-page.tsx
 import { useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Platform, Text, View } from 'react-native';
+import { Platform, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useRouteHeadingFocus } from '@baukit/a11y-core';
-import { KeyboardAwareScrollView, KeyboardAwareView } from '@baukit/a11y-core/native';
+import { keyboardAwareScrollProps, KeyboardAwareView } from '@baukit/a11y-core/native';
 import { useGoUp } from '@baukit/navigation/expo-router';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15264,7 +15315,11 @@ export function AccountPage({
   useFocusEffect(useRouteHeadingFocus(heading, true));
   return (
     <KeyboardAwareView style={[styles.screen, { paddingBottom: bottom }]} testID="account-page">
-      <KeyboardAwareScrollView contentContainerStyle={styles.page} testID="account-page-scroll">
+      <ScrollView
+        {...keyboardAwareScrollProps}
+        contentContainerStyle={styles.page}
+        testID="account-page-scroll"
+      >
         <Text
           accessibilityRole="header"
           ref={heading}
@@ -15276,7 +15331,7 @@ export function AccountPage({
         <Text style={styles.text}>{intro}</Text>
         <SettingsButton />
         <ConfirmedAccount key={subject}>{children}</ConfirmedAccount>
-      </KeyboardAwareScrollView>
+      </ScrollView>
     </KeyboardAwareView>
   );
 }
@@ -17556,16 +17611,145 @@ export const parseHeldPage: (value: unknown) => HeldPage | null = createHeldRout
   { storage: ROUTE_STORAGE, keepQuery: SIGN_IN_QUERY, secretQuery: SIGN_IN_SECRETS },
 );
 
-=== 1674 mobile/src/screen-marker.tsx
+=== 4013 mobile/src/screen-marker.test.tsx
+import { act, render } from '@testing-library/react-native';
+import { type ReactNode, useEffect, useState } from 'react';
+import { Linking, Platform, Text } from 'react-native';
+import { ExpoRoot, Redirect, Slot, Stack } from 'expo-router';
+import { renderRouter, screen } from 'expo-router/testing-library';
+
+import { ThemedErrorBoundary } from './app-status';
+import { initializeI18n } from './localization/i18n';
+import { PRODUCT_NAME } from './product';
+import { ScreenMarker } from './screen-marker';
+
+jest.mock('./theme', () => {
+  const theme = jest.requireActual<typeof import('./theme')>('./theme');
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
+});
+
+const telemetry = { captureError: jest.fn(() => Promise.resolve()) };
+
+beforeEach(async () => {
+  await initializeI18n('en');
+});
+
+function Root() {
+  return (
+    <ThemedErrorBoundary telemetry={telemetry}>
+      <Slot />
+      <ScreenMarker />
+    </ThemedErrorBoundary>
+  );
+}
+
+function Broken(): never {
+  throw new Error('broken screen');
+}
+
+const routes = {
+  _layout: Root,
+  index: () => <Text>Home</Text>,
+  'workspace/items': () => <Text>Items</Text>,
+  moved: () => <Redirect href="/" />,
+  broken: Broken,
+};
+
+it('names the open route', async () => {
+  await renderRouter(routes, { initialUrl: '/workspace/items' });
+  expect(screen.getByTestId('screen</workspace/items>')).toBeTruthy();
+});
+
+it('cannot be selected by an id equal to the last route segment', async () => {
+  await renderRouter(routes, { initialUrl: '/workspace/items' });
+  expect(screen.getByTestId(/^screen/)).toBeTruthy();
+  // Maestro's id filter: regex.matches(id) || regex.matches(id.substringAfterLast('/'))
+  expect(screen.queryByTestId(/(^|\/)items$/)).toBeNull();
+});
+
+it('covers the screen, where Maestro on Android finds it', async () => {
+  await renderRouter(routes, { initialUrl: '/' });
+  expect(screen.getByTestId('screen</>')).toHaveStyle({
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    pointerEvents: 'none',
+  });
+});
+
+it('names the target of a redirect', async () => {
+  await renderRouter(routes, { initialUrl: '/moved' });
+  expect(await screen.findByTestId('screen</>')).toBeTruthy();
+  expect(screen.queryByTestId('screen</moved>')).toBeNull();
+});
+
+it('is gone when the screen throws', async () => {
+  const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  await renderRouter(routes, { initialUrl: '/broken' });
+  consoleError.mockRestore();
+  expect(await screen.findByText('Something went wrong')).toBeTruthy();
+  expect(screen.queryByTestId('screen</broken>')).toBeNull();
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+let openGate = (): void => undefined;
+
+function Gate({ children }: { readonly children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    openGate = () => {
+      setOpen(true);
+    };
+  }, []);
+  return open ? children : null;
+}
+
+const gatedRoutes: Record<string, { readonly default: () => ReactNode }> = {
+  './_layout.tsx': {
+    default: () => (
+      <>
+        <Stack layout={({ children }) => <Gate>{children}</Gate>} />
+        <ScreenMarker />
+      </>
+    ),
+  },
+  './index.tsx': { default: () => <Text>Home</Text> },
+  './workspace/items.tsx': { default: () => <Text>Items</Text> },
+};
+
+it('names the route of an Android link that started the app once its screen shows', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  jest.spyOn(Linking, 'getInitialURL').mockResolvedValue(`${PRODUCT_NAME}:///workspace/items`);
+  const context = Object.assign((id: string) => gatedRoutes[id], {
+    keys: () => Object.keys(gatedRoutes),
+    resolve: (id: string) => id,
+    id: 'app',
+  });
+  await render(<ExpoRoot context={context} />);
+  await screen.findByTestId(/^screen</);
+
+  await act(() => {
+    openGate();
+  });
+
+  expect(await screen.findByText('Items')).toBeTruthy();
+  expect(await screen.findByTestId('screen</workspace/items>')).toBeTruthy();
+});
+
+=== 1457 mobile/src/screen-marker.tsx
 import { type ReactElement, useEffect, useReducer } from 'react';
 import { useNavigationContainerRef, usePathname } from 'expo-router';
-import { Platform, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 /**
  * Names the open route to Maestro. It covers the screen without taking touches: Maestro on Android does not list a
  * 1-point marker in the corner, nor a view with zero opacity. Maestro also matches an `id` against the text after the
  * last `/`, so the id ends in `>` to keep `id: sign-in` from selecting the marker of the `/sign-in` route.
- * In a browser it has no size, because axe measures no contrast of text below another element.
  *
  * Expo Router learns the route of an Android link that started the app only when its screen renders, and does not
  * update `usePathname` then (`setFocusedState` in
@@ -17574,10 +17758,7 @@ import { Platform, StyleSheet, View } from 'react-native';
  */
 export function ScreenMarker(): ReactElement {
   useRenderWithOpenScreen();
-  const size = Platform.OS === 'web' ? undefined : styles.cover;
-  return (
-    <View collapsable={false} style={[styles.marker, size]} testID={`screen<${usePathname()}>`} />
-  );
+  return <View collapsable={false} style={styles.marker} testID={`screen<${usePathname()}>`} />;
 }
 
 function useRenderWithOpenScreen(): void {
@@ -17587,8 +17768,7 @@ function useRenderWithOpenScreen(): void {
 }
 
 const styles = StyleSheet.create({
-  marker: { position: 'absolute', pointerEvents: 'none' },
-  cover: StyleSheet.absoluteFill,
+  marker: { ...StyleSheet.absoluteFill, pointerEvents: 'none' },
 });
 
 === 717 mobile/src/screen-styles.test.ts
@@ -18346,7 +18526,7 @@ export const signInAdapter: SignInAdapter = {
   client: nativeClient(),
 };
 
-=== 3886 mobile/src/sign-in/port.ts
+=== 3807 mobile/src/sign-in/port.ts
 import type {
   AuthorizationFailureReason,
   ClearSessionOptions,
@@ -18406,10 +18586,9 @@ export interface SignInClient {
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;
   /**
    * Tells once about each distinct failure that the client hides behind its retries and that neither the
-   * network nor a sign-out explains. The error holds no message of the provider. A client without it says
-   * `undefined`, so that a wrapper cannot forget to pass it on.
+   * network nor a sign-out explains. The error holds no message of the provider. The web build has none.
    */
-  readonly subscribeFailure: ((listener: (failure: Error) => void) => () => void) | undefined;
+  readonly subscribeFailure?: (listener: (failure: Error) => void) => () => void;
   /**
    * Tells that another tab signed in another account. The session of the one before is over then.
    * `restore` loads the next one and rejects like `initialize`. Only the web build has it.
@@ -19242,7 +19421,7 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 3998 mobile/src/theme-provider.test.tsx
+=== 4063 mobile/src/theme-provider.test.tsx
 import { act, render, screen } from '@testing-library/react-native';
 import { NavigationBar } from 'expo-navigation-bar';
 import { Appearance, Platform, Text } from 'react-native';
@@ -19250,6 +19429,8 @@ import { Appearance, Platform, Text } from 'react-native';
 import type { ThemePreference } from './app-preferences';
 import { defaultAppearance } from './settings/appearance';
 import { AppThemeProvider, useTheme } from './theme';
+
+jest.unmock('react-native/Libraries/Utilities/useColorScheme');
 
 type Look = 'light' | 'dark';
 
@@ -19881,28 +20062,88 @@ PATH="$BAUKIT_TOOLS_DIR/bin:$PATH" cargo run --quiet --locked \
   release check --root "$repo_root" --baukit-root "$BAUKIT_ROOT" \
   ${BAUKIT_REGISTRY_ADDRESS:+--registry-address "$BAUKIT_REGISTRY_ADDRESS"} "$@"
 
-=== 1025 scripts/ci-java.sh
-#!/usr/bin/env bash
-set -euo pipefail
+=== 3230 scripts/contract-breaking.test.py
+#!/usr/bin/env python3
 
-[[ "${GITHUB_ACTIONS:-}" == "true" ]] || { echo "ci-java.sh only runs on GitHub-hosted runners" >&2; exit 2; }
-[[ "$(uname -sm)" == "Linux x86_64" ]] || { echo "ci-java.sh only knows the Linux x86_64 build" >&2; exit 2; }
+import importlib.util
+import sys
+import unittest
+from pathlib import Path
 
-build="25.0.4.1+1"
-sha256="dbb698396d478e7fa2b1e50f4103324b2a99b90569ee27c33f2261f9215cf41e"
-url="https://github.com/adoptium/temurin25-binaries/releases/download/jdk-${build/+/%2B}/OpenJDK25U-jdk_x64_linux_hotspot_${build/+/_}.tar.gz"
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).parent))
+SPEC = importlib.util.spec_from_file_location(
+    "contract_breaking", Path(__file__).with_name("contract-breaking.py")
+)
+contract = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = contract
+SPEC.loader.exec_module(contract)
 
-archive="${RUNNER_TEMP:?}/temurin.tar.gz"
-java_home="$RUNNER_TEMP/temurin-$build"
-curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output "$archive" "$url"
-echo "$sha256  $archive" | sha256sum --check --strict -
+DROPPED = (
+    "error at released.json, in API GET /items removed the required property `items/name` "
+    "from the response with the `200` status [response-required-property-removed]."
+)
+WAIVER = {
+    "id": "response-required-property-removed",
+    "operation": "GET /items",
+    "reason": "no client reads name since the 0.4 web release",
+    "date": "2026-12-11",
+}
 
-mkdir -p "$java_home"
-tar --extract --gzip --file "$archive" --directory "$java_home" --strip-components 1
-rm -f "$archive"
-grep -Fqx "JAVA_RUNTIME_VERSION=\"$build-LTS\"" "$java_home/release"
-echo "JAVA_HOME=$java_home" >> "${GITHUB_ENV:?}"
-echo "$java_home/bin" >> "${GITHUB_PATH:?}"
+
+class VerdictTest(unittest.TestCase):
+    def test_a_dropped_field_reports_and_passes_during_0x(self) -> None:
+        lines, status = contract.verdict([DROPPED], {}, "0.3.0")
+        self.assertEqual(status, 0)
+        self.assertIn(f"breaking {DROPPED}", lines)
+
+    def test_a_dropped_field_fails_once_the_product_is_live(self) -> None:
+        lines, status = contract.verdict([DROPPED], {"release": {"live": True}}, "0.3.0")
+        self.assertEqual(status, 1)
+        self.assertIn("[release] live is set", lines[-1])
+
+    def test_a_dropped_field_fails_from_1_0(self) -> None:
+        _, status = contract.verdict([DROPPED], {}, "1.0.0")
+        self.assertEqual(status, 1)
+
+    def test_a_waiver_lets_a_live_product_pass(self) -> None:
+        manifest = {"release": {"live": True}, "openapi": {"breaking_waivers": [WAIVER]}}
+        lines, status = contract.verdict([DROPPED], manifest, "1.2.0")
+        self.assertEqual(status, 0)
+        self.assertTrue(lines[0].startswith("waived (2026-12-11: no client reads name"))
+
+    def test_a_waiver_for_another_operation_does_not_cover_the_change(self) -> None:
+        other = {**WAIVER, "operation": "GET /orders"}
+        manifest = {"release": {"live": True}, "openapi": {"breaking_waivers": [other]}}
+        _, status = contract.verdict([DROPPED], manifest, "0.3.0")
+        self.assertEqual(status, 1)
+
+    def test_a_waiver_without_reason_or_date_is_refused(self) -> None:
+        for broken in ({**WAIVER, "reason": " "}, {**WAIVER, "date": "soon"}):
+            with self.assertRaises(SystemExit):
+                contract.waivers({"openapi": {"breaking_waivers": [broken]}})
+
+    def test_no_changes_pass(self) -> None:
+        self.assertEqual(contract.verdict([], {"release": {"live": True}}, "2.0.0")[1], 0)
+
+
+class NamedSidesTest(unittest.TestCase):
+    def test_both_sides_print_without_absolute_paths(self) -> None:
+        released = Path("work") / "released.json"
+        line = (
+            f"error at {released}, in API GET /items removed `name` "
+            f"(working tree {contract.ROOT / 'backend/openapi.json'})"
+        )
+        named = contract.with_named_sides(line, released, "v1.2.0", "backend/openapi.json")
+        self.assertEqual(
+            named,
+            "error at v1.2.0:backend/openapi.json, in API GET /items removed `name` "
+            "(working tree backend/openapi.json)",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
 
 === 2509 scripts/docker-retry.sh
 #!/usr/bin/env bash
@@ -22799,62 +23040,6 @@ export const stack = keycloakStack({
   webClientId: `${PRODUCT_NAME}-web`,
 });
 
-=== 2263 web/e2e/stack/lost-deletion.spec.ts
-import { randomUUID } from 'node:crypto';
-
-import { recordIssuedTokens } from '@baukit/auth-node/session-testing';
-import { isRecord, isString } from '@baukit/type-guards';
-import { expect, test, type Page } from '@playwright/test';
-
-import { PRODUCT_NAME } from '../../src/product';
-import { apiUrl, refreshUrl, signedIn, signInButton, signInNewUser } from './session';
-
-const REGISTRY_KEY = `${PRODUCT_NAME}:local-data-registry:v1`;
-
-/** Signs a new user in and returns them with the access token and the profile of their session. */
-async function openAccount(page: Page) {
-  const issuedTokens = recordIssuedTokens(page.context(), apiUrl);
-  const user = await signInNewUser(page);
-  const headers = { authorization: `Bearer ${(await issuedTokens()).at(-1) ?? ''}` };
-  const response = await page.request.get(`${apiUrl}/me`, { headers });
-  const profile: unknown = await response.json();
-  if (!isRecord(profile) || !isString(profile['id'])) throw new Error('the profile has no id');
-  return { user, headers, profileId: profile['id'] };
-}
-
-function registry(page: Page): Promise<string> {
-  return page.evaluate((key) => localStorage.getItem(key) ?? '', REGISTRY_KEY);
-}
-
-test('a browser that heard nothing of the deletion deletes its data at the next start', async ({
-  browser,
-  page,
-}) => {
-  const other = await browser.newPage();
-  const { user: otherUser, profileId: otherProfile } = await openAccount(other);
-  const { headers, profileId } = await openAccount(page);
-  await expect.poll(() => registry(page)).toContain(profileId);
-  await page.goto('about:blank');
-
-  const erased = await page.request.delete(`${apiUrl}/me`, {
-    headers: { ...headers, 'idempotency-key': `erase-${randomUUID()}` },
-  });
-  expect([200, 202]).toContain(erased.status());
-  const refusal = page.waitForResponse(refreshUrl);
-  await page.goto('/');
-
-  const answer = await refusal;
-  expect(answer.status()).toBe(401);
-  expect(await answer.text()).toContain('"profile_erased"');
-  await expect(signInButton(page)).toBeVisible();
-  await expect.poll(() => registry(page)).not.toContain(profileId);
-
-  await other.reload();
-  await expect(signedIn(other, otherUser)).toBeVisible();
-  expect(await registry(other)).toContain(otherProfile);
-  await other.close();
-});
-
 === 1794 web/e2e/stack/session.ts
 import { expect, type Locator, type Page } from '@playwright/test';
 import {
@@ -24418,7 +24603,7 @@ add_header Referrer-Policy "no-referrer" always;
   "packageManager": "pnpm@12.30.1"
 }
 
-=== 417 web/pnpm-workspace.yaml
+=== 491 web/pnpm-workspace.yaml
 packages:
   - .
 
@@ -24427,11 +24612,11 @@ allowBuilds:
   core-js: false
 
 overrides:
-  'eslint-plugin-jsx-a11y>eslint:peer': '10'
-  'eslint-plugin-react-native-a11y>eslint:peer': '10'
   cross-spawn@7: 7.1.2
-  glob@13: 14.0.7
-  glob@14: 14.0.7
+  glob@13: 14.0.9
+  glob@14: 14.0.9
+  js-yaml@3: 3.15.3
+  js-yaml@4: 4.3.3
   minimatch@10: 11.0.30
   minimatch@11: 11.0.30
   node-forge@1: 1.5.0
@@ -24439,8 +24624,13 @@ overrides:
   semver@6: 6.3.2
   semver@7: 7.8.6
   terser@5: 5.51.4
-  ws@7: 7.5.14
-  ws@8: 8.23.1
+  ws@7: 7.5.15
+  ws@8: 8.23.4
+
+peerDependencyRules:
+  allowedVersions:
+    'eslint-plugin-jsx-a11y>eslint': '10'
+    'eslint-plugin-react-native-a11y>eslint': '10'
 
 === 530 web/public/.well-known/security.txt
 # RFC 9116 security contact for snapshot-app. `baukit check security-txt` fails 30 days
@@ -25913,7 +26103,7 @@ describe('currentUser', () => {
   });
 });
 
-=== 2620 web/src/api.ts
+=== 2502 web/src/api.ts
 import {
   OriginCooldown,
   type AccountBoundFetch,
@@ -25944,9 +26134,6 @@ export interface CurrentUser {
 export const apiCooldown = new OriginCooldown({}, Date.now);
 
 export const telemetry = createAppTelemetry(apiBaseUrl);
-authClient.subscribeFailure?.((failure) => {
-  void telemetry.captureError(failure, { componentName: 'SignIn' });
-});
 
 const api = createAuthenticatedApiRuntime({
   auth: authClient,
@@ -27128,7 +27315,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 3085 web/src/identity-panel.tsx
+=== 3037 web/src/identity-panel.tsx
 import type { ReactElement } from 'react';
 
 import { DELETE_PROFILE_HREF } from './account-deletion-link';
@@ -27197,7 +27384,7 @@ function LocalDataBlocked({
 }: Pick<AuthSession, 'localData'>): ReactElement | null {
   const copy = useCatalog().account;
   if (state.status !== 'blocked') return null;
-  if (state.reason === 'initialization-failed' || state.reason === 'unfinished-erasure-failed') {
+  if (state.reason === 'initialization-failed') {
     return <LoadFailure onRetry={retry}>{copy.localDataNotOpened}</LoadFailure>;
   }
   return (
@@ -27221,12 +27408,11 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
   );
 }
 
-=== 3299 web/src/local-data.ts
+=== 2501 web/src/local-data.ts
 import { useCallback, useMemo } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { ignoreFailure } from '@baukit/async';
 import {
-  accountStores,
   type ScopedPersistenceLifecycleState,
   WebStorageScopedPersistenceRegistryStore,
 } from '@baukit/data-contracts';
@@ -27237,7 +27423,6 @@ import {
 } from '@baukit/data-contracts/react';
 
 import { analytics } from './analytics';
-import { telemetry } from './api';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { accountConsent } from './consent';
 import { PRODUCT_NAME } from './product';
@@ -27251,17 +27436,13 @@ const registry = new WebStorageScopedPersistenceRegistryStore(
   `${PRODUCT_NAME}:local-data-registry:v1`,
 );
 
-function reportDamagedRegistry(error: Error): void {
-  void telemetry.captureError(error, { componentName: 'local data registry' });
-}
-
 interface CachePartition {
   close(): Promise<void>;
 }
 
 export type LocalDataState = ScopedPersistenceLifecycleState<CachePartition>;
 export interface AuthenticatedLocalData extends SessionPersistence<CachePartition> {
-  /** Opens the partition again after "initialization-failed" or "unfinished-erasure-failed". */
+  /** Opens the partition again after it failed with "initialization-failed". */
   readonly retry: () => void;
 }
 
@@ -27270,49 +27451,25 @@ export function useAuthenticatedLocalData(
   session: PersistenceSession,
   queryClient: QueryClient,
 ): AuthenticatedLocalData {
-  const lifecycle = useMemo(() => {
-    const stores = accountStores([
-      {
-        name: 'query-cache',
-        signedOut: () => {
+  const lifecycle = useMemo(
+    () =>
+      createProductPersistenceLifecycle<CachePartition>({
+        registry,
+        erasureMarker: profileErasureMarker,
+        open: () => Promise.resolve({ close: () => Promise.resolve() }),
+        erase: async ({ subject }) => {
+          accountConsent.forget(subject);
           queryClient.clear();
+          await eraseSuiteConnection(subject);
+          await forgetErasureRequest(subject);
         },
-        erased: () => {
+        resetUserScopedState: () => {
           queryClient.clear();
-        },
-      },
-      {
-        name: 'analytics',
-        signedOut: () => {
           analytics.reset();
         },
-        erased: 'nothing-stored',
-      },
-      {
-        name: 'account-consent',
-        signedOut: 'kept',
-        erased: ({ subject }) => {
-          accountConsent.forget(subject);
-        },
-      },
-      {
-        name: 'suite-connection',
-        signedOut: 'kept',
-        erased: ({ subject }) => eraseSuiteConnection(subject),
-      },
-    ]);
-    return createProductPersistenceLifecycle<CachePartition>({
-      registry,
-      repairDamagedRegistry: { report: reportDamagedRegistry },
-      erasureMarker: profileErasureMarker,
-      open: () => Promise.resolve({ close: () => Promise.resolve() }),
-      erase: async (context) => {
-        await stores.erase(context);
-        await forgetErasureRequest(context.subject);
-      },
-      resetUserScopedState: stores.resetUserScopedState,
-    });
-  }, [queryClient]);
+      }),
+    [queryClient],
+  );
   const { profileId, account } = session;
   const retry = useCallback(() => {
     if (profileId === undefined) return;
@@ -27573,7 +27730,7 @@ async function start(root: Root): Promise<void> {
 followSettings(document.documentElement, window.matchMedia('(prefers-color-scheme: dark)'));
 void start(createRoot(element));
 
-=== 2487 web/src/permissions/access-fields.tsx
+=== 2363 web/src/permissions/access-fields.tsx
 import type { ReactElement, RefObject } from 'react';
 import {
   usablePermissions,
@@ -27613,11 +27770,10 @@ export function AccessFields({
   readonly firstPermission?: RefObject<HTMLInputElement | null>;
 }): ReactElement {
   const saved = { ...form, permissions: usablePermissions(known, form) };
-  const isPermissionMissing = saved.permissions.length === 0 || isRefused('permissions');
   return (
     <>
       <PermissionFields
-        error={isPermissionMissing ? errorOf('permissions', permissionsError) : undefined}
+        error={errorOf('permissions', permissionsError)}
         {...(firstPermission === undefined ? {} : { firstRef: firstPermission })}
         held={credential?.permissions ?? []}
         known={known}
@@ -30539,59 +30695,6 @@ it('opens the sign-in page of the next visit in the last used mode', async () =>
   await expect(sentState(nextVisit.createSignInPort)).resolves.toMatch(/^ap1\.d\./u);
 });
 
-=== 1700 web/src/sign-in/failure.test.ts
-// @vitest-environment jsdom
-import { BrowserSessionClient } from '@baukit/auth-web';
-import { expect, it, vi } from 'vitest';
-
-import { createSignInPort } from './provider-client';
-
-const APP = 'https://app.example.test/';
-
-function openTab(answer: () => Response) {
-  const create = vi.fn(
-    () =>
-      new BrowserSessionClient(
-        {
-          apiBaseUrl: 'https://api.example.test',
-          issuer: 'https://login.example.test/realms/product',
-          clientId: 'product-web',
-          redirectUri: APP,
-        },
-        {
-          fetch: () => Promise.resolve(answer()),
-          crypto: globalThis.crypto,
-          localStorage,
-          sessionStorage,
-          currentUrl: () => APP,
-          navigate: () => undefined,
-          replaceUrl: () => undefined,
-          now: () => Date.now(),
-        },
-      ),
-  );
-  return { port: createSignInPort('test provider', create), create };
-}
-
-it.each([
-  ['an answer of the wrong shape once', () => Response.json({}), 1],
-  ['no login page of a network', () => new Response('<html>Sign in</html>'), 0],
-  ['no outage', () => new Response('{}', { status: 503 }), 0],
-])('tells %s, also to a listener from before the first use', async (_what, answer, times) => {
-  const { port, create } = openTab(answer);
-  const listener = vi.fn();
-  const stopped = vi.fn();
-  port.subscribeFailure?.(listener);
-  port.subscribeFailure?.(stopped)();
-  expect(create).not.toHaveBeenCalled();
-
-  await expect(port.signIn()).rejects.toMatchObject({ name: 'OidcError' });
-  await expect(port.signIn()).rejects.toMatchObject({ name: 'OidcError' });
-
-  expect(listener).toHaveBeenCalledTimes(times);
-  expect(stopped).not.toHaveBeenCalled();
-});
-
 === 1303 web/src/sign-in/local.ts
 import { BrowserSessionClient, type BrowserSessionEnvironment } from '@baukit/auth-web';
 
@@ -30629,7 +30732,7 @@ export function createLocalSignIn(environment?: BrowserSessionEnvironment): Sign
   });
 }
 
-=== 2093 web/src/sign-in/port.ts
+=== 1811 web/src/sign-in/port.ts
 import type { SignInSession } from '@baukit/api-runtime';
 import type {
   BrowserLoginOptions,
@@ -30667,11 +30770,6 @@ export interface SignInPort {
   }) => Promise<string | undefined>;
   readonly session: () => Promise<SignInSession | undefined>;
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;
-  /**
-   * Tells once about each distinct failure that the client hides behind its retries and that neither the
-   * network nor a sign-out explains. The error holds no message of the provider.
-   */
-  readonly subscribeFailure?: (listener: (failure: Error) => void) => () => void;
   readonly clearSession: (options?: ClearSessionOptions) => void;
 }
 
@@ -30784,7 +30882,7 @@ export function createProductionSignIn(): SignInPort {
   );
 }
 
-=== 3953 web/src/sign-in/provider-client.ts
+=== 3545 web/src/sign-in/provider-client.ts
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
 import {
   appearanceStateDecoration,
@@ -30813,7 +30911,6 @@ export interface ProviderClient {
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void;
-  subscribeFailure?(listener: (failure: Error) => void): () => void;
   /** Left out by the vendor SDKs, which send no erasure to other tabs. */
   onOtherProfileErased?(listener: (erased: ErasedProfile) => void): () => void;
   /** The vendor SDKs take only `onSignedOut`, WorkOS also `thenLogin` without its `entry`. */
@@ -30838,13 +30935,9 @@ function withAppMode(options: LogoutOptions = {}): LogoutOptions {
 /** Builds the client on first use in a browser and maps it onto the port. */
 export function createSignInPort(providerLabel: string, create: () => ProviderClient): SignInPort {
   let instance: ProviderClient | undefined;
-  const failureListeners = new Set<(failure: Error) => void>();
   const open = (): ProviderClient => {
     const opened = create();
     opened.onOtherProfileErased?.(otherErasures.report);
-    opened.subscribeFailure?.((failure) => {
-      for (const listener of failureListeners) listener(failure);
-    });
     return opened;
   };
   const client = (): ProviderClient => (instance ??= open());
@@ -30867,12 +30960,6 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
     },
     subscribeSessionExpired: (listener) =>
       inBrowser() ? client().subscribeSessionExpired(listener) : () => undefined,
-    subscribeFailure: (listener) => {
-      failureListeners.add(listener);
-      return () => {
-        failureListeners.delete(listener);
-      };
-    },
     clearSession: (options) => {
       client().clearSession(options);
     },
@@ -30980,26 +31067,6 @@ export function SignInChoice({
     </>
   );
 }
-
-=== 706 web/src/sign-in-failure.test.ts
-import { expect, it, vi } from 'vitest';
-
-type Listener = (failure: Error) => void;
-
-const app = vi.hoisted(() => ({ listeners: [] as Listener[], captureError: vi.fn() }));
-vi.mock('./auth', () => ({
-  authClient: { subscribeFailure: (listener: Listener) => app.listeners.push(listener) },
-}));
-vi.mock('./telemetry', () => ({
-  createAppTelemetry: () => ({ captureError: app.captureError }),
-}));
-
-it('reports a failure that the sign-in client hides behind its retries', async () => {
-  await import('./api');
-  const failure = new Error('unexpected');
-  for (const listener of app.listeners) listener(failure);
-  expect(app.captureError.mock.calls).toEqual([[failure, { componentName: 'SignIn' }]]);
-});
 
 === 2147 web/src/sign-in-refusal.ts
 import { useSyncExternalStore } from 'react';

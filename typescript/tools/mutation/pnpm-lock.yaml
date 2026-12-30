@@ -182,7 +182,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  glob@13: 14.0.7
+  glob@13: 14.0.9
   minimatch@10: 11.0.30
   minimatch@11: 11.0.30
   qs@6: 6.17.2

@@ -9,7 +9,10 @@ allowBuilds:
 overrides:
   'eslint-plugin-jsx-a11y>eslint:peer': '10'
   'eslint-plugin-react-native-a11y>eslint:peer': '10'
-  glob@13: 14.0.7
+  glob@13: 14.0.9
+  glob@14: 14.0.9
+  js-yaml@3: 3.15.3
+  js-yaml@4: 4.3.3
   minimatch@10: 11.0.30
   minimatch@11: 11.0.30
   node-forge@1: 1.5.0
@@ -20,8 +23,8 @@ overrides:
   semver@7: 7.8.6
   terser@5: 5.51.4
   vite@8: 8.4.4
-  ws@7: 7.5.14
-  ws@8: 8.23.1
+  ws@7: 7.5.15
+  ws@8: 8.23.4
 catalog:
   abort-controller: 3.0.0
   fast-check: ^4.11.0
