@@ -136,6 +136,99 @@ chmod +x "$BAUKIT_TOOLS_DIR/bin/ktlint"
 FAKE_JAVA = '#!/bin/sh\necho "java $*" >> "$TOOL_LOG"; exit "${DETEKT_STATUS:-0}"\n'
 OWN_KOTLIN = "mobile/modules/guard/android/Guard.kt"
 
+FAKE_BUILD = """#!/bin/sh
+echo "build $BAUKIT_QA_UNIT_TEST_MODULES" >> "$TOOL_LOG"
+[ -z "${BUILD_STATUS:-}" ] || exit "$BUILD_STATUS"
+for module in $REPORTED_MODULES; do
+  reports=mobile/$module/android/build/test-results/testDebugUnitTest
+  mkdir -p "$reports"
+  echo "<testsuite>$REPORTED_TESTS</testsuite>" > "$reports/TEST-a.xml"
+done
+"""
+GUARD_TEST = "mobile/modules/guard/android/src/test/java/guard/GuardTest.kt"
+CLOCK_TEST = "mobile/modules/clock/android/src/test/java/clock/ClockTest.java"
+
+
+class NativeUnitTests(unittest.TestCase):
+    def run_step(self, *files, reported="", tests="<testcase/>", **settings):
+        """The step's result, the scripts it called and the counts that it left."""
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        texts = {
+            "mobile/scripts/qa/android-sdk.sh": 'echo sdk >> "$TOOL_LOG"\n',
+            "mobile/scripts/qa/build-android.sh": FAKE_BUILD,
+            "baukit.toml": "",
+            **dict.fromkeys(files, ""),
+        }
+        for name, text in texts.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        run_process(["git", "init", "--quiet"], cwd=root, check=True)
+        counts = GATE.parent / "gate_counts.py"
+        script = (
+            f'set -eu\nworkers=2\ncount() {{ python3 "{counts}" "$@"; }}\n'
+            + gate_function("module_test_files")
+            + gate_function("step_native_unit")
+            + "step_native_unit\ncount finish native-unit baukit.toml"
+        )
+        log = root / "tools.log"
+        result = run_process(
+            ["sh", "-c", script],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=root,
+            env={
+                "PATH": "/usr/bin:/bin",
+                "PYTHONPATH": str(ROOT / "templates/common/scripts"),
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "BAUKIT_GATE_COUNTS": str(root / "counts"),
+                "TOOL_LOG": str(log),
+                "REPORTED_MODULES": reported,
+                "REPORTED_TESTS": tests,
+                **settings,
+            },
+        )
+        return result, log.read_text().splitlines() if log.exists() else []
+
+    def test_a_product_without_module_tests_starts_no_build(self):
+        result, calls = self.run_step(OWN_KOTLIN, "mobile/android/app/src/test/AppTest.kt")
+        self.assertEqual((result.returncode, calls), (0, []), result.stderr)
+        self.assertIn("no module under mobile/modules has Android unit tests", result.stdout)
+
+    def test_only_modules_with_tests_are_built_and_each_is_counted(self):
+        result, calls = self.run_step(
+            GUARD_TEST,
+            CLOCK_TEST,
+            "mobile/modules/plain/android/src/main/Plain.kt",
+            reported="modules/clock modules/guard",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, ["sdk", "build modules/clock modules/guard"])
+        self.assertIn("1 tests of modules/clock; 1 tests of modules/guard", result.stdout)
+
+    def test_a_module_whose_tests_did_not_run_fails(self):
+        for tests, reported in (
+            ("<testcase/>", "modules/clock"),
+            ("", "modules/clock modules/guard"),
+            ("<testcase><skipped/></testcase>", "modules/clock modules/guard"),
+        ):
+            with self.subTest(tests=tests, reported=reported):
+                result, _ = self.run_step(GUARD_TEST, CLOCK_TEST, tests=tests, reported=reported)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("modules/guard", result.stderr)
+
+    def test_a_report_of_an_earlier_run_does_not_count(self):
+        report = "mobile/modules/guard/android/build/test-results/testDebugUnitTest/TEST-old.xml"
+        result, _ = self.run_step(GUARD_TEST, report)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("cannot count", result.stderr)
+
+    def test_a_failed_test_fails_the_step(self):
+        result, _ = self.run_step(GUARD_TEST, reported="modules/guard", BUILD_STATUS="1")
+        self.assertEqual(result.returncode, 1, result.stdout)
+
 
 class NativeLintTests(unittest.TestCase):
     def run_step(self, *files, **statuses):

@@ -19,7 +19,7 @@ The gate warns that main was not checked, and runs, when the fetch fails, when t
 {% endif %}| images | images, which builds and starts the backend image when one of its inputs changed |
 {% if context.backend %}| kani | kani, only when a file under `backend/crates` has `cfg(kani)` |
 {% endif %}| web | web-install, web-build, web-lint, web-unit, {% if not context.backend and context.web %}model-traces, {% endif %}web-service-worker, {% if context.auth_enabled and not context.auth_oidc %}web-bundle, {% endif %}playwright, webkit-repeats |
-| mobile | mobile-install, mobile-typecheck, mobile-lint, maestro-lint, native-lint, expo-doctor, mobile-unit, {% if not context.backend and not context.web %}model-traces, {% endif %}{% if not context.web %}mobile-service-worker, {% endif %}{% if context.auth_enabled and not context.auth_oidc %}mobile-bundle, {% endif %}ios-check, android-build, android-boot, android-e2e |
+| mobile | mobile-install, mobile-typecheck, mobile-lint, maestro-lint, native-lint, expo-doctor, mobile-unit, {% if not context.backend and not context.web %}model-traces, {% endif %}{% if not context.web %}mobile-service-worker, {% endif %}{% if context.auth_enabled and not context.auth_oidc %}mobile-bundle, {% endif %}ios-check, android-build, native-unit, android-boot, android-e2e |
 {% if context.web or context.mobile %}| lint-audit | ts-format, ts-unused, ts-duplicates, lint-audit |
 {% endif %}| stack | full-stack-e2e, only when `quality.full_stack_e2e = true` |
 
@@ -98,6 +98,8 @@ A surviving mutant fails the step when its file lies under a `kernels/` director
 {% if context.mobile %}`maestro-lint` runs `bash mobile/scripts/qa/maestro-lint.sh` before the emulators boot. It checks every flow below `mobile/.maestro*` with `maestro check-syntax`, which takes about 2 seconds a flow, and runs `BAUKIT_GATE_WORKERS` of them at once. It rejects taps by coordinate (`point`) or `index`, `optional` and `waitForAnimationToEnd`. Wait for an element instead, and tap by `id` or text.
 
 `native-lint` runs ktlint and detekt with their default rules over the Kotlin files Git does not ignore, without `mobile/android/`, which `expo prebuild` generates. It installs both tools with the versions and digests from Baukit's `deploy/tools.toml` and needs Java. A product without its own Kotlin skips the tools. `~/.cache/baukit/tools/bin/ktlint --format` fixes most ktlint findings.
+
+`native-unit` runs the JVM unit tests of your own Expo modules, which are the Kotlin and Java files under `mobile/modules/<name>/android/src/test`. Without one the step ends at once. It calls `build-android.sh`, which takes the native build lock, runs `expo prebuild` only when its inputs changed, and then starts Gradle once with `testDebugUnitTest` for the modules that have tests. It builds no app. After `android-build` most of the work is already done, and `--only native-unit` runs without it. The step counts the tests of each module, so a module with test files that ran no test fails. Add `testImplementation 'junit:junit:4.13.2'` to `dependencies` in the module's `build.gradle`.
 
 After the flows, `run-maestro.sh` reads the logcat of each Android device that ran one. The run fails when a process of the app logged `FATAL EXCEPTION` or an error from `ReactNativeJS`, and when the log is empty or shows no process of the app. The log stays in `mobile/maestro-debug/`.
 
