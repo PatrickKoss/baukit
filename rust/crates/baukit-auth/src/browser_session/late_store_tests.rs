@@ -616,35 +616,49 @@ async fn abandoned_requests_that_queue_for_a_session_give_up_together() -> TestR
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
-async fn requests_that_wait_too_long_for_the_lock_fail_and_keep_the_session() -> TestResult {
+async fn a_refresh_that_waits_too_long_for_the_lock_fails_and_keeps_the_session() -> TestResult {
+    fails_after_a_long_wait_for_the_lock("refresh").await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_sign_out_that_waits_too_long_for_the_lock_fails_and_keeps_the_session() -> TestResult {
+    fails_after_a_long_wait_for_the_lock("logout").await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn an_exchange_that_waits_too_long_for_the_lock_fails_and_keeps_the_session() -> TestResult {
+    fails_after_a_long_wait_for_the_lock("exchange").await
+}
+
+async fn fails_after_a_long_wait_for_the_lock(path: &str) -> TestResult {
     let migrations = migrations()?;
     let postgres = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
     let pool = pool_of(CONNECTIONS, postgres.connection_url()).await?;
     let site = on_postgres(&pool).await?;
     let cookie = site.sign_in(None).await?;
     let access = head(&pool).await?;
-    for path in ["refresh", "logout", "exchange"] {
-        let backend = Arc::new(Arc::new(Semaphore::new(1)).acquire_owned().await?);
-        let holder = site.store.begin_bounded(&access, backend, PATIENCE).await?;
-        let body = exchange_body();
-        let body = (path == "exchange").then_some(&body);
-        let refused = send(&site.app, request(path, Some(&cookie), body)?);
+    let backend = Arc::new(Arc::new(Semaphore::new(1)).acquire_owned().await?);
+    let holder = site.store.begin_bounded(&access, backend, PATIENCE).await?;
+    let body = exchange_body();
+    let body = (path == "exchange").then_some(&body);
+    let refused = send(&site.app, request(path, Some(&cookie), body)?);
 
-        let (refused, erased) = tokio::time::timeout(Duration::from_secs(30), async {
-            tokio::join!(refused, erase_subject_browser_sessions(&pool, SUBJECT))
-        })
-        .await?;
+    let (refused, erased) = tokio::time::timeout(Duration::from_secs(30), async {
+        tokio::join!(refused, erase_subject_browser_sessions(&pool, SUBJECT))
+    })
+    .await?;
 
-        let refused = refused?;
-        assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
-        assert_eq!(set_cookie(&refused), None, "{path}");
-        let error = erased.err().ok_or("the erasure did not wait")?;
-        let code = error
-            .as_database_error()
-            .and_then(sqlx::error::DatabaseError::code);
-        assert_eq!(code.as_deref(), Some("55P03"), "{path}");
-        holder.commit().await?;
-    }
+    let refused = refused?;
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(set_cookie(&refused), None);
+    let error = erased.err().ok_or("the erasure did not wait")?;
+    let code = error
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::code);
+    assert_eq!(code.as_deref(), Some("55P03"));
+    holder.commit().await?;
     assert_eq!(site.refresh(&cookie).await?.0, StatusCode::OK);
     assert_eq!(site.idp.refreshes.load(Ordering::SeqCst), 1);
     Ok(())
