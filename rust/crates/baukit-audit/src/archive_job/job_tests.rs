@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use baukit_core::rng::Rng;
 use baukit_jobs::{PostgresJobStore, WorkerConfig, WorkerRunner};
 use baukit_runtime::ShutdownToken;
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
@@ -15,6 +16,15 @@ use crate::archive_job::{
 
 const WAIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(10);
+
+/// Takes the whole retry delay, so no second attempt starts while the test stops the worker.
+struct WholeDelay;
+
+impl Rng for WholeDelay {
+    fn next_u64(&mut self) -> u64 {
+        u64::MAX
+    }
+}
 
 /// The runs by result, the broken chains, the age of the oldest due entry, the time of both gauges, and whether
 /// the stores were claimed or refused.
@@ -50,10 +60,12 @@ async fn run_with(
     let recurring = job.recurring();
     let config = WorkerConfig {
         poll_interval: POLL,
+        retry_initial: WAIT * 2,
         ..WorkerConfig::default()
     };
-    let runner =
-        WorkerRunner::new(Arc::new(store), Arc::new(job), config)?.with_recurring(recurring)?;
+    let runner = WorkerRunner::new(Arc::new(store), Arc::new(job), config)?
+        .with_recurring(recurring)?
+        .with_jitter(WholeDelay);
     let recorder = DebuggingRecorder::new();
     let snapshotter = recorder.snapshotter();
     let _guard = metrics::set_default_local_recorder(&recorder);
