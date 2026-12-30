@@ -317,10 +317,11 @@ impl World {
             1 => Some(ClaimFault::ArrivesLate),
             _ => None,
         };
+        let quarters = if matches!(work, Work::Archive) { 3 } else { 1 };
         let copies = side == ORIGINAL && self.copy.is_none() && self.rng.chance(1, 4);
         let meanwhile = match fault {
             None if copies => Some(Meanwhile::Copy),
-            None if self.rng.chance(1, 4) => Some(Meanwhile::Kill),
+            None if self.rng.chance(quarters, 4) => Some(Meanwhile::Kill),
             _ => None,
         };
         let pause = meanwhile.map(|_| {

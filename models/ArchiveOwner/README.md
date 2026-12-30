@@ -65,7 +65,7 @@ Silent steps are allowed only where the next line needs them:
 
 - the call of the store that a run was in when it stopped, before `Crash`
 - `Mark` after the first deleted claim, because the code puts the marker only before it
-- `Nothing`, `Retry`, `RunEnded` and the end of a run that the store failed, before the next step of that database
+- `Nothing`, `Retry` and `RunEnded`, before the next step of that database
 
 So a trace does not prove that the code waits for the end of a run, or that it puts the marker again.
 
@@ -76,7 +76,7 @@ Golden traces in `traces/`:
 - `late_put_of_a_crashed_claim_counts`: the next run finds the late object and completes the claim, which protects nothing.
 - `crash_between_the_delete_and_its_note`: a claim is gone and the row does not say so.
 - The `_rejected_at_` traces record before the put, skip the check of the last claim or of the marker, act on an old value or
-  without a new claim, and let the copy start before its wait is over.
+  without a new claim, end a run after a claim with an old value, and let the copy start before its wait is over.
 - `misspelled_state_key_invalid_at_2`: the schema refuses it.
 
 ## Not covered

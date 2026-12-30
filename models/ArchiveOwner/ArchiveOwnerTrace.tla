@@ -137,11 +137,11 @@ SilentMark ==
     /\ Mark(d)
     /\ UNCHANGED marker
 
-\* A run that the store failed ends without a line of its own.
-SilentEnd == NextOf({"Start", "GiveUp"}) /\ (Nothing(d) \/ Crash(d) \/ Retry(d))
+\* A run that ends anywhere else needs a Crash line.
+SilentEnd == NextOf({"Start", "GiveUp"}) /\ (Nothing(d) \/ Retry(d))
 SilentRest ==
     /\ NextIs({"Copy", "StopForGood"})
-    /\ Nothing("original") \/ Crash("original")
+    /\ Nothing("original")
 SilentRunEnded == NextOf({"Start"}) /\ d = "original" /\ RunEnded
 
 TraceNext ==
