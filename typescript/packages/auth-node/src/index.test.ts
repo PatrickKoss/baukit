@@ -614,7 +614,7 @@ describe('cache safety', () => {
 
   it('times out on an existing cross-process lock', async () => {
     const path = await cachePath();
-    await writeFile(`${path}.lock`, 'locked', { mode: 0o600 });
+    await writeFile(`${path}.lock.1`, 'locked', { mode: 0o600 });
     let now = 0;
     const cache = new NodeTokenCache({
       namespace: 'test',
