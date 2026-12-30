@@ -32,6 +32,7 @@ interleaving of a small instance.
 | M-23 | [PendingAction](PendingAction/README.md) | `rust/crates/baukit-auth/src/client_grant/recheck.rs`, `recheck/postgres.rs`, `pending_action/postgres.rs`, `pending_action/postgres/send.rs` and `pending_action/postgres/cleanup.rs` | none | `pending_action_trace.rs` in `baukit-auth` |
 | M-24 | [ArchiveOwner](ArchiveOwner/README.md) | `rust/crates/baukit-audit/src/archive_job/ownership.rs` and `postgres_ownership.rs` | none | `archive_job/ownership_tests.rs` in `baukit-audit` |
 | M-25 | [ArchiveHoldBack](ArchiveHoldBack/README.md) | `rust/crates/baukit-audit/src/archive_job/service.rs` and `partial.rs` | none | `archive_job/service_tests.rs` in `baukit-audit` |
+| M-26 | [ClientSyncBase](ClientSyncBase/README.md) | `typescript/packages/data-contracts/src/revisioned-writes.ts` and `rust/crates/baukit-http/src/precondition.rs` | none | `revisioned-writes.test.ts` in `data-contracts` |
 
 ## Config convention
 
