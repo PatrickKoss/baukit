@@ -121,6 +121,21 @@ class NetworkPolicyTest(unittest.TestCase):
             with self.subTest(policy=name):
                 self.assertEqual(hook_of(policies[name]), {})
 
+    def test_policies_before_the_migrate_job_allow_dns(self) -> None:
+        for compatible in ("true", "false"):
+            policies = render(
+                "--set",
+                "backing.postgres.mode=shared",
+                "--set",
+                f"networkPolicy.dns.k3sCompatible={compatible}",
+            )
+            allowed = policies["egress"]["egress"]
+            dns = [rule for rule in allowed if {port["port"] for port in rule["ports"]} == {53}]
+            self.assertEqual(len(dns), 2 if compatible == "true" else 1)
+            for name in ("migrate-egress", "migrate-backing-egress"):
+                with self.subTest(policy=name, k3s_compatible=compatible):
+                    self.assertEqual(policies[name]["egress"][: len(dns)], dns)
+
     def test_shared_egress_allows_dns_first(self) -> None:
         egress = render("--set", "networkPolicy.dns.k3sCompatible=false")["egress"]["egress"]
         self.assertEqual(
