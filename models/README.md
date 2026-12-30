@@ -33,7 +33,7 @@ interleaving of a small instance.
 | M-24 | [ArchiveOwner](ArchiveOwner/README.md) | `rust/crates/baukit-audit/src/archive_job/ownership.rs` and `postgres_ownership.rs` | none | `archive_job/ownership/trace_tests.rs` in `baukit-audit` |
 | M-25 | [ArchiveHoldBack](ArchiveHoldBack/README.md) | `rust/crates/baukit-audit/src/archive_job/service.rs` and `partial.rs` | none | `archive_job/service/trace_tests.rs` in `baukit-audit` |
 | M-26 | [ClientSyncBase](ClientSyncBase/README.md) | `typescript/packages/data-contracts/src/revisioned-writes.ts` and `rust/crates/baukit-http/src/precondition.rs` | none | `revisioned-writes.test.ts` and `revisioned-writes-trace.property.test.ts` in `data-contracts` |
-| M-27 | [RequestQueue](RequestQueue/README.md) | `typescript/packages/sync-client/src/requests` | none | `requests-send.property.test.ts` in `sync-client` |
+| M-27 | [RequestQueue](RequestQueue/README.md) | `typescript/packages/sync-client/src/requests` | none | `requests-send.property.test.ts` and `requests-trace.property.test.ts` in `sync-client` |
 | M-28 | [MemberCopy](MemberCopy/README.md) | `rust/crates/baukit-suite/src/platform/member_copy` | rejected designs | `tests/member_copy/trace.rs` and the other tests of `tests/member_copy` in `baukit-suite` |
 
 ## Config convention
@@ -235,9 +235,10 @@ accepted, and a copy with one claim moved after the job's next event, which must
 then runs the TypeScript C-02 test in `@baukit/data-contracts` and the account switch tests in
 `@baukit/auth-native` and `@baukit/api-runtime`, which write ClientAccountSwitch traces through
 `@baukit/trace-validation`. In `@baukit/data-contracts` it also runs `partition-owner-trace.property.test.ts` for
-ErasedPartitionOwner and `revisioned-writes-trace.property.test.ts` for ClientSyncBase. A change under `models/`, `rust/crates/`, the template OpenAPI
+ErasedPartitionOwner and `revisioned-writes-trace.property.test.ts` for ClientSyncBase. In `@baukit/sync-client` it
+runs `requests-trace.property.test.ts` for RequestQueue. A change under `models/`, `rust/crates/`, the template OpenAPI
 documents, `scripts/trace_to_tla.py`, `typescript/packages/data-contracts/`,
-`typescript/packages/auth-native/`, `typescript/packages/api-runtime/` or
+`typescript/packages/auth-native/`, `typescript/packages/api-runtime/`, `typescript/packages/sync-client/` or
 `typescript/packages/trace-validation/` selects the step.
 
 A model of one entity can still check a trace that mixes many. When `<Name>/<Name>Trace.project` names an
