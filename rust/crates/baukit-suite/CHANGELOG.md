@@ -8,7 +8,8 @@
 - `PostgresEntitlementCache::new` takes the erasure store, `without_accounts` replaces it for products without sign-in, and `with_erasure_fence` is removed. The middleware that inserts `SuiteUser` must open `with_write_fence`.
 - `DeliveryLease.attempt` is renamed to `DeliveryLease.claim`.
 - `SuiteApi` has the required method `registered_peer`.
-- `SuiteStoreError::Refused` is new (routes answer 403 `forbidden`, jobs do not retry), and `SUITE_ERROR_CODES` and the OpenAPI `SuiteErrorCode` schema add `"unavailable"`.
+- `SuiteStoreError::Refused` is new (routes answer 403 `forbidden`, jobs do not retry).
+- Breaking: the suite protocol lists the error code `unavailable`, which the middleware around the suite routes already sends. `SUITE_ERROR_CODES` and the OpenAPI `SuiteErrorCode` schema have it too. A client that matches every code needs a branch for it.
 
 ### Added
 

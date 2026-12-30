@@ -60,6 +60,8 @@ impl ToolService for ProbeTool {
             input_schema: json!({"type":"object"}),
             output_schema: None,
             permissions: &[PROBE_READ],
+            asks_first: false,
+            selects: false,
             annotations: Default::default(),
         }]
     }
