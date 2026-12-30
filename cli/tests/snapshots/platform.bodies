@@ -16530,7 +16530,7 @@ async function start(root: Root): Promise<void> {
 followSettings(document.documentElement, window.matchMedia('(prefers-color-scheme: dark)'));
 void start(createRoot(element));
 
-=== 2363 web/src/permissions/access-fields.tsx
+=== 2487 web/src/permissions/access-fields.tsx
 import type { ReactElement, RefObject } from 'react';
 import {
   usablePermissions,
@@ -16570,10 +16570,11 @@ export function AccessFields({
   readonly firstPermission?: RefObject<HTMLInputElement | null>;
 }): ReactElement {
   const saved = { ...form, permissions: usablePermissions(known, form) };
+  const isPermissionMissing = saved.permissions.length === 0 || isRefused('permissions');
   return (
     <>
       <PermissionFields
-        error={errorOf('permissions', permissionsError)}
+        error={isPermissionMissing ? errorOf('permissions', permissionsError) : undefined}
         {...(firstPermission === undefined ? {} : { firstRef: firstPermission })}
         held={credential?.permissions ?? []}
         known={known}
