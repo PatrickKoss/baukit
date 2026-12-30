@@ -10,6 +10,7 @@
 
 {% if context.backend %}- The account pages keep a text field and its button above the keyboard, also while the field grows.
 {% endif %}- The start of local data has its own texts for a damaged account list and for a deletion that did not finish.
+- A QA build passes on the failures that the sign-in client hides behind its retries.
 
 ## [0.54.0] - 2026-12-31
 

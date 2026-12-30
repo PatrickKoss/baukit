@@ -35,26 +35,31 @@ binaries.
    `web/src/sign-in-failure.test.ts` and `web/src/sign-in/failure.test.ts`, add `subscribeFailure` to `SignInPort` in
    `web/src/sign-in/port.ts`, merge `web/src/sign-in/provider-client.ts`, and call `authClient.subscribeFailure` in
    `web/src/api.ts`. In a mobile web build without a separate web app, copy `mobile/src/sign-in/browser-client.ts` and
-   `mobile/src/sign-in/browser-client-failure.test.ts`. Any wrapper around the client must pass `subscribeFailure`
-   through.
-8. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
-   a damaged registry. Custom registry stores also need `setAside` and should add the optional `dropAside` so the
-   damaged copy is removed on the next account deletion or `purgeSignedOutPartitions` run.
-9. Optional: web and mobile apps using `ScopedPersistenceLifecycle` can set `deleteDamagedStore` and offer
-   `replaceDamaged` to recover from a damaged store. Check `state.error` first, because a failed migration or a newer
-   database version also counts as damaged.
-10. Optional: web apps with a custom `Dexie` subclass can call `classifyDexieOpenFailure` in the catch of `open()` to
+   `mobile/src/sign-in/browser-client-failure.test.ts`. If you map every `OidcErrorCode` in a `Record`, add
+   `invalid_logout_response`.
+8. Mobile apps with sign-in: copy `port.ts`, `qa-bootstrap.ts` and `qa-bootstrap.test.ts` from `mobile/src/sign-in/`.
+   `SignInClient` now requires the key `subscribeFailure`. A wrapper of your own passes on `base.subscribeFailure`,
+   and a typed fake may set it to `undefined`.
+9. Mobile apps with Clerk: give the fake of `useClerk` in `mobile/src/sign-in/production.test.tsx` a session with a
+   user, `session: { user: { id: 'user_clerk' }, getToken }`. The native client reads the account from the session.
+10. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
+    a damaged registry. Custom registry stores also need `setAside` and should add the optional `dropAside` so the
+    damaged copy is removed on the next account deletion or `purgeSignedOutPartitions` run.
+11. Optional: web and mobile apps using `ScopedPersistenceLifecycle` can set `deleteDamagedStore` and offer
+    `replaceDamaged` to recover from a damaged store. Check `state.error` first, because a failed migration or a newer
+    database version also counts as damaged.
+12. Optional: web apps with a custom `Dexie` subclass can call `classifyDexieOpenFailure` in the catch of `open()` to
     report a full disk on WebKit as `storage_quota_exceeded`, and wrap `.upgrade()` callbacks that add a unique index
     in `reportIndexFailure`. Apps using `openDexieStore` get this without changes.
-11. Optional: apps adopting the offline request queue from `@baukit/sync-client/requests` must install the optional
+13. Optional: apps adopting the offline request queue from `@baukit/sync-client/requests` must install the optional
     peer dependencies `@baukit/api-runtime` and `@baukit/data-contracts`, use `countUnsentRequests` in
     `countUnsentChanges`, and keep `repeatForMs` below the server's receipt retention window. See
     [Offline requests](../guide/offline-requests.md).
-12. Optional: mobile apps using `@baukit/a11y-core/native` that want pages to follow a growing text field can replace
+14. Optional: mobile apps using `@baukit/a11y-core/native` that want pages to follow a growing text field can replace
     `<ScrollView {...keyboardAwareScrollProps}>` with `<KeyboardAwareScrollView>`, wrap the field and its button in
     `<KeyboardGroup>`, and remove custom scroll-to-field code. Give a multiline field its text as `value`, because on
     iOS an empty field without `value` never grows.
-13. Optional: backends tracing transactions that take several sync revisions can call `SyncTrace::commit_writes` with
+15. Optional: backends tracing transactions that take several sync revisions can call `SyncTrace::commit_writes` with
     one `RevisionWrite` per revision. Backends whose pull merges more than two tables can call
     `check_pull_conformance_with` or `assert_pull_conformance_with` with `PullConformanceOptions`.
 
