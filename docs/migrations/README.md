@@ -12,6 +12,11 @@ binaries.
 1. Backends with browser sessions: apply `baukit-auth` `0011_baukit_auth_erased_sessions.sql` (template
    `0045_baukit_auth_erased_sessions.sql`) before the new binary serves. Without `baukit_auth_erased_sessions`, a
    refresh with an ended session fails with HTTP 503.
+   - Platform products: keep your existing platform migration file and its path in `baukit.toml`. Only newly generated
+     platform products use `0046_platform.sql`.
+   - If your product already uses the number 0045, give the file your next free number. This is the case for every
+     platform product generated with 0.54.0, which has `0045_platform.sql`. sqlx refuses two migrations with one
+     version. Then correct the file name in `docs/threat-model.md` and in your own docs.
 2. Backends with browser sessions: call `erase_profile_browser_sessions` instead of `erase_subject_browser_sessions`
    in `ProductErasure`, and keep `erase_subject_browser_sessions` for "sign out everywhere". Run `baukit_auth::purges`
    and copy the `baukit_auth_erased_sessions` entry from `templates/common/data-inventory.toml` into your
