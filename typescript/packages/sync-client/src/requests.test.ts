@@ -296,7 +296,10 @@ describe('what a run checks itself', () => {
       { error: { code, message: code, requestId: 'r', details: {} } },
       409,
     );
-    const send = vi.fn(() => Promise.reject(expired));
+    const send = vi
+      .fn(() => Promise.resolve())
+      .mockRejectedValueOnce(expired)
+      .mockRejectedValueOnce(expired);
     const { queue, states } = open({ send, isApplied: () => Promise.resolve('not-applied') });
     await queue.add(note);
 
