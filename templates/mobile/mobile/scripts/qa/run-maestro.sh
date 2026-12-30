@@ -497,6 +497,10 @@ start_maestro() {
   exec "${maestro_command[@]}"
 }
 
+# An uncaught error skips the exitProcess that ends Maestro, and a scheduler thread keeps it alive:
+# https://github.com/mobile-dev-inc/Maestro/blob/cli-2.14.0/maestro-cli/src/main/java/maestro/cli/App.kt
+main_thread_died() { grep -qF 'Exception in thread "main"' "$maestro_log"; }
+
 run_maestro_once() {
   local label="$1" check="$2" window="$3" last="" now since=$SECONDS started=$SECONDS pid status=0
   local -a targets
@@ -518,6 +522,11 @@ run_maestro_once() {
       stop_maestro "$pid"
       return "$stalled_status"
     fi
+    if main_thread_died; then
+      echo "qa: Maestro failed in $label but did not exit; stopped it" >&2
+      stop_maestro "$pid"
+      return 1
+    fi
     now="$(progress)"
     if [[ "$now" != "$last" ]]; then
       last="$now"
@@ -532,6 +541,7 @@ run_maestro_once() {
   wait "$pid" || status=$?
   ((status == 0)) || {
     await_maestro_group "$pid"
+    [[ "$platform" != ios ]] || stop_maestro "$pid"
     report_unready_devices "${targets[@]}"
   }
   return "$status"
@@ -554,6 +564,42 @@ foreign_offline_at_session() {
   ' "$maestro_log"
 }
 
+maestro_session() {
+  local -a sessions=("$debug_dir"/.maestro/tests/*/)
+  [[ ! -d "${sessions[-1]}" ]] || echo "${sessions[-1]}"
+}
+
+lost_driver() {
+  local session
+  session="$(maestro_session)"
+  [[ -n "$session" && "$session" != "$1" ]] || return 1
+  python3 "$mobile_dir/scripts/qa/maestro-dead-driver.py" "$session" || return 1
+  memory_pressure -Q >&2 2>/dev/null || true
+}
+
+run_ios_flow() {
+  local status=0 earlier state
+  earlier="$(maestro_session)"
+  run_maestro_once "$@" || status=$?
+  ((status != 0)) || return 0
+  state="$(lost_driver "$earlier")" || return "$status"
+  case "$state" in
+    fresh) echo "qa: $1 had not launched the app yet; REPEATING it once with a new driver" >&2 ;;
+    started) echo "qa: $1 had run a step or launched the app, so it is not repeated" >&2 ;;
+    *) echo "qa: the logs do not prove that the driver ended, so $1 is not repeated" >&2 ;;
+  esac
+  [[ "$state" == fresh ]] || return "$status"
+  mv "$maestro_log" "$maestro_log.dead-driver"
+  earlier="$(maestro_session)"
+  status=0
+  run_maestro_once "$@" || status=$?
+  ((status != 0)) || return 0
+  if lost_driver "$earlier" >/dev/null; then
+    echo "qa: Maestro lost its driver again, so $1 failed" >&2
+  fi
+  return "$status"
+}
+
 run_maestro() {
   local status=0
   run_flow "$@" || status=$?
@@ -566,6 +612,10 @@ run_flow() {
   local -a maestro_command
   maestro_log="$(flow_log "$1")"
   set_maestro_command "${@:5}"
+  if [[ "$platform" == ios ]]; then
+    run_ios_flow "$@"
+    return
+  fi
   run_maestro_once "$@" || status=$?
   ((status != 0)) || return 0
   read -r serial state < <(foreign_offline_at_session "$4") || return "$status"
