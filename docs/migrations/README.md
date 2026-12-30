@@ -378,6 +378,8 @@ Without the CLI of your old version, compare the new render with your own files 
     reports GHSA-c2rc-mfgr-7g6v, GHSA-hp5p-9wvv-f553 and GHSA-ph72-6qx5-m2gq for older glob versions,
     GHSA-2xrw-5p2q-h55j for js-yaml, and GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr for ws. glob 15 needs
     minimatch 11.0.31 and has no stream functions. If your app depends on glob 10.4 or newer directly, move it to 15 too.
+    `anyMatchAsync` in `@expo/cli` 57.0.35 calls `globStream`, which glob 15 lacks. Nothing calls `anyMatchAsync` there,
+    so check that again when you update Expo.
     - Mobile apps: also copy `mobile/scripts/qa/test_android.py`. A script call in it may take 60 s instead of 15 s.
 
 ## Upgrading 0.52.0 to 0.53.0
