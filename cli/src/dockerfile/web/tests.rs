@@ -82,6 +82,31 @@ fn copies_and_includes_each_extra_input() -> Result<()> {
 }
 
 #[test]
+fn copies_the_generated_api_types_of_a_product_with_a_backend() -> Result<()> {
+    let with_backend = |image: &str| -> Result<Manifest> {
+        let mut manifest = manifest(true, image)?;
+        manifest.capabilities.components =
+            toml::from_str("backend = true\nmobile = false\nweb = true")?;
+        manifest.openapi.consumers = vec![
+            "generated/openapi.d.ts".to_owned(),
+            "web/src/schema.d.ts".to_owned(),
+        ];
+        Ok(manifest)
+    };
+    let types = "COPY [\"generated/openapi.d.ts\", \"generated/openapi.d.ts\"]\n";
+
+    let copied = with_backend("")?;
+    let dockerfile = rendered(&copied, WEB_DOCKERFILE)?;
+    assert!(dockerfile.contains(types));
+    assert!(!dockerfile.contains("schema.d.ts"));
+    assert!(rendered(&copied, WEB_DOCKERIGNORE)?.contains("\n!generated/openapi.d.ts\n"));
+
+    let listed = with_backend(r#"extra_inputs = ["generated/"]"#)?;
+    assert!(!rendered(&listed, WEB_DOCKERFILE)?.contains(types));
+    Ok(())
+}
+
+#[test]
 fn rejects_extra_inputs_outside_the_repository_or_without_web() -> Result<()> {
     for (image, message) in [
         (r#"extra_inputs = ["/etc/passwd"]"#, "must be relative"),

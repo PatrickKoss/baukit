@@ -223,13 +223,13 @@ it.each([
 
 it('shows the pages of a result under their days and moves the focus to the next entries', async () => {
   listRequests(request('ready'));
-  api.setUnlisted(RESULT, {
+  api.setUnlisted(RESULT, (query) => ({
     status: 200,
-    bodyFor: (query) =>
+    body:
       query.get('cursor') === null
         ? { items: [feedEntry('OLD', 100)], nextCursor: 'next' }
         : { items: [feedEntry('OLDER', 101)], nextCursor: null },
-  });
+  }));
   open();
   await archive().findByText(/^Ready until/u);
   press('Show the entries: January 1, 2026 to January 31, 2026');

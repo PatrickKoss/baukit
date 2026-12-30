@@ -3,85 +3,18 @@ import {
   type AccountBoundFetch,
   type FetchImplementation,
 } from '@baukit/api-runtime';
+import type {
+  ApiAnswer,
+  ApiCall,
+  RefusalAnswer,
+  UnreadableAnswer,
+} from '@baukit/api-runtime/testing';
 
 import type { paths } from '../../../generated/openapi';
 
 const HTTP_OK = 200;
 const HTTP_CREATED = 201;
 const HTTP_NO_CONTENT = 204;
-
-type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-type PathKey = keyof paths;
-type Operation<M extends Method, P extends PathKey> =
-  Lowercase<M> extends keyof paths[P] ? NonNullable<paths[P][Lowercase<M>]> : never;
-type ConcretePath<P extends string> = P extends `${infer Head}{${string}}${infer Tail}`
-  ? `${Head}${string}${ConcretePath<Tail>}`
-  : P;
-type CallPattern<M extends Method, P extends PathKey> = [Operation<M, P>] extends [never]
-  ? never
-  : `${M} ${ConcretePath<P>}`;
-
-export type ApiCall = {
-  [P in PathKey]: { [M in Method]: CallPattern<M, P> }[Method];
-}[PathKey];
-
-type JsonBody<Response> = Response extends { content: { 'application/json': infer Body } }
-  ? Body
-  : never;
-type SuccessStatus<Responses> = Extract<keyof Responses, 200 | 201 | 202 | 204>;
-type SuccessResponse<Responses, S extends SuccessStatus<Responses>> = S extends keyof Responses
-  ? [JsonBody<Responses[S]>] extends [never]
-    ? {
-        readonly status: S;
-        readonly body?: undefined;
-        readonly headers?: Readonly<Record<string, string>>;
-      }
-    : {
-        readonly status: S;
-        readonly body: JsonBody<Responses[S]>;
-        readonly headers?: Readonly<Record<string, string>>;
-      }
-  : never;
-type SuccessAnswer<M extends Method, P extends PathKey> =
-  Operation<M, P> extends { responses: infer Responses }
-    ? SuccessStatus<Responses> extends infer S
-      ? S extends SuccessStatus<Responses>
-        ? SuccessResponse<Responses, S>
-        : never
-      : never
-    : never;
-type MatchingAnswer<Call extends string> = {
-  [P in PathKey]: {
-    [M in Method]: Call extends CallPattern<M, P> ? SuccessAnswer<M, P> : never;
-  }[Method];
-}[PathKey];
-
-export interface RefusalAnswer {
-  readonly kind: 'refusal';
-  readonly status: number;
-  readonly body: {
-    readonly error: {
-      readonly code: string;
-      readonly message: string;
-      readonly requestId: string;
-      readonly details: Readonly<Record<string, unknown>>;
-    };
-  };
-  readonly headers?: Readonly<Record<string, string>>;
-}
-
-export interface UnreadableAnswer {
-  readonly kind: 'unreadable';
-  readonly status: number;
-  readonly body?: unknown;
-  readonly headers?: Readonly<Record<string, string>>;
-}
-
-export type CallAnswer<Call extends ApiCall> =
-  MatchingAnswer<Call> | RefusalAnswer | UnreadableAnswer;
-
-export type ApiAnswer<Call extends ApiCall> =
-  CallAnswer<Call> | ((query: URLSearchParams) => CallAnswer<Call>);
 
 export interface FakeAnswer {
   readonly status: number;
@@ -163,7 +96,10 @@ export const unreadable = (status: number, body: unknown): UnreadableAnswer => (
   body,
 });
 
-function entry<Call extends ApiCall>(call: Call, answer: ApiAnswer<Call>): [string, StoredAnswer] {
+function entry<Call extends ApiCall<paths>>(
+  call: Call,
+  answer: ApiAnswer<paths, Call>,
+): [string, StoredAnswer] {
   return [call, answer];
 }
 
@@ -200,7 +136,7 @@ export class FakeApi {
     { accountBound: true as const },
   );
 
-  set<Call extends ApiCall>(call: Call, answer: ApiAnswer<Call>): void {
+  set<Call extends ApiCall<paths>>(call: Call, answer: ApiAnswer<paths, Call>): void {
     this.#answers.set(call, answer);
   }
 

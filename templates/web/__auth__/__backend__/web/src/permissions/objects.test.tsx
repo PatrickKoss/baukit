@@ -49,7 +49,7 @@ beforeEach(() => {
   api = new FakeApi();
   const permissions = PERMISSIONS.map((permission) => ({ ...permission, within: 'item' }));
   api.set('GET /permissions', { status: 200, body: { version: 1, permissions } });
-  api.set(SELECTABLE, { status: 200, bodyFor: selectable });
+  api.set(SELECTABLE, (query) => ({ status: 200, body: selectable(query) }));
   mocks.api.fetch.mockImplementation(api.fetch);
 });
 afterEach(cleanup);
@@ -192,7 +192,7 @@ it('does not call an item gone when its name could not be loaded', async () => {
   expect(await form.findByText('Name not loaded')).toBeTruthy();
   expect(form.queryByText('No longer exists')).toBeNull();
   expect(await form.findByText('Could not load the list.')).toBeTruthy();
-  api.set(SELECTABLE, { status: 200, bodyFor: selectable });
+  api.set(SELECTABLE, (query) => ({ status: 200, body: selectable(query) }));
   for (const retry of form.getAllByRole('button', { name: 'Retry' })) fireEvent.click(retry);
   expect(await form.findByRole('button', { name: 'Remove: TEA' })).toBeTruthy();
   expect(await form.findByRole('checkbox', { name: 'MILK' })).toBeTruthy();

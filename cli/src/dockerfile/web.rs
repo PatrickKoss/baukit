@@ -66,6 +66,24 @@ fn extra_inputs(manifest: &Manifest) -> Result<Vec<String>> {
     Ok(inputs)
 }
 
+/// The extra inputs and the generated API types, which `tsc` reads when the web build checks its tests.
+fn image_inputs(manifest: &Manifest) -> Result<Vec<String>> {
+    let mut inputs = extra_inputs(manifest)?;
+    if !manifest.capabilities.components.backend() {
+        return Ok(inputs);
+    }
+    for consumer in manifest.openapi.consumers() {
+        let covered = Path::new(consumer).starts_with("web")
+            || inputs
+                .iter()
+                .any(|input| Path::new(consumer).starts_with(input));
+        if !covered {
+            inputs.push(extra_input(consumer)?);
+        }
+    }
+    Ok(inputs)
+}
+
 pub(crate) fn validate(manifest: &Manifest) -> Result<()> {
     if manifest.web.is_empty() {
         return Ok(());
@@ -84,7 +102,7 @@ pub(crate) fn validate(manifest: &Manifest) -> Result<()> {
 /// Fails when `web.image` does not validate or a template does not render.
 pub fn render_web_image(manifest: &Manifest) -> Result<Vec<(PathBuf, String)>> {
     validate(manifest)?;
-    let inputs = extra_inputs(manifest)?;
+    let inputs = image_inputs(manifest)?;
     let mut environment = Environment::new();
     environment.set_keep_trailing_newline(true);
     let context = context! { context => context! {

@@ -386,6 +386,17 @@ const accessToken = fakeAccessToken({ sub: 'account-a', sid: 'session-1' });
 
 `unverifiedTokenAccount` reads `iss`, `sub` and `iat`. A token without them names no account, so the app under test does not find the local data when the server answers `profile_erased`.
 
+The same entry has types for a stand-in server in your tests. `ApiCall<paths>` is a method and a path of your API document, and `SuccessAnswer<paths, Call>` is an answer the document declares for that call. `paths` comes from the file that `openapi-typescript` writes:
+
+```ts
+import type { SuccessAnswer } from '@baukit/api-runtime/testing';
+import type { paths } from '../../generated/openapi';
+
+const noItems = { status: 200, body: [] } satisfies SuccessAnswer<paths, 'GET /items'>;
+```
+
+`ApiAnswer<paths, Call>` also allows a refusal, an answer from the query of the request, and an `UnreadableAnswer`, which breaks the document on purpose.
+
 ## Profile and sign-in account deletion
 
 Import `createProfileErasureClient` from `@baukit/api-runtime/erasure`. Pass the

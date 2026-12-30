@@ -1,39 +1,9 @@
+import type { ApiCall, SuccessAnswer } from '@baukit/api-runtime/testing';
+
 import type { paths } from '../../generated/openapi';
 import type { QaApiStub, QaOverlay, QaProtectedRoute, QaRoute } from './qa.config';
 
-type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-type PathKey = keyof paths;
-type Operation<M extends Method, P extends PathKey> =
-  Lowercase<M> extends keyof paths[P] ? NonNullable<paths[P][Lowercase<M>]> : never;
-type JsonBody<Response> = Response extends { content: { 'application/json': infer Body } }
-  ? Body
-  : never;
-type SuccessStatus<Responses> = Extract<keyof Responses, 200 | 201 | 202 | 204>;
-type SuccessResponse<Responses, S extends SuccessStatus<Responses>> = S extends keyof Responses
-  ? [JsonBody<Responses[S]>] extends [never]
-    ? { readonly status: S; readonly body?: undefined }
-    : { readonly status: S; readonly body: JsonBody<Responses[S]> }
-  : never;
-type SuccessAnswer<M extends Method, P extends PathKey> =
-  Operation<M, P> extends { responses: infer Responses }
-    ? SuccessStatus<Responses> extends infer S
-      ? S extends SuccessStatus<Responses>
-        ? SuccessResponse<Responses, S>
-        : never
-      : never
-    : never;
-type SuccessBody<M extends Method, P extends PathKey> =
-  SuccessAnswer<M, P> extends { readonly body: infer Body } ? Body : never;
-
-function apiStub<M extends Method, P extends PathKey>(
-  _method: M,
-  _path: P,
-  url: string,
-  answer: SuccessAnswer<M, P>,
-): QaApiStub {
-  const resolved: { readonly status: number; readonly body?: unknown } = answer;
-  return { url, status: resolved.status, body: resolved.body ?? {} };
-}
+type Stub<Call extends ApiCall<paths>> = Pick<QaApiStub, 'url'> & SuccessAnswer<paths, Call>;
 
 const DAY_MS = 86_400_000;
 const daysFromNow = (days: number): string => new Date(Date.now() + days * DAY_MS).toISOString();
@@ -99,32 +69,47 @@ const PERMISSION_LIST = {
   ],
 };
 
-function permissionStubs(agents: SuccessBody<'GET', '/agent-grants'>): readonly QaApiStub[] {
+function permissionStubs(
+  agents: SuccessAnswer<paths, 'GET /agent-grants'>['body'],
+): readonly QaApiStub[] {
   return [
-    apiStub('GET', '/permissions', PERMISSION_LIST_URL, { status: 200, body: PERMISSION_LIST }),
-    apiStub('GET', '/agent-grants', AGENT_GRANTS_URL, { status: 200, body: agents }),
-    apiStub('GET', '/api-tokens', API_TOKENS_URL, { status: 200, body: [ACTIVE_TOKEN] }),
-    apiStub('GET', '/pending-actions', PENDING_ACTIONS_URL, {
+    {
+      url: PERMISSION_LIST_URL,
+      status: 200,
+      body: PERMISSION_LIST,
+    } satisfies Stub<'GET /permissions'>,
+    { url: AGENT_GRANTS_URL, status: 200, body: agents } satisfies Stub<'GET /agent-grants'>,
+    { url: API_TOKENS_URL, status: 200, body: [ACTIVE_TOKEN] } satisfies Stub<'GET /api-tokens'>,
+    {
+      url: PENDING_ACTIONS_URL,
       status: 200,
       body: [OPEN_QUESTION],
-    }),
-    apiStub('POST', '/pending-actions/{id}/approve', `${PENDING_ACTIONS_URL}/*/approve`, {
+    } satisfies Stub<'GET /pending-actions'>,
+    {
+      url: `${PENDING_ACTIONS_URL}/*/approve`,
       status: 200,
       body: { ...OPEN_QUESTION, state: 'done' },
-    }),
-    apiStub('POST', '/pending-actions/{id}/reject', `${PENDING_ACTIONS_URL}/*/reject`, {
+    } satisfies Stub<'POST /pending-actions/{id}/approve'>,
+    {
+      url: `${PENDING_ACTIONS_URL}/*/reject`,
       status: 200,
       body: { ...OPEN_QUESTION, state: 'rejected' },
-    }),
-    apiStub('PATCH', '/agent-grants/{id}', `${AGENT_GRANTS_URL}/*`, {
+    } satisfies Stub<'POST /pending-actions/{id}/reject'>,
+    {
+      url: `${AGENT_GRANTS_URL}/*`,
       status: 200,
       body: ACTIVE_AGENT,
-    }),
-    apiStub('POST', '/agent-grants/{id}/reconnect', `${AGENT_GRANTS_URL}/*/reconnect`, {
+    } satisfies Stub<'PATCH /agent-grants/{id}'>,
+    {
+      url: `${AGENT_GRANTS_URL}/*/reconnect`,
       status: 200,
       body: ACTIVE_AGENT,
-    }),
-    apiStub('DELETE', '/api-tokens/{id}', `${API_TOKENS_URL}/*`, { status: 204 }),
+    } satisfies Stub<'POST /agent-grants/{id}/reconnect'>,
+    {
+      url: `${API_TOKENS_URL}/*`,
+      status: 204,
+      body: undefined,
+    } satisfies Stub<'DELETE /api-tokens/{id}'>,
   ];
 }
 

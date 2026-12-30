@@ -35,16 +35,16 @@ export function answerFeed(
   items: readonly Entry[],
   nextCursor: string | null = null,
 ): void {
-  api.set(FEED, {
-    status: 200,
-    bodyFor: (query) => {
-      const inPeriod = items.filter(
-        ({ occurredAt }) =>
-          Date.parse(occurredAt) >= Date.parse(query.get('from') ?? '') &&
-          Date.parse(occurredAt) < Date.parse(query.get('to') ?? ''),
-      );
-      return { items: inPeriod, nextCursor: inPeriod.length === 0 ? null : nextCursor };
-    },
+  api.set(FEED, (query) => {
+    const inPeriod = items.filter(
+      ({ occurredAt }) =>
+        Date.parse(occurredAt) >= Date.parse(query.get('from') ?? '') &&
+        Date.parse(occurredAt) < Date.parse(query.get('to') ?? ''),
+    );
+    return {
+      status: 200,
+      body: { items: inPeriod, nextCursor: inPeriod.length === 0 ? null : nextCursor },
+    };
   });
 }
 
