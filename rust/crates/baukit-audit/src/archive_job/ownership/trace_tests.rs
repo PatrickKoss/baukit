@@ -28,7 +28,7 @@ type Failure = Box<dyn std::error::Error>;
 
 const MODEL: &str = "ArchiveOwner";
 const SEEDS: u64 = 24;
-const STEPS: usize = 14;
+const STEPS: usize = 18;
 /// Most seeds start shortly before the first block of claims closes.
 const CLAIMS_BEFORE: i64 = CLAIMS_PER_BLOCK - 2;
 /// The claims of a time without a fault. They delete a whole block that can go.
@@ -453,8 +453,8 @@ impl World {
 
     async fn run_original(&mut self) -> TestResult {
         let work = match self.rng.below(3) {
-            0 if self.original == Original::New => Work::Archive,
-            1 if self.original == Original::Archived => Work::Clean,
+            0 | 1 if self.original == Original::New => Work::Archive,
+            0 | 1 if self.original == Original::Archived => Work::Clean,
             _ => Work::Claim,
         };
         if matches!(work, Work::Archive) {
@@ -476,7 +476,7 @@ impl World {
             self.line(TraceRecord::new(MODEL, "test", "StopForGood"));
             return Ok(());
         }
-        if self.original != Original::Stopped && (drawn > 7 || (self.late && drawn > 3)) {
+        if self.original != Original::Stopped && (drawn > 8 || (self.late && drawn > 6)) {
             return self.quiet(QUIET_CLAIMS).await;
         }
         if self.original == Original::Stopped || (self.copy.is_some() && drawn < 6) {
