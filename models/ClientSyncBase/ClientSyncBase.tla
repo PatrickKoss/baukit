@@ -4,7 +4,7 @@
 \* Guards: rust/crates/baukit-http/src/precondition.rs
 \* Mutant: models/ClientSyncBase/ClientSyncBase.tla: `sentBase = rev` -> `sentBase <= rev`
 \* Mutant: models/ClientSyncBase/ClientSyncBase.tla: `held' = Max(held, page)` -> `held' = held`
-\* Synced: 245c39dd15b9d8f6d448ee4cb26c564d314c3cd7
+\* Synced: da79c1c4bd9efd4fab3c461fb29d341416ae0527
 (* One device and one row. Other writers change the row at the server. The
    device sends one edit at a time and names the revision it was made on. The
    server takes the edit only when the row still has that revision. Otherwise
