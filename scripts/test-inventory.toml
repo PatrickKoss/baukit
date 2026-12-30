@@ -258,6 +258,11 @@ evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/protoco
 
 [[run]]
 step = "model-traces"
+files = ["rust/crates/baukit-suite/tests/member_copy/trace.rs"]
+evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/member_copy::{stem}" }]
+
+[[run]]
+step = "model-traces"
 files = ["rust/crates/baukit-data-subject/tests/server/operation_trace.rs"]
 evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/server::{stem}" }]
 

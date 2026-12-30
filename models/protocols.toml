@@ -93,3 +93,9 @@ functions = [
 ]
 model = "RequestQueue"
 test = "typescript/packages/sync-client/src/requests-send.property.test.ts#sends each request once and loses no outcome, whenever it arrives during a run"
+
+[[protocol]]
+name = "member-copy"
+table = "platform_member_requests"
+model = "MemberCopy"
+test = "rust/crates/baukit-suite/tests/member_copy/trace.rs#member_copy_trace_matches_the_model"

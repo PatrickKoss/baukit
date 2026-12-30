@@ -7,4 +7,6 @@ mod large;
 mod load;
 mod overtaking;
 mod random_order;
+#[cfg(feature = "trace-validation")]
+mod trace;
 mod world;
