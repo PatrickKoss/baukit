@@ -198,18 +198,6 @@ def covered_elements(
     return problems
 
 
-def page_shift(before: Screen, after: Screen) -> str | None:
-    """How far the page moved between two screens, or None when it stayed."""
-    was, now = before.whole_rows(), after.whole_rows()
-    if not was:
-        raise ProbeError("no whole row is on the screen, so its place is unknown")
-    for name, frame in was.items():
-        if name in now:
-            shift = now[name].top - frame.top
-            return f"the page moved by {shift} px" if shift else None
-    return f"the page moved, {', '.join(was)} left the screen"
-
-
 @dataclass(frozen=True)
 class Check:
     name: str
@@ -633,8 +621,8 @@ class Probe:
         self.report("scrolled-by-hand", by_hand, self.current_keyboard())
         self.device.shell("input", "text", TYPED_CHARACTER)
         after = self.settled_screen()
-        self.report("typed", after, self.current_keyboard())
-        checks.append(Check("typed", page_shift(by_hand, after)))
+        self.expect_typed(after, f"{typed}{TYPED_CHARACTER}")
+        checks.append(self.group_check("typed", after, start, grown=1))
 
         returned = self.add_lines(1)
         self.expect_typed(returned, f"{typed}{TYPED_CHARACTER}\n")
