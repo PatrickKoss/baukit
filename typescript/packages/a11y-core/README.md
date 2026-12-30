@@ -12,7 +12,7 @@ product's Expo SDK decides the versions, and React Native is optional.
 
 A React Native product imports the package root for everything except the keyboard view and the switch
 row, which are in `@baukit/a11y-core/native`. That entry exports `KeyboardAwareView`,
-`keyboardAwareScrollProps`, `useKeyboardOpen` and `SwitchRow`, and neither of the other entries imports it. A plain React web app imports
+`KeyboardAwareScrollView`, `KeyboardGroup`, `keyboardAwareScrollProps`, `useKeyboardOpen` and `SwitchRow`, and neither of the other entries imports it. A plain React web app imports
 `@baukit/a11y-core/web` and gets `announce`, `useFocusTrap`, `useInert`, `useAriaHiddenInert`,
 `useReducedMotion`, `useReducedMotionPreference`, `useRovingMenu`, `nextEnabledMenuIndex`,
 `useSingleFlight`, `createRouteFocusController`, and the `dom-boundary` helpers. Nothing reachable
@@ -107,23 +107,55 @@ app root. Put `ARIA_HIDDEN_INERT_OPT_OUT` on an element that must stay focusable
 
 An Android app that draws edge to edge keeps its window size when the keyboard opens. The keyboard
 then lies over the lower part of the page, and the page has nothing left to scroll. Put a
-`KeyboardAwareView` around the outermost `ScrollView` of each page with a text field, and spread
-`keyboardAwareScrollProps` onto that `ScrollView`:
+`KeyboardAwareView` around each page with a text field, use `KeyboardAwareScrollView` as its outermost
+scroll view, and put each field that has a button in a `KeyboardGroup` with it:
 
 ```tsx
-import { keyboardAwareScrollProps, KeyboardAwareView } from '@baukit/a11y-core/native';
+import {
+  KeyboardAwareScrollView,
+  KeyboardAwareView,
+  KeyboardGroup,
+} from '@baukit/a11y-core/native';
 
 <KeyboardAwareView>
-  <ScrollView {...keyboardAwareScrollProps}>{fields}</ScrollView>
+  <KeyboardAwareScrollView>
+    {messages}
+    <KeyboardGroup>
+      <TextInput multiline onChangeText={setText} value={text} />
+      <SendButton />
+    </KeyboardGroup>
+  </KeyboardAwareScrollView>
 </KeyboardAwareView>;
 ```
 
-Each platform uses one of the two:
+- **What stays visible.** The page scrolls until the whole group around the focused field is above the
+  keyboard. If the group is taller than the space there, the field alone counts. Groups can lie in each
+  other, and the largest one that fits is used. A field without a group counts alone.
+- **When the page moves.** It moves when the keyboard opens, when a field gets the focus, and while the
+  keyboard is open also when the field grows or the content around it changes.
+- **After a scroll by hand.** The page stays there until the focused field has a new height, a field gets
+  the focus or the keyboard opens again. Until then Android does not scroll to the cursor either.
+- **A field taller than the space above the keyboard.** The page does not follow its growth, because the
+  system keeps the cursor visible. Give a field with many lines a `maxHeight`.
+
+A list gets the same behavior through `renderScrollComponent`. Define the function outside the component.
+An inverted list is not supported.
+
+```tsx
+const renderScrollView = (props: ScrollViewProps) => <KeyboardAwareScrollView {...props} />;
+
+<FlatList data={rows} renderItem={renderRow} renderScrollComponent={renderScrollView} />;
+```
+
+A plain `ScrollView` with `{...keyboardAwareScrollProps}` also works, but its page moves only when the
+keyboard opens or a field gets the focus. It does not follow a field that grows.
+
+Each platform makes the room in its own way:
 
 - **Android.** `KeyboardAwareView` measures how much of itself the keyboard covers and adds that as
   bottom padding, so the `ScrollView` ends at the keyboard. A tab bar below the view is not counted
   twice. Where the window itself shrinks, nothing is covered and the padding is zero.
-- **iOS.** `KeyboardAwareView` is a plain view. `automaticallyAdjustKeyboardInsets` from the scroll
+- **iOS.** `KeyboardAwareView` adds no padding. `automaticallyAdjustKeyboardInsets` from the scroll
   props insets the content. Do not add keyboard padding on iOS as well: the scroll view computes its
   inset before the padding moves its lower edge, so the content would move up twice.
 
@@ -131,7 +163,7 @@ Each platform uses one of the two:
 button only closes the keyboard.
 
 A `Modal` has a window of its own, so a `KeyboardAwareView` on the page behind it does not help.
-Give each modal with a text field its own.
+Give each modal with a text field its own. The page behind it then does not scroll.
 
 A dialog has to scroll, not only move up. On a short screen or with large text it is taller than the
 space above the keyboard. Make the backdrop the `ScrollView` and center the panel in it:
@@ -139,12 +171,9 @@ space above the keyboard. Make the backdrop the `ScrollView` and center the pane
 ```tsx
 <Modal transparent visible={visible}>
   <KeyboardAwareView>
-    <ScrollView
-      {...keyboardAwareScrollProps}
-      contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}
-    >
+    <KeyboardAwareScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
       <View style={styles.panel}>{fieldsAndButtons}</View>
-    </ScrollView>
+    </KeyboardAwareScrollView>
   </KeyboardAwareView>
 </Modal>
 ```
@@ -160,7 +189,7 @@ const paddingBottom = keyboardOpen ? 0 : insets.bottom;
 ```
 
 `KeyboardAwareView` shrinks after the content has its new padding, and then scrolls its outermost
-`ScrollView` or list until the focused field is visible. Android does this by itself only for a field
+`ScrollView` or list until the focused field and its group are visible. Android does this by itself only for a field
 that was visible before the page shrank. Changed padding or a rotation can move the field further.
 
 While the keyboard covers a `KeyboardAwareView`, its padding replaces `paddingBottom` from `style`.
