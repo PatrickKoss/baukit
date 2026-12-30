@@ -36,6 +36,38 @@ export class WebStorageScopedPersistenceRegistryStore implements ScopedPersisten
   }
 }
 
+/** Durable text storage of a device. `get` returns `null` when nothing is stored. */
+export interface RegistryItemStorage {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string): Promise<void>;
+}
+
+/**
+ * Keeps the registry under one key of any key-value storage, such as IndexedDB, and updates it under a Web
+ * Lock, or in a queue of this process where the platform has none.
+ */
+export class KeyValueScopedPersistenceRegistryStore implements ScopedPersistenceRegistryStore {
+  readonly #storage: RegistryItemStorage;
+  readonly #key: string;
+
+  public constructor(storage: RegistryItemStorage, key: string) {
+    this.#storage = storage;
+    this.#key = key;
+  }
+
+  public read(): Promise<string | null> {
+    return this.#storage.get(this.#key);
+  }
+
+  public write(serialized: string): Promise<void> {
+    return this.#storage.set(this.#key, serialized);
+  }
+
+  public withLock<TResult>(operation: () => Promise<TResult>): Promise<TResult> {
+    return withWebLock(this.#key, operation);
+  }
+}
+
 /** The part of `expo-secure-store` the registry uses. */
 export interface SecureItemStore {
   readonly getItemAsync: (key: string) => Promise<string | null>;
@@ -95,6 +127,10 @@ export class SecureStoreScopedPersistenceRegistryStore implements ScopedPersiste
       this.#removeUnused(slot, chunks.length),
       'the new registry is complete, and the next write removes what is left',
     );
+  }
+
+  public withLock<TResult>(operation: () => Promise<TResult>): Promise<TResult> {
+    return withWebLock(this.#key, operation);
   }
 
   async #removeUnused(slot: string, count: number): Promise<void> {

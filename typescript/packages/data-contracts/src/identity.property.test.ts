@@ -57,6 +57,7 @@ describe('C-03 registry properties', () => {
             writes += 1;
             return Promise.resolve();
           },
+          withLock: (operation) => operation(),
         };
         const outcome = await resolveScopedStore({
           namespace: 'ns',
@@ -93,6 +94,7 @@ describe('C-03 registry properties', () => {
               document = next;
               return true;
             },
+            withLock: (operation) => operation(),
           });
           const adapters = [adapter(), adapter()];
           const results = operations.map(([resolve, subject, index]) => {

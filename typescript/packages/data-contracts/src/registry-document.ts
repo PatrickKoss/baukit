@@ -123,9 +123,7 @@ export function withRegistryLock<TResult>(
   operation: () => Promise<TResult>,
 ): Promise<TResult> {
   const previous = registryQueues.get(registry) ?? Promise.resolve();
-  const locked = (): Promise<TResult> =>
-    registry.withLock === undefined ? operation() : registry.withLock(operation);
-  const result = previous.then(locked);
+  const result = previous.then(() => registry.withLock(operation));
   registryQueues.set(
     registry,
     result.then(

@@ -601,8 +601,12 @@ Web Crypto polyfill before calling the default helper, or inject a
 
 Keep `ScopedPersistenceRegistryStore` outside the domain database (for example,
 SecureStore or localStorage). Give `SecureStoreScopedPersistenceRegistryStore` an object whose
-`setItemAsync` sets `keychainAccessible`, not the SecureStore module itself. `resolveScopedStore`
-serializes access through one registry instance and validates all versioned metadata.
+`setItemAsync` sets `keychainAccessible`, not the SecureStore module itself.
+`KeyValueScopedPersistenceRegistryStore` keeps the registry under one key of any storage with `get` and
+`set`, such as IndexedDB. Every registry store has a `withLock` that keeps two tabs from overwriting each
+other's accounts. The stores of this package bring it. In your own store, return
+`withWebLock(key, operation)`. It takes a Web Lock, or waits in a queue of the process where the platform
+has none. `resolveScopedStore` validates all versioned metadata.
 Malformed, unknown-version, inconsistent, or digest-mismatched metadata throws
 `PersistenceIdentityMismatchError` with code
 `persistence_identity_mismatch` before a domain store is opened.

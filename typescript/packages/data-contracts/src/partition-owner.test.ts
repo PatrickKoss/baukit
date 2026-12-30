@@ -4,6 +4,7 @@ import {
   listScopedPersistenceRegistryEntries,
   recordScopedPersistenceErasure,
   type ErasedProfile,
+  type ScopedPersistenceRegistryStore,
 } from './index.js';
 import {
   account,
@@ -228,9 +229,10 @@ describe('a failed erasure of an account', () => {
 
   it('is reported when the registry cannot be read', async () => {
     const { start } = await deviceWithTwoAccounts();
-    const registry = {
+    const registry: ScopedPersistenceRegistryStore = {
       read: () => Promise.reject(new Error('unreadable')),
       write: () => Promise.resolve(),
+      withLock: (operation) => operation(),
     };
     const app = start({ registry });
 

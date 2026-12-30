@@ -226,7 +226,9 @@ boundary. The wrong account must not read another account's local data before sy
   name. Pass the server profile id confirmed by `/me` as `subject`, not the OIDC `sub`.
 - `resolveScopedStore` keeps the profile-to-store mapping in a `ScopedPersistenceRegistryStore`
   outside the domain database, and throws `PersistenceIdentityMismatchError` on any malformed or
-  inconsistent entry.
+  inconsistent entry. Use `WebStorageScopedPersistenceRegistryStore`,
+  `SecureStoreScopedPersistenceRegistryStore` or `KeyValueScopedPersistenceRegistryStore`. They bring the
+  lock that keeps two tabs from overwriting each other's accounts.
 - `ScopedPersistenceLifecycle` closes the old store before it opens another, resets user-scoped
   memory, and publishes only a hydrated partition. `handleSessionExpired` and
   `handleProfileErased` handle the terminal cases. `handleAccountErased` erases the partition of an

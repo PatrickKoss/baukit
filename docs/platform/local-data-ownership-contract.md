@@ -204,6 +204,8 @@ type LocalDataRetention = "retain" | "delete" | "quarantine";
 interface ScopedPersistenceRegistryStore {
   read(): Promise<string | null>;
   write(serialized: string): Promise<void>;
+  compareAndSet?(expected: string | null, next: string): Promise<boolean>;
+  withLock<TResult>(operation: () => Promise<TResult>): Promise<TResult>;
 }
 
 type ScopedPersistenceDigest = (value: string) => Promise<string>;
