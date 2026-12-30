@@ -87,8 +87,12 @@ impl Purge {
         match self {
             Self::Crate(shipped) => {
                 let called = shipped.calls.iter().any(|call| code.makes(call));
+                let place = match shipped.calls {
+                    [PurgeCall::RecurringJob(..), ..] => "recurring jobs of the product's worker",
+                    _ => "product's purges",
+                };
                 (!called || code.dropped.contains(table))
-                    .then(|| format!("add `{}` to the product's purges", shipped.purge))
+                    .then(|| format!("add `{}` to the {place}", shipped.purge))
             }
             Self::Tombstones(_) if code.synced.contains(table) && code.purges_tombstones() => None,
             Self::Tombstones(owner) => Some(format!(
@@ -203,10 +207,12 @@ impl Purging {
 
     fn makes(&self, call: &PurgeCall) -> bool {
         match call {
-            PurgeCall::Function(krate, name) => self.paths.iter().any(|path| {
-                path.first().is_some_and(|first| first == krate)
-                    && path.iter().any(|segment| segment == name)
-            }),
+            PurgeCall::Function(krate, name) | PurgeCall::RecurringJob(krate, name) => {
+                self.paths.iter().any(|path| {
+                    path.first().is_some_and(|first| first == krate)
+                        && path.iter().any(|segment| segment == name)
+                })
+            }
             PurgeCall::Method(krate, name) => self
                 .methods
                 .contains(&((*krate).to_owned(), (*name).to_owned())),
@@ -369,6 +375,10 @@ mod tests {
                 "fn p() { baukit_audit::activity_request_purges(pool); }",
             ),
             (
+                "platform_member_people",
+                "use baukit_suite::platform::member_copy::member_sweep;\nfn p() { member_sweep(); }",
+            ),
+            (
                 "notes",
                 "const N: TombstoneTable = TombstoneTable::new(\n    \"notes\", a, b);\nfn p() { baukit_sync::purge::tombstone_purges(pool, &[N], d); }",
             ),
@@ -383,6 +393,10 @@ mod tests {
         for (table, source) in [
             ("api_tokens", "// baukit_auth::purges(pool)"),
             ("api_tokens", "fn p() { baukit_push::purges(pool); }"),
+            (
+                "platform_member_people",
+                "fn p() { baukit_suite::platform::purges(pool); }",
+            ),
             ("api_tokens", "use baukit_auth::purges;"),
             (
                 "notes",

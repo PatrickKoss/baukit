@@ -25,6 +25,7 @@ reasons.
    | `push_pending_receipts` | `baukit_push::purges(pool)` | 24 hours after the push was sent |
    | `oauth_states`, `oauth_states_used` | `baukit_integrations::oauth_state::postgres::purges(pool)` | at its `expires_at` |
    | `platform_inbound_receipts` | `baukit_suite::platform::purges(pool)` | 30 days after it was received |
+   | `platform_member_people` | the recurring job `baukit_suite::platform::member_copy::member_sweep()` in the worker, not an entry of `Purges` | one day after the last write about the person |
    | `baukit_audit_entries` | `baukit_audit::purges(log, policy)` | after 400 days, consent entries 3 years after the consent ends, billing entries 10 years after the end of their year, with `RetentionPolicy::default()` |
    | `baukit_activity_entries` | `baukit_audit::activity_purges(PostgresActivityLog::new(pool))` | after 400 days |
    | `baukit_activity_requests`, `baukit_activity_request_parts` | `baukit_audit::activity_request_purges(pool)` | a request 30 days after it was made, its result after 7 days |
