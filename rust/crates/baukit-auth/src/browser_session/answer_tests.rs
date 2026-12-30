@@ -842,14 +842,16 @@ async fn an_answer_does_not_wait_for_a_replica() -> TestResult {
     sqlx::query("SELECT pg_reload_conf()")
         .execute(&pool)
         .await?;
-    eventually("the server has the setting", || async {
-        let names = "SELECT current_setting('synchronous_standby_names')";
-        let names: String = sqlx::query_scalar(names).fetch_one(&pool).await?;
-        Ok(names == "nobody")
+    eventually("other commits wait for the replica", || async {
+        if let Ok(committed) =
+            tokio::time::timeout(Duration::from_secs(1), challenged(&pool, expiry)).await
+        {
+            committed?;
+        }
+        let waits = "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE wait_event = 'SyncRep')";
+        Ok(sqlx::query_scalar(waits).fetch_one(&pool).await?)
     })
     .await?;
-    let waits = tokio::time::timeout(Duration::from_secs(1), challenged(&pool, expiry)).await;
-    assert!(waits.is_err(), "other commits wait for it");
 
     let mut answers = store.answers(share(true));
     let deleted = store.answer(&mut answers, &open, &released).await?;
