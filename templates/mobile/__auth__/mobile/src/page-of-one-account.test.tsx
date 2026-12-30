@@ -104,6 +104,7 @@ jest.mock('./theme', () => {
 import RootLayout from '../app/_layout';
 import AuthLayout from '../app/(auth)/_layout';
 import * as nativeIntent from '../app/+native-intent';
+import { initializeI18n } from './localization/i18n';
 import { flowOfOneAccount, pageOfOneAccount } from './page-of-one-account';
 import { PRODUCT_NAME } from './product';
 
@@ -248,7 +249,8 @@ function go(route: string): Promise<void> {
   });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await initializeI18n('en');
   jest.useFakeTimers();
   mockStored.clear();
   requests.length = 0;

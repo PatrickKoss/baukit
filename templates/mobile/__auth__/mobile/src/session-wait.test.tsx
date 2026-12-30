@@ -80,7 +80,7 @@ function openPage(initialUrl: string) {
       _layout: RootLayout,
       '(auth)/_layout': AuthLayout,
       '(auth)/sign-in': page('Sign-in screen'),
-      '(tabs)/_layout': Slot,
+      '(tabs)/_layout': () => <Slot />,
       '(tabs)/index': page('Start screen'),
       '(tabs)/workspace/privacy': page('Privacy screen'),
 {% if context.backend %}      'settings/activity': () => null,
@@ -114,7 +114,7 @@ afterEach(() => {
 
 it('mounts only the page of the address when the session comes back', async () => {
   await openPage('/workspace/privacy');
-  expect(screen.getByLabelText('Preparing sign in...')).toBeOnTheScreen();
+  expect(screen.getByText('Preparing sign in...')).toBeOnTheScreen();
   await publish(SIGNED_IN);
   expect(await screen.findByText('Privacy screen')).toBeOnTheScreen();
   expect(mounted.mock.calls).toEqual([['Privacy screen']]);

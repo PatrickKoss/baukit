@@ -1,5 +1,5 @@
 {% if context.pwa and not context.web %}import { useState, type ReactElement } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import type { ProductAuth } from './auth';
@@ -26,10 +26,14 @@ export function useSessionWait({
 
 export function SessionWait(): ReactElement {
   const { t } = useTranslation('settings');
-  const { color } = useTheme().theme;
+  const { color, space } = useTheme().theme;
+  const text = { color: color.text };
   return (
-    <View style={[styles.page, { backgroundColor: color.background }]}>
-      <ActivityIndicator accessibilityLabel={t('preparingSignIn')} color={color.accentControl} />
+    <View style={[styles.page, { backgroundColor: color.background, gap: space.small }]}>
+      <ActivityIndicator color={color.accentControl} />
+      <Text accessibilityLiveRegion="polite" style={text}>
+        {t('preparingSignIn')}
+      </Text>
     </View>
   );
 }
