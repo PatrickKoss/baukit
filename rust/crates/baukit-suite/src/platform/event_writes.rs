@@ -42,6 +42,11 @@ impl<A: SubjectAccounts> EventWriteGuard<A> {
         }
     }
 
+    #[cfg(feature = "member-copy")]
+    pub(super) const fn accounts(&self) -> &A {
+        &self.accounts
+    }
+
     /// Locks every one of `subjects` until the receipt transaction ends and decides for each
     /// whether the handler may write its rows. A running erasure ends first, and a later one waits
     /// and then deletes the rows.

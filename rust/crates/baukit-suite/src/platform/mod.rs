@@ -21,6 +21,8 @@ mod inbound_schema;
 #[cfg(feature = "postgres")]
 mod inbox_trace;
 mod known_subjects;
+#[cfg(feature = "member-copy")]
+pub mod member_copy;
 mod membership_trace;
 mod memory;
 mod organizations;

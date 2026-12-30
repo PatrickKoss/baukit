@@ -148,12 +148,18 @@ impl<K: Clock + 'static> HubOrganizations<K> {
         organization_id: Uuid,
         cursor: Option<&str>,
     ) -> Result<OrganizationMemberPage, OrganizationError> {
+        Ok(self.member_page(organization_id, cursor).await?)
+    }
+    async fn member_page(
+        &self,
+        organization_id: Uuid,
+        cursor: Option<&str>,
+    ) -> Result<OrganizationMemberPage, HubError> {
         let id = organization_id.to_string();
         let query = self.paged_query(cursor);
-        Ok(self
-            .hub
+        self.hub
             .get_json_with_query(&["organizations", &id, "members"], &query)
-            .await?)
+            .await
     }
     /// Reads `GET /platform/v1/accounts/{suiteSubject}/organizations?product=<caller>&cursor=`.
     /// An unknown subject gets an empty page. Paging works like `members`.
@@ -167,11 +173,17 @@ impl<K: Clock + 'static> HubOrganizations<K> {
         suite_subject: &str,
         cursor: Option<&str>,
     ) -> Result<SubjectOrganizationPage, OrganizationError> {
+        Ok(self.subject_page(suite_subject, cursor).await?)
+    }
+    async fn subject_page(
+        &self,
+        suite_subject: &str,
+        cursor: Option<&str>,
+    ) -> Result<SubjectOrganizationPage, HubError> {
         let query = self.paged_query(cursor);
-        Ok(self
-            .hub
+        self.hub
             .get_json_with_query(&["accounts", suite_subject, "organizations"], &query)
-            .await?)
+            .await
     }
     /// [`Self::organizations_for_subject`] plus the hub's trace clock from the
     /// answer's `tracestate`, which only a trace build reads.
@@ -203,5 +215,22 @@ impl<K: Clock + 'static> OrganizationDirectory for HubOrganizations<K> {
             return Err(OrganizationError::Hub(HubError::InvalidResponse));
         }
         Ok(summary)
+    }
+}
+#[cfg(feature = "member-copy")]
+impl<K: Clock + 'static> super::member_copy::MemberDirectory for HubOrganizations<K> {
+    async fn members(
+        &self,
+        organization: Uuid,
+        cursor: Option<&str>,
+    ) -> Result<OrganizationMemberPage, HubError> {
+        self.member_page(organization, cursor).await
+    }
+    async fn organizations_for_subject(
+        &self,
+        subject: &str,
+        cursor: Option<&str>,
+    ) -> Result<SubjectOrganizationPage, HubError> {
+        self.subject_page(subject, cursor).await
     }
 }
