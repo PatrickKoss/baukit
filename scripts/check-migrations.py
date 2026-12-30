@@ -21,7 +21,7 @@ import time
 import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from process_runner import run_process
@@ -47,6 +47,7 @@ class Plan:
     crates: list[dict]
     shipped: frozenset[str]
     image: str
+    test_setups: list[dict] = field(default_factory=list)
 
     def files(self) -> list[Path]:
         ordered = []
@@ -62,7 +63,12 @@ class Plan:
 
 def load_plan(manifest: Path = MANIFEST) -> Plan:
     data = tomllib.loads(manifest.read_text(encoding="utf-8"))
-    return Plan(data["crate"], frozenset(data["shipped"]["files"]), data["postgres_image"])
+    return Plan(
+        data["crate"],
+        frozenset(data["shipped"]["files"]),
+        data["postgres_image"],
+        data.get("old_binary", {}).get("test_setup", []),
+    )
 
 
 def order_errors(plan: Plan, crates_dir: Path) -> list[str]:
@@ -252,6 +258,18 @@ def double_apply(plan: Plan) -> int:
     return 1 if errors else 0
 
 
+def adapt_tests(setups: list[dict], release: Path, tag: str) -> None:
+    """Replaces text in the release's checkout as its `[[old_binary.test_setup]]` entries say."""
+    for setup in setups:
+        if setup["release"] != tag:
+            continue
+        path = release / setup["file"]
+        source = path.read_text(encoding="utf-8")
+        if setup["old"] not in source:
+            sys.exit(f"ERROR: old_binary.test_setup: {setup['file']} of {tag} lacks {setup['old']}")
+        path.write_text(source.replace(setup["old"], setup["new"]), encoding="utf-8")
+
+
 def new_parents(crate: dict, released: list[dict]) -> list[str]:
     """The crates that `after` names now and did not name in the release. The release's tests of
     this crate apply no migration of theirs."""
@@ -298,9 +316,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("command", choices=["order", "lint", "double-apply", "add-new"])
     parser.add_argument("--release", type=Path, help="checkout of the release for add-new")
+    parser.add_argument("--tag", help="tag of the release for add-new")
     args = parser.parse_args(argv)
-    if (args.command == "add-new") != (args.release is not None):
-        parser.error("add-new needs --release, and no other command takes it")
+    for option in (args.release, args.tag):
+        if (args.command == "add-new") != (option is not None):
+            parser.error("add-new needs --release and --tag, and no other command takes them")
     end_on_stop_signals()
     plan = load_plan()
     errors = order_errors(plan, ROOT / "rust" / "crates")
@@ -308,6 +328,7 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(f"ERROR: {error}" for error in errors), file=sys.stderr)
         return 1
     if args.release is not None:
+        adapt_tests(plan.test_setups, args.release, args.tag)
         print("\n".join(add_new(plan, args.release)))
         return 0
     commands = {"order": lambda _: 0, "lint": lint, "double-apply": double_apply}

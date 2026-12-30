@@ -261,7 +261,7 @@ async fn memory_log_matches_postgres_on_generated_streams() -> Result<(), TestEr
         config,
         || generate,
         async || {
-            sqlx::query("TRUNCATE baukit_activity_feeds, baukit_activity_entries")
+            sqlx::query("TRUNCATE baukit_activity_feeds, baukit_activity_entries CASCADE")
                 .execute(&pool)
                 .await
                 .map_err(|error| error.to_string())?;

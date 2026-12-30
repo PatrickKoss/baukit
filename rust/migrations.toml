@@ -97,3 +97,19 @@ tests = [
   "baukit-suite:integration",
   "baukit-audit:integration",
 ]
+
+# Text to replace in the tests of one release before they run, where their setup and not the released
+# binary clashes with a new migration. An entry has no effect on a later release.
+[[old_binary.test_setup]]
+release = "v0.53.0"
+file = "rust/crates/baukit-audit/src/lib.rs"
+old = 'include_str!("../migrations/0002_baukit_activity.sql")'
+new = 'concat!(include_str!("../migrations/0001_baukit_audit.sql"), include_str!("../migrations/0002_baukit_activity.sql"))'
+reason = "Some tests apply only the activity tables. The archive builds on them and on the chains."
+
+[[old_binary.test_setup]]
+release = "v0.53.0"
+file = "rust/crates/baukit-audit/tests/activity/adapter_vs_fake.rs"
+old = "TRUNCATE baukit_activity_feeds, baukit_activity_entries"
+new = "TRUNCATE baukit_activity_feeds, baukit_activity_entries CASCADE"
+reason = "The test empties tables that the new ones reference. No released binary truncates a table."

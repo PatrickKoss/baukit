@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 from process_runner import run_process, start_process
 
@@ -183,6 +184,26 @@ class AddNewTest(unittest.TestCase):
         self.migration(self.root, "sync", "0001_a.sql", "SELECT 1;\n")
         self.assertEqual(self.add_new(), [])
         self.assertEqual(released.read_text(), "CREATE INDEX CONCURRENTLY a ON t (a);\n")
+
+
+class AdaptTestsTest(unittest.TestCase):
+    SETUP: ClassVar = {"release": "v1.0.0", "file": "tests/a.rs", "old": "TRUNCATE a", "new": "x"}
+
+    def adapted(self, source: str, tag: str) -> str:
+        with tempfile.TemporaryDirectory() as directory:
+            test = Path(directory, "tests", "a.rs")
+            test.parent.mkdir()
+            test.write_text(source)
+            check_migrations.adapt_tests([self.SETUP], Path(directory), tag)
+            return test.read_text()
+
+    def test_only_the_named_release_is_changed(self) -> None:
+        self.assertEqual(self.adapted("run(TRUNCATE a)", "v1.0.0"), "run(x)")
+        self.assertEqual(self.adapted("run(TRUNCATE a)", "v1.1.0"), "run(TRUNCATE a)")
+
+    def test_a_setup_that_changes_nothing_fails(self) -> None:
+        with self.assertRaises(SystemExit):
+            self.adapted("run()", "v1.0.0")
 
 
 class StoppedStepTest(unittest.TestCase):
