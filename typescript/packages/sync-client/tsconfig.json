@@ -10,7 +10,13 @@
   "exclude": ["dist", "src/**/*.test.ts", "src/test-support"],
   "references": [
     {
+      "path": "../api-runtime"
+    },
+    {
       "path": "../async"
+    },
+    {
+      "path": "../data-contracts"
     },
     {
       "path": "../localization-core"

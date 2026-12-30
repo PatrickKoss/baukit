@@ -7,7 +7,7 @@ stay product-owned, as
 [the offline readiness contract](../../../docs/platform/offline-readiness-contract.md) says they
 must.
 
-The root entry has no runtime dependencies and no React. Timers, foreground state, connectivity,
+The root entry loads only `@baukit/type-guards`, and no React. Timers, foreground state, connectivity,
 and `fetch` all arrive by injection, so the same code runs under Node, a browser, and React Native.
 The optional `@baukit/sync-client/expo` entry imports `react-native` and `expo-network`; neither is
 loaded by the root entry. The `@baukit/sync-client/browser` entry reads browser globals only when
@@ -392,6 +392,33 @@ missing. Held-back entities do not consume batch-size slots.
 
 Entity names, the dependency order, and the hold-back predicate are all product inputs. Baukit
 knows only that a rank exists.
+
+## Request queue
+
+`@baukit/sync-client/requests` is an outbox for single requests that are not synced rows. It keeps them in the
+`keyValues` of a `@baukit/data-contracts` store, sends each lane in order with an idempotency key, and repeats a
+request only when a second effect is impossible. It needs `@baukit/api-runtime` and `@baukit/data-contracts`,
+both optional peers. The bodies lie on the device in plain text.
+
+```ts
+import { SyncScheduler } from '@baukit/sync-client';
+import { createRequestQueue } from '@baukit/sync-client/requests';
+
+const queue = createRequestQueue<{ note: Note }>({
+  storage,
+  partition,
+  account: { subject: profileId, tokenSubject },
+  currentSubject: sessionSubject,
+  kinds: { note },
+  repeatForMs,
+});
+const scheduler = new SyncScheduler(() => queue.run(), environment);
+await queue.add({ kind: 'note', body: { text: 'Hello' } });
+void scheduler.requestFollowUp();
+```
+
+[Send single requests later](../../../docs/guide/offline-requests.md) explains the kinds, the states, the time of
+a key, accounts and tabs. `@baukit/sync-client/requests/conformance` holds the cases to run on your storage.
 
 ## Payload validators
 
