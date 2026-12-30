@@ -556,6 +556,7 @@ migrations = 30
 "templates/mobile/mobile/scripts/qa/android-engine-google.sh" = ["expo-device"]
 "templates/mobile/mobile/scripts/qa/android-engine-apksim.sh" = ["expo-device"]
 "templates/mobile/mobile/scripts/qa/android-apksim-flow.sh" = ["expo-device"]
+"templates/mobile/mobile/scripts/qa/android-apksim-wifi.sh" = ["expo-device"]
 "templates/mobile/mobile/scripts/qa/android-apksim-image.sh" = ["expo-device"]
 "templates/mobile/mobile/scripts/qa/android-apksim-relay.py" = ["expo-device"]
 "templates/mobile/mobile/scripts/qa/apksim.Dockerfile" = ["expo-device"]
