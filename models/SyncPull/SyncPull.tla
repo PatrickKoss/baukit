@@ -150,16 +150,25 @@ WriteSameRev(r1, r2, live) ==
                           ![r2] = [rev |-> counter + 1, live |-> live]]
     /\ UNCHANGED horizon /\ Unchanged_puller
 
-\* One transaction writing two tables with two revisions (F-07).
-\* trace: not observed (SyncTrace::committed_write takes one revision per call, so a two-revision transaction logs as two WriteOne lines; the action reproduces F-07 in SyncPull_crossTable_current.cfg)
-WriteCross(r1, r2) ==
+\* One transaction that takes count revisions, one after the other. last maps each row it
+\* wrote to the row's final stamp: the step 1..count of its revision, and whether the row
+\* is live. With one or two rows per revision the result is that of as many WriteOne and
+\* WriteSameRev steps without a pull step between them, so Next needs WriteCross only.
+\* @type: (Int -> { step: Int, live: Bool }, Int) => Bool;
+WriteRevs(last, count) ==
     /\ ~quiet
-    /\ TableOf[r1] # TableOf[r2]
-    /\ counter + 2 <= MaxRev
-    /\ counter' = counter + 2
-    /\ srv' = [srv EXCEPT ![r1] = [rev |-> counter + 1, live |-> TRUE],
-                          ![r2] = [rev |-> counter + 2, live |-> TRUE]]
+    /\ counter + count <= MaxRev
+    /\ counter' = counter + count
+    /\ srv' = [r \in Rows |->
+                  IF r \in DOMAIN last
+                  THEN [rev |-> counter + last[r].step, live |-> last[r].live]
+                  ELSE srv[r]]
     /\ UNCHANGED horizon /\ Unchanged_puller
+
+\* One transaction writing two tables with two revisions (F-07).
+WriteCross(r1, r2) ==
+    /\ TableOf[r1] # TableOf[r2]
+    /\ WriteRevs([r \in {r1, r2} |-> [step |-> IF r = r1 THEN 1 ELSE 2, live |-> TRUE]], 2)
 
 (* purge_tombstones: deletes a tombstone and raises the horizon in one batch
    transaction. It locks sync_revisions FOR UPDATE, which conflicts with the
