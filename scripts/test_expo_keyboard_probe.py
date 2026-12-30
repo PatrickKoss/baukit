@@ -354,8 +354,8 @@ BLOCK_HEIGHT = 504
 class FakePhone:
     """A page of rows, a growing field and its button, with the behavior that a test gives it."""
 
-    def __init__(self, follows: bool, jumps_to_cursor: bool) -> None:
-        self.follows, self.jumps_to_cursor = follows, jumps_to_cursor
+    def __init__(self, follows: bool, typing_shows: str) -> None:
+        self.follows, self.typing_shows = follows, typing_shows
         self.offset = self.blocks = 0
         self.takes_taps_above = True
         self.typed = ""
@@ -411,8 +411,7 @@ class FakePhone:
     def shell(self, *arguments: str) -> str:
         if arguments[:2] == ("input", "text"):
             self.typed += arguments[2].upper()
-            if self.jumps_to_cursor:
-                self.show("field")
+            self.show(self.typing_shows)
         return ""
 
 
@@ -429,7 +428,7 @@ class GrowthTest(unittest.TestCase):
         return {check.name: check.problem for check in checks}
 
     def test_a_page_that_follows_passes_every_check(self) -> None:
-        problems = self.measure(FakePhone(follows=True, jumps_to_cursor=False))
+        problems = self.measure(FakePhone(follows=True, typing_shows="submit"))
 
         self.assertEqual(
             problems,
@@ -437,19 +436,19 @@ class GrowthTest(unittest.TestCase):
         )
 
     def test_a_page_without_the_wrapper_fails_every_check_with_numbers(self) -> None:
-        problems = self.measure(FakePhone(follows=False, jumps_to_cursor=True))
+        problems = self.measure(FakePhone(follows=False, typing_shows="field"))
 
         self.assertNotIn(None, problems.values())
         self.assertIn("under the keyboard at 1633", problems["grown"] or "")
-        self.assertRegex(problems["typed"] or "", r"moved by -\d+ px")
+        self.assertIn("under the keyboard at 1633", problems["typed"] or "")
 
-    def test_only_the_jump_to_the_cursor_fails_the_check_after_a_scroll_by_hand(self) -> None:
-        problems = self.measure(FakePhone(follows=True, jumps_to_cursor=True))
+    def test_a_character_that_brings_back_only_its_line_fails_the_check(self) -> None:
+        problems = self.measure(FakePhone(follows=True, typing_shows="field"))
 
         self.assertEqual([name for name, problem in problems.items() if problem], ["typed"])
 
     def test_a_tap_that_adds_no_block_stops_the_probe(self) -> None:
-        phone = FakePhone(follows=True, jumps_to_cursor=False)
+        phone = FakePhone(follows=True, typing_shows="submit")
         phone.takes_taps_above = False
 
         with self.assertRaisesRegex(ProbeError, "add-above left 0 blocks"):

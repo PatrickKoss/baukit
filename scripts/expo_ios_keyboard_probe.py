@@ -4,15 +4,12 @@
 Usage: expo_ios_keyboard_probe.py RESULT_FILE <on|off>
 
 The page writes a sample whenever a position on it changes. `on` expects the field and its button
-above the keyboard, `off` runs without the wrapper and has to fail these checks. Only `typed` may
-pass there: iOS leaves a page where it is when a person types, so that check proves that the wrapper
-adds no jump. All numbers are printed in points, also when the checks pass, because the Simulator
-only runs on a hosted Mac.
+above the keyboard, `off` runs without the wrapper and has to fail every check. All numbers are
+printed in points, also when the checks pass, because the Simulator only runs on a hosted Mac.
 """
 
 import json
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -20,7 +17,6 @@ from typing import NamedTuple
 SAMPLE_MARKER = "BAUKIT_KEYBOARD_SAMPLE "
 NEW_LINES = 3
 ROUNDING = 1.0
-PASSES_WITHOUT_WRAPPER = "typed"
 
 
 class ProbeError(Exception):
@@ -132,23 +128,6 @@ def covered(sample: Sample) -> str | None:
     return "; ".join(problems) or None
 
 
-def movement(by_hand: Sample, typed: list[Sample]) -> str | None:
-    """The page may not even jump away and come back, so every sample counts."""
-    reads: tuple[tuple[str, Callable[[Sample], float]], ...] = (
-        ("scroll offset", lambda sample: sample.offset),
-        ("first row", lambda sample: sample.first_row.top),
-    )
-    problems = []
-    for name, read in reads:
-        start, values = read(by_hand), [read(sample) for sample in typed]
-        farthest = max(values, key=lambda value: abs(value - start))
-        if abs(farthest - start) > ROUNDING:
-            problems.append(
-                f"{name} went from {start:.1f} to {farthest:.1f} and ended at {values[-1]:.1f}"
-            )
-    return "; ".join(problems) or None
-
-
 def measure(samples: list[Sample]) -> list[Check]:
     steps = samples_by_step(samples)
     settled = {name: seen[-1] for name, seen in steps.items()}
@@ -167,9 +146,9 @@ def measure(samples: list[Sample]) -> list[Check]:
         raise ProbeError(f"the scroll by hand left the field in the visible part: {by_hand}")
 
     return [
-        *(Check(name, covered(settled[name])) for name in ("focused", "grown", "added-above")),
-        Check("typed", movement(by_hand, steps["typed"])),
-        Check("next-line", covered(settled["next-line"])),
+        Check(name, covered(sample))
+        for name, sample in settled.items()
+        if name != "scrolled-by-hand"
     ]
 
 
@@ -179,7 +158,7 @@ def judge(checks: list[Check], is_wrapped: bool) -> list[str]:
     return [
         f"{check.name} passes without the wrapper, so this check proves nothing"
         for check in checks
-        if check.problem is None and check.name != PASSES_WITHOUT_WRAPPER
+        if check.problem is None
     ]
 
 

@@ -145,7 +145,7 @@ esac
 """
 
 
-def recording(is_wrapped: bool, jumps_by: int = 0) -> str:
+def recording(is_wrapped: bool, returns_on_typing: bool = True) -> str:
     """What the probe page writes: a keyboard at 539 and a field that grows by 20 per line."""
     grown, focused, next_line = (
         (616 + above + height + 48 - 539 if is_wrapped else 0)
@@ -156,7 +156,7 @@ def recording(is_wrapped: bool, jumps_by: int = 0) -> str:
         (3, 0, 0, 0, grown),
         (3, 0, 1, 0, grown + 192 if is_wrapped else 0),
         (3, 0, 1, 2, 0),
-        (3, 1, 1, 2, jumps_by),
+        (3, 1, 1, 2, grown + 192 if is_wrapped and returns_on_typing else 0),
         (4, 1, 1, 2, next_line),
     )
     lines = []
@@ -356,14 +356,14 @@ class DeviceRunTest(ExpoIosTestCase):
             [f"baukit-conformance://keyboard/group/{mode}" for mode in ("off", "on")],
         )
         self.assertRegex(result.stdout, r"focused: field .* under the keyboard at 539\.0")
-        self.assertEqual(result.stdout.count("typed: ok"), 2)
+        self.assertEqual(result.stdout.count("typed: ok"), 1)
         self.assert_stopped()
 
-    def test_a_page_that_jumps_fails_with_the_numbers_of_both_runs(self) -> None:
-        result = self.run_app(KEYBOARD_ON=recording(is_wrapped=True, jumps_by=217))
+    def test_a_page_that_stays_away_from_typing_fails_with_the_numbers_of_both_runs(self) -> None:
+        result = self.run_app(KEYBOARD_ON=recording(is_wrapped=True, returns_on_typing=False))
 
         self.assertEqual(result.returncode, 1)
-        self.assertIn("iOS keyboard group on: typed: scroll offset went from 0.0", result.stderr)
+        self.assertIn("iOS keyboard group on: typed: field 808.0 to 916.0 lies", result.stderr)
         self.assertIn("iOS keyboard group off:", result.stdout)
         self.assert_stopped()
 
@@ -371,7 +371,7 @@ class DeviceRunTest(ExpoIosTestCase):
         result = self.run_app(KEYBOARD_OFF=recording(is_wrapped=True))
 
         self.assertEqual(result.returncode, 1)
-        for name in ("focused", "grown", "added-above", "next-line"):
+        for name in ("focused", "grown", "added-above", "typed", "next-line"):
             self.assertIn(f"{name} passes without the wrapper", result.stderr)
         self.assertIn("iOS keyboard group on:", result.stdout)
 
