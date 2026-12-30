@@ -4,8 +4,10 @@
 Usage: expo_ios_keyboard_probe.py RESULT_FILE <on|off>
 
 The page writes a sample whenever a position on it changes. `on` expects the field and its button
-above the keyboard, `off` runs without the wrapper and has to fail every check. All numbers are
-printed in points, also when the checks pass, because the Simulator only runs on a hosted Mac.
+above the keyboard, `off` runs without the wrapper and has to fail these checks. Only `typed` may
+pass there: iOS leaves a page where it is when a person types, so that check proves that the wrapper
+adds no jump. All numbers are printed in points, also when the checks pass, because the Simulator
+only runs on a hosted Mac.
 """
 
 import json
@@ -18,6 +20,7 @@ from typing import NamedTuple
 SAMPLE_MARKER = "BAUKIT_KEYBOARD_SAMPLE "
 NEW_LINES = 3
 ROUNDING = 1.0
+PASSES_WITHOUT_WRAPPER = "typed"
 
 
 class ProbeError(Exception):
@@ -176,7 +179,7 @@ def judge(checks: list[Check], is_wrapped: bool) -> list[str]:
     return [
         f"{check.name} passes without the wrapper, so this check proves nothing"
         for check in checks
-        if check.problem is None
+        if check.problem is None and check.name != PASSES_WITHOUT_WRAPPER
     ]
 
 

@@ -145,9 +145,8 @@ esac
 """
 
 
-def recording(is_wrapped: bool, jumps_by: int | None = None) -> str:
+def recording(is_wrapped: bool, jumps_by: int = 0) -> str:
     """What the probe page writes: a keyboard at 539 and a field that grows by 20 per line."""
-    jump = jumps_by if jumps_by is not None else 0 if is_wrapped else 217
     grown, focused, next_line = (
         (616 + above + height + 48 - 539 if is_wrapped else 0)
         for above, height in ((0, 108), (0, 48), (192, 128))
@@ -157,7 +156,7 @@ def recording(is_wrapped: bool, jumps_by: int | None = None) -> str:
         (3, 0, 0, 0, grown),
         (3, 0, 1, 0, grown + 192 if is_wrapped else 0),
         (3, 0, 1, 2, 0),
-        (3, 1, 1, 2, jump),
+        (3, 1, 1, 2, jumps_by),
         (4, 1, 1, 2, next_line),
     )
     lines = []
@@ -356,8 +355,8 @@ class DeviceRunTest(ExpoIosTestCase):
             re.findall(r"^link (.*)$", events, re.MULTILINE),
             [f"baukit-conformance://keyboard/group/{mode}" for mode in ("off", "on")],
         )
-        self.assertIn("typed: scroll offset went from 0.0 to 217.0", result.stdout)
-        self.assertIn("typed: ok", result.stdout)
+        self.assertRegex(result.stdout, r"focused: field .* under the keyboard at 539\.0")
+        self.assertEqual(result.stdout.count("typed: ok"), 2)
         self.assert_stopped()
 
     def test_a_page_that_jumps_fails_with_the_numbers_of_both_runs(self) -> None:
@@ -369,10 +368,11 @@ class DeviceRunTest(ExpoIosTestCase):
         self.assert_stopped()
 
     def test_a_check_that_passes_without_the_wrapper_fails_after_both_runs(self) -> None:
-        result = self.run_app(KEYBOARD_OFF=recording(is_wrapped=False, jumps_by=0))
+        result = self.run_app(KEYBOARD_OFF=recording(is_wrapped=True))
 
         self.assertEqual(result.returncode, 1)
-        self.assertIn("typed passes without the wrapper", result.stderr)
+        for name in ("focused", "grown", "added-above", "next-line"):
+            self.assertIn(f"{name} passes without the wrapper", result.stderr)
         self.assertIn("iOS keyboard group on:", result.stdout)
 
     def test_a_keyboard_flow_that_stops_halfway_names_the_missing_steps(self) -> None:
