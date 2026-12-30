@@ -41,7 +41,9 @@ kernel file that has such code, a second call tests it with the feature on, and 
 
 What the package's own tests miss then faces the tests of every package in the workspace, in one
 last call with the test timeout that cargo-mutants measures on them. That result counts too. Within
-a budget these mutants go last, and a run names each one it had no time for.
+a budget these mutants go last, and a diff run names each one it had no time for. In a shard run,
+the workspace repeat is skipped when less time is left than the package's own unmutated run took,
+and a mutant it did not get to keeps its missed outcome while the shard still counts as covered.
 
 A failing test counts only when it passes without the mutant. After each cargo-mutants call the
 tests that failed run again on the unmutated code, against the server the mutants used: at least
@@ -1043,8 +1045,10 @@ def survivors_behind_left_out_features(run: CargoRun) -> dict[str, tuple[str, tu
     return found
 
 
-def replace_outcomes(path: Path, names: set[str], second: Path) -> None:
-    """Give each of `names` its outcome in `second`, or none when that run did not get to it."""
+def replace_outcomes(
+    path: Path, names: set[str], second: Path, *, keep_untested: bool = False
+) -> None:
+    """Give each of `names` its outcome in `second`, or none unless `keep_untested` is set."""
     report = json.loads(path.read_text())
     again = json.loads(second.read_text()).get("outcomes", []) if second.is_file() else []
     by_name = {
@@ -1061,6 +1065,8 @@ def replace_outcomes(path: Path, names: set[str], second: Path) -> None:
         elif name in by_name:
             phases = outcome.get("phase_results", []) + by_name[name].get("phase_results", [])
             outcomes.append({**by_name[name], "phase_results": phases})
+        elif keep_untested:
+            outcomes.append(outcome)
     path.write_text(json.dumps({**report, "outcomes": outcomes}, indent=2) + "\n")
 
 
@@ -1095,16 +1101,33 @@ def workspace_run(workspace: str, label: str, output: Path, mutants: dict[str, s
     return CargoRun(workspace, None, label, output, selected_by_name(mutants))
 
 
+def unmutated_seconds(runs: Iterable[CargoRun]) -> float:
+    """The longest unmutated run (build and tests) among `runs`, from their outcomes."""
+    longest = 0.0
+    for run in runs:
+        path = cargo_outcomes(run.output)
+        if not path.is_file():
+            continue
+        for outcome in json.loads(path.read_text()).get("outcomes", []):
+            if outcome.get("scenario") == "Baseline":
+                phases = outcome.get("phase_results", [])
+                longest = max(longest, sum(phase.get("duration", 0) for phase in phases))
+    return longest
+
+
 def test_missed_against_workspace(
     database: SharedPostgres,
     runs: list[CargoRun],
     budget: Budget | None = None,
     *,
     blocking_only: bool = False,
+    keep_missed: bool = False,
 ) -> int | None:
     """Give what the packages of one Cargo workspace missed the tests of all of them.
 
-    That result counts. A mutant the run did not get to loses its outcome and is reported.
+    That result counts. A mutant the run did not get to loses its outcome and is reported, unless
+    `keep_missed` is set, in which case it keeps its missed outcome and the repeat is skipped when
+    less time is left than the own package's unmutated run took.
     """
     workspace, label = runs[0].workspace, runs[0].label
     guarded = survivor_policy().guarded_files(ROOT, [workspace]) if blocking_only else set()
@@ -1121,6 +1144,15 @@ def test_missed_against_workspace(
     names = {name: file for _, found in missed for name, file in found.items()}
     if not names or not has_other_packages(workspace):
         return 0
+    if keep_missed and budget is not None:
+        remaining = budget.ends - time.monotonic()
+        needed = unmutated_seconds(runs)
+        if remaining <= 0 or remaining < needed:
+            print(
+                f"mutants: skipping the workspace retest of {len(names)} missed: "
+                f"{max(remaining, 0):.0f} s left, own package's unmutated run took {needed:.0f} s"
+            )
+            return 0
     print(f"mutants: testing the {len(names)} missed above with the tests of all of {workspace}/")
     output = ROOT / STATE / f"workspace-{workspace}-{label}"
     second = replace(
@@ -1134,9 +1166,16 @@ def test_missed_against_workspace(
     for run, found in missed:
         if not found:
             continue
-        replace_outcomes(cargo_outcomes(run.output), set(found), cargo_outcomes(output))
-    report_untested(names.keys() - mutants_in(output))
-    return status
+        replace_outcomes(
+            cargo_outcomes(run.output),
+            set(found),
+            cargo_outcomes(output),
+            keep_untested=keep_missed,
+        )
+    if not keep_missed:
+        report_untested(names.keys() - mutants_in(output))
+        return status
+    return 0 if status is None else status
 
 
 def mutants_in(output: Path) -> set[str]:
@@ -1424,7 +1463,7 @@ class ShardRun:
                 if completed:
                     self.statuses.append(
                         test_missed_against_workspace(
-                            database, completed, budget, blocking_only=True
+                            database, completed, budget, blocking_only=True, keep_missed=True
                         )
                     )
                 if stopped.is_set():
@@ -1439,7 +1478,7 @@ class ShardRun:
                     }
                 for directory in builds:
                     shutil.rmtree(directory, ignore_errors=True)
-            if self.statuses and self.statuses[-1] is None:
+            if None in self.statuses:
                 break
         self.finished = True
 

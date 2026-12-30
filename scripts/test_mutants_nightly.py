@@ -456,13 +456,26 @@ class WorkspaceTestsTest(MutationRun):
             self.assertEqual(status, 1, output)
             self.assertIn(f"BLOCKS rust/{KERNEL}:1", output)
 
-    def test_a_shard_without_time_for_it_names_it_and_is_not_covered(self) -> None:
+    def test_a_shard_cut_off_in_the_workspace_repeat_keeps_the_survivor_and_is_covered(
+        self,
+    ) -> None:
         self.use_up_the_budget_in("workspace")
         status, output = self.step("rust-full", "--shard", "1", "--time-limit", "5")
         self.assertEqual(status, 1, output)
-        self.assertIn(f"missed by its own package: {self.missed['name']}", output)
-        self.assertNotIn("BLOCKS", output)
-        self.assertIn("was cut off and does not count as covered", output)
+        self.assertIn(f"BLOCKS rust/{KERNEL}:1", output)
+        self.assertNotIn("missed by its own package", output)
+        self.assertIn(f"shard 1 of {mutants.NIGHT_SHARDS} is covered", output)
+
+    def test_a_shard_skips_the_workspace_repeat_when_less_time_is_left_than_the_unmutated_run(
+        self,
+    ) -> None:
+        (self.state / "baseline-seconds").write_text("60")
+        status, output = self.step("rust-full", "--shard", "1", "--time-limit", "30")
+        self.assertEqual(status, 1, output)
+        self.assertIn(f"BLOCKS rust/{KERNEL}:1", output)
+        self.assertIn("skipping the workspace retest", output)
+        self.assertIn(f"shard 1 of {mutants.NIGHT_SHARDS} is covered", output)
+        self.assertEqual([run for run in self.runs() if run["package"] is None], [])
 
 
 if __name__ == "__main__":
