@@ -157,11 +157,11 @@ revert_suitelink_fresh_prepare() {
   local src=$1/crates/baukit-suite/src
   sed -i 's/if let Some(exchange) = &request\.exchange {/if let Some(exchange) = None::<\&PreparedExchange> {/' \
     "$src/services/link.rs"
-  grep -q 'SET initiator_link_id=.*AND initiator_link_id IS NULL' "$src/adapters/postgres/mod.rs" || return 1
+  grep -q 'SET initiator_link_id=.*AND initiator_link_id IS NULL' "$src/adapters/postgres/requests.rs" || return 1
   sed -i '/UPDATE suite_link_requests SET initiator_link_id=/s/ AND initiator_link_id IS NULL//' \
-    "$src/adapters/postgres/mod.rs"
+    "$src/adapters/postgres/requests.rs"
   grep -q 'Some(exchange) = None::<&PreparedExchange> {' "$src/services/link.rs" \
-    && ! grep -q 'SET initiator_link_id=.*AND initiator_link_id IS NULL' "$src/adapters/postgres/mod.rs"
+    && ! grep -q 'SET initiator_link_id=.*AND initiator_link_id IS NULL' "$src/adapters/postgres/requests.rs"
 }
 
 # Prints the scenario of a revert, its model, and the event that model rejects first. In f05 the resumed

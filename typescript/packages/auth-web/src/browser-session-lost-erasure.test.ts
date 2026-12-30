@@ -63,6 +63,23 @@ describe('an erasure whose answer never reached this browser', () => {
     await expect.poll(() => sessionCalls(server, 'logout')).toHaveLength(1);
   });
 
+  it('ends the session also when the storage has no space for the report', async () => {
+    const { browser, server, restart } = await signedIn();
+    const { client, events } = restart();
+    server.refresh = () => problem(401, 'profile_erased');
+    const { localStorage } = browser;
+    const store = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key.endsWith(':erased')) throw new DOMException('full', 'QuotaExceededError');
+      store(key, value);
+    });
+
+    await expect(client.restore()).resolves.toBe(false);
+
+    expect(client.hasSession()).toBe(false);
+    expect(events).toEqual([erasedEvent({ account: account('account-a', 100) })]);
+  });
+
   it('names the newest token that this browser got', async () => {
     const { browser, server, restart } = await signedIn();
     server.refresh = issue(browser, 'account-a', 200);
@@ -148,6 +165,17 @@ describe('a page that closes before the app stored what has to go', () => {
 
     expect(asStored(storedIn(browser)).heard).toEqual([]);
     expect(JSON.stringify(storageEntries(early.browser.localStorage))).not.toContain('account-a');
+  });
+
+  it('tells only the listener that is new', async () => {
+    const { stored } = await closedAtTheEvent();
+    const { client, heard } = asStored(stored);
+    const heardLater: object[] = [];
+
+    client.onOtherProfileErased((erased) => heardLater.push(erased));
+
+    expect(heardLater).toEqual([{ account: account('account-a', 100) }]);
+    expect(heard).toHaveLength(1);
   });
 
   it('hears nothing about a profile that the app deleted itself', async () => {

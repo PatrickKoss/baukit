@@ -32,8 +32,9 @@ const QUIET_LIMIT: Duration = Duration::from_mins(1);
 /// example one built from `baukit_config::DatabaseConfig::listener_config`
 /// with `listen_url` set.
 ///
-/// A lost connection, or a panic while it listens, wakes the runner once, because notifications sent
-/// meanwhile are gone, and reconnects with jittered backoff capped at 30 s.
+/// The runner wakes each time the task starts to listen, because the database keeps no notification
+/// for a listener that comes later. A lost connection, or a panic while it listens, wakes the runner
+/// too, and the task reconnects with jittered backoff capped at 30 s.
 /// After a minute without a notification the task asks the database for an answer, and it counts a
 /// connection that stays silent for another 35 s as lost. The runner hears nothing from the loss
 /// until the listener is back, and finds jobs of that time when it polls.
@@ -126,6 +127,7 @@ impl Notifications {
 
     async fn listen(&self, failures: &mut u32) -> Result<(), sqlx::Error> {
         let mut listener = answered(self.answer_limit, self.connect()).await?;
+        self.wakeup.wake();
         loop {
             match timeout(self.quiet_limit, listener.try_recv()).await {
                 Ok(Ok(Some(_))) => self.wakeup.wake(),
@@ -270,6 +272,9 @@ mod tests {
         let woken = wakeup.clone();
         let task = tokio::spawn(async move { listen_forever(listener, &wakeup).await });
         let first = timeout(HANGS, session(&admin, 0)).await.expect("listens");
+        timeout(HANGS, woken.woken())
+            .await
+            .expect("the runner looks for jobs from before the first LISTEN");
         tokio::time::sleep(LIMIT * 4).await;
         assert_eq!(pool.size(), 0);
 

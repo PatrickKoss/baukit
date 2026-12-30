@@ -18,8 +18,8 @@ export interface KeyboardAwareScrollViewProps extends ScrollViewProps {
  * The outermost vertical `ScrollView` inside a `KeyboardAwareView`, with
  * `keyboardAwareScrollProps` already set. While the keyboard is open it follows
  * the focused text field and its `KeyboardGroup` when the field grows or the
- * content around it changes. After a scroll by hand it stays until the field has
- * a new height, a field gets the focus or the keyboard opens again.
+ * content around it changes. After a scroll by hand it stays until somebody types,
+ * the field has a new height, a field gets the focus or the keyboard opens again.
  *
  * For a list, return it from `renderScrollComponent`.
  */

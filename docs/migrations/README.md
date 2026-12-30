@@ -6,8 +6,10 @@ crates and packages your product uses.
 ## Upgrading 0.54.0 to 0.55.0
 
 Follow [Upgrading](../guide/upgrading.md) for the pins, the CLI and the files that the template owns. The steps below
-name what changes in the files that your product owns. Work on a branch and apply migrations before deploying new
-binaries.
+name what changes in the files that your product owns. Where a step says to copy a file under `scripts/`,
+`mobile/scripts/` or `.github/workflows/`, `baukit check template-files --update` does it, unless you changed that
+file. To merge a changed file of your own, compare two renders as the
+[next section](#upgrading-0530-to-0540) describes. Work on a branch and apply migrations before deploying new binaries.
 
 1. Backends with browser sessions: apply `baukit-auth` `0011_baukit_auth_erased_sessions.sql` (template
    `0045_baukit_auth_erased_sessions.sql`) before the new binary serves. Without `baukit_auth_erased_sessions`, a
@@ -20,7 +22,8 @@ binaries.
 2. Backends with browser sessions: call `erase_profile_browser_sessions` instead of `erase_subject_browser_sessions`
    in `ProductErasure`, and keep `erase_subject_browser_sessions` for "sign out everywhere". Run `baukit_auth::purges`
    and copy the `baukit_auth_erased_sessions` entry from `templates/common/data-inventory.toml` into your
-   `data-inventory.toml`.
+   `data-inventory.toml`. In your `docs/threat-model.md`, add the asset row "Cookies of erased sessions" and take over
+   row A-04 from `templates/common/docs/threat-model.md`.
 3. Platform operators using `deploy/platform`: apply `cluster-baseline` before `postgres-cluster` and
    `netpol-ipset-check`. Without the `platform-batch` PriorityClass, Kubernetes rejects their pods. If your overlay
    defines its own CronJobs or patches the PriorityClass of these two, set `priorityClassName: platform-batch`,
@@ -56,9 +59,9 @@ binaries.
 12. Strict products with a phone app: the new gate step `native-unit` runs the JVM unit tests of your Expo modules. Add
     `testImplementation 'junit:junit:4.13.2'` to the `build.gradle` of each module with tests, and remove a step of your
     own for them from `scripts/quality-gate.local.sh`. Tests that never ran in the gate run now, so expect old failures.
-    If you changed `scripts/quality-gate.sh`, take over the `native-unit` line of the step table and `step_native_unit`.
-    Copy `scripts/gate_counts.py`, `scripts/gate_remote.py`, `mobile/scripts/qa/build-android.sh` and
-    `mobile/scripts/qa/module-tests.init.gradle`.
+    If you changed `scripts/quality-gate.sh`, take over the `native-unit` line of the step table, `module_test_files`
+    and `step_native_unit`. Copy `scripts/gate_counts.py`, `scripts/gate_remote.py`,
+    `mobile/scripts/qa/build-android.sh` and `mobile/scripts/qa/module-tests.init.gradle`.
 13. Web and mobile apps: in each `pnpm-workspace.yaml` remove `peerDependencyRules` and add
     `'eslint-plugin-jsx-a11y>eslint:peer': '10'` and `'eslint-plugin-react-native-a11y>eslint:peer': '10'` under
     `overrides`. Then run `corepack pnpm install --lockfile-only`. No package version changes.
@@ -68,37 +71,41 @@ binaries.
 15. Products with a phone app: copy `scripts/ci-java.sh` and replace each `actions/setup-java` step, with
     `run: bash scripts/ci-java.sh` in `.github/workflows/ci.yml` and `run: bash ../scripts/ci-java.sh` in
     `.github/workflows/native.yml`. The script knows only Linux x86_64 on GitHub's runners and stops elsewhere.
-16. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
+16. Mobile apps, and web apps with a `PreferenceController` of their own: in `mobile/src/app-preference-state.ts`, pass
+    `runtime.savedPreferences` to `lastUsed.write`, and copy `savedPreferences` from `mobile/src/app-preferences.ts`.
+    Without it, the start page keeps the colors of a change that was never saved. A `PreferenceController` of your own
+    must implement `getStoredValues`.
+17. Web and mobile apps with sign-in: copy the `error` property of the permission list from
+    `src/permissions/access-fields.tsx`, so that "Choose at least one permission" goes away after a choice.
+18. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
     a damaged registry. Custom registry stores also need `setAside` and should add the optional `dropAside` so the
     damaged copy is removed on the next account deletion or `purgeSignedOutPartitions` run.
-17. Optional: web and mobile apps using `ScopedPersistenceLifecycle` can set `deleteDamagedStore` and offer
+19. Optional: web and mobile apps using `ScopedPersistenceLifecycle` can set `deleteDamagedStore` and offer
     `replaceDamaged` to recover from a damaged store. Check `state.error` first, because a failed migration or a newer
     database version also counts as damaged.
-18. Optional: web apps with a custom `Dexie` subclass can call `classifyDexieOpenFailure` in the catch of `open()` to
+20. Optional: web apps with a custom `Dexie` subclass can call `classifyDexieOpenFailure` in the catch of `open()` to
     report a full disk on WebKit as `storage_quota_exceeded`, and wrap `.upgrade()` callbacks that add a unique index
     in `reportIndexFailure`. Apps using `openDexieStore` get this without changes.
-19. Optional: apps adopting the offline request queue from `@baukit/sync-client/requests` must install the optional
+21. Optional: apps adopting the offline request queue from `@baukit/sync-client/requests` must install the optional
     peer dependencies `@baukit/api-runtime` and `@baukit/data-contracts`, use `countUnsentRequests` in
     `countUnsentChanges`, and keep `repeatForMs` below the server's receipt retention window. See
     [Offline requests](../guide/offline-requests.md).
-20. Optional: mobile apps using `@baukit/a11y-core/native` that want pages to follow a growing text field can replace
+22. Optional: mobile apps using `@baukit/a11y-core/native` that want pages to follow a growing text field can replace
     `<ScrollView {...keyboardAwareScrollProps}>` with `<KeyboardAwareScrollView>`, wrap the field and its button in
     `<KeyboardGroup>`, and remove custom scroll-to-field code. Give a multiline field its text as `value`, because on
     iOS an empty field without `value` never grows.
-21. Optional: backends tracing transactions that take several sync revisions can call `SyncTrace::commit_writes` with
+23. Optional: backends tracing transactions that take several sync revisions can call `SyncTrace::commit_writes` with
     one `RevisionWrite` per revision. Backends whose pull merges more than two tables can call
     `check_pull_conformance_with` or `assert_pull_conformance_with` with `PullConformanceOptions`.
-22. Optional: web and mobile apps with sign-in can list the stores of an account with `accountStores` in `local-data.ts`
-    instead of writing `resetUserScopedState` and `erase` by hand. Keep `forgetErasureRequest` after `erase`. In
-    `mobile/src/app-preference-state.ts`, pass `runtime.savedPreferences` to `lastUsed.write` and copy
-    `savedPreferences` from `mobile/src/app-preferences.ts`. A `PreferenceController` of your own needs
-    `getStoredValues`.
-23. Optional: backends that need to know who may use the product in which hub organization can use
-    `baukit_suite::platform::member_copy`, see the [guide](../platform/member-copy.md). Copy
-    `014_platform_member_copy.sql` into a forward migration, after those of baukit-jobs and baukit-erasure. Register
-    `MemberJobs` and `member_sweep()` in the worker, call `erase` in `ProductErasure::erase`, and share one rate limit
-    store between all processes. With `only_local_accounts`, call `read_person` after every sign-in that creates an
-    account. `baukit check` reports a product that has the tables but not the sweep.
+24. Optional: web and mobile apps with sign-in can list the stores of an account with `accountStores` in `local-data.ts`
+    instead of writing `resetUserScopedState` and `erase` by hand. Keep `forgetErasureRequest` after `erase`.
+25. Optional: backends that need to know who may use the product in which hub organization can use
+    `baukit_suite::platform::member_copy` with the feature `member-copy`, see the
+    [guide](../platform/member-copy.md). Copy `014_platform_member_copy.sql` into a forward migration, after those of
+    baukit-jobs and baukit-erasure. Register `MemberJobs` and `member_sweep()` in the worker, call `erase` in
+    `ProductErasure::erase`, and share one rate limit store between all processes. With `only_local_accounts`, call
+    `read_person` after every sign-in that creates an account. `baukit check` reports a product that has the tables but
+    not the sweep. The alert `BaukitMemberCopyBehind` comes with the shared rules.
 
 ## Upgrading 0.53.0 to 0.54.0
 
@@ -133,7 +140,8 @@ Without the CLI of your old version, compare the new render with your own files 
      `0043_baukit_audit_archive.sql`). Apply it also if you do not archive, because it validates the check of
      `0003_baukit_activity_decisions.sql` for the old rows. Keep it in a file of its own, after that one. Copy the
      template's file, not the crate's: it also revokes `INSERT, UPDATE, DELETE` on the five archive tables from the
-     app login, and `backend/tests/app_role.rs` checks that.
+     app login. Add the five statements on `baukit_audit_archive*` tables from the template to `REFUSED` in
+     `backend/tests/app_role.rs`, which checks that.
    - Chosen objects: `baukit-auth` `0010_baukit_auth_chosen_objects.sql` (template
      `0044_baukit_auth_chosen_objects.sql`).
    - Platform products: keep your existing platform migration file and its path in `baukit.toml`. Only newly generated
@@ -171,7 +179,8 @@ Without the CLI of your old version, compare the new render with your own files 
    - Copy the new files `pending_actions.rs` and `selectable.rs` of `<app>-api`, `pending_actions.rs` of
      `<app>-ports`, `pending_actions.rs` and `selectable_items.rs` of `<app>-postgres`, and the tests
      `chosen_objects.rs`, `pending_actions.rs` and `write_fence.rs`. Declare them in each `lib.rs` and in
-     `backend/tests/main.rs`.
+     `backend/tests/main.rs`. In a product without a worker, add `serde.workspace = true` to the `Cargo.toml` of
+     `<app>-ports`.
    - Wire them: `ApiPorts` has the new types `SelectableObjects` and `PendingActions`, `ApiState` has the new field
      `pending_actions`, and `credential_api` takes the selectable objects as its third argument. In `<app>-bin`, take
      over `credentials.rs` and pass `product_pending_actions(items, manage_url(config)?)` in `bin/api.rs`.
@@ -270,9 +279,9 @@ Without the CLI of your old version, compare the new render with your own files 
       `resources`. Always display `lostChoices`. Add selectable object texts in `src/permissions/object-copy.ts`, and
       add texts for any custom pending-action `kind` in `question-labels.ts`.
     - The choice "Ask me first" shows for each permission that the backend marks as `.askable()`, and its route needs
-      the rule `Access::AsksFirst`. Code that builds a `TokenForm` or `GrantForm` by hand adds `askFirst: {}`. Finish
-      the backend rollout before you publish the new web or mobile version, because an old pod drops `askFirst` without
-      an error.
+      the rule `Access::AsksFirst`. Code that builds a `TokenForm` or `GrantForm` by hand adds `writeLimitPerDay: ''`,
+      `spendLimitPerDay: ''`, `objects: {}` and `askFirst: {}`. Finish the backend rollout before you publish the new
+      web or mobile version, because an old pod drops `askFirst` without an error.
 11. Web and mobile apps with `@baukit/data-contracts`: update custom `ProfileErasureMarkerStore` implementations and
     handle unanswered erasures.
     - Replace a custom marker store with `StoredProfileErasureMarkers`, or update it to implement
@@ -282,7 +291,7 @@ Without the CLI of your old version, compare the new render with your own files 
     - Show the unanswered-erasure notice on the signed-out page. Copy `src/unanswered-erasure.tsx` and its test in web
       and render `<UnansweredErasure>` in `identity-panel.tsx`. In mobile, also copy
       `src/unanswered-erasure-context.ts` and take over `src/local-data.ts` and `app/(auth)/sign-in.tsx`. Take over the
-      new texts in `delete-profile-copy.ts`.
+      new texts in `delete-profile-copy.ts`, and update your `docs/local-data-retention.md` from the render.
     - If you implement `SessionPersistence` in test doubles or wrappers, add `hasUnansweredErasure` and
       `deleteUnansweredErasures`.
 12. Web and mobile apps with `@baukit/api-runtime` and `sessionSubject`: update late-answer handling. With
@@ -328,6 +337,8 @@ Without the CLI of your old version, compare the new render with your own files 
       `("POST", "/auth/session/return")` to `LATE_ROUTES` (length 10).
     - Take over the changes in `src/sign-in-return.ts` and `src/routes.ts` in web and mobile. In web, also take
       `src/auth-session.ts`, `src/sign-in/port.ts`, `src/sign-in/provider-client.ts` and `src/held-page.test.tsx`.
+      In a phone app that also runs in the browser, without a separate web app, copy `src/held-page.ts` and take over
+      `src/web-sign-in-return.ts` and `src/sign-in/browser-client.ts`.
     - For each page with a one-time code: in web, name the query parameter in `SIGN_IN_SECRETS`; in Expo, add `opensAt`
       to its `memory` route and add that address as a screen. Read the code with `useHeldParams` and redeem it only
       after a button press.

@@ -3,9 +3,11 @@ import {
   Keyboard,
   Platform,
   StyleSheet,
+  TextInput,
   View,
   type FocusEvent,
   type LayoutChangeEvent,
+  type NativeSyntheticEvent,
   type ScrollViewProps,
   type ViewProps,
 } from 'react-native';
@@ -42,7 +44,7 @@ export function KeyboardAwareView({ onFocus, onLayout, style, ...props }: ViewPr
   const viewRef = useRef<View>(null);
   const cancelPendingRef = useRef<() => void>(undefined);
   const [overlap, setOverlap] = useState(0);
-  const { page, release, showField } = useKeyboardPage(viewRef);
+  const { page, release, resume, showField } = useKeyboardPage(viewRef);
   const { follow } = page;
 
   const updateOverlap = useCallback(() => {
@@ -90,10 +92,17 @@ export function KeyboardAwareView({ onFocus, onLayout, style, ...props }: ViewPr
     onFocus?.(event);
   };
 
+  const typing = {
+    onChange: (event: Pick<NativeSyntheticEvent<unknown>, 'target'>) => {
+      if (event.target === TextInput.State.currentlyFocusedInput()) resume();
+    },
+  };
+
   return (
     <KeyboardPageContext value={page}>
       <View
         {...props}
+        {...typing}
         ref={viewRef}
         onFocus={handleFocus}
         onLayout={handleLayout}
