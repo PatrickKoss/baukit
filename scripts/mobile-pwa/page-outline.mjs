@@ -8,6 +8,24 @@ function readOutline(page, within = 'body') {
     );
 }
 
+/** The app moves the focus to the title for up to 1.5 seconds after a page opens. */
+const FOCUS_TIMEOUT_MS = 5_000;
+
+/** Checks that the `h1` of a page with `focusesTitle` has the focus after a link opened the page. */
+export async function titleFocusProblems(page, { name, focusesTitle = false }) {
+  if (!focusesTitle) return [];
+  try {
+    await page.waitForFunction(() => document.activeElement?.tagName === 'H1', undefined, {
+      timeout: FOCUS_TIMEOUT_MS,
+    });
+    return [];
+  } catch (error) {
+    if (error.name !== 'TimeoutError') throw error;
+    const focused = await page.evaluate(() => document.activeElement?.tagName.toLowerCase());
+    return [`${name}: the focus is on ${focused}, not on the h1`];
+  }
+}
+
 /**
  * Compares the headings of a page with its `outline`, if it has one, and checks that a screen reader finds the
  * open dialog once and by its name.

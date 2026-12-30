@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Platform, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useRouteHeadingFocus } from '@baukit/a11y-core';
 import { useGoUp } from '@baukit/navigation/expo-router';
@@ -10,6 +10,8 @@ import { useApiSessionSubject } from '../api-session';
 import { useAuth } from '../auth';
 import { usePermissionStyles } from './styles';
 import { useTexts } from './texts';
+
+const routeHeadingFocusProps = Platform.OS === 'web' ? { tabIndex: -1 } : {};
 
 /**
  * Waits until the server confirmed the account. A renewed token of the same account needs a new
@@ -54,7 +56,12 @@ export function AccountPage({
   useFocusEffect(useRouteHeadingFocus(heading, true));
   return (
     <ScrollView contentContainerStyle={styles.page} style={styles.screen}>
-      <Text accessibilityRole="header" ref={heading} style={styles.title}>
+      <Text
+        accessibilityRole="header"
+        ref={heading}
+        style={styles.title}
+        {...routeHeadingFocusProps}
+      >
         {title}
       </Text>
       <Text style={styles.text}>{intro}</Text>

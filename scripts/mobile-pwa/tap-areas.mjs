@@ -1,5 +1,5 @@
 import { expectReadyLocalData, openSignIn, signIn, STEP_TIMEOUT_MS } from './pages.mjs';
-import { outlineProblems } from './page-outline.mjs';
+import { outlineProblems, titleFocusProblems } from './page-outline.mjs';
 import { FIRST, json } from './server.mjs';
 import { tapAreaProblems } from './tap-geometry.mjs';
 
@@ -125,6 +125,7 @@ const ACTIVITY_OUTLINE = ['h1 Activity', 'h2 Filters', 'h2 Entries', 'h3 Today']
 const PAGES = [
   {
     name: 'start page',
+    focusesTitle: true,
     outline: START_OUTLINE,
     path: '/',
     async open(page) {
@@ -160,6 +161,7 @@ const PAGES = [
   },
   {
     name: 'connections',
+    focusesTitle: true,
     outline: [
       'h1 Assistants and API tokens',
       'h2 Questions for you',
@@ -189,7 +191,13 @@ const PAGES = [
       await pressKeys(page, 'checkbox', 'Create and change items');
     },
   },
-  { name: 'activity', outline: ACTIVITY_OUTLINE, path: '/settings/activity', open: openActivity },
+  {
+    name: 'activity',
+    focusesTitle: true,
+    outline: ACTIVITY_OUTLINE,
+    path: '/settings/activity',
+    open: openActivity,
+  },
   {
     name: 'activity with filters',
     outline: ACTIVITY_OUTLINE,
@@ -293,7 +301,7 @@ async function problemsOf(page, { name, within }) {
 
 /**
  * Measures every control of the app: large enough for a finger, and none on top of another. On the way
- * it compares the headings and the dialog of each page with what a screen reader should find.
+ * it compares the headings, the dialog and the first focus of each page with what a screen reader should find.
  */
 export async function tapAreas({ context, server, origin, step }) {
   server.answers = accountAnswers();
@@ -310,7 +318,11 @@ export async function tapAreas({ context, server, origin, step }) {
     step(`measure ${entry.name}`);
     await page.goto(`${origin}${entry.path}`);
     await entry.open(page);
-    problems.push(...(await outlineProblems(page, entry)), ...(await problemsOf(page, entry)));
+    problems.push(
+      ...(await titleFocusProblems(page, entry)),
+      ...(await outlineProblems(page, entry)),
+      ...(await problemsOf(page, entry)),
+    );
   }
   step('compare the tap areas');
   if (problems.length > 0) throw new Error(`Tap areas:\n${problems.join('\n')}`);
