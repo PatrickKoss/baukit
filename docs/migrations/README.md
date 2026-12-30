@@ -221,6 +221,7 @@ Without the CLI of your old version, compare the new render with your own files 
      `recheck_approved_send`, `record_refused_send` and `repeat_approved_send`, passing `&[]` as `touched` when no
      object is known.
    - Set `decision` on `NewActivity` and `ActivityEntry` literals, and `ask_first` on `AuditAction` literals.
+     `EVENT_VERSION` is 3, and entries of versions 1 and 2 still verify.
    - Note that `PATCH /agent-grants/{id}` without a limit field now keeps the existing limit, and `null` removes it.
    - Take the new rows of `docs/threat-model.md` from the render, with your own migration numbers and row numbers.
    - Optional, to let people limit a credential to your own objects: name the container with `Permission::within`,
