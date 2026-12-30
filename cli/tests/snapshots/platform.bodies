@@ -13376,7 +13376,7 @@ add_header Referrer-Policy "no-referrer" always;
   "packageManager": "pnpm@12.30.1"
 }
 
-=== 418 web/pnpm-workspace.yaml
+=== 417 web/pnpm-workspace.yaml
 packages:
   - .
 
@@ -13399,7 +13399,6 @@ overrides:
   terser@5: 5.51.4
   ws@7: 7.5.14
   ws@8: 8.23.1
-
 
 === 530 web/public/.well-known/security.txt
 # RFC 9116 security contact for snapshot-app. `baukit check security-txt` fails 30 days
