@@ -200,7 +200,7 @@ NIGHT_LIMIT_SECONDS = 330 * 60
 CRITICAL_NIGHT_LIMIT_SECONDS = 15 * 60
 # On a hosted runner, by package: the seconds until the first mutant and those of one mutant.
 CRITICAL_SECONDS = {
-    "baukit-auth": (320, 45),
+    "baukit-auth": (230, 60),
     "baukit-core": (110, 5),
     "baukit-data-subject": (130, 27),
     "baukit-egress": (130, 25),

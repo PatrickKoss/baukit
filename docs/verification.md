@@ -249,6 +249,10 @@ one Keycloak server from the first package that starts Keycloak on. Tests that e
 Keycloak do so at the same time and add minutes to every caught mutant. Redis is not shared, because a
 test that is killed keeps its database, and a server without a free one would fail every later mutant.
 
+A mutant's run stops at its first failing test, but waits for the tests that already run. The `mutants`
+profile in `rust/.config/nextest.toml` therefore starts tests that sit through real time limits last. Add
+a test there when it takes 20 s or more and faster tests of its package catch most mutants.
+
 A failing test catches a mutant only when that test also passed without it. The tests share their
 servers, so a test that leaves a role behind can pass in the baseline of cargo-mutants and fail for
 every mutant after it. After each call the script therefore runs the tests that failed

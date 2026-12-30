@@ -4,4 +4,4 @@
 # crate features.
 test_tool = "nextest"
 timeout_multiplier = 3.0
-additional_cargo_test_args = ["--run-ignored=all", "--test-threads=8"]
+additional_cargo_test_args = ["--run-ignored=all", "--test-threads=8", "--profile=mutants"]
