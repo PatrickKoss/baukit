@@ -284,6 +284,19 @@ one revision across two tables, overwrites rows while a pull pages, pages one ro
 time, and fails with a `PullConformanceError` when a page is out of `(revision, id)` order, paging
 never finishes, or the replica differs from the source. `assert_pull_conformance` panics instead.
 
+A page that merges another number of tables, or an endpoint with a fixed page size, passes options.
+`write` then gets the table indexes `0..tables`, and the check seeds each table with more rows than the limit:
+
+```rust
+use std::num::{NonZeroU32, NonZeroUsize};
+use baukit_test::{PullConformanceAdapter, PullConformanceOptions, assert_pull_conformance_with};
+
+async fn pull_merges_every_table<A: PullConformanceAdapter>(adapter: &A, tables: NonZeroUsize, page: NonZeroU32) {
+    let options = PullConformanceOptions::default().with_tables(tables).with_limit(page);
+    assert_pull_conformance_with(adapter, options).await;
+}
+```
+
 ## OpenAPI requests and responses
 
 `assert_response_matches_openapi` checks one response a test received against the operation it

@@ -168,7 +168,9 @@ revision-only cursor converts it with `PullCursor::after_revision(n)`. `PullCurs
 full rebuild cursor.
 
 Test the pull against your own SQL with `baukit_test::check_pull_conformance`. It seeds several
-rows per revision and checks that paging returns each row once.
+rows per revision and checks that paging returns each row once. When your page merges more than two tables,
+or the endpoint has a page size of its own, call `check_pull_conformance_with` and name both in
+`PullConformanceOptions`. The check only finds a table that your pull leaves out when the adapter writes to it.
 
 ## 5. Purge old tombstones
 
