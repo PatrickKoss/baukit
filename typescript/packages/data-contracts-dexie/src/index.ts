@@ -28,6 +28,7 @@ import {
 
 import { attemptIn, enableAttempts } from './attempts.js';
 import { prefixUpperBound } from './id-prefix.js';
+import { classifyDexieOpenFailure } from './open-probe.js';
 import { insideTransaction, outsideZone, type RunOperation, write } from './operations.js';
 import { abortingOnFailure, inOwnTransaction, type RunBatch } from './record-batches.js';
 import {
@@ -37,6 +38,7 @@ import {
 } from './refused-rows.js';
 
 export { enableAttempts } from './attempts.js';
+export { classifyDexieOpenFailure, type DexieOpenProbeOptions } from './open-probe.js';
 export {
   DEXIE_REFUSED_ROWS_SCHEMA,
   DexieRefusedRowStore,
@@ -334,7 +336,9 @@ export class DexieStore<T extends StoredRecord> implements TransactionalStorageS
       return new DexieStore<TRecord>(database);
     } catch (cause) {
       database.close();
-      throw normalizeStorageError(cause);
+      throw await classifyDexieOpenFailure(cause, {
+        ...(options.indexedDB === undefined ? {} : { indexedDB: options.indexedDB }),
+      });
     }
   }
 

@@ -9,6 +9,9 @@
   "exclude": ["dist", "src/**/*.test.ts"],
   "references": [
     {
+      "path": "../async"
+    },
+    {
       "path": "../data-contracts"
     }
   ]

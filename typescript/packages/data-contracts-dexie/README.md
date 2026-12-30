@@ -112,6 +112,54 @@ Quota failures surface as `StorageError` with code
 `storage_quota_exceeded`. After `close()` resolves, operations fail with code
 `storage_closed`.
 
+## Diagnosing failed database opens
+
+On a full disk, WebKit can reject `open()` with `UnknownError: Unable to open
+database file on disk`, which looks like a damaged database. `openDexieStore`
+calls `classifyDexieOpenFailure` automatically when `open()` fails. Apps with
+their own `Dexie` subclass can call it in their `open()` catch handler:
+
+```ts
+import { classifyDexieOpenFailure } from '@baukit/data-contracts-dexie';
+
+try {
+  await database.open();
+} catch (cause) {
+  database.close();
+  throw await classifyDexieOpenFailure(cause);
+}
+```
+
+When `cause` is an `UnknownError`, `classifyDexieOpenFailure` opens a temporary
+database under a unique name, writes 4 MiB into it, and deletes it afterwards.
+If that write fails with a quota or `UnknownError`, it returns a `StorageError`
+with code `storage_quota_exceeded` so callers do not offer to delete the user's
+data. Any other outcome (including timeout or `blocked`) returns the original
+failure unchanged.
+
+## Unique index failures during schema upgrades
+
+When a schema upgrade adds a unique index (`&column`) and existing rows contain
+duplicates, Chromium fails the first request in the `.upgrade(tx)` callback
+before the `versionchange` transaction ends, which can cause Dexie to lose the
+underlying `ConstraintError`. To preserve the `ConstraintError` in app upgrade
+callbacks, issue a native request on `tx.idbtrans` at the start of the callback
+and prevent its error from propagating:
+
+```ts
+database
+  .version(2)
+  .stores({ items: 'id, &slug' })
+  .upgrade(async (tx) => {
+    const probe = tx.idbtrans.objectStore('items').count();
+    probe.onerror = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    await tx.table('items').toArray();
+  });
+```
+
 ## Verification
 
 `pnpm test` uses `fake-indexeddb` and stays fast. The browser suite is a
