@@ -8,7 +8,8 @@
 
 ### Fixed
 
-- A browser that heard nothing of an account deletion deletes its local data at the next start.
+{% if context.backend %}- "Choose at least one permission." disappears as soon as one is ticked. Before, it stayed until the next attempt to save. Copy `web/src/permissions/access-fields.tsx`.
+{% endif %}- A browser that heard nothing of an account deletion deletes its local data at the next start.
 - The start of local data has its own texts for a damaged account list and for a deletion that did not finish.
 
 ## [0.54.0] - 2026-12-31

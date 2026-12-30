@@ -35,10 +35,11 @@ export function AccessFields({
   readonly permissionsError: string;
 }): ReactElement {
   const saved = { ...form, permissions: usablePermissions(known, form) };
+  const isPermissionMissing = saved.permissions.length === 0 || isRefused('permissions');
   return (
     <>
       <PermissionFields
-        error={errorOf('permissions', permissionsError)}
+        error={isPermissionMissing ? errorOf('permissions', permissionsError) : undefined}
         held={credential?.permissions ?? []}
         known={known}
         onChange={(permissions) => {
