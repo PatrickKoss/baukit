@@ -34,8 +34,8 @@ archive-job = [
     "dep:baukit-credential-vault",
     "dep:baukit-trace",
 ]
-# The trace test of the archive job writes AuditArchive trace lines (models/AuditArchive).
-trace-validation = ["archive-job", "baukit-trace/trace-validation"]
+# The trace tests of the archive job write trace lines for models/AuditArchive, ArchiveOwner and ArchiveHoldBack.
+trace-validation = ["archive-job", "dep:tokio", "baukit-trace/trace-validation"]
 # `RecordingAuditEvents`, an in-memory sink for tests of emitting services, and
 # `MemoryAuditLog`, an in-memory `AuditLog` held equal to PostgreSQL by `tests/adapter_vs_fake.rs`.
 # With `activity` also `MemoryActivityLog`, held equal by `tests/activity/adapter_vs_fake.rs`.
@@ -56,6 +56,7 @@ serde_json.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, optional = true }
 thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"], optional = true }
 uuid.workspace = true
 
 [dev-dependencies]

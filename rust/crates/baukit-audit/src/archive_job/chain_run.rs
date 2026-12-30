@@ -11,6 +11,7 @@ use super::{
     ownership::Ownership,
     postgres::{ArchiveTables, Committed},
     postgres_ownership::OwnerTable,
+    trace,
 };
 use crate::{ArchiveStore, AuditChain, AuditError, TenantId};
 
@@ -116,6 +117,7 @@ impl<'a, S: ArchiveStore, C: Clock> ChainRun<'a, S, C> {
             return Ok(None);
         }
         protocol_event!("AuditArchive", CHAIN, "Begin");
+        trace::segment_begun();
         Ok(Some(run))
     }
 
@@ -125,6 +127,7 @@ impl<'a, S: ArchiveStore, C: Clock> ChainRun<'a, S, C> {
         };
         let objects = segment.encode()?;
         self.write(&objects).await?;
+        trace::objects_written();
         self.commit(&segment, &objects).await
     }
 
@@ -152,7 +155,10 @@ impl<'a, S: ArchiveStore, C: Clock> ChainRun<'a, S, C> {
         let committed = self.tables.commit(self.key, segment, objects).await?;
         protocol_event!("AuditArchive", CHAIN, "Commit", { stored: matches!(committed, Committed::Stored(_)) });
         match committed {
-            Committed::Stored(entries) => Ok(ChainOutcome::Stored(entries)),
+            Committed::Stored(entries) => {
+                trace::segment_committed();
+                Ok(ChainOutcome::Stored(entries))
+            }
             Committed::Changed => Ok(ChainOutcome::Changed),
             Committed::Lost => Err(AuditArchiveError::Overdue),
         }
@@ -161,6 +167,7 @@ impl<'a, S: ArchiveStore, C: Clock> ChainRun<'a, S, C> {
     pub(super) async fn give_up(&self) -> Result<(), AuditArchiveError> {
         self.tables.give_up(self.id).await?;
         protocol_event!("AuditArchive", CHAIN, "GiveUp");
+        trace::segment_given_up();
         Ok(())
     }
 }

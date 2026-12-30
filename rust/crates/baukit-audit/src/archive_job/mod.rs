@@ -35,6 +35,7 @@ mod segment;
 mod service;
 mod store_id;
 mod stores;
+mod trace;
 mod verify;
 
 pub use activity_segment::{

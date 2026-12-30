@@ -7,6 +7,7 @@ use uuid::Uuid;
 use super::{
     ArchiveStores, AuditArchiveError, NamedStore,
     postgres_ownership::{Binding, OwnerTable},
+    trace,
 };
 use crate::{ArchiveDigest, ArchiveError, ArchiveKey, ArchiveStore};
 
@@ -30,7 +31,7 @@ pub(super) struct Ownership<'a, S> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Held {
+pub(super) enum Held {
     Own,
     Other,
     Nothing,
@@ -104,6 +105,7 @@ impl<'a, S: ArchiveStore> Ownership<'a, S> {
     async fn claim_store(&self, named: &NamedStore<S>) -> Result<(), AuditArchiveError> {
         let id = named.id.as_str();
         let mut fresh = None;
+        trace::claim_started();
         for _ in 0..MAX_ROUNDS {
             let binding = self.binding(named).await?;
             if !binding.bound {
@@ -112,12 +114,21 @@ impl<'a, S: ArchiveStore> Ownership<'a, S> {
             }
             let Some(value) = binding.next_value else {
                 fresh = self.table.propose(id, binding.number).await?;
+                if let Some(value) = fresh {
+                    trace::value_proposed(value, true);
+                }
                 continue;
             };
+            if fresh != Some(value) {
+                trace::value_proposed(value, false);
+            }
             let next = claim_key(binding.number.saturating_add(1))?;
             let put = put(&named.store, &next, value).await;
+            trace::claim_put(&put);
             let made = put.is_ok();
-            let taken = match held(&named.store, &next, value).await? {
+            let found = held(&named.store, &next, value).await?;
+            trace::next_checked(found);
+            let taken = match found {
                 Held::Own => self.lost_last(named, &binding).await?,
                 Held::Other => Some("another copy of this database made the next claim"),
                 Held::Nothing => {
@@ -140,7 +151,9 @@ impl<'a, S: ArchiveStore> Ownership<'a, S> {
                 continue;
             }
             if self.table.record(id, binding.number, value).await? {
+                trace::claim_recorded(binding.number.saturating_add(1));
                 self.forget_old(named).await?;
+                trace::claimed(fresh == Some(value));
                 if fresh == Some(value) {
                     return Ok(());
                 }
@@ -158,10 +171,13 @@ impl<'a, S: ArchiveStore> Ownership<'a, S> {
     ) -> Result<Option<&'static str>, AuditArchiveError> {
         let Some(value) = binding.value else {
             let claimed = held(&named.store, &ArchiveKey::new(CLAIMED)?, binding.owner).await?;
+            trace::marker_checked(claimed);
             return Ok((claimed != Held::Nothing).then_some("this database claimed it before"));
         };
         let last = claim_key(binding.number)?;
-        Ok(match held(&named.store, &last, value).await? {
+        let found = held(&named.store, &last, value).await?;
+        trace::last_checked(found);
+        Ok(match found {
             Held::Own => None,
             Held::Other | Held::Nothing => Some("the last claim of this database is gone"),
         })
@@ -181,7 +197,9 @@ impl<'a, S: ArchiveStore> Ownership<'a, S> {
                 tracing::debug!(message = "an archive store keeps an old claim", number);
                 return Ok(());
             }
+            trace::claim_deleted(number);
             self.table.forgotten(id, number).await?;
+            trace::claim_forgotten(number);
         }
         Ok(())
     }
@@ -190,10 +208,12 @@ impl<'a, S: ArchiveStore> Ownership<'a, S> {
         let Ok(key) = ArchiveKey::new(CLAIMED) else {
             return false;
         };
-        matches!(
+        let made = matches!(
             put(&named.store, &key, owner).await,
             Ok(()) | Err(ArchiveError::AlreadyExists)
-        )
+        );
+        trace::marked(made);
+        made
     }
 }
 
@@ -252,3 +272,6 @@ fn refusal<S>(named: &NamedStore<S>, reason: &'static str) -> AuditArchiveError 
 #[cfg(test)]
 #[path = "ownership_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "trace-validation"))]
+mod trace_tests;
