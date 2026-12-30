@@ -311,7 +311,15 @@ def exit_of(mutant):
 passed = "        PASS [   0.010s] (1/1) store ok\\n"
 without_tests = (state / "baseline-runs-no-test").exists()
 (output / "baseline.log").write_text("" if without_tests else passed)
-outcomes = [{"scenario": "Baseline", "summary": "Success", "log_path": "baseline.log"}]
+baseline_seconds = (
+    float((state / "baseline-seconds").read_text())
+    if (state / "baseline-seconds").exists()
+    else 0
+)
+baseline = {"scenario": "Baseline", "summary": "Success", "log_path": "baseline.log"}
+if baseline_seconds:
+    baseline["phase_results"] = [{"duration": baseline_seconds}]
+outcomes = [baseline]
 outcomes += [
     {
         "scenario": {"Mutant": mutant},
