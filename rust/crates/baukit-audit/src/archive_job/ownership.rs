@@ -7,12 +7,13 @@ use uuid::Uuid;
 use super::{
     ArchiveStores, AuditArchiveError, NamedStore,
     postgres_ownership::{Binding, OwnerTable},
+    trace,
 };
 use crate::{ArchiveDigest, ArchiveError, ArchiveKey, ArchiveStore};
 
 const DATABASE: &str = "owner/database";
-/// Stays from the time before the first claim goes, for a copy that was taken before it was made.
-const CLAIMED: &str = "owner/claimed";
+/// The claims go in blocks of this size, so a store keeps one marker for each block and few claims.
+const CLAIMS_PER_BLOCK: i64 = 100;
 /// How often a claim starts again because another worker of the same database claims too.
 const MAX_ROUNDS: u32 = 10;
 /// How many old claims one claim deletes.
@@ -20,9 +21,9 @@ const MAX_FORGOTTEN: usize = 10;
 
 /// Proves that this database, and no copy of it, uses the stores.
 ///
-/// Each claim puts an object with the next number and a value that only this process knows. The names of the
-/// claims are never used twice, and a claim goes only after the one before it. So a copy of the database finds
-/// its last claim gone or the next name taken.
+/// Each claim puts an object with the next number and a value that only this process knows. Before the
+/// first claim of a block is deleted, a marker that nothing deletes closes the block. So a copy of the database
+/// finds the next name taken or the block of its last claim closed, and a late put cannot open a block again.
 #[derive(Debug)]
 pub(super) struct Ownership<'a, S> {
     table: OwnerTable,
@@ -30,7 +31,7 @@ pub(super) struct Ownership<'a, S> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Held {
+pub(super) enum Held {
     Own,
     Other,
     Nothing,
@@ -99,11 +100,13 @@ impl<'a, S: ArchiveStore> Ownership<'a, S> {
         }
     }
 
-    /// Returns after a claim whose value this call made. A value that was in the row already may be in a copy
-    /// of the database too, so it only completes the claim of a run that crashed.
+    /// Returns after a claim whose value this call made, also when another worker of this database was first to
+    /// put it into the row. A value that was in the row already may be in a copy of the database too, so it only
+    /// completes the claim of a run that crashed.
     async fn claim_store(&self, named: &NamedStore<S>) -> Result<(), AuditArchiveError> {
         let id = named.id.as_str();
         let mut fresh = None;
+        trace::claim_started(CLAIMS_PER_BLOCK);
         for _ in 0..MAX_ROUNDS {
             let binding = self.binding(named).await?;
             if !binding.bound {
@@ -112,13 +115,24 @@ impl<'a, S: ArchiveStore> Ownership<'a, S> {
             }
             let Some(value) = binding.next_value else {
                 fresh = self.table.propose(id, binding.number).await?;
+                if let Some(value) = fresh {
+                    trace::value_proposed(value, true);
+                }
                 continue;
             };
+            if fresh != Some(value) {
+                trace::value_proposed(value, false);
+            }
             let next = claim_key(binding.number.saturating_add(1))?;
             let put = put(&named.store, &next, value).await;
-            let made = put.is_ok();
-            let taken = match held(&named.store, &next, value).await? {
-                Held::Own => self.lost_last(named, &binding).await?,
+            trace::claim_put(&put);
+            let found = held(&named.store, &next, value).await?;
+            trace::next_checked(found);
+            let taken = match found {
+                Held::Own => self
+                    .is_closed(named, &binding)
+                    .await?
+                    .then_some("another copy of this database went on for many claims"),
                 Held::Other => Some("another copy of this database made the next claim"),
                 Held::Nothing => {
                     if let Err(error) = put
@@ -134,67 +148,68 @@ impl<'a, S: ArchiveStore> Ownership<'a, S> {
                 if now == binding {
                     return Err(refusal(named, reason));
                 }
-                if made && now.number > binding.number.saturating_add(1) {
-                    named.store.delete(&next).await?;
-                }
                 continue;
             }
             if self.table.record(id, binding.number, value).await? {
+                trace::claim_recorded(binding.number.saturating_add(1));
                 self.forget_old(named).await?;
-                if fresh == Some(value) {
-                    return Ok(());
-                }
+                trace::claimed(fresh == Some(value));
+            }
+            if fresh == Some(value) {
+                return Ok(());
             }
         }
         Err(AuditArchiveError::Overdue)
     }
 
-    /// Why the last claim of this database no longer counts. The check comes after the put of the next claim,
-    /// because a copy that went on deletes the last claim before the next one.
-    async fn lost_last(
+    /// Whether the block of the last claim of this database is closed. The check comes after the put of the next
+    /// claim: while the block is open, no claim behind the last one was deleted, so that put met every claim.
+    async fn is_closed(
         &self,
         named: &NamedStore<S>,
         binding: &Binding,
-    ) -> Result<Option<&'static str>, AuditArchiveError> {
-        let Some(value) = binding.value else {
-            let claimed = held(&named.store, &ArchiveKey::new(CLAIMED)?, binding.owner).await?;
-            return Ok((claimed != Held::Nothing).then_some("this database claimed it before"));
-        };
-        let last = claim_key(binding.number)?;
-        Ok(match held(&named.store, &last, value).await? {
-            Held::Own => None,
-            Held::Other | Held::Nothing => Some("the last claim of this database is gone"),
-        })
+    ) -> Result<bool, AuditArchiveError> {
+        let key = closed_key(block_end(binding.number))?;
+        let closed = held(&named.store, &key, binding.owner).await? != Held::Nothing;
+        trace::block_checked(closed);
+        Ok(closed)
     }
 
-    /// Deletes the claims before the last one, the oldest first. One that stays, as under an object lock, keeps
-    /// the later ones, so a copy always finds the next name taken.
+    /// Deletes claims of the oldest block when the last claim lies behind that block, the oldest first. One that
+    /// stays, as under an object lock, keeps the later ones.
     async fn forget_old(&self, named: &NamedStore<S>) -> Result<(), AuditArchiveError> {
         let id = named.id.as_str();
         let binding = self.table.load(id).await?;
-        let first = binding.forgotten_to.saturating_add(1);
-        if binding.forgotten_to == 0 && !self.mark_claimed(named, binding.owner).await {
+        let oldest = binding.forgotten_to.saturating_add(1);
+        let end = block_end(oldest);
+        if end >= binding.number || !close_block(named, end, binding.owner).await? {
             return Ok(());
         }
-        for number in (first..binding.number).take(MAX_FORGOTTEN) {
+        for number in (oldest..=end).take(MAX_FORGOTTEN) {
             if named.store.delete(&claim_key(number)?).await.is_err() {
                 tracing::debug!(message = "an archive store keeps an old claim", number);
                 return Ok(());
             }
+            trace::claim_deleted(number);
             self.table.forgotten(id, number).await?;
+            trace::claim_forgotten(number);
         }
         Ok(())
     }
+}
 
-    async fn mark_claimed(&self, named: &NamedStore<S>, owner: Uuid) -> bool {
-        let Ok(key) = ArchiveKey::new(CLAIMED) else {
-            return false;
-        };
-        matches!(
-            put(&named.store, &key, owner).await,
-            Ok(()) | Err(ArchiveError::AlreadyExists)
-        )
-    }
+/// Returns whether the store has the marker of the block that ends with claim `end`.
+async fn close_block<S: ArchiveStore>(
+    named: &NamedStore<S>,
+    end: i64,
+    owner: Uuid,
+) -> Result<bool, ArchiveError> {
+    let closed = matches!(
+        put(&named.store, &closed_key(end)?, owner).await,
+        Ok(()) | Err(ArchiveError::AlreadyExists)
+    );
+    trace::block_closed(closed);
+    Ok(closed)
 }
 
 /// Puts an object that the store has a second time. Without a refusal no claim would exclude a copy there.
@@ -214,6 +229,18 @@ async fn require_write_once<S: ArchiveStore>(
 
 pub(super) fn claim_key(number: i64) -> Result<ArchiveKey, ArchiveError> {
     ArchiveKey::new(&format!("owner/run-{number}"))
+}
+
+/// The last claim of the block of `number`. A database without a claim belongs to the first block.
+fn block_end(number: i64) -> i64 {
+    let full_blocks = number.saturating_sub(1).max(0) / CLAIMS_PER_BLOCK;
+    full_blocks
+        .saturating_add(1)
+        .saturating_mul(CLAIMS_PER_BLOCK)
+}
+
+fn closed_key(end: i64) -> Result<ArchiveKey, ArchiveError> {
+    ArchiveKey::new(&format!("owner/closed-to-{end}"))
 }
 
 fn body_of(value: Uuid) -> Bytes {
@@ -252,3 +279,6 @@ fn refusal<S>(named: &NamedStore<S>, reason: &'static str) -> AuditArchiveError 
 #[cfg(test)]
 #[path = "ownership_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "trace-validation"))]
+mod trace_tests;

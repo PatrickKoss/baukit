@@ -8,8 +8,9 @@ neither archives nor deletes until a person has looked at it. It still verifies 
 
 Each archive store belongs to one database. The object `owner/database` holds the id of that database, and each run puts
 one more object `owner/run-<number>` with a value that only it knows. A copy of the database, such as a restored backup, has
-the same id but not the newest of these objects. So only one of the two can go on. Without that check, the copy could delete
-objects that hold the only copy of an audit entry.
+the same id but not the newest of these objects. An object `owner/closed-to-<number>` stays for good and says that the job may
+have deleted the claims up to that number. A database whose last claim is one of them is an old copy. So only one of the two
+can go on. Without that check, the copy could delete objects that hold the only copy of an audit entry.
 
 ## Impact
 
@@ -43,11 +44,15 @@ aws s3 cp "s3://$bucket/owner/database" -
 ```
 
 An object `owner/run-<number>` that is newer than the last run of this worker comes from another copy of the database.
+So does an object `owner/closed-to-<number>` whose number is not below `number` in the row. The job deletes old claims, so it is
+normal that the first numbers are missing.
 
 ## Fix
 
 - The settings name the wrong bucket, or the credentials belong to another environment: correct them. The next daily run goes
   on. Never let two environments share a bucket.
+- `another copy of this database made the next claim` or `another copy of this database went on for many claims`: find the other
+  database. One of the next two entries fits.
 - A test or staging database was restored from production and still has the production store in its settings: give it a
   bucket of its own under a new store id, and turn its worker off until then. Then check production. When production is the one that is
   refused, follow [After a restore](#after-a-restore) from step 2.

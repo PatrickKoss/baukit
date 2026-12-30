@@ -74,6 +74,12 @@ model = "AuditArchive"
 test = "rust/crates/baukit-audit/src/archive_job/cleanup/trace_tests.rs#audit_archive_chain_trace_matches_the_model"
 
 [[protocol]]
+name = "audit-archive-owner"
+table = "baukit_audit_archive_owners"
+model = "ArchiveOwner"
+test = "rust/crates/baukit-audit/src/archive_job/ownership/trace_tests.rs#archive_owner_trace_matches_the_model"
+
+[[protocol]]
 name = "pending-action"
 table = "pending_actions"
 model = "PendingAction"

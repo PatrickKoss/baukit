@@ -11,6 +11,7 @@ use super::{
     ownership::Ownership,
     postgres_cleanup::{CleanupTables, Removal},
     postgres_ownership::OwnerTable,
+    trace,
 };
 use crate::{ArchiveStore, DataClass, RetentionPolicy};
 
@@ -51,7 +52,9 @@ pub(super) struct Deleted {
 
 impl<S: ArchiveStore, C: Clock> Cleanup<'_, S, C> {
     pub(super) async fn run(&self) -> Result<RemovedFromArchive, AuditArchiveError> {
-        self.tables.give_up_overdue().await?;
+        if self.tables.give_up_overdue().await? > 0 {
+            trace::segment_given_up();
+        }
         let out_of_reach = self.tables.out_of_reach(&self.stores.ids()).await?;
         if out_of_reach > 0 {
             tracing::warn!(
@@ -259,6 +262,7 @@ impl<S: ArchiveStore, C: Clock> Cleanup<'_, S, C> {
         }
         self.tables.mark_emptied(removal.segment).await?;
         protocol_event!("AuditArchive", stream(removal.kind), "DeleteObjects");
+        trace::segment_deleted();
         Ok(true)
     }
 }

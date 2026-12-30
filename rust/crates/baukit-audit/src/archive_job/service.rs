@@ -18,6 +18,7 @@ use super::{
     postgres_cleanup::CleanupTables,
     postgres_ownership::OwnerTable,
     postgres_verify::VerifyTables,
+    trace,
     verify::{ArchiveVerification, VerifiedArchives},
 };
 use crate::{ArchiveStore, AuditChain, RetentionPolicy};
@@ -107,7 +108,13 @@ impl<S: ArchiveStore, C: Clock> AuditArchive<S, C> {
         let done = &mut result.done;
         let mut skipped = Vec::new();
         let mut failures = StoreFailures::default();
-        while let Some((text, chain)) = self.tables.oldest_due(self.chains(), &skipped).await? {
+        trace::run_started();
+        loop {
+            let due = self.tables.oldest_due(self.chains(), &skipped).await?;
+            let Some((text, chain)) = due else {
+                trace::nothing_due();
+                break;
+            };
             if budget.is_over() {
                 done.unfinished = true;
                 break;
@@ -117,6 +124,7 @@ impl<S: ArchiveStore, C: Clock> AuditArchive<S, C> {
                     done.segments = done.segments.saturating_add(1);
                     done.entries = done.entries.saturating_add(entries);
                     failures.passed();
+                    trace::chain_archived(&text);
                 }
                 Ok(ChainOutcome::Busy | ChainOutcome::Nothing | ChainOutcome::Changed) => {
                     done.skipped = done.skipped.saturating_add(1);
@@ -133,6 +141,7 @@ impl<S: ArchiveStore, C: Clock> AuditArchive<S, C> {
                     done.held_back = done.held_back.saturating_add(1);
                     let give_up = failures.add(&error);
                     if error.is_store_failure() {
+                        trace::chain_failed(&text, give_up);
                         result.error.get_or_insert(error);
                     }
                     if give_up {
@@ -249,3 +258,6 @@ impl<S: ArchiveStore, C: Clock> AuditArchive<S, C> {
 #[cfg(test)]
 #[path = "service_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "trace-validation"))]
+mod trace_tests;

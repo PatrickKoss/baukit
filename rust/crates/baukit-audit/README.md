@@ -586,12 +586,22 @@ A store belongs to one database. A copy of the database that works on the same s
 and they are the only copy of the entries. So each store has the object `owner/database` with a random id, and
 `baukit_audit_archive_owners` has the same id. Each run claims the store at its start, and again before each transaction that
 deletes rows and each batch of deletes in the store. A claim is the object `owner/run-<number>` with the next number and
-a random value. The database gets the value first, then the store the object, and the claim before it goes last. A crash
-between any two of these steps leaves a state from which the next run goes on.
+a random value. The database gets the value first, then the store the object. A crash between any two of these steps leaves a
+state from which the next run goes on.
 
-A copy finds its last claim gone or the next number taken. The run then ends with `AuditArchiveError::NotTheOwner` before it
+Old claims go in blocks of 100. When the last claim lies behind a block, the job puts the marker `owner/closed-to-<number>`
+with the number of the last claim in the block. Only after the store confirmed the marker does the job delete claims of
+that block, up to 10 with each new claim. Nothing deletes a marker. After each `put` of a claim the job checks that the
+block of its previous claim has no marker.
+
+So a copy finds the next number taken or its block closed. The run then ends with `AuditArchiveError::NotTheOwner` before it
 writes or deletes anything. Whichever of the two claims first goes on. An object lock on the claims changes nothing, because
-the next number is taken anyway.
+the next number is taken anyway. A `put` of a deleted claim that arrives late leaves one small object below `owner/`, and
+the marker still stops the copy.
+
+A store holds at most 101 claims this way, and at most 100 after a run, one marker for each 100 claims, and
+`owner/database`. An object lock or a marker that the store does not take keeps more claims until it ends. No lifecycle rule
+may delete objects below `owner/`, because a copy could go on without them.
 
 A database that was restored or moved has a new system identifier or a new timeline. So does one that failed over to a
 replica. It waits for 36 hours before its first claim, with `AuditArchiveError::Waiting`, so a person can stop the old one.
@@ -606,8 +616,6 @@ until one of the two has claimed. That leaves these limits:
   deletes it after 24 hours and the deadline of that run. The original deleted its rows because of that segment. So stop the
   original for good before a volume copy starts.
 - A logical dump into another cluster has another identifier, so it waits. A dump into the same cluster does not.
-- A `put` of an old claim that arrives after the claim was deleted leaves one small object below `owner/`. A store that
-  delivers it that late can also let one copy pass whose next claim has exactly that number.
 
 ### The archive of the activity log
 
