@@ -6,6 +6,8 @@ allowBuilds:
   core-js: false
 
 overrides:
+  'eslint-plugin-jsx-a11y>eslint:peer': '10'
+  'eslint-plugin-react-native-a11y>eslint:peer': '10'
   cross-spawn@7: 7.1.2
   glob@13: 14.0.7
   glob@14: 14.0.7
@@ -17,9 +19,5 @@ overrides:
   semver@7: 7.8.6
   terser@5: 5.51.4
   ws@7: 7.5.14
-  ws@8: 8.23.1
-{{ context.baukit_pnpm_overrides }}
-peerDependencyRules:
-  allowedVersions:
-    'eslint-plugin-jsx-a11y>eslint': '10'
-    'eslint-plugin-react-native-a11y>eslint': '10'
+  ws@8: 8.23.1{% if context.baukit_pnpm_overrides %}
+{{ context.baukit_pnpm_overrides }}{% endif %}

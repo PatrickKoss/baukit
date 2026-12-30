@@ -273,7 +273,7 @@ impl Change {
 }
 
 /// `statement` itself, or for a `DO` block each statement of its body.
-fn changing_statements(statement: &str) -> Vec<String> {
+pub(super) fn changing_statements(statement: &str) -> Vec<String> {
     let body = statement
         .get(..2)
         .filter(|start| start.eq_ignore_ascii_case("DO"))
@@ -318,7 +318,7 @@ fn guarded(table: &str) -> Option<&'static Guarded> {
         .find(|guarded| guarded.table.eq_ignore_ascii_case(&name))
 }
 
-fn unqualified(name: &str) -> String {
+pub(super) fn unqualified(name: &str) -> String {
     let name = name.trim().replace('"', "").to_lowercase();
     name.strip_prefix(DEFAULT_SCHEMA)
         .map_or_else(|| name.clone(), str::to_owned)

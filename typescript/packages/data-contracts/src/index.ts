@@ -1,3 +1,4 @@
+export * from './account-stores.js';
 export * from './contracts.js';
 export * from './erasure.js';
 export * from './erasure-marker.js';

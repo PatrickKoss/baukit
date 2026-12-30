@@ -115,6 +115,11 @@ export class AppPreferenceRuntime {
     return this.#controller.getState().values;
   }
 
+  /** The values that the store last answered, without unsaved optimistic changes. */
+  public get savedPreferences(): AppPreferences {
+    return this.#controller.getStoredValues();
+  }
+
   /** Changes with each `switchIdentity`. An answer that started under another value is outdated. */
   public get identity(): symbol {
     return this.#identity;

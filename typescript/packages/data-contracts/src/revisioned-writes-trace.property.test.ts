@@ -243,7 +243,7 @@ it('sends each edit on the revision its author saw, whatever happens to the answ
         const device = new Device(emitter(sink), seen);
         for (const step of steps) {
           step(device);
-          await new Promise((resolve) => setImmediate(resolve));
+          await new Promise<void>((resolve) => setImmediate(resolve));
         }
         sink.finish();
         expect(device.wrongAnswers).toEqual([]);

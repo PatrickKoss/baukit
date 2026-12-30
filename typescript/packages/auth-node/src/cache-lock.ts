@@ -13,7 +13,7 @@ import { AuthNodeError } from './errors.js';
 const LOCK_NUMBER = /^[1-9]\d{0,14}$/u;
 
 export interface CacheLockSettings {
-  /** The path of the older lock file. The numbered ones append `.1`, `.2` and so on. */
+  /** The lock files append `.1`, `.2` and so on to this path. */
   readonly path: string;
   readonly now: () => number;
   readonly sleep: (milliseconds: number, signal?: AbortSignal) => Promise<void>;
@@ -33,29 +33,18 @@ interface NumberedLockFile extends LockFile {
   readonly number: number;
 }
 
-type Attempt<T> = T | 'again' | 'wait';
-
 /**
  * A lock between processes. The holder owns the lock file with the highest number. A number never
  * gets a second holder and the highest file stays, so a waiter that judged an older file dead cannot
  * remove the lock of its successor.
- *
- * The holder also takes the lock file without a number, the only one that `@baukit/auth-node` up to
- * 0.51 knows.
  */
 export class CacheLock {
   readonly #settings: CacheLockSettings;
-  readonly #numbered: NumberedLockFile;
-  readonly #unnumbered: LockFile;
+  readonly #file: NumberedLockFile;
 
-  private constructor(
-    settings: CacheLockSettings,
-    numbered: NumberedLockFile,
-    unnumbered: LockFile,
-  ) {
+  private constructor(settings: CacheLockSettings, file: NumberedLockFile) {
     this.#settings = settings;
-    this.#numbered = numbered;
-    this.#unnumbered = unnumbered;
+    this.#file = file;
   }
 
   public static async acquire(
@@ -63,52 +52,33 @@ export class CacheLock {
     signal?: AbortSignal,
   ): Promise<CacheLock> {
     const deadline = settings.now() + settings.timeoutMs;
-    const numbered = await retry(settings, deadline, signal, () => takeNumbered(settings));
-    try {
-      const unnumbered = await retry(settings, deadline, signal, () => takeUnnumbered(settings));
-      return new CacheLock(settings, numbered, unnumbered);
-    } catch (error) {
-      await markReleased(numbered);
-      throw error;
+    for (;;) {
+      throwIfAborted(signal);
+      const result = await takeNumbered(settings);
+      if (result === 'again') continue;
+      if (result !== 'wait') return new CacheLock(settings, result);
+      if (settings.now() >= deadline) {
+        throw new AuthNodeError('cache_lock_timeout', { retryable: true });
+      }
+      await settings.sleep(settings.retryMs, signal);
     }
   }
 
   /** Rejects when another process took the lock over, for example while this one was suspended. */
   public async assertHeld(): Promise<void> {
     const highest = Math.max(...(await lockNumbers(this.#settings.path)));
-    const held =
-      highest === this.#numbered.number &&
-      (await isUnchanged(this.#numbered)) &&
-      (await isUnchanged(this.#unnumbered));
+    const held = highest === this.#file.number && (await isUnchanged(this.#file));
     if (!held) throw new AuthNodeError('cache_lock_timeout', { retryable: true });
   }
 
   public async release(): Promise<void> {
-    if (await isUnchanged(this.#unnumbered)) await discard(this.#unnumbered);
-    else await closeLock(this.#unnumbered);
-    await markReleased(this.#numbered);
+    await markReleased(this.#file);
   }
 }
 
-async function retry<T>(
+async function takeNumbered(
   settings: CacheLockSettings,
-  deadline: number,
-  signal: AbortSignal | undefined,
-  attempt: () => Promise<Attempt<T>>,
-): Promise<T> {
-  for (;;) {
-    throwIfAborted(signal);
-    const result = await attempt();
-    if (result === 'again') continue;
-    if (result !== 'wait') return result;
-    if (settings.now() >= deadline) {
-      throw new AuthNodeError('cache_lock_timeout', { retryable: true });
-    }
-    await settings.sleep(settings.retryMs, signal);
-  }
-}
-
-async function takeNumbered(settings: CacheLockSettings): Promise<Attempt<NumberedLockFile>> {
+): Promise<NumberedLockFile | 'again' | 'wait'> {
   const highest = Math.max(0, ...(await lockNumbers(settings.path)));
   if (highest > 0 && !(await isFree(`${settings.path}.${String(highest)}`, settings))) {
     return 'wait';
@@ -133,20 +103,6 @@ async function takeNumbered(settings: CacheLockSettings): Promise<Attempt<Number
     await markReleased(file);
     throw error;
   }
-}
-
-async function takeUnnumbered(settings: CacheLockSettings): Promise<Attempt<LockFile>> {
-  await assertNoSymlink(settings.path, true);
-  const file = await createLock(settings.path, settings);
-  if (file !== undefined) return file;
-  const judged = await ignoreFailure(lstat(settings.path), 'the lock may be gone');
-  if (judged === undefined) return 'again';
-  if (!(await isFree(settings.path, settings))) return 'wait';
-  const current = await ignoreFailure(lstat(settings.path), 'the lock may be gone');
-  if (current?.ino === judged.ino && current.dev === judged.dev) {
-    await ignoreFailure(unlink(settings.path), 'the lock may be gone');
-  }
-  return 'again';
 }
 
 async function lockNumbers(path: string): Promise<number[]> {

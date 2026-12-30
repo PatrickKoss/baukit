@@ -45,16 +45,16 @@ function cache(path: string, now: () => number, alive = (pid: number) => pid !==
 describe('NodeTokenCache stale lock recovery', () => {
   it('removes a lock left by a dead process', async () => {
     const path = await cachePath();
-    await writeFile(`${path}.lock`, JSON.stringify({ pid: DEAD_PID, createdAt: Date.now() }));
+    await writeFile(`${path}.lock.1`, JSON.stringify({ pid: DEAD_PID, createdAt: Date.now() }));
     await cache(path, Date.now).write('default', PROFILE);
     await expect(cache(path, Date.now).read()).resolves.toMatchObject({ accessToken: 'access' });
-    await expect(stat(`${path}.lock`)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(stat(`${path}.lock.1`)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('removes an unreadable lock once it is older than the stale age', async () => {
     const path = await cachePath();
-    await writeFile(`${path}.lock`, 'garbage');
-    const modified = (await stat(`${path}.lock`)).mtimeMs;
+    await writeFile(`${path}.lock.1`, 'garbage');
+    const modified = (await stat(`${path}.lock.1`)).mtimeMs;
     await cache(path, () => modified + STALE_MS).write('default', PROFILE);
     await expect(readFile(path, 'utf8')).resolves.toContain('access');
   });
@@ -62,7 +62,7 @@ describe('NodeTokenCache stale lock recovery', () => {
   it('waits for a fresh lock held by a live process', async () => {
     const path = await cachePath();
     const now = Date.now();
-    await writeFile(`${path}.lock`, JSON.stringify({ pid: process.pid, createdAt: now }));
+    await writeFile(`${path}.lock.1`, JSON.stringify({ pid: process.pid, createdAt: now }));
     let clock = now;
     const waiting = new NodeTokenCache({
       namespace: 'test',
@@ -82,7 +82,7 @@ describe('NodeTokenCache stale lock recovery', () => {
 
   it('records its own pid in the lock while held', async () => {
     const path = await cachePath();
-    const holder = await cache(path, Date.now).withLock(() => readFile(`${path}.lock`, 'utf8'));
+    const holder = await cache(path, Date.now).withLock(() => readFile(`${path}.lock.1`, 'utf8'));
     expect(JSON.parse(holder)).toMatchObject({ pid: process.pid });
   });
 });
@@ -109,7 +109,7 @@ describe('NodeTokenCache numbered lock files', () => {
 
   it('removes what processes left that died before they cleaned up', async () => {
     const path = await cachePath();
-    for (const suffix of ['', '.6', '.7', '.8']) {
+    for (const suffix of ['.6', '.7', '.8']) {
       await writeFile(`${path}.lock${suffix}`, deadLock());
     }
     await cache(path, Date.now).write('default', PROFILE);
@@ -127,18 +127,6 @@ describe('NodeTokenCache numbered lock files', () => {
     expect(await lockFiles(path)).toEqual(['tokens.json.lock.10', 'tokens.json.lock.9']);
   });
 
-  it('frees its number when a lock of an older version makes it time out', async () => {
-    const path = await cachePath();
-    let clock = Date.now();
-    await writeFile(`${path}.lock`, JSON.stringify({ pid: process.pid, createdAt: clock }));
-    await expect(cache(path, () => (clock += 1)).write('default', PROFILE)).rejects.toMatchObject({
-      code: 'cache_lock_timeout',
-    });
-    await rm(`${path}.lock`);
-    await cache(path, () => clock).write('default', PROFILE);
-    await expect(cache(path, () => clock).read()).resolves.toMatchObject({ accessToken: 'access' });
-  });
-
   it('does not write for a holder that lost the lock while it was suspended', async () => {
     const path = await cachePath();
     let clock = Date.now();
@@ -154,10 +142,10 @@ describe('NodeTokenCache numbered lock files', () => {
     expect(await lockFiles(path)).toEqual(['tokens.json.lock.2']);
   });
 
-  it.each(['.lock', '.lock.1'])('does not write after somebody deleted %s', async (suffix) => {
+  it('does not write after somebody deleted the lock file', async () => {
     const path = await cachePath();
     const holder = cache(path, Date.now).withLock(async (transaction) => {
-      await rm(`${path}${suffix}`);
+      await rm(`${path}.lock.1`);
       await transaction.write('default', PROFILE);
     });
     await expect(holder).rejects.toMatchObject({ code: 'cache_lock_timeout' });

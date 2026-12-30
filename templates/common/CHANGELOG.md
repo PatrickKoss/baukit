@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
-{% if context.quality_strict and context.mobile %}- The strict gate step `native-unit` runs the JVM unit tests of your Expo modules under `mobile/modules/<name>/android/src/test` and fails when a module with test files ran no test. A change to such a test alone no longer makes `build-android.sh` run `expo prebuild` again. Follow step 12 of the upgrade guide.
+{% if context.mobile %}- The GitHub workflows install Java with `scripts/ci-java.sh`, a pinned archive with its SHA-256 in the repository. `actions/setup-java` asked Adoptium's API, so every job failed while that API was down.
+{% endif %}{% if context.web or context.mobile %}- `pnpm-workspace.yaml` allows ESLint 10 for the two accessibility plugins with `:peer` entries under `overrides`. pnpm 13 no longer reads `peerDependencyRules`, and pnpm 12 warned about it on every call.
+{% endif %}{% if context.mobile %}- A color that could not be saved no longer shows for a moment at the next start, when a sync answered during the save.
+{% endif %}{% if (context.web or context.mobile) and context.auth_enabled %}- `local-data.ts` lists the stores of an account with `accountStores` from `@baukit/data-contracts`. In the web app a failed store no longer keeps the others from being erased.
+{% endif %}{% if context.quality_strict and context.mobile %}- The strict gate step `native-unit` runs the JVM unit tests of your Expo modules under `mobile/modules/<name>/android/src/test` and fails when a module with test files ran no test. A change to such a test alone no longer makes `build-android.sh` run `expo prebuild` again. Follow step 12 of the upgrade guide.
 {% endif %}{% if context.backend and context.auth_enabled %}- Migration `0045_baukit_auth_erased_sessions.sql` adds the table `baukit_auth_erased_sessions`. The erasure calls `erase_profile_browser_sessions`, so a browser that heard nothing of the deletion learns of it. `data-inventory.toml` and the threat model name the table and its purge.
 - `scripts/keycloak_policy.py` rejects a realm file with `userProfile` and without the realm attribute `userProfileEnabled`, because keycloak-config-cli skips the profile without a message.
 {% endif %}{% if context.backend %}- `make contract-breaking` without a `v*` tag compared nothing and passed. It now compares with the merge base with `origin/main`, or with the first parent when `origin/main` already has `HEAD`. In a live product or from 1.0 it fails when there is no history to compare with.
@@ -10,7 +14,8 @@
 
 ## [0.54.0] - 2026-12-31
 
-{% if context.web %}- `web/scripts/image-smoke.sh` removes the volumes of its containers too.
+{% if context.backend %}- The GitOps README warns against revoking `USAGE` on the schema `_timescaledb_internal` from the app login, because every query of that login then fails. It shows how to keep row level security on the chunks of a TimescaleDB hypertable and on continuous aggregates with a view.
+{% endif %}{% if context.web %}- `web/scripts/image-smoke.sh` removes the volumes of its containers too.
 {% endif %}{% if context.quality_strict and context.mobile %}- The gate removes the volumes of the emulator containers too.
 {% endif %}{% if context.mobile %}- `mobile/scripts/qa/android.sh` runs Android QA on `google` (default) or `apksim` (Docker container without KVM or the Android SDK, built with `android-apksim-image.sh build`). With `apksim`, `make e2e-android` also runs `google-only` Maestro flows on a Google emulator, and `test_android.py` requires a reason comment on every `google-only` tag. `apksim` breaks emoji between the app and Expo modules, so tag flows that need them `google-only`.
 {% endif %}{% if context.mobile and context.quality_strict %}- With `apksim`, `android-boot` and `android-e2e` take the emulator lock and slot only when a flow carries `google-only`.

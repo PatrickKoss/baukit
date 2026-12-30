@@ -3248,7 +3248,7 @@ function withVariantBadge(config) {
 module.exports = withVariantBadge;
 module.exports.badgedIcon = badgedIcon;
 
-=== 589 mobile/pnpm-workspace.yaml
+=== 554 mobile/pnpm-workspace.yaml
 allowBuilds:
   core-js: false
   unrs-resolver: true
@@ -3258,6 +3258,8 @@ catalog:
 
 overrides:
   '@react-native/metro-config': 0.86.3
+  'eslint-plugin-jsx-a11y>eslint:peer': '10'
+  'eslint-plugin-react-native-a11y>eslint:peer': '10'
   expo-constants: 'catalog:'
   cross-spawn@7: 7.1.2
   glob@13: 14.0.7
@@ -3274,11 +3276,6 @@ overrides:
   ws@7: 7.5.14
   ws@8: 8.23.1
   react-dom: 19.2.3
-
-peerDependencyRules:
-  allowedVersions:
-    'eslint-plugin-jsx-a11y>eslint': '10'
-    'eslint-plugin-react-native-a11y>eslint': '10'
 
 === 1445 mobile/privacy-manifest.json
 {
@@ -8613,6 +8610,29 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "S", "PL"]
 # redirects Keycloak returns; every URL comes from the developer's command line or that server.
 "**/scripts/pkce-login.py" = ["S310"]
 "**/scripts/reconcile_keycloak.py" = ["S310"]
+
+=== 1025 scripts/ci-java.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ "${GITHUB_ACTIONS:-}" == "true" ]] || { echo "ci-java.sh only runs on GitHub-hosted runners" >&2; exit 2; }
+[[ "$(uname -sm)" == "Linux x86_64" ]] || { echo "ci-java.sh only knows the Linux x86_64 build" >&2; exit 2; }
+
+build="25.0.4.1+1"
+sha256="dbb698396d478e7fa2b1e50f4103324b2a99b90569ee27c33f2261f9215cf41e"
+url="https://github.com/adoptium/temurin25-binaries/releases/download/jdk-${build/+/%2B}/OpenJDK25U-jdk_x64_linux_hotspot_${build/+/_}.tar.gz"
+
+archive="${RUNNER_TEMP:?}/temurin.tar.gz"
+java_home="$RUNNER_TEMP/temurin-$build"
+curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output "$archive" "$url"
+echo "$sha256  $archive" | sha256sum --check --strict -
+
+mkdir -p "$java_home"
+tar --extract --gzip --file "$archive" --directory "$java_home" --strip-components 1
+rm -f "$archive"
+grep -Fqx "JAVA_RUNTIME_VERSION=\"$build-LTS\"" "$java_home/release"
+echo "JAVA_HOME=$java_home" >> "${GITHUB_ENV:?}"
+echo "$java_home/bin" >> "${GITHUB_PATH:?}"
 
 === 2509 scripts/docker-retry.sh
 #!/usr/bin/env bash

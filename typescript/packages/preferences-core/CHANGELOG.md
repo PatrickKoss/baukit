@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `PreferenceController.getStoredValues()` returns the values that the store last answered, without a change that is still being saved. A controller of your own needs it too.
+
 ## 0.54.0
 
 ### Minor Changes

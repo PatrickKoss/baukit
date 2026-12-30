@@ -9,6 +9,7 @@
 
 ### Added
 
+- `accountStores` takes one list of all stores that belong to an account and returns the `resetUserScopedState` and `erase` hooks. Each store has to say what happens after a sign-out and after an erasure. All stores run, also after one of them failed.
 - `KeyValueScopedPersistenceRegistryStore` over any storage with `get`, `set` and `delete`, `repairDamagedRegistry` (`DamagedRegistryRepair`), `replaceDamaged` (`ReplaceDamagedResult`) with the `deleteDamagedStore` hook, and optional `dropAside` on `ScopedPersistenceRegistryStore`.
 
 ### Changed
@@ -17,6 +18,7 @@
 
 ### Fixed
 
+- `eraseActivePartition` marks the account as erased before the reset, so the next transition finishes an erasure that a failed reset or deletion stopped. Call it only after the server erased the account, as before.
 - An account that stays open for more than 30 days is no longer purged as unused.
 - The `<key>.damaged` copy of a damaged account list is deleted on the next account deletion on the device, or by `purgeSignedOutPartitions` once the repair is older than `unusedForMs`. A failed deletion goes to `repairDamagedRegistry.report` and the next purge retries it.
 

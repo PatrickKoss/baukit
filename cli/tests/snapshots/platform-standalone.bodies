@@ -9609,11 +9609,13 @@ add_header Referrer-Policy "no-referrer" always;
   "packageManager": "pnpm@12.30.1"
 }
 
-=== 394 web/pnpm-workspace.yaml
+=== 359 web/pnpm-workspace.yaml
 packages:
   - .
 
 overrides:
+  'eslint-plugin-jsx-a11y>eslint:peer': '10'
+  'eslint-plugin-react-native-a11y>eslint:peer': '10'
   cross-spawn@7: 7.1.2
   glob@13: 14.0.7
   glob@14: 14.0.7
@@ -9626,11 +9628,6 @@ overrides:
   terser@5: 5.51.4
   ws@7: 7.5.14
   ws@8: 8.23.1
-
-peerDependencyRules:
-  allowedVersions:
-    'eslint-plugin-jsx-a11y>eslint': '10'
-    'eslint-plugin-react-native-a11y>eslint': '10'
 
 === 530 web/public/.well-known/security.txt
 # RFC 9116 security contact for snapshot-app. `baukit check security-txt` fails 30 days

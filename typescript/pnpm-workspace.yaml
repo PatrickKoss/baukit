@@ -6,11 +6,9 @@ minimumReleaseAgeStrict: true
 allowBuilds:
   core-js: true
   browser-tabs-lock: false
-peerDependencyRules:
-  allowedVersions:
-    eslint-plugin-jsx-a11y>eslint: '10'
-    eslint-plugin-react-native-a11y>eslint: '10'
 overrides:
+  'eslint-plugin-jsx-a11y>eslint:peer': '10'
+  'eslint-plugin-react-native-a11y>eslint:peer': '10'
   glob@13: 14.0.7
   minimatch@10: 11.0.30
   minimatch@11: 11.0.30
