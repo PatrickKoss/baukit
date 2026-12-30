@@ -11974,7 +11974,7 @@ export function knownActions(language: SupportedLocale): readonly ActivityAction
   }));
 }
 
-=== 3042 mobile/src/activity/activity-page.tsx
+=== 3057 mobile/src/activity/activity-page.tsx
 import { useMemo, useRef, useState, type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 import { focusAccessibilityElement } from '@baukit/a11y-core';
@@ -12029,7 +12029,7 @@ function AccountActivity(): ReactElement {
         texts={texts}
       />
       <View style={styles.section}>
-        <Text accessibilityRole="header" ref={heading} style={styles.sectionTitle}>
+        <Text accessibilityRole="header" aria-level={2} ref={heading} style={styles.sectionTitle}>
           {t('entries')}
         </Text>
         {waitsForNames ? <Text style={styles.muted}>{t('loading')}</Text> : null}
@@ -13505,6 +13505,53 @@ export function createAuthenticatedApiRuntime(
   });
 }
 
+=== 1002 mobile/src/bar-title.test.tsx
+import { render, screen } from '@testing-library/react-native';
+import { DefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
+import { Platform } from 'react-native';
+
+import { barTitleOptions } from './bar-title';
+
+it('shows the title in the bar as plain text on the web', async () => {
+  jest.replaceProperty(Platform, 'OS', 'web');
+  const { headerTitle: BarTitle } = barTitleOptions();
+  if (BarTitle === undefined) throw new Error('The web needs its own title');
+  await render(
+    <ThemeProvider value={DefaultTheme}>
+      <BarTitle tintColor="#123456">Activity</BarTitle>
+    </ThemeProvider>,
+  );
+
+  const title = screen.getByText('Activity');
+  expect(title).toHaveStyle({ color: '#123456' });
+  expect(title).not.toHaveProp('role', 'heading');
+  expect(title).not.toHaveProp('aria-level', '1');
+});
+
+it.each(['ios', 'android'] as const)('keeps the title of the system on %s', (os) => {
+  jest.replaceProperty(Platform, 'OS', os);
+  expect(barTitleOptions()).toEqual({});
+});
+
+=== 736 mobile/src/bar-title.tsx
+import type { ComponentProps, ReactElement } from 'react';
+import { Platform } from 'react-native';
+import { HeaderTitle } from 'expo-router/react-navigation';
+
+const plainText = { role: undefined, 'aria-level': undefined };
+
+function PlainBarTitle(props: ComponentProps<typeof HeaderTitle>): ReactElement {
+  return <HeaderTitle {...props} {...plainText} />;
+}
+
+/**
+ * Screen options for the title in the bar of the navigator. On the web the bar shows it as plain text,
+ * because the page has its own `h1` with the same words. iOS and Android keep the title of the system.
+ */
+export function barTitleOptions(): { readonly headerTitle?: typeof PlainBarTitle } {
+  return Platform.OS === 'web' ? { headerTitle: PlainBarTitle } : {};
+}
+
 === 624 mobile/src/below-notice.tsx
 import { useMemo, type PropsWithChildren, type ReactElement } from 'react';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14159,110 +14206,6 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 3875 mobile/src/home-screen.test.tsx
-import { act, render, screen, waitFor } from '@testing-library/react-native';
-
-import TodayScreen from '../app/(tabs)/index';
-import type { AuthFailure } from './auth-feedback';
-import { initializeI18n } from './localization/i18n';
-
-let mockToken: string;
-let mockAuthError: AuthFailure | undefined;
-const mockBlock = jest.fn(() => Promise.resolve());
-const mockIdentify = jest.fn();
-const mockPartition = { subject: 'profile-a' };
-jest.mock('./auth', () => ({
-  authClient: { session: () => ({ accessToken: mockToken }) },
-  useAuth: () => ({
-    accessToken: mockToken,
-    subject: 'account-a',
-    sessionExpired: false,
-    error: mockAuthError,
-  }),
-}));
-jest.mock('./api', () => ({ currentUser: jest.fn(), listItems: jest.fn() }));
-jest.mock('./analytics', () => ({
-  loadAnalytics: () => Promise.resolve({ identify: mockIdentify }),
-}));
-jest.mock('./app-shell', () => ({ useAnalyticsConsent: () => ({ consent: 'denied' }) }));
-jest.mock('./local-data', () => ({
-  useAuthenticatedLocalData: () => ({
-    state: { status: 'ready', partition: mockPartition },
-    blockIdentityMismatch: mockBlock,
-    retry: jest.fn(),
-  }),
-}));
-jest.mock('./settings/analytics-choice', () => ({ AnalyticsChoice: () => null }));
-jest.mock('./theme', () => {
-  const theme = jest.requireActual<typeof import('./theme')>('./theme');
-  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
-});
-
-import { currentUser, listItems } from './api';
-import { confirmApiSession } from './api-session';
-
-beforeEach(async () => {
-  mockToken = 'token';
-  mockAuthError = undefined;
-  await initializeI18n('en');
-  jest.mocked(currentUser).mockReset().mockResolvedValue({ id: 'profile-a', subject: 'account-a' });
-  jest
-    .mocked(listItems)
-    .mockReset()
-    .mockResolvedValue([{ id: 'item', name: 'First item' }]);
-});
-
-it('keeps local data open while only the device knows the profile, and loads after the server confirmed it', async () => {
-  await render(<TodayScreen />);
-  await act(() => Promise.resolve());
-
-  expect(mockBlock).not.toHaveBeenCalled();
-  expect(mockIdentify).not.toHaveBeenCalled();
-  expect(screen.queryByText('No items yet.')).toBeNull();
-
-  await act(() => {
-    confirmApiSession({ accessToken: 'token', profileId: 'profile-a' });
-  });
-  expect(await screen.findByText('First item')).toBeOnTheScreen();
-  expect(mockIdentify).toHaveBeenCalledWith('profile-a');
-});
-
-it('keeps local data open when the token changes while the items load', async () => {
-  confirmApiSession({ accessToken: 'token', profileId: 'profile-a' });
-  jest.mocked(listItems).mockImplementationOnce(() => {
-    mockToken = 'next-token';
-    return Promise.resolve([]);
-  });
-  const { rerender } = await render(<TodayScreen />);
-  await act(() => Promise.resolve());
-  expect(mockBlock).not.toHaveBeenCalled();
-
-  await act(() => {
-    confirmApiSession({ accessToken: 'next-token', profileId: 'profile-a' });
-  });
-  await rerender(<TodayScreen />);
-  expect(await screen.findByText('First item')).toBeOnTheScreen();
-});
-
-it('closes local data when the server names another profile', async () => {
-  confirmApiSession({ accessToken: 'token', profileId: 'profile-a' });
-  jest.mocked(currentUser).mockResolvedValue({ id: 'profile-b', subject: 'account-a' });
-  await render(<TodayScreen />);
-  await waitFor(() => {
-    expect(mockBlock).toHaveBeenCalledWith('profile-a', expect.anything());
-  });
-});
-
-it.each([
-  ['en', 'Your session could not be renewed. Check your connection, or sign in again.'],
-  ['de', 'Deine Sitzung wurde nicht verlängert. Prüfe deine Verbindung oder melde dich erneut an.'],
-] as const)('says in %s that the session was not renewed', async (language, text) => {
-  await initializeI18n(language);
-  mockAuthError = { text: 'sessionNotRenewed' };
-  await render(<TodayScreen />);
-  expect(screen.getByText(text)).toBeOnTheScreen();
-});
-
 === 2948 mobile/src/kept-route.ts
 import { Platform } from 'react-native';
 import { createCallQueue, ignoreFailure } from '@baukit/async';
@@ -14412,7 +14355,7 @@ export function useLinksAfterDeletion(
   }, []);
 }
 
-=== 1757 mobile/src/local-data-blocked.test.tsx
+=== 1822 mobile/src/local-data-blocked.test.tsx
 import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import TodayScreen from '../app/(tabs)/index';
@@ -14420,6 +14363,7 @@ import { initializeI18n } from './localization/i18n';
 
 let mockReason: string;
 const mockRetry = jest.fn();
+jest.mock('expo-router', () => ({ useFocusEffect: jest.fn() }));
 jest.mock('./auth', () => ({
   useAuth: () => ({ accessToken: 'token', subject: 'subject-123', sessionExpired: false }),
 }));
@@ -15146,9 +15090,9 @@ export function AccessFields({
   );
 }
 
-=== 2441 mobile/src/permissions/account-page.tsx
+=== 2597 mobile/src/permissions/account-page.tsx
 import { useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Platform, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useRouteHeadingFocus } from '@baukit/a11y-core';
 import { useGoUp } from '@baukit/navigation/expo-router';
@@ -15159,6 +15103,8 @@ import { useApiSessionSubject } from '../api-session';
 import { useAuth } from '../auth';
 import { usePermissionStyles } from './styles';
 import { useTexts } from './texts';
+
+const routeHeadingFocusProps = Platform.OS === 'web' ? { tabIndex: -1 } : {};
 
 /**
  * Waits until the server confirmed the account. A renewed token of the same account needs a new
@@ -15203,7 +15149,12 @@ export function AccountPage({
   useFocusEffect(useRouteHeadingFocus(heading, true));
   return (
     <ScrollView contentContainerStyle={styles.page} style={styles.screen}>
-      <Text accessibilityRole="header" ref={heading} style={styles.title}>
+      <Text
+        accessibilityRole="header"
+        ref={heading}
+        style={styles.title}
+        {...routeHeadingFocusProps}
+      >
         {title}
       </Text>
       <Text style={styles.text}>{intro}</Text>
@@ -15449,7 +15400,7 @@ export const germanAskFirst: typeof englishAskFirst = {
   set: 'Fragt dich zuerst: {{permissions}}',
 };
 
-=== 1634 mobile/src/permissions/ask-first-fields.tsx
+=== 1649 mobile/src/permissions/ask-first-fields.tsx
 import type { ReactElement } from 'react';
 import { Text, View } from 'react-native';
 import {
@@ -15484,7 +15435,7 @@ export function AskFirstFields({
   const help = t('askFirst.help');
   return (
     <View style={styles.field}>
-      <Text accessibilityRole="header" style={styles.label}>
+      <Text accessibilityRole="header" aria-level={3} style={styles.label}>
         {t('askFirst.title')}
       </Text>
       <Text style={styles.muted}>
@@ -15537,7 +15488,7 @@ export function ConnectionsSettings(): ReactElement {
   );
 }
 
-=== 2848 mobile/src/permissions/created-token.tsx
+=== 2863 mobile/src/permissions/created-token.tsx
 import { useEffect, useRef, useSyncExternalStore, type ReactElement } from 'react';
 import { AppState, Text, View } from 'react-native';
 import { focusAccessibilityElement } from '@baukit/a11y-core';
@@ -15592,7 +15543,7 @@ export function CreatedToken({
   }, [created]);
   return (
     <View style={styles.card}>
-      <Text accessibilityRole="header" ref={heading} style={styles.name}>
+      <Text accessibilityRole="header" aria-level={3} ref={heading} style={styles.name}>
         {t('secret.title', { name: created.name })}
       </Text>
       <Text style={styles.text}>{t('secret.text')}</Text>
@@ -15614,7 +15565,7 @@ export function CreatedToken({
   );
 }
 
-=== 1937 mobile/src/permissions/limit-fields.tsx
+=== 1952 mobile/src/permissions/limit-fields.tsx
 import type { ReactElement, RefObject } from 'react';
 import { Text, View, type TextInput } from 'react-native';
 import {
@@ -15656,7 +15607,7 @@ export function LimitFields({
   };
   return (
     <View style={styles.field}>
-      <Text accessibilityRole="header" style={styles.label}>
+      <Text accessibilityRole="header" aria-level={3} style={styles.label}>
         {t('limits.title')}
       </Text>
       <Text style={styles.muted}>{t('limits.reset', { time: resetTime() })}</Text>
@@ -15861,7 +15812,7 @@ export function useObjectTexts(): ObjectTexts {
   };
 }
 
-=== 1543 mobile/src/permissions/page-dialog.test.tsx
+=== 1782 mobile/src/permissions/page-dialog.test.tsx
 import { createRef } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import { render, screen } from '@testing-library/react-native';
@@ -15878,7 +15829,7 @@ jest.mock('../theme', () => {
 
 const INSETS = { top: 48, bottom: 24, left: 0, right: 0 };
 
-it('scrolls between the system bars and colors the whole screen', async () => {
+beforeEach(async () => {
   await initializeI18n('en');
   await render(
     <SafeAreaInsetsContext.Provider value={INSETS}>
@@ -15895,6 +15846,14 @@ it('scrolls between the system bars and colors the whole screen', async () => {
       </PageDialog>
     </SafeAreaInsetsContext.Provider>,
   );
+});
+
+it('is one dialog with its title as the name', () => {
+  expect(screen.getAllByLabelText('Change')).toEqual([screen.getByTestId('dialog')]);
+  expect(screen.getByTestId('dialog')).toHaveProp('role', 'dialog');
+});
+
+it('scrolls between the system bars and colors the whole screen', () => {
   const backdrop = screen.getByTestId('dialog-backdrop');
   expect(backdrop).toHaveStyle({
     backgroundColor: createTheme('light').color.surface,
@@ -15906,129 +15865,6 @@ it('scrolls between the system bars and colors the whole screen', async () => {
   const content = StyleSheet.flatten(scroll.props['contentContainerStyle'] as object);
   expect(content).toMatchObject({ padding: createTheme('light').space.medium });
 });
-
-=== 3642 mobile/src/permissions/page-dialog.tsx
-import { useCallback, useRef, useState, type PropsWithChildren, type ReactElement } from 'react';
-import { Modal, ScrollView, Text, View } from 'react-native';
-import { focusAccessibilityElement, useOverlayA11y } from '@baukit/a11y-core';
-import { keyboardAwareScrollProps, KeyboardAwareView } from '@baukit/a11y-core/native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-
-import { ActionButton } from '../action-button';
-import { Notice } from './notice';
-import { usePermissionStyles } from './styles';
-import { useTexts, type SectionFailure } from './texts';
-import type { ButtonRef } from './use-section';
-
-/** What a dialog needs to know about the change it asks for. */
-export interface DialogState {
-  readonly saving: boolean;
-  readonly failure: SectionFailure | undefined;
-  readonly opener: ButtonRef;
-  readonly onClose: () => void;
-}
-
-/** A dialog with the outcome of its change and the buttons to cancel and to submit. */
-export function PageDialog({
-  title,
-  submit,
-  onSubmit,
-  saving,
-  failure,
-  opener,
-  onClose,
-  children,
-}: PropsWithChildren<
-  DialogState & {
-    readonly title: string;
-    readonly submit: string;
-    readonly onSubmit: () => void;
-  }
->): ReactElement {
-  const { t, failure: failureText } = useTexts();
-  const styles = usePermissionStyles();
-  const insets = useSafeAreaInsets();
-  const [shown, setShown] = useState(false);
-  const panel = useRef<View>(null);
-  const heading = useRef<Text>(null);
-  const focusHeading = useCallback(() => {
-    focusAccessibilityElement(heading);
-    return { cancel: () => undefined };
-  }, []);
-  const { containerProps } = useOverlayA11y({
-    active: shown,
-    containerRef: panel,
-    deferFocus: focusHeading,
-    onEscape: onClose,
-    triggerRef: opener,
-  });
-  const edges = {
-    paddingTop: insets.top,
-    paddingBottom: insets.bottom,
-    paddingLeft: insets.left,
-    paddingRight: insets.right,
-  };
-  return (
-    <Modal
-      animationType="none"
-      onRequestClose={onClose}
-      onShow={() => {
-        setShown(true);
-      }}
-      transparent
-      visible
-    >
-      <KeyboardAwareView style={[styles.backdrop, edges]} testID="dialog-backdrop">
-        <ScrollView
-          {...keyboardAwareScrollProps}
-          contentContainerStyle={styles.dialogScroll}
-          testID="dialog-scroll"
-        >
-          <View
-            {...containerProps}
-            accessibilityViewIsModal
-            aria-label={title}
-            ref={panel}
-            role="dialog"
-            style={styles.dialog}
-            testID="dialog"
-          >
-            <Text accessibilityRole="header" ref={heading} style={styles.sectionTitle}>
-              {title}
-            </Text>
-            {children}
-            <Notice text={failure === undefined ? undefined : failureText(failure)} tone="error" />
-            <Notice text={saving ? t('saving') : undefined} tone="muted" />
-            <View style={styles.actions}>
-              <ActionButton label={t('cancel')} onPress={onClose} secondary />
-              <ActionButton label={submit} onPress={onSubmit} />
-            </View>
-          </View>
-        </ScrollView>
-      </KeyboardAwareView>
-    </Modal>
-  );
-}
-
-export function ConfirmDialog({
-  title,
-  text,
-  confirm,
-  onConfirm,
-  ...state
-}: DialogState & {
-  readonly title: string;
-  readonly text: string;
-  readonly confirm: string;
-  readonly onConfirm: () => void;
-}): ReactElement {
-  const styles = usePermissionStyles();
-  return (
-    <PageDialog {...state} onSubmit={onConfirm} submit={confirm} title={title}>
-      <Text style={styles.text}>{text}</Text>
-    </PageDialog>
-  );
-}
 
 === 1239 mobile/src/permissions/permission-labels.test.ts
 import { readFileSync } from 'node:fs';
@@ -16199,7 +16035,7 @@ export const QUESTION_LABELS: Readonly<Record<string, Readonly<Record<SupportedL
     'item.delete': { en: 'Delete an item', de: 'Einen Eintrag löschen' },
   };
 
-=== 3031 mobile/src/permissions/question-row.tsx
+=== 3046 mobile/src/permissions/question-row.tsx
 import type { ReactElement, ReactNode } from 'react';
 import { Text, View } from 'react-native';
 import { pendingActionState, type PendingAction } from '@baukit/api-runtime/pending-actions';
@@ -16266,7 +16102,7 @@ export function QuestionRow({
   const unnamed = t(action.via === 'api_token' ? 'questions.someToken' : 'questions.someAgent');
   return (
     <View style={styles.card} testID={`question-${action.id}`}>
-      <Text accessibilityRole="header" style={styles.name}>
+      <Text accessibilityRole="header" aria-level={3} style={styles.name}>
         {what ?? t('questions.unknownKind')}
       </Text>
       {what === undefined

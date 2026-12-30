@@ -2744,7 +2744,7 @@ export default function NotFoundScreen(): ReactElement {
   );
 }
 
-=== 1115 mobile/app/_layout.tsx
+=== 1193 mobile/app/_layout.tsx
 import type { ReactElement } from 'react';
 import { Stack } from 'expo-router';
 import { pageOfOneRecord, useWebHistorySnapshot } from '@baukit/navigation/expo-router';
@@ -2753,6 +2753,7 @@ import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 
 import { telemetry } from '../src/api';
 import { AppShell } from '../src/app-shell';
+import { barTitleOptions } from '../src/bar-title';
 import { useTheme } from '../src/theme';
 
 const tabOptions = { headerShown: false };
@@ -2775,6 +2776,7 @@ function RootNavigator() {
     contentStyle: { backgroundColor: theme.color.background },
     headerStyle: { backgroundColor: theme.color.surface },
     headerTintColor: theme.color.text,
+    ...barTitleOptions(),
   };
   return (
     <Stack screenOptions={screenOptions} screenLayout={pageOfOneRecord}>
@@ -6332,6 +6334,53 @@ import Constants from 'expo-constants';
 
 /** The version of this build, from `package.json`. */
 export const APP_VERSION = Constants.expoConfig?.version ?? 'unknown';
+
+=== 1002 mobile/src/bar-title.test.tsx
+import { render, screen } from '@testing-library/react-native';
+import { DefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
+import { Platform } from 'react-native';
+
+import { barTitleOptions } from './bar-title';
+
+it('shows the title in the bar as plain text on the web', async () => {
+  jest.replaceProperty(Platform, 'OS', 'web');
+  const { headerTitle: BarTitle } = barTitleOptions();
+  if (BarTitle === undefined) throw new Error('The web needs its own title');
+  await render(
+    <ThemeProvider value={DefaultTheme}>
+      <BarTitle tintColor="#123456">Activity</BarTitle>
+    </ThemeProvider>,
+  );
+
+  const title = screen.getByText('Activity');
+  expect(title).toHaveStyle({ color: '#123456' });
+  expect(title).not.toHaveProp('role', 'heading');
+  expect(title).not.toHaveProp('aria-level', '1');
+});
+
+it.each(['ios', 'android'] as const)('keeps the title of the system on %s', (os) => {
+  jest.replaceProperty(Platform, 'OS', os);
+  expect(barTitleOptions()).toEqual({});
+});
+
+=== 736 mobile/src/bar-title.tsx
+import type { ComponentProps, ReactElement } from 'react';
+import { Platform } from 'react-native';
+import { HeaderTitle } from 'expo-router/react-navigation';
+
+const plainText = { role: undefined, 'aria-level': undefined };
+
+function PlainBarTitle(props: ComponentProps<typeof HeaderTitle>): ReactElement {
+  return <HeaderTitle {...props} {...plainText} />;
+}
+
+/**
+ * Screen options for the title in the bar of the navigator. On the web the bar shows it as plain text,
+ * because the page has its own `h1` with the same words. iOS and Android keep the title of the system.
+ */
+export function barTitleOptions(): { readonly headerTitle?: typeof PlainBarTitle } {
+  return Platform.OS === 'web' ? { headerTitle: PlainBarTitle } : {};
+}
 
 === 529 mobile/src/csp/origins.test.ts
 import { policyOrigins } from './origins';
