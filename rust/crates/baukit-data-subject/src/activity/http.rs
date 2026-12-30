@@ -8,8 +8,8 @@ use axum::{
     routing::get,
 };
 use baukit_audit::{
-    ActivityDecision, ActivityEntry, ActivityError, ActivityFilter, ActivityLog, Code, Outcome,
-    RecordedActor, Via, ViaFilter,
+    ActivityDecision, ActivityEntry, ActivityError, ActivityFilter, ActivityLog, Code,
+    MAX_ACTIVITY_ACTIONS, MAX_CODE_LEN, Outcome, RecordedActor, Via, ViaFilter,
 };
 use baukit_auth::{
     AuthRejection, HasAuthState, Principal, access::Caller, client_grant::GrantOwner,
@@ -20,7 +20,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::{
     IntoParams, ToSchema,
-    openapi::schema::{Object, ObjectBuilder, Type},
+    openapi::schema::{Array, ArrayBuilder, Object, ObjectBuilder, Type},
 };
 use uuid::Uuid;
 
@@ -44,9 +44,8 @@ struct ActivityQuery {
     /// End of the period, excluded, at most 92 days after `from`.
     #[param(value_type = String, format = DateTime)]
     to: Timestamp,
-    /// Only these action codes. Repeat the parameter for more than one.
     #[serde(default)]
-    #[param(max_items = 32)]
+    #[param(schema_with = actions_schema, required = false)]
     action: Vec<String>,
     /// Only what the caller did in the own session, without a token or an agent. Not with `viaId`.
     #[param(schema_with = via_schema, required = false)]
@@ -60,6 +59,20 @@ struct ActivityQuery {
     limit: Option<i64>,
     /// `nextCursor` of the page before, with the same period and filters.
     cursor: Option<String>,
+}
+
+fn actions_schema() -> Array {
+    let code = ObjectBuilder::new()
+        .schema_type(Type::String)
+        .max_length(Some(MAX_CODE_LEN))
+        .pattern(Some("^[a-z0-9._:-]+$"));
+    ArrayBuilder::new()
+        .description(Some(
+            "Only these action codes. Repeat the parameter for more than one.",
+        ))
+        .items(code)
+        .max_items(Some(MAX_ACTIVITY_ACTIONS))
+        .build()
 }
 
 fn via_schema() -> Object {

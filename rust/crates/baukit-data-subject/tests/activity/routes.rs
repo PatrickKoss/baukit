@@ -390,13 +390,23 @@ fn openapi_documents_the_route() -> TestResult {
             ("cursor", "query", false),
         ]
     );
-    let via = operation["parameters"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|parameter| parameter["name"] == "via")
-        .ok_or("via")?;
-    assert!(via["schema"].to_string().contains(r#""enum":["session"]"#));
+    let schema_of = |name: &str| {
+        let mut parameters = operation["parameters"].as_array().into_iter().flatten();
+        parameters
+            .find(|parameter| parameter["name"] == name)
+            .map(|parameter| &parameter["schema"])
+    };
+    let via = schema_of("via").ok_or("via")?;
+    assert!(via.to_string().contains(r#""enum":["session"]"#));
+    assert_eq!(
+        schema_of("action"),
+        Some(&json!({
+            "description": "Only these action codes. Repeat the parameter for more than one.",
+            "type": "array",
+            "maxItems": 32,
+            "items": {"type": "string", "maxLength": 64, "pattern": "^[a-z0-9._:-]+$"},
+        }))
+    );
     assert_eq!(operation["operationId"], "list_activity");
     let schemas = &document["components"]["schemas"];
     assert_eq!(
