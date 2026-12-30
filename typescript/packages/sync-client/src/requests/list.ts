@@ -8,9 +8,11 @@ import type {
   UnknownCause,
 } from './contracts.js';
 import {
+  clearList,
   deleteEntry,
   readEntry,
   readIndex,
+  UnreadableIndexError,
   writeEntry,
   writeIndex,
   type LastAttempt,
@@ -146,6 +148,21 @@ export class RequestList {
         return this.claim(keyValues, index, request);
       }
       return undefined;
+    });
+  }
+
+  /** Deletes everything if the index is damaged at this moment. Resolves to whether it did. */
+  startOver(): Promise<boolean> {
+    return this.options.storage.withTransaction(async ({ keyValues }) => {
+      try {
+        await readIndex(keyValues);
+        return false;
+      } catch (error) {
+        if (!(error instanceof UnreadableIndexError)) throw error;
+        if (error.reason === 'newer') return false;
+        await clearList(keyValues);
+        return true;
+      }
     });
   }
 

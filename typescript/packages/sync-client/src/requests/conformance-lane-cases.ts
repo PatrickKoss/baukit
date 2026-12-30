@@ -213,4 +213,25 @@ export const laneCases: readonly [string, Scenario][] = [
       assertEqual(world.server.effects.length, 1, 'the number of effects');
     }),
   ],
+  scenario('starts over after its list was damaged, and only then', async (world) => {
+    const app = await world.openApp();
+    await app.add('lost');
+    assertEqual(await app.queue.startOver(), false, 'the start over of a readable list');
+    assertEqual(app.states(), ['waiting'], 'the list');
+    await app.store.withTransaction(({ keyValues }) =>
+      keyValues.set('baukit.requests/index', { format: 2 }),
+    );
+    const newer = await world.restart(app);
+    assertEqual(await newer.queue.startOver(), false, 'the start over of a newer list');
+    assertEqual(newer.queue.getSnapshot().status, 'unreadable', 'the snapshot');
+    await newer.store.withTransaction(({ keyValues }) =>
+      keyValues.set('baukit.requests/index', { format: 1, entries: 'none' }),
+    );
+    assertEqual(await newer.queue.startOver(), true, 'the start over of a damaged list');
+    assertEqual(newer.states(), [], 'the list');
+    await newer.add('new');
+    assertEqual(await newer.run(), undefined, 'the rejection of the run');
+    assertEqual(texts(world.server.posts), ['new'], 'what was sent');
+    await newer.stop();
+  }),
 ];

@@ -417,6 +417,9 @@ await queue.add({ kind: 'note', body: { text: 'Hello' } });
 void scheduler.requestFollowUp();
 ```
 
+When the snapshot is `unreadable` with the reason `damaged`, ask the person and call `queue.startOver()`. It
+deletes the list with all its unsent requests.
+
 [Send single requests later](../../../docs/guide/offline-requests.md) explains the kinds, the states, the time of
 a key, accounts and tabs. `@baukit/sync-client/requests/conformance` holds the cases to run on your storage.
 

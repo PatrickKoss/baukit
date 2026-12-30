@@ -1,8 +1,8 @@
 import { ignoreFailure } from '@baukit/async';
-import { CodedError } from '@baukit/type-guards';
 
 import type { QueuedRequest, RequestQueueSnapshot } from './contracts.js';
 import type { AnyBodies } from './list.js';
+import { UnreadableIndexError } from './stored.js';
 
 /** The snapshot of the list and who watches it. */
 export class QueueView<Bodies> {
@@ -57,15 +57,12 @@ export class QueueView<Bodies> {
       const requests = (await this.requests()) as QueuedRequest<Bodies>[];
       next = { status: 'ready', requests };
     } catch (cause) {
-      if (this.snapshot.status === 'ready' && !isUnreadable(cause)) return;
-      next = { status: 'unreadable', cause };
+      const isIndex = cause instanceof UnreadableIndexError;
+      if (this.snapshot.status === 'ready' && !isIndex) return;
+      next = { status: 'unreadable', reason: isIndex ? cause.reason : 'storage', cause };
     }
     if (this.isClosed) return;
     this.snapshot = next;
     for (const listener of this.listeners) listener();
   }
-}
-
-function isUnreadable(cause: unknown): boolean {
-  return cause instanceof CodedError && cause.code === 'request_queue_unreadable';
 }

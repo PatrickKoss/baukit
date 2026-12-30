@@ -278,6 +278,57 @@ describe('the retry after a run', () => {
   });
 });
 
+describe('startOver', () => {
+  const damaged = { format: 1, entries: 'none' };
+  const entryKey = (id: string) => `baukit.requests/entry/${id}`;
+
+  it('deletes entries that no index names, keeps other keys and tells the other queues', async () => {
+    const partition = crypto.randomUUID();
+    const { queue, storage } = open({}, { partition });
+    const other = open({}, { storage, partition });
+    const id = await queue.add(note);
+    await storage.keyValues.set('own', 'kept');
+    await storage.keyValues.set(INDEX_KEY, damaged);
+    await expect(other.queue.run()).rejects.toThrow();
+
+    await expect(queue.startOver()).resolves.toBe(true);
+
+    expect(await storage.keyValues.get(entryKey(id))).toBeUndefined();
+    expect(await storage.keyValues.get('own')).toBe('kept');
+    await vi.waitFor(() => {
+      expect(other.queue.getSnapshot()).toEqual({ status: 'ready', requests: [] });
+    });
+  });
+
+  it.each([
+    ['damaged', damaged],
+    ['newer', { format: 2 }],
+  ])('tells a list that is %s by its reason', async (reason, index) => {
+    const storage = new InMemoryStore();
+    await storage.keyValues.set(INDEX_KEY, index);
+    const { queue } = open({}, { storage });
+
+    await vi.waitFor(() => {
+      expect(queue.getSnapshot()).toMatchObject({ status: 'unreadable', reason });
+    });
+  });
+
+  it('does not call a list damaged when the storage failed', async () => {
+    const failure = new Error('locked');
+    const storage = { withTransaction: () => Promise.reject(failure) };
+    const { queue } = open({}, { storage });
+
+    await vi.waitFor(() => {
+      expect(queue.getSnapshot()).toEqual({
+        status: 'unreadable',
+        reason: 'storage',
+        cause: failure,
+      });
+    });
+    await expect(queue.startOver()).rejects.toBe(failure);
+  });
+});
+
 describe('what a run checks itself', () => {
   it('sends and marks nothing for another account, whatever the client of the app does', async () => {
     const send = vi.fn(() => Promise.resolve());

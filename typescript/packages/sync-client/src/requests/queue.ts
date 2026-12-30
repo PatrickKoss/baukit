@@ -1,5 +1,5 @@
 import { ignoreFailure } from '@baukit/async';
-import { StorageError, type JsonValue } from '@baukit/data-contracts';
+import type { JsonValue } from '@baukit/data-contracts';
 import { CodedError } from '@baukit/type-guards';
 
 import type {
@@ -11,7 +11,7 @@ import type {
 import { decodeBody, RequestList, type AnyKind } from './list.js';
 import { openChangeNotice } from './notice.js';
 import { RequestSender } from './run.js';
-import { takeTurn } from './turn.js';
+import { QueueTurns } from './turns.js';
 import { QueueView } from './view.js';
 
 const DEFAULT_SEND_TIMEOUT_MS = 60_000;
@@ -34,14 +34,13 @@ export function createRequestQueue<Bodies extends object>(
   requirePositive({ repeatForMs, sendTimeoutMs });
   const name = `baukit.requests:${partition}`;
   const list = new RequestList({ storage: options.storage, kinds, repeatForMs, now, keyFactory });
-  const closing = new AbortController();
-  const runs = new Set<Promise<void>>();
+  const turns = new QueueTurns(name);
   const view = new QueueView<Bodies>(() => list.requests());
   const notice = openChangeNotice(name, () => {
     view.refreshInBackground();
   });
   const changed = () => {
-    if (!closing.signal.aborted) notice.send();
+    if (!turns.isClosed) notice.send();
     return view.refresh();
   };
   const sender = new RequestSender({
@@ -55,12 +54,8 @@ export function createRequestQueue<Bodies extends object>(
     isOffline: options.isOffline ?? (() => false),
     reportError: options.reportError ?? reportIgnored,
   });
-  const requireOpen = () => {
-    if (closing.signal.aborted)
-      throw new StorageError('storage_closed', 'The request queue is closed.');
-  };
   const removeIf = async (removal: () => Promise<boolean>) => {
-    requireOpen();
+    turns.requireOpen();
     const isRemoved = await removal();
     if (isRemoved) await changed();
     return isRemoved;
@@ -69,7 +64,7 @@ export function createRequestQueue<Bodies extends object>(
   view.refreshInBackground();
   return {
     add: async ({ kind, body, lane = DEFAULT_LANE }: NewRequest<Bodies>) => {
-      requireOpen();
+      turns.requireOpen();
       const request = readable(kinds, String(kind), body);
       const id = keyFactory();
       await list.add({ id, lane }, { ...request, key: keyFactory() });
@@ -80,24 +75,18 @@ export function createRequestQueue<Bodies extends object>(
     subscribe: (listener) => view.subscribe(listener),
     withdraw: (id, removal = {}) => removeIf(() => list.withdraw(id, removal)),
     discard: (id, removal = {}) => removeIf(() => list.discard(id, removal)),
-    run: async (signal) => {
-      requireOpen();
-      const run = runUntilAborted([closing.signal, signal], (stopping) =>
-        takeTurn(name, stopping, () => sender.run(stopping)),
-      );
-      runs.add(run);
-      try {
-        await run;
-      } finally {
-        runs.delete(run);
-      }
+    startOver: async () => {
+      const hasStartedOver = await turns.take(() => list.startOver());
+      if (hasStartedOver) await changed();
+      return hasStartedOver;
     },
+    run: (signal) => turns.take((stopping) => sender.run(stopping), signal),
     close: async () => {
-      if (closing.signal.aborted) return;
-      closing.abort();
+      if (turns.isClosed) return;
+      const closed = turns.close();
       view.close();
       notice.close();
-      await Promise.allSettled(runs);
+      await closed;
       await view.refresh();
     },
   };
@@ -110,25 +99,6 @@ function readable(kinds: ReadonlyMap<string, AnyKind>, name: string, body: unkno
   if (kind === undefined || json === undefined) throw invalidBody();
   if (decodeBody(kind, json, kind.version) === undefined) throw invalidBody();
   return { kind: name, version: kind.version, body: json };
-}
-
-async function runUntilAborted(
-  signals: readonly (AbortSignal | undefined)[],
-  work: (signal: AbortSignal) => Promise<void>,
-): Promise<void> {
-  const stopping = new AbortController();
-  const stop = () => {
-    stopping.abort();
-  };
-  for (const signal of signals) {
-    if (signal?.aborted === true) stop();
-    signal?.addEventListener('abort', stop);
-  }
-  try {
-    await work(stopping.signal);
-  } finally {
-    for (const signal of signals) signal?.removeEventListener('abort', stop);
-  }
 }
 
 function invalidBody(): CodedError<RequestQueueErrorCode> {

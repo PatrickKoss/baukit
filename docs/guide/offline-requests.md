@@ -115,6 +115,16 @@ Do not show an empty list before that.
 the request is on its way. Both calls take `{ lane: true }`, which removes the request and all behind it in its
 lane in one transaction. If the request itself may not go, nothing goes.
 
+The snapshot is `unreadable` when the list itself cannot be read. No request can be added or sent then. `reason`
+says why:
+
+- `damaged`: nobody can read the list again. `startOver()` deletes it with all its requests, and the queue works
+  again. The unsent requests are lost, so ask the person first.
+- `newer`: a newer version of the app stored the list. Tell the person to update. `startOver()` returns false.
+- `storage`: the storage failed. This says nothing about the list, and a later read can work.
+
+`startOver()` looks at the list again before it deletes. It changes nothing when the list is readable.
+
 ## Order and lanes
 
 Requests of one `lane` go out one after another, in the order of the `add` calls. A request that waits, is

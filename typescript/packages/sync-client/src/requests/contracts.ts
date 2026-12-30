@@ -131,7 +131,15 @@ export type QueuedRequest<Bodies> =
 export type RequestQueueSnapshot<Bodies> =
   | { readonly status: 'loading' }
   | { readonly status: 'ready'; readonly requests: readonly QueuedRequest<Bodies>[] }
-  | { readonly status: 'unreadable'; readonly cause: unknown };
+  /**
+   * `damaged`: nobody can read the list, and `startOver` is the way out. `newer`: a newer version of the app
+   * stored it, so advise an update. `storage`: the storage failed, and nothing is known about the list.
+   */
+  | {
+      readonly status: 'unreadable';
+      readonly reason: 'damaged' | 'newer' | 'storage';
+      readonly cause: unknown;
+    };
 
 export type NewRequest<Bodies> = {
   [Kind in keyof Bodies]: {
@@ -191,6 +199,11 @@ export interface RequestQueue<Bodies> {
   withdraw(id: string, options?: RemoveOptions): Promise<boolean>;
   /** Removes a `refused`, `unknown` or `unreadable` request. Resolves to false for any other. */
   discard(id: string, options?: RemoveOptions): Promise<boolean>;
+  /**
+   * Deletes a damaged list with all its requests, so that the queue works again. The unsent requests are
+   * lost, so ask the person first. Resolves to false and changes nothing when the list is readable or newer.
+   */
+  startOver(): Promise<boolean>;
   /**
    * Sends what is there, one request at a time and in one tab at a time. Give it to `SyncScheduler`, whose
    * retry policy knows the errors it rejects with. Refused and unknown requests are no errors.

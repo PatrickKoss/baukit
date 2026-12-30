@@ -49,13 +49,23 @@ export interface StoredEntry {
   readonly state: StoredState;
 }
 
-/** Rejects when the list itself is damaged or newer, because then nobody knows what it holds. */
+/** The list itself can't be read, so nobody knows what it holds. */
+export class UnreadableIndexError extends CodedError<RequestQueueErrorCode> {
+  constructor(
+    readonly reason: 'damaged' | 'newer',
+    cause?: unknown,
+  ) {
+    super('request_queue_unreadable', { cause });
+  }
+}
+
+/** Rejects with an `UnreadableIndexError` when the list is damaged or newer. */
 export async function readIndex(keyValues: KeyValueStore): Promise<StoredIndex> {
   let value: JsonValue | undefined;
   try {
     value = await keyValues.get(INDEX_KEY);
   } catch (cause) {
-    throw cause instanceof TypeError ? unreadable(cause) : cause;
+    throw cause instanceof TypeError ? new UnreadableIndexError('damaged', cause) : cause;
   }
   if (value === undefined) return { latestSeenMs: 0, clockResets: 0, entries: [] };
   if (
@@ -65,7 +75,7 @@ export async function readIndex(keyValues: KeyValueStore): Promise<StoredIndex> 
     !isNonNegativeSafeInteger(value['clockResets']) ||
     !isPositions(value['entries'])
   ) {
-    throw unreadable();
+    throw new UnreadableIndexError(isNewer(value) ? 'newer' : 'damaged');
   }
   return {
     latestSeenMs: value['latestSeenMs'],
@@ -107,8 +117,14 @@ export function deleteEntry(keyValues: KeyValueStore, id: string): Promise<void>
   return keyValues.delete(ENTRY_PREFIX + id);
 }
 
-function unreadable(cause?: unknown): CodedError<RequestQueueErrorCode> {
-  return new CodedError<RequestQueueErrorCode>('request_queue_unreadable', { cause });
+/** Deletes the index and every entry, also those that no index names. */
+export async function clearList(keyValues: KeyValueStore): Promise<void> {
+  await keyValues.clearPrefix(ENTRY_PREFIX);
+  await keyValues.delete(INDEX_KEY);
+}
+
+function isNewer(value: JsonValue): boolean {
+  return isRecord(value) && isSafeInteger(value['format']) && value['format'] > FORMAT;
 }
 
 function isPositions(value: unknown): value is RequestPosition[] {
