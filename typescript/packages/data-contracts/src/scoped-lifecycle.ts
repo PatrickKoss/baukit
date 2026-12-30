@@ -9,7 +9,6 @@ import {
 } from './erasure-errors.js';
 import type { PersistenceIdentityMismatchError } from './identity-error.js';
 import { requiredIdentityPart } from './identity-error.js';
-import { resolveScopedStore } from './identity.js';
 import { LifecycleState } from './lifecycle-state.js';
 import { renewUseWhileOpen } from './open-partition-use.js';
 import { PartitionErasures } from './partition-erasures.js';
@@ -55,7 +54,10 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   private readonly unanswered: UnansweredErasures;
 
   public constructor(private readonly options: ScopedPersistenceLifecycleOptions<TPersistence>) {
-    this.registry = new PartitionRegistry(options);
+    this.registry = new PartitionRegistry({
+      ...options,
+      signedInSubject: () => this.activePartition?.subject ?? this.states.requested,
+    });
     this.erasures = new PartitionErasures({
       registry: this.registry,
       erase: options.erase,
@@ -363,16 +365,8 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
         return undefined;
       }
       if (this.lastSelectedPartition?.subject !== subject) this.lastSelectedPartition = undefined;
-      const resolved =
-        this.options.resolveStore === undefined
-          ? await resolveScopedStore({ ...this.options, subject })
-          : await this.options.resolveStore(subject);
-      requiredIdentityPart(resolved.storeName, 'Resolved persistence store name');
+      const context = await this.registry.resolve(subject);
       if (revision !== this.revision) return undefined;
-      const context = {
-        subject,
-        storeName: resolved.storeName,
-      };
       this.lastSelectedPartition = context;
       if (await this.finishMarkedErasure(context, revision)) return undefined;
       if (await this.registry.recordOpening(subject, this.now(), account)) {
@@ -386,7 +380,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
         await this.options.resetUserScopedState();
         return undefined;
       }
-      const partition = { subject, storeName: resolved.storeName, persistence };
+      const partition = { ...context, persistence };
       this.publish(partition);
       return partition;
     } catch (cause) {

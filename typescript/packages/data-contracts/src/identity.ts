@@ -2,12 +2,15 @@ import { throwIfAborted } from '@baukit/api-runtime';
 import type { MaybePromise } from './contracts.js';
 import {
   isPersistenceIdentityMismatchError,
+  isPersistenceRegistryDamagedError,
   PersistenceIdentityMismatchError,
+  PersistenceRegistryDamagedError,
   requiredIdentityPart,
 } from './identity-error.js';
 import { lengthPrefixed, sha256 } from './identity-digest.js';
 import {
-  corruptRegistry,
+  addRegistryEntry,
+  conflictingRegistry,
   findNamespace,
   parseRegistry,
   updateRegistry,
@@ -15,7 +18,12 @@ import {
   withRegistryLock,
 } from './registry-document.js';
 
-export { isPersistenceIdentityMismatchError, PersistenceIdentityMismatchError };
+export {
+  isPersistenceIdentityMismatchError,
+  isPersistenceRegistryDamagedError,
+  PersistenceIdentityMismatchError,
+  PersistenceRegistryDamagedError,
+};
 
 const SCOPED_STORE_PREFIX = 'baukit-scoped-v1-';
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/u;
@@ -34,6 +42,11 @@ export interface ScopedPersistenceRegistryStore {
    * it two tabs overwrite each other's accounts. `withWebLock` implements it.
    */
   withLock<TResult>(operation: () => Promise<TResult>): Promise<TResult>;
+  /**
+   * Copies the stored text, also a damaged one, to another key of the same storage and replaces an earlier
+   * copy. `repairDamagedRegistry` of the lifecycle requires it.
+   */
+  setAside?(): Promise<void>;
 }
 
 const processQueues = new Map<string, Promise<void>>();
@@ -96,6 +109,9 @@ export type ScopedPersistenceResolver = (subject: string) => MaybePromise<Resolv
 
 /** Small deterministic registry adapter for tests and non-persistent products. */
 export class InMemoryScopedPersistenceRegistryStore implements ScopedPersistenceRegistryStore {
+  /** The last text that `setAside` copied. */
+  public aside: string | null = null;
+
   public constructor(private serialized: string | null = null) {}
 
   public read(): Promise<string | null> {
@@ -110,6 +126,11 @@ export class InMemoryScopedPersistenceRegistryStore implements ScopedPersistence
   /** The operations on one store object already wait for each other. */
   public withLock<TResult>(operation: () => Promise<TResult>): Promise<TResult> {
     return operation();
+  }
+
+  public setAside(): Promise<void> {
+    this.aside = this.serialized;
+    return Promise.resolve();
   }
 }
 
@@ -146,21 +167,13 @@ async function resolveScopedStoreLocked(
   parseRegistry(await options.registry.read());
   const storeName = await deriveScopedStoreName(namespaceName, subject, options.digest ?? sha256);
   return updateRegistry(options.registry, (registry) => {
-    let namespace = findNamespace(registry, namespaceName);
+    const namespace = findNamespace(registry, namespaceName);
     const existing = namespace?.subjects.find((entry) => entry.subject === subject);
     if (existing !== undefined) {
-      if (existing.storeName !== storeName) throw corruptRegistry();
+      if (existing.storeName !== storeName) throw conflictingRegistry();
       return { result: { storeName }, changed: false };
     }
-    if (namespace === undefined) {
-      namespace = { namespace: namespaceName, subjects: [] };
-      registry.namespaces.push(namespace);
-    }
-    const storeAlreadyRegistered = registry.namespaces.some((candidate) =>
-      candidate.subjects.some((entry) => entry.storeName === storeName),
-    );
-    if (storeAlreadyRegistered) throw corruptRegistry();
-    namespace.subjects.push({ subject, storeName });
+    addRegistryEntry(registry, namespaceName, { subject, storeName });
     return { result: { storeName }, changed: true };
   });
 }

@@ -1,8 +1,13 @@
 import { ignoreFailure } from '@baukit/async';
 
-import { PersistenceIdentityMismatchError } from './identity-error.js';
+import { PersistenceRegistryDamagedError } from './identity-error.js';
 import { withWebLock, type ScopedPersistenceRegistryStore } from './identity.js';
 import type { WebStorageLike } from './web-storage.js';
+
+/** Where `setAside` keeps a damaged registry. */
+function asideKey(key: string): string {
+  return `${key}.damaged`;
+}
 
 /** Keeps the registry in one Web Storage item and updates it under a Web Lock. */
 export class WebStorageScopedPersistenceRegistryStore implements ScopedPersistenceRegistryStore {
@@ -33,6 +38,11 @@ export class WebStorageScopedPersistenceRegistryStore implements ScopedPersisten
 
   public withLock<TResult>(operation: () => Promise<TResult>): Promise<TResult> {
     return withWebLock(this.#key, operation);
+  }
+
+  public async setAside(): Promise<void> {
+    const text = await this.read();
+    if (text !== null) this.#storage().setItem(asideKey(this.#key), text);
   }
 }
 
@@ -66,6 +76,11 @@ export class KeyValueScopedPersistenceRegistryStore implements ScopedPersistence
   public withLock<TResult>(operation: () => Promise<TResult>): Promise<TResult> {
     return withWebLock(this.#key, operation);
   }
+
+  public async setAside(): Promise<void> {
+    const text = await this.read();
+    if (text !== null) await this.#storage.set(asideKey(this.#key), text);
+  }
 }
 
 /** The part of `expo-secure-store` the registry uses. */
@@ -77,6 +92,8 @@ export interface SecureItemStore {
 
 /** SecureStore warns above 2048 bytes per item; 500 UTF-16 units stay below it for any text. */
 const CHUNK_LENGTH = 500;
+
+const MISSING_CHUNKS_IN_A_ROW = 5;
 
 const FIRST_SLOT = 'a';
 const SECOND_SLOT = 'b';
@@ -104,11 +121,13 @@ export class SecureStoreScopedPersistenceRegistryStore implements ScopedPersiste
   public async read(): Promise<string | null> {
     const pointer = await this.#items.getItemAsync(this.#pointerKey());
     if (pointer === null) return this.#items.getItemAsync(this.#key);
-    const { slot, count } = parsePointer(pointer);
+    const stored = parsePointer(pointer);
+    if (stored === undefined) throw new PersistenceRegistryDamagedError();
+    const { slot, count } = stored;
     const chunks: string[] = [];
     for (let index = 0; index < count; index += 1) {
       const chunk = await this.#items.getItemAsync(this.#chunkKey(slot, index));
-      if (chunk === null) throw new PersistenceIdentityMismatchError();
+      if (chunk === null) throw new PersistenceRegistryDamagedError();
       chunks.push(chunk);
     }
     return chunks.join('');
@@ -116,7 +135,7 @@ export class SecureStoreScopedPersistenceRegistryStore implements ScopedPersiste
 
   public async write(serialized: string): Promise<void> {
     const pointer = await this.#items.getItemAsync(this.#pointerKey());
-    const previous = pointer === null ? undefined : parsePointer(pointer).slot;
+    const previous = pointer === null ? undefined : parsePointer(pointer)?.slot;
     const slot = previous === FIRST_SLOT ? SECOND_SLOT : FIRST_SLOT;
     const chunks = split(serialized);
     for (const [index, value] of chunks.entries()) {
@@ -131,6 +150,30 @@ export class SecureStoreScopedPersistenceRegistryStore implements ScopedPersiste
 
   public withLock<TResult>(operation: () => Promise<TResult>): Promise<TResult> {
     return withWebLock(this.#key, operation);
+  }
+
+  /** Keeps every item that is left, because a damaged pointer does not say which ones count. */
+  public async setAside(): Promise<void> {
+    const pointer = await this.#items.getItemAsync(this.#pointerKey());
+    const whole = await this.#items.getItemAsync(this.#key);
+    const chunks: Record<string, readonly string[]> = {};
+    for (const slot of [undefined, FIRST_SLOT, SECOND_SLOT]) {
+      chunks[slot ?? 'unnamed'] = await this.#chunksLeft(slot);
+    }
+    const aside = new SecureStoreScopedPersistenceRegistryStore(this.#items, asideKey(this.#key));
+    await aside.write(JSON.stringify({ pointer, whole, chunks }));
+  }
+
+  /** Reads past a few missing chunks, because one of them can be the damage. */
+  async #chunksLeft(slot: string | undefined): Promise<readonly string[]> {
+    const chunks: string[] = [];
+    let missing = 0;
+    for (let index = 0; missing < MISSING_CHUNKS_IN_A_ROW; index += 1) {
+      const chunk = await this.#items.getItemAsync(this.#chunkKey(slot, index));
+      missing = chunk === null ? missing + 1 : 0;
+      if (chunk !== null) chunks.push(chunk);
+    }
+    return chunks;
   }
 
   async #removeUnused(slot: string, count: number): Promise<void> {
@@ -159,9 +202,9 @@ export class SecureStoreScopedPersistenceRegistryStore implements ScopedPersiste
   }
 }
 
-function parsePointer(pointer: string): StoredChunks {
+function parsePointer(pointer: string): StoredChunks | undefined {
   const groups = POINTER_PATTERN.exec(pointer)?.groups;
-  if (groups === undefined) throw new PersistenceIdentityMismatchError();
+  if (groups === undefined) return undefined;
   return { slot: groups['slot'], count: Number(groups['count']) };
 }
 

@@ -91,3 +91,30 @@ it('keeps the data of an account that is open in another tab for 40 days', async
   await expect(open.current()?.persistence.records.get(RECORD.id)).resolves.toMatchObject(RECORD);
   await open.clear();
 });
+
+it('repairs a damaged registry once when two tabs start together', async () => {
+  const namespace = `baukit-two-tabs-${crypto.randomUUID()}`;
+  const damaged = '{"version":1,"namesp';
+  localStorage.setItem(namespace, damaged);
+  const report = vi.fn();
+  const tabs = ['first', 'second'].map((subject) => ({
+    subject,
+    lifecycle: new ScopedPersistenceLifecycle<DexieStore<ContractTestRecord>>({
+      namespace,
+      registry: new WebStorageScopedPersistenceRegistryStore(() => localStorage, namespace),
+      repairDamagedRegistry: { report },
+      open: ({ storeName }) => openDexieStore<ContractTestRecord>(storeName),
+      resetUserScopedState: () => undefined,
+    }),
+  }));
+
+  await Promise.all(tabs.map(({ subject, lifecycle }) => lifecycle.selectSubject(subject)));
+
+  expect(report).toHaveBeenCalledOnce();
+  expect(localStorage.getItem(`${namespace}.damaged`)).toBe(damaged);
+  for (const { subject, lifecycle } of tabs) {
+    expect(lifecycle.state).toMatchObject({ status: 'ready', partition: { subject } });
+    expect(localStorage.getItem(namespace)).toContain(subject);
+    await lifecycle.clear();
+  }
+});

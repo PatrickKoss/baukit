@@ -23,6 +23,8 @@ import {
   type PartitionOwner,
   type RefusedOwner,
 } from './partition-owner.js';
+import { restoreRegistryEntry, type RegistryEntry } from './registry-document.js';
+import { repairDamagedRegistry, type DamagedRegistryRepair } from './registry-repair.js';
 import { limited } from './storage-limit.js';
 import type {
   ErasedProfile,
@@ -36,6 +38,9 @@ interface PartitionRegistryOptions {
   readonly digest?: ScopedPersistenceDigest;
   readonly erasureMarker?: ProfileErasureMarkerStore;
   readonly resolveStore?: ScopedPersistenceResolver;
+  readonly repairDamagedRegistry?: DamagedRegistryRepair;
+  /** The account whose partition is open or opens now. */
+  readonly signedInSubject: () => string | undefined;
 }
 
 interface FoundPartition {
@@ -50,7 +55,54 @@ export class PartitionRegistry {
   private readonly confirmed = new Map<string, PartitionOwner>();
   private confirming: Promise<unknown> = Promise.resolve();
 
-  public constructor(private readonly options: PartitionRegistryOptions) {}
+  private readonly options: PartitionRegistryOptions;
+
+  public constructor(options: PartitionRegistryOptions) {
+    const { namespace, registry, repairDamagedRegistry: repair, signedInSubject } = options;
+    this.options = options;
+    if (repair === undefined) return;
+    if (options.resolveStore !== undefined) {
+      throw new TypeError('repairDamagedRegistry requires derived store names, not resolveStore.');
+    }
+    const signedIn = async () => {
+      const subject = signedInSubject();
+      return subject === undefined ? undefined : this.derivedEntry(subject);
+    };
+    const { report } = repair;
+    this.options = {
+      ...options,
+      registry: repairDamagedRegistry(registry, { namespace, signedIn, report }),
+    };
+  }
+
+  private async derivedEntry(subject: string, refused?: PartitionOwner): Promise<RegistryEntry> {
+    const { namespace, digest } = this.options;
+    const storeName = await deriveScopedStoreName(namespace, subject, digest);
+    const owner = this.confirmed.get(subject) ?? refused;
+    return { subject, storeName, ...(owner === undefined ? {} : { owner }) };
+  }
+
+  /**
+   * After a repair, an account that is not in the registry can still have a partition. Gives it an entry before
+   * its deletion, so the deletion finds the data and a later start can finish it.
+   */
+  private async restore(subject: string, refused?: PartitionOwner): Promise<void> {
+    const { namespace, registry, repairDamagedRegistry: repair } = this.options;
+    if (repair === undefined) return;
+    const entry = await this.derivedEntry(subject, refused);
+    await limited(restoreRegistryEntry(registry, namespace, entry));
+  }
+
+  /** The store of a subject that signs in. Gives it an entry, or asks the product's resolver. */
+  public async resolve(subject: string): Promise<OpenScopedPersistenceContext> {
+    const { resolveStore } = this.options;
+    const { storeName } =
+      resolveStore === undefined
+        ? await resolveScopedStore({ ...this.options, subject })
+        : await resolveStore(subject);
+    requiredIdentityPart(storeName, 'Resolved persistence store name');
+    return { subject, storeName };
+  }
 
   public entries(): ReturnType<typeof listScopedPersistenceRegistryEntries> {
     return limited(listScopedPersistenceRegistryEntries(this.options));
@@ -68,6 +120,7 @@ export class PartitionRegistry {
       return { partition: { subject, storeName } };
     }
     try {
+      await this.restore(subject);
       const entry = (await this.entries()).find((candidate) => candidate.subject === subject);
       return entry === undefined ? {} : { partition: { subject, storeName: entry.storeName } };
     } catch (cause) {
@@ -202,8 +255,9 @@ export class PartitionRegistry {
     return reports;
   }
 
-  public markErased(subject: string): Promise<void> {
-    return limited(recordScopedPersistenceErasure({ ...this.options, subject }));
+  public async markErased(subject: string): Promise<void> {
+    await this.restore(subject);
+    await limited(recordScopedPersistenceErasure({ ...this.options, subject }));
   }
 
   /** Stores a report at its call. Returns the subjects that it proves erased. */
@@ -215,6 +269,7 @@ export class PartitionRegistry {
     const owner = await ownerOfAccount(account, this.options);
     await confirming;
     if (owner === undefined) return [];
+    if (profileId !== undefined) await this.restore(profileId, owner);
     const refused = { owner, profileId };
     return limited(recordOwnerReport({ ...this.options, refused, confirmed, isSelected }));
   }
@@ -227,7 +282,10 @@ export class PartitionRegistry {
     const { account, profileId } = erased;
     const owner = await ownerOfAccount(account, this.options);
     if (owner === undefined) return { outcome: 'not-found', erased: [] };
-    if (profileId !== undefined) this.unmarked.add(erased);
+    if (profileId !== undefined) {
+      this.unmarked.add(erased);
+      await this.restore(profileId, owner);
+    }
     const refused = { owner, profileId };
     const { confirmed } = this;
     const marked = await limited(

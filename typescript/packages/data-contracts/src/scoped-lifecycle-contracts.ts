@@ -3,6 +3,7 @@ export type { ErasedProfile, TokenAccount } from '@baukit/api-runtime';
 import type { MaybePromise } from './contracts.js';
 import type { ProfileErasureMarkerStore } from './erasure-marker.js';
 import type { ResolveScopedStoreOptions, ScopedPersistenceResolver } from './identity.js';
+import type { DamagedRegistryRepair } from './registry-repair.js';
 import type { ScopedPartitionStorage } from './signed-out-partitions.js';
 
 export interface ClosableScopedPersistence {
@@ -58,7 +59,9 @@ export type ScopedPersistenceLifecycleState<TPersistence extends ClosableScopedP
     }
   | {
       readonly status: 'blocked';
-      readonly reason: 'identity-mismatch' | 'initialization-failed' | 'session-expired';
+      /** `registry-damaged`: the stored list of accounts cannot be parsed. See `repairDamagedRegistry`. */
+      readonly reason:
+        'identity-mismatch' | 'registry-damaged' | 'initialization-failed' | 'session-expired';
       readonly error: Error;
     }
   | {
@@ -73,6 +76,12 @@ export interface ScopedPersistenceLifecycleOptions<
 > extends Omit<ResolveScopedStoreOptions, 'subject'> {
   /** Overrides registry resolution while retaining lifecycle transition guarantees. */
   readonly resolveStore?: ScopedPersistenceResolver;
+  /**
+   * Replaces a damaged registry instead of blocking every account. The store keeps the damaged text aside, and
+   * only the signed-in account gets an entry, with the derived store name. The other partitions stay on the
+   * device, unlisted, until their account signs in. Not with `resolveStore`, whose names are not derived.
+   */
+  readonly repairDamagedRegistry?: DamagedRegistryRepair;
   readonly open: (context: OpenScopedPersistenceContext) => Promise<TPersistence>;
   /** Deletes a closed partition. Every method that erases local data requires it. */
   readonly erase?: ScopedPartitionStorage['erase'];

@@ -26,7 +26,7 @@ import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { otherErasures } from './erased-profiles';
 import { profileErasureMarker } from './erasure-marker';
 import { forgetErasureRequest } from './erasure-request';
-import { reportLocalDataFailure } from './local-data-failure';
+import { reportDamagedRegistry, reportLocalDataFailure } from './local-data-failure';
 import { deletePartition, openPartition, partitionRegistry } from './partition-storage';
 import { openAppPreferenceStore } from './record-store';
 import { eraseSuiteConnection } from './suite-connection';
@@ -60,6 +60,11 @@ async function erasePartition({ subject, storeName }: OpenScopedPersistenceConte
 
 const localDataLifecycle = createProductPersistenceLifecycle<TransactionalStorageStore<Item>>({
   registry: partitionRegistry,
+  repairDamagedRegistry: {
+    report: (error) => {
+      reportDamagedRegistry(error, telemetry);
+    },
+  },
   digest,
   erasureMarker: profileErasureMarker,
   erase: erasePartition,

@@ -12,6 +12,7 @@ import {
 } from '@baukit/data-contracts/react';
 
 import { analytics } from './analytics';
+import { telemetry } from './api';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { accountConsent } from './consent';
 import { PRODUCT_NAME } from './product';
@@ -24,6 +25,10 @@ const registry = new WebStorageScopedPersistenceRegistryStore(
   () => localStorage,
   `${PRODUCT_NAME}:local-data-registry:v1`,
 );
+
+function reportDamagedRegistry(error: Error): void {
+  void telemetry.captureError(error, { componentName: 'local data registry' });
+}
 
 interface CachePartition {
   close(): Promise<void>;
@@ -44,6 +49,7 @@ export function useAuthenticatedLocalData(
     () =>
       createProductPersistenceLifecycle<CachePartition>({
         registry,
+        repairDamagedRegistry: { report: reportDamagedRegistry },
         erasureMarker: profileErasureMarker,
         open: () => Promise.resolve({ close: () => Promise.resolve() }),
         erase: async ({ subject }) => {

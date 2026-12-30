@@ -11,7 +11,8 @@ This is a security boundary. A sync-time identity check alone is insufficient: t
 - The partition key is the server profile ID confirmed by `/me`. It stays immutable for that profile and changes when erasure is followed by re-onboarding. Products that keep the identity account must not use the OIDC `sub`: the same subject can own a new profile. Email, display name, analytics IDs, and mutable user IDs are not partition keys.
 - Combine the profile ID with a stable application namespace using an unambiguous canonical encoding, then derive a deterministic, collision-resistant store name with a one-way digest. The resulting SQLite, IndexedDB, cache, or filesystem name must not disclose the profile ID.
 - Keep the profile-to-store mapping in a versioned registry outside the domain database. Serialize registry reads and writes so concurrent account selection cannot claim one store twice.
-- Treat an empty profile ID, an invalid digest result, an unsupported registry version, malformed registry data, and inconsistent ownership metadata as blocking initialization failures. Never fall back to a shared store.
+- Treat an empty profile ID, an invalid digest result, an unsupported registry version, and inconsistent ownership metadata as blocking initialization failures. Never fall back to a shared store.
+- Damaged registry data blocks too, unless `repairDamagedRegistry` is set. The repair gives only the signed-in account an entry, with its derived store name. It never lists, opens or deletes the partition of another account.
 
 The backend maps a validated OIDC subject to its current profile ID. The client confirms that mapping before opening storage. Data-contracts names the partition key `subject`; products pass the profile ID to that parameter. Product schemas and repository types remain product code.
 
@@ -206,6 +207,7 @@ interface ScopedPersistenceRegistryStore {
   write(serialized: string): Promise<void>;
   compareAndSet?(expected: string | null, next: string): Promise<boolean>;
   withLock<TResult>(operation: () => Promise<TResult>): Promise<TResult>;
+  setAside?(): Promise<void>;
 }
 
 type ScopedPersistenceDigest = (value: string) => Promise<string>;
@@ -229,6 +231,10 @@ declare function resolveScopedStore(
 declare class PersistenceIdentityMismatchError extends Error {
   readonly code: "persistence_identity_mismatch";
 }
+
+declare class PersistenceRegistryDamagedError extends Error {
+  readonly code: "persistence_registry_damaged";
+}
 ```
 
 Other production exports used by this contract include
@@ -237,7 +243,7 @@ Other production exports used by this contract include
 `recheckServerSubjectBeforeSyncAdoption`, and
 `isPersistenceIdentityMismatchError`. The lifecycle state statuses are
 `signed-out`, `initializing`, `ready`, and `blocked`. Blocked reasons are
-`identity-mismatch`, `initialization-failed`, `session-expired`, and
+`identity-mismatch`, `registry-damaged`, `initialization-failed`, `session-expired`, and
 `profile-erased`. Only `profile-erased` states have a `cleanup` field with values
 `pending`, `complete`, or `failed`. The lifecycle hides an old handle immediately,
 waits for close and user-memory reset, and publishes the new partition only after
@@ -277,7 +283,7 @@ entry, including across namespaces.
 - E signs in, writes records and pending mutations, signs out; F signs in and can neither read nor modify E's data; E returns and sees only E's original data and pending mutations.
 - E→F→E waits for close before each open and resets every named in-memory store and query/analytics identity.
 - Web and native adapters pass the same transition suite, including an offline account switch.
-- Corrupt, truncated, unknown-version, and semantically inconsistent registries fail closed without opening any domain store.
+- Without `repairDamagedRegistry`, corrupt, truncated, unknown-version, and semantically inconsistent registries fail closed without opening any domain store.
 - Product repositories remain unmounted until migration and hydration succeed.
 - A server-subject mismatch blocks sync adoption and leaves local data unchanged.
 - Retain, delete, or quarantine behavior is tested for the product's declared logout policy.

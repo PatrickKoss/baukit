@@ -607,9 +607,10 @@ SecureStore or localStorage). Give `SecureStoreScopedPersistenceRegistryStore` a
 other's accounts. The stores of this package bring it. In your own store, return
 `withWebLock(key, operation)`. It takes a Web Lock, or waits in a queue of the process where the platform
 has none. `resolveScopedStore` validates all versioned metadata.
-Malformed, unknown-version, inconsistent, or digest-mismatched metadata throws
-`PersistenceIdentityMismatchError` with code
-`persistence_identity_mismatch` before a domain store is opened.
+A text that cannot be parsed throws `PersistenceRegistryDamagedError` with code
+`persistence_registry_damaged`. Unknown-version, inconsistent, or digest-mismatched metadata throws
+`PersistenceIdentityMismatchError` with code `persistence_identity_mismatch`. Both throw before a domain
+store is opened.
 A store name may belong to only one registry entry,
 including across namespaces.
 
@@ -728,6 +729,30 @@ the shared close/reset/publish lifecycle. That resolver validates its own
 metadata and fails closed. Use
 `recheckServerSubjectBeforeSyncAdoption` immediately before server identity
 adoption or an outbox push.
+
+### Damaged registry
+
+A registry text that cannot be parsed blocks every account with the reason `registry-damaged`, also after
+a sign-out. When the store names derive from the subject, turn on the repair:
+
+```ts
+const lifecycle = new ScopedPersistenceLifecycle({
+  // the other options
+  repairDamagedRegistry: { report: (error) => captureError(error) },
+});
+```
+
+- The registry store copies the damaged text to the same key with the suffix `.damaged` and replaces an
+  earlier copy. The copy holds the profile IDs of the old registry, and no deletion of an account removes it.
+- The new registry names only the signed-in account, with its derived store name.
+- `report` runs once for each repair. The error names no account.
+- The marks of unfinished deletions, the refusals that waited and the owners are lost. A deletion with an
+  `erasureMarker` still finishes when its account signs in.
+- The data of the other accounts stays on the device. The lifecycle does not list, purge or delete it. It
+  comes back when its account signs in. `handleProfileErased(subject)`, and `handleAccountErased` with a
+  `profileId`, still find it by the derived name.
+- Conflicting store names and a registry of a newer version stay blocked. A read that failed changes nothing.
+- The option throws with `resolveStore`, and with a registry store that has no `setAside`.
 
 ### Data of signed-out accounts
 
