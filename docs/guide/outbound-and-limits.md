@@ -211,6 +211,23 @@ mapping.
 No error variant and no span field carries the URL path or query, because
 webhook URLs often embed tokens there. Keep it that way when you log.
 
+## Cache what a provider answers
+
+Without a cache that callers share, every request that finds an expired value asks the provider again.
+Keep one `StaleCache` from `baukit-resilience` per value in the application state, and read through it:
+
+```rust,ignore
+let rates = StaleCache::new(StalePolicy::new(FRESH_FOR, STALE_FOR, FAILURE_COOLDOWN));
+
+let read = rates.get_or_refresh(|| provider.fetch_rates()).await?;
+```
+
+One caller fetches. The others get the stale value, or wait for the fetch when `STALE_FOR` is over. After a
+failed fetch nobody asks the provider again until the cooldown is over. A caller without a stale value then
+gets `StaleCacheError::CoolingDown { retry_after }`, which an HTTP handler answers with
+`ApiError::unavailable(retry_after)`. Set `STALE_FOR` to zero when an old value is worse than none, and keep
+the cooldown above zero, because without one the waiting callers fetch one after another.
+
 ## Record and replay outbound calls
 
 Inside a request that the `baukit-http` capture layer records (`[replay] capture = true` outside
