@@ -275,7 +275,7 @@ pub fn validate_template_steps(
     }
 }
 
-const MOBILE_TOKENS: [&str; 12] = [
+const MOBILE_TOKENS: [&str; 13] = [
     "mobile",
     "mobile-install",
     "mobile-typecheck",
@@ -286,6 +286,7 @@ const MOBILE_TOKENS: [&str; 12] = [
     "mobile-unit",
     "ios-check",
     "android-build",
+    "native-unit",
     "android-boot",
     "android-e2e",
 ];

@@ -139,6 +139,18 @@ describe('a page load with the AuthKit SDK', () => {
     expect(reasons).toEqual(['refresh_rejected']);
   });
 
+  it('ends the account untold when a firewall answers 403, which the SDK does not tell apart', async () => {
+    server.mockImplementation(() =>
+      Promise.resolve(new Response('<html></html>', { status: 403 })),
+    );
+    const { client, reasons, told } = openPage();
+
+    await expect(client.accessToken()).resolves.toBeUndefined();
+    expect(client.hasSession()).toBe(false);
+    expect(reasons).toEqual(['refresh_rejected']);
+    expect(told).toEqual([]);
+  });
+
   it('reports another account that comes back after the outage', async () => {
     server.mockRejectedValue(new TypeError('Failed to fetch'));
     const { client, reasons } = openPage();

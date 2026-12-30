@@ -5286,6 +5286,26 @@ printf '%s\0' "${flows[@]}" |
   xargs -0 -n 1 -P "${BAUKIT_GATE_WORKERS:-2}" bash scripts/qa/maestro-lint.sh --syntax || status=1
 exit "$status"
 
+=== 1007 mobile/scripts/qa/module-tests.init.gradle
+// Adds the task :testLocalModules, which runs the debug unit tests of the Expo modules that
+// BAUKIT_QA_UNIT_TEST_MODULES names by their folders below mobile/. `expo prebuild` generates the
+// project that links them, so the task cannot live in a build file.
+def modules = System.getenv('BAUKIT_QA_UNIT_TEST_MODULES').tokenize()
+
+gradle.projectsLoaded { build ->
+  if (build.gradle.parent != null) return
+  def mobile = build.rootProject.projectDir.canonicalFile.parentFile
+  def projects = build.rootProject.allprojects.collectEntries { [it.projectDir.canonicalFile, it.path] }
+  def unlinked = modules.findAll { !projects.containsKey(new File(mobile, "$it/android")) }
+  if (unlinked) {
+    throw new GradleException("qa: Expo does not link ${unlinked.join(', ')} for Android; "
+      + 'check platforms in its expo-module.config.json')
+  }
+  build.rootProject.tasks.register('testLocalModules') {
+    dependsOn modules.collect { "${projects[new File(mobile, "$it/android")]}:testDebugUnitTest" }
+  }
+}
+
 === 434 mobile/scripts/qa/native-jobs.init.gradle
 def nativeJobs = System.getenv('BAUKIT_QA_NATIVE_JOBS')
 

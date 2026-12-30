@@ -6,8 +6,8 @@ import { OidcError, type OidcErrorCode } from './oidc-error.js';
 
 const BAD_REQUEST = 400;
 const SERVER_ERROR = 500;
-/** 401 ends a session, and 408, 425 and 429 only ask for another try. */
-const EXPECTED_REFUSALS: ReadonlySet<number> = new Set([401, 408, 425, 429]);
+const UNAUTHORIZED = 401;
+const ANOTHER_TRY: ReadonlySet<number> = new Set([408, 425, 429]);
 const REFUSAL_TEXT_MS = 5_000;
 
 /** An answer that is no JSON comes from a login page or a firewall in front of the provider. */
@@ -45,18 +45,18 @@ export function notJson(): SyntaxError {
   return new SyntaxError('The answer is not JSON.');
 }
 
-function isExpectedStatus(status: number): boolean {
-  return status >= SERVER_ERROR || EXPECTED_REFUSALS.has(status);
+function isTemporary(status: number): boolean {
+  return status >= SERVER_ERROR || ANOTHER_TRY.has(status);
 }
 
 /**
  * The `cause` for the `OidcError` of a refused request. An answer that is no JSON comes from a firewall or
- * the login page of a network, so `FailureReports` stays silent about it. The text itself goes nowhere.
+ * the login page of a network, so `FailureReports.report` stays silent about it. The text itself goes nowhere.
  */
 export async function refusalCause(
   response: Pick<Response, 'status' | 'json'>,
 ): Promise<{ readonly cause?: SyntaxError }> {
-  if (isExpectedStatus(response.status)) return {};
+  if (isTemporary(response.status)) return {};
   try {
     await withTimeLimit(response.json(), REFUSAL_TEXT_MS);
     return {};
@@ -72,6 +72,13 @@ const UNEXPECTED_ANSWERS: ReadonlySet<OidcErrorCode> = new Set<OidcErrorCode>([
   'issuer_mismatch',
 ]);
 
+/** The requests whose 401 can mean that the session or its token has ended. */
+const SESSION_REQUESTS: ReadonlySet<OidcErrorCode> = new Set<OidcErrorCode>([
+  'logout_failed',
+  'refresh_failed',
+  'userinfo_failed',
+]);
+
 const SAFE_WORD = /^\w{1,64}$/u;
 
 function rootOf(cause: unknown): unknown {
@@ -85,7 +92,8 @@ function isClerkError(cause: Record<string, unknown>): boolean {
 /** A 400 for a code says that the code is used or too old, so the person signs in again. */
 function isFault({ code, status }: OidcError): boolean {
   if (UNEXPECTED_ANSWERS.has(code)) return true;
-  if (status === undefined || status < BAD_REQUEST || isExpectedStatus(status)) return false;
+  if (status === undefined || status < BAD_REQUEST || isTemporary(status)) return false;
+  if (status === UNAUTHORIZED) return !SESSION_REQUESTS.has(code);
   return !(code === 'token_exchange_failed' && status === BAD_REQUEST);
 }
 
@@ -95,7 +103,7 @@ function isExpected(cause: unknown): boolean {
   if (!isRecord(cause)) return cause === undefined;
   if (isClerkSessionRefusal(cause)) return true;
   const { name, message, status } = cause;
-  if (isClerkError(cause) && typeof status === 'number') return isExpectedStatus(status);
+  if (isClerkError(cause) && typeof status === 'number') return isTemporary(status);
   return (
     CONNECTION_ERROR_NAMES.has(name) ||
     CONNECTION_ERROR_CODES.has(cause['code']) ||
@@ -112,7 +120,10 @@ function errorCodes(errors: unknown): readonly unknown[] {
 /** The kind of the error in names, codes and a status, such as `ClerkError api_response_error 400`. */
 function describe(cause: unknown): string {
   if (cause instanceof OidcError) {
-    return ['OidcError', cause.code, cause.status].filter((word) => word !== undefined).join(' ');
+    const body = cause.cause === undefined ? undefined : 'not_json';
+    return ['OidcError', cause.code, cause.status, body]
+      .filter((word) => word !== undefined)
+      .join(' ');
   }
   if (!isRecord(cause)) return typeof cause;
   const words = isClerkError(cause)
@@ -165,7 +176,19 @@ export class FailureReports {
 
   public readonly report = (failure: unknown): void => {
     const cause = rootOf(failure);
-    if (isExpected(cause)) return;
+    if (!isExpected(cause)) this.tell(cause);
+  };
+
+  /**
+   * Reports a refused request also when its answer is no JSON, a 400 for a code and a 401. For a client that
+   * knows that the session did not end. A status that asks for another try stays silent.
+   */
+  public readonly reportRefusal = (refusal: OidcError): void => {
+    const { status } = refusal;
+    if (status !== undefined && status >= BAD_REQUEST && !isTemporary(status)) this.tell(refusal);
+  };
+
+  private tell(cause: unknown): void {
     const name = describe(cause);
     const frames = stackFrames(cause);
     const kind = `${name} ${frames[0] ?? ''}`;
@@ -181,5 +204,5 @@ export class FailureReports {
         // A listener cannot stop the next attempt.
       }
     }
-  };
+  }
 }

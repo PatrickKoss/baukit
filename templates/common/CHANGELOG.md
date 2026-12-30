@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 
-{% if context.backend and context.auth_enabled %}- Migration `0045_baukit_auth_erased_sessions.sql` adds the table `baukit_auth_erased_sessions`. The erasure calls `erase_profile_browser_sessions`, so a browser that heard nothing of the deletion learns of it. `data-inventory.toml` and the threat model name the table and its purge.
+{% if context.quality_strict and context.mobile %}- The strict gate step `native-unit` runs the JVM unit tests of your Expo modules under `mobile/modules/<name>/android/src/test` and fails when a module with test files ran no test. A change to such a test alone no longer makes `build-android.sh` run `expo prebuild` again. Follow step 12 of the upgrade guide.
+{% endif %}{% if context.backend and context.auth_enabled %}- Migration `0045_baukit_auth_erased_sessions.sql` adds the table `baukit_auth_erased_sessions`. The erasure calls `erase_profile_browser_sessions`, so a browser that heard nothing of the deletion learns of it. `data-inventory.toml` and the threat model name the table and its purge.
 - `scripts/keycloak_policy.py` rejects a realm file with `userProfile` and without the realm attribute `userProfileEnabled`, because keycloak-config-cli skips the profile without a message.
 {% endif %}{% if context.backend %}- `make contract-breaking` without a `v*` tag compared nothing and passed. It now compares with the merge base with `origin/main`, or with the first parent when `origin/main` already has `HEAD`. In a live product or from 1.0 it fails when there is no history to compare with.
 {% endif %}

@@ -344,6 +344,7 @@ mobile-unit mobile mobile-install selected -
 {% endif %}{% if context.auth_enabled and not context.auth_oidc %}mobile-bundle mobile mobile-install selected -
 {% endif %}ios-check mobile mobile-install selected -
 android-build mobile mobile-install{% if context.backend %},openapi{% endif %} selected -
+native-unit mobile mobile-install selected -
 android-boot mobile android-build selected android-e2e
 android-e2e mobile android-boot selected -
 {% endif %}STEPS
@@ -1369,6 +1370,31 @@ step_android_build() {
   bash mobile/scripts/qa/android-sdk.sh
   BAUKIT_QA_ASSEMBLE_DEBUG=1 BAUKIT_QA_GRADLE_WORKERS="$workers" bash mobile/scripts/qa/build-android.sh
   count uncounted "builds the app"
+}
+
+module_test_files() {
+  git ls-files --cached --others --exclude-standard -- \
+    'mobile/modules/*/android/src/test/*.kt' 'mobile/modules/*/android/src/test/*.java'
+}
+
+step_native_unit() {
+  module_tests=$(module_test_files)
+  if [ -z "$module_tests" ]; then
+    echo "quality gate: no module under mobile/modules has Android unit tests"
+    count empty "no module under mobile/modules has Android unit tests"
+    return
+  fi
+  test_modules=$(printf '%s\n' "$module_tests" | sed 's|^mobile/||; s|/android/src/test/.*||' | sort -u)
+  bash mobile/scripts/qa/android-sdk.sh
+  for test_module in $test_modules; do
+    rm -rf "mobile/$test_module/android/build/test-results/testDebugUnitTest"
+  done
+  BAUKIT_QA_UNIT_TEST_MODULES=$(printf '%s\n' "$test_modules" | paste -s -d ' ' -) \
+    BAUKIT_QA_GRADLE_WORKERS="$workers" bash mobile/scripts/qa/build-android.sh
+  for test_module in $test_modules; do
+    count junit-of "tests of $test_module" \
+      "mobile/$test_module/android/build/test-results/testDebugUnitTest"/*.xml
+  done
 }
 
 step_android_boot() {

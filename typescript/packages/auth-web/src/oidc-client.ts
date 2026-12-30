@@ -131,8 +131,15 @@ export class OidcClient {
     return this.metadata();
   }
 
-  private requestMetadata(): Promise<OidcProviderMetadata> {
-    return this.failures.watch(discoverProvider(this.config.issuer, this.environment.fetch));
+  private async requestMetadata(): Promise<OidcProviderMetadata> {
+    try {
+      return await discoverProvider(this.config.issuer, this.environment.fetch);
+    } catch (cause) {
+      const isRefusal = cause instanceof OidcError && cause.status !== undefined;
+      if (isRefusal) this.failures.reportRefusal(cause);
+      else this.failures.report(cause);
+      throw cause;
+    }
   }
 
   /**

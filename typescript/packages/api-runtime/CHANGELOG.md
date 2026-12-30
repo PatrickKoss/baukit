@@ -7,6 +7,7 @@
 - `ApiRequestInit.expectedAccount` (`ExpectedAccount`) binds a stored request to one account and fails with `account_changed` if the session or token belongs to another account. `requestsSent(error)` reports how many send attempts were made before the error.
 - `@baukit/api-runtime/failure-reports` exports `FailureReports`, `notJson` and `refusalCause` for sign-in clients of your own.
 - `OidcErrorCode` has the new value `invalid_logout_response`. It is only reported, never thrown.
+- `FailureReports.reportRefusal(error)` reports a refused request whatever its body is, for a client that knows that the session did not end. `report` now also tells about a 401 on a request that can't end a session.
 
 ## 0.54.0
 
