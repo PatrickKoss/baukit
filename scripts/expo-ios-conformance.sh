@@ -401,6 +401,14 @@ expo_ios_count_in_maestro_log() {
   cat "$1"/.maestro/tests/*/maestro.log 2>/dev/null | grep -cF "$2" || true
 }
 
+expo_ios_explain_dead_driver() {
+  local session
+  for session in "$1"/.maestro/tests/*/; do
+    python3 "$EXPO_IOS_QA_SCRIPTS/maestro-dead-driver.py" "$session" >/dev/null || true
+  done
+  memory_pressure -Q >&2 2>/dev/null || true
+}
+
 # A screenshot that XCTest does not finish ends Maestro's driver, which no retry inside the flow
 # survives. Only then, and only before a tap, the flow runs once more on an erased Simulator.
 expo_ios_launch_and_answer() {
@@ -412,6 +420,7 @@ expo_ios_launch_and_answer() {
   dead_driver="$(expo_ios_count_in_maestro_log "$output" "$DEAD_DRIVER_LOG_TEXT")"
   if ((flow_status != 0 && taps == 0 && dead_driver > 0)); then
     echo "Maestro's driver died before a tap on '$answer'. The flow runs once more on an erased Simulator" >&2
+    expo_ios_explain_dead_driver "$output"
     expo_ios_hard_reset
     output="$(mktemp -d "$artifacts/maestro-XXXXXX")"
     flow_status=0

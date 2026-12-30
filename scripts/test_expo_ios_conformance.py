@@ -11,6 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
+import yaml
 from process_runner import run_process, start_process
 from test_android_qa import TEMPLATES, render
 
@@ -123,6 +124,10 @@ for ((tap = 0; tap < taps; tap++)); do
     >> "$flow_log/maestro.log"
 done
 if ((die_this_run != 0)); then
+  echo "20:01:14.030 [ERROR] Transport unreachable while processing takeScreenshot, latching" \
+    >> "$flow_log/maestro.log"
+  echo "<unknown>:0: error: -[driver testHttpServer] : Failed to get a screenshot" \
+    > "$flow_log/xctest_runner_1.log"
   echo "20:01:14.031 [ERROR] Device unreachable while processing deviceInfo command" \
     >> "$flow_log/maestro.log"
   exit 1
@@ -158,6 +163,7 @@ class ExpoIosTestCase(unittest.TestCase):
         self.copy("scripts/expo-conformance.sh")
         self.copy("scripts/expo-ios-conformance.sh")
         self.copy(f"{QA_SCRIPTS}/ios-app-crashes.py")
+        self.copy(f"{QA_SCRIPTS}/maestro-dead-driver.py")
         self.copy(f"{QA_SCRIPTS}/install-maestro.sh")
         self.run_script = self.copy(f"examples/{self.example}/scripts/run-ios.sh")
         self.artifacts = self.root / "examples" / self.example / "artifacts"
@@ -457,11 +463,19 @@ class DeviceRunTest(ExpoIosTestCase):
         self.assertIn("no tap on 'Allow'", result.stderr)
         self.assert_stopped()
 
+    def test_the_flow_leaves_ending_the_app_to_the_script(self) -> None:
+        flow = REPOSITORY / f"examples/{self.example}/maestro/answer-prompt.yaml"
+        _, steps = yaml.safe_load_all(flow.read_text(encoding="utf-8"))
+        launches = [step["launchApp"] for step in steps if "launchApp" in step]
+        self.assertEqual([launch.get("stopApp") for launch in launches], [False])
+
     def test_a_driver_that_died_before_any_tap_gets_one_more_run(self) -> None:
         result = self.run_app(DRIVER_DEATHS="1")
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("driver died before a tap on 'Allow'", result.stderr)
+        self.assertIn("during takeScreenshot", result.stderr)
+        self.assertIn("Failed to get a screenshot", result.stderr)
         self.assertEqual(self.maestro_runs("Allow"), 2)
         self.assertEqual(self.maestro_runs("Don.t Allow"), 1)
         self.assertRegex(
