@@ -19,6 +19,7 @@ const refreshFailed = () => new OidcError('refresh_failed', { retryable: true })
 
 export interface ClerkNativePort {
   subject(): string | undefined;
+  isPending?(): boolean;
   getToken(skipCache: boolean): Promise<string | null>;
   signIn(): Promise<boolean>;
   signOut(): Promise<void>;
@@ -91,7 +92,10 @@ export class ClerkNativeClient {
 
   private async restore(session: OidcSession | undefined): Promise<void> {
     if (session === undefined || this.current !== undefined) return;
-    const isOtherAccount = this.port !== undefined && this.port.subject() !== session.subject;
+    const isOtherAccount =
+      this.port !== undefined &&
+      this.port.isPending?.() !== true &&
+      this.port.subject() !== session.subject;
     if (this.isRefused || isOtherAccount) {
       await this.saved?.erase();
       return;
@@ -122,9 +126,8 @@ export class ClerkNativeClient {
     options: { readonly forceRefresh?: boolean } = {},
   ): Promise<string | undefined> {
     await this.whenReady();
-    const { port } = this;
     if (this.cleared) return undefined;
-    if (port === undefined) throw refreshFailed();
+    const port = this.readyPort();
     const subject = port.subject();
     if (subject === undefined) {
       await this.endSignedOutSession();
@@ -154,6 +157,12 @@ export class ClerkNativeClient {
       expiresAt: localTokenExpiry(timing, issuedAt, { justIssued }),
     });
     return token;
+  }
+
+  private readyPort(): ClerkNativePort {
+    const { port } = this;
+    if (port === undefined || port.isPending?.() === true) throw refreshFailed();
+    return port;
   }
 
   /** Resolves to `null` when Clerk says that the session is gone. */

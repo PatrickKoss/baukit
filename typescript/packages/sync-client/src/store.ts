@@ -275,6 +275,15 @@ export class SyncStatusStore<TAttention = SyncAttentionItem> {
     this.set(() => ({ refusedRows }));
   }
 
+  /** Updates `pendingCount` after a local write without changing `status`, `failure` or times. */
+  setPendingCount(count: number): void {
+    if (!Number.isInteger(count) || count < 0) {
+      throw new RangeError('pendingCount must be a non-negative integer');
+    }
+    if (count === this.snapshot.pendingCount) return;
+    this.set(() => ({ pendingCount: count }));
+  }
+
   /** Restores persisted status on a cold start, before the first run. */
   hydrate(hydration: SyncStatusHydration<TAttention>): void {
     const items = hydration.attention ?? [];
