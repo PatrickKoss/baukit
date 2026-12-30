@@ -118,13 +118,14 @@ async function openSwitches(page) {
   await pressKeys(page, 'switch', 'Summary');
 }
 
-/** The bar of the navigator and the page both show the title. */
-const barAndPageTitle = (title) => [`h1 ${title}`, `h1 ${title}`];
-const ACTIVITY_OUTLINE = [...barAndPageTitle('Activity'), 'h2 Filters', 'h2 Entries', 'h3 Today'];
+/** The start page shows the name of the product as its title. */
+const START_OUTLINE = ['h1 mobile-pwa-auth-fixture'];
+const ACTIVITY_OUTLINE = ['h1 Activity', 'h2 Filters', 'h2 Entries', 'h3 Today'];
 
 const PAGES = [
   {
     name: 'start page',
+    outline: START_OUTLINE,
     path: '/',
     async open(page) {
       await page.getByText(FIRST.item, { exact: true }).waitFor();
@@ -133,6 +134,7 @@ const PAGES = [
   },
   {
     name: 'items',
+    outline: START_OUTLINE,
     path: '/workspace/items',
     open: (page) => page.getByText(FIRST.item, { exact: true }).waitFor(),
   },
@@ -159,7 +161,7 @@ const PAGES = [
   {
     name: 'connections',
     outline: [
-      ...barAndPageTitle('Assistants and API tokens'),
+      'h1 Assistants and API tokens',
       'h2 Questions for you',
       'h3 Delete an item',
       'h2 Connected assistants',
@@ -200,11 +202,11 @@ const PAGES = [
   },
   {
     name: 'account deletion',
-    outline: barAndPageTitle('Delete profile'),
+    outline: ['h1 Delete profile'],
     path: '/delete-profile',
     open: (page) => page.getByRole('button', { name: 'Continue to confirmation' }).waitFor(),
   },
-  { name: 'switches', path: '/switches', open: openSwitches },
+  { name: 'switches', outline: ['h1 Switches'], path: '/switches', open: openSwitches },
 ];
 
 /** The controls that a person can see or scroll to, and the areas that clip them. */

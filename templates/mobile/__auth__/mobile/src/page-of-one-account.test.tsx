@@ -249,8 +249,7 @@ function go(route: string): Promise<void> {
   });
 }
 
-beforeEach(async () => {
-  await initializeI18n('en');
+beforeEach(() => {
   jest.useFakeTimers();
   mockStored.clear();
   requests.length = 0;
@@ -265,7 +264,8 @@ afterEach(() => {
 });
 
 describe.each(['android', 'ios', 'web'] as const)('a page with a code on %s', (os) => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await initializeI18n('en');
     jest.replaceProperty(Platform, 'OS', os);
   });
 

@@ -9,6 +9,7 @@ import { useWebHistorySnapshot } from '@baukit/navigation/expo-router';
 import { telemetry } from '../src/api';
 import { AppShell } from '../src/app-shell';
 import { authClient, AuthProvider, useAuth } from '../src/auth';
+import { barTitleOptions } from '../src/bar-title';
 import { BelowNotice } from '../src/below-notice';
 import { useAccountConsent } from '../src/consent';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
@@ -103,6 +104,7 @@ function AppNavigator({
     contentStyle: { backgroundColor: theme.color.background },
     headerStyle: { backgroundColor: theme.color.surface },
     headerTintColor: theme.color.text,
+    ...barTitleOptions(),
   };
   const layoutWithNotice = (page: NoticePage) => {
     const failed = profileError !== undefined;

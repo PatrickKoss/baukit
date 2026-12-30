@@ -3,12 +3,14 @@ import { act, render, screen, waitFor } from '@testing-library/react-native';
 import TodayScreen from '../app/(tabs)/index';
 import type { AuthFailure } from './auth-feedback';
 import { initializeI18n } from './localization/i18n';
+import { PRODUCT_NAME } from './product';
 
 let mockToken: string;
 let mockAuthError: AuthFailure | undefined;
 const mockBlock = jest.fn(() => Promise.resolve());
 const mockIdentify = jest.fn();
 const mockPartition = { subject: 'profile-a' };
+jest.mock('expo-router', () => ({ useFocusEffect: jest.fn() }));
 jest.mock('./auth', () => ({
   authClient: { session: () => ({ accessToken: mockToken }) },
   useAuth: () => ({
@@ -48,6 +50,11 @@ beforeEach(async () => {
     .mocked(listItems)
     .mockReset()
     .mockResolvedValue([{ id: 'item', name: 'First item' }]);
+});
+
+it('has the name of the product as its heading', async () => {
+  await render(<TodayScreen />);
+  expect(screen.getByRole('header', { name: PRODUCT_NAME })).toBeOnTheScreen();
 });
 
 it('keeps local data open while only the device knows the profile, and loads after the server confirmed it', async () => {

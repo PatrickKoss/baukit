@@ -21,6 +21,10 @@ type LocalState =
 const mockBlock = jest.fn(() => Promise.resolve());
 let mockAuth: Partial<ProductAuth>;
 let mockLocalState: LocalState;
+jest.mock('expo-router', () => ({
+  ...jest.requireActual<typeof import('expo-router')>('expo-router'),
+  useFocusEffect: jest.fn(),
+}));
 jest.mock('./auth', () => ({
   authClient: { session: () => ({ accessToken: 'token' }) },
   useAuth: () => mockAuth,
