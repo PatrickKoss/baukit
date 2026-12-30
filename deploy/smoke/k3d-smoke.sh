@@ -134,6 +134,8 @@ if bash -c '. "$1" && registry_mirrors_running' registry_mirrors_running "$regis
     echo "using the registry mirrors from $registry_mirrors"
 fi
 bash -c '. "$1" && platform_require_cgroup_v2' platform_require_cgroup_v2 "$deploy_root/platform/local-git-http.sh"
+bash -c '. "$1" && platform_pull_cluster_images "$2"' platform_pull_cluster_images \
+    "$deploy_root/platform/local-git-http.sh" "$k3s_image"
 created_cluster=true
 k3d "$@"
 k3d kubeconfig get "$cluster_name" >"$KUBECONFIG"
