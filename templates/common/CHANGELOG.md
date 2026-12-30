@@ -10,7 +10,8 @@
 
 ## [0.54.0] - 2026-12-31
 
-{% if context.web %}- `web/scripts/image-smoke.sh` removes the volumes of its containers too.
+{% if context.backend %}- The GitOps README warns against revoking `USAGE` on the schema `_timescaledb_internal` from the app login, because every query of that login then fails. It shows how to keep row level security on the chunks of a TimescaleDB hypertable and on continuous aggregates with a view.
+{% endif %}{% if context.web %}- `web/scripts/image-smoke.sh` removes the volumes of its containers too.
 {% endif %}{% if context.quality_strict and context.mobile %}- The gate removes the volumes of the emulator containers too.
 {% endif %}{% if context.mobile %}- `mobile/scripts/qa/android.sh` runs Android QA on `google` (default) or `apksim` (Docker container without KVM or the Android SDK, built with `android-apksim-image.sh build`). With `apksim`, `make e2e-android` also runs `google-only` Maestro flows on a Google emulator, and `test_android.py` requires a reason comment on every `google-only` tag. `apksim` breaks emoji between the app and Expo modules, so tag flows that need them `google-only`.
 {% endif %}{% if context.mobile and context.quality_strict %}- With `apksim`, `android-boot` and `android-e2e` take the emulator lock and slot only when a flow carries `google-only`.
