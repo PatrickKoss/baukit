@@ -17,7 +17,7 @@ export interface DefaultAttributeInput {
 }
 
 const MAX_NAVIGATION_STEPS = 10;
-const URL_SUFFIX = /[?#][^\s()]*?(?=:\d+(?::\d+)?(?:\)|\s|$)|[\s)]|$)/gm;
+const QUERY_OR_ADDRESS_FRAGMENT = /(?:\?|(\/[^\s()?#]*)#)\S*?(?=(?::\d+){0,2}[),]*(?:\s|$))/gm;
 
 function attribute(key: string, value: string | undefined): TelemetryAttribute[] {
   return value === undefined || value === '' ? [] : [{ key, value: { stringValue: value } }];
@@ -44,7 +44,7 @@ export function buildDebugAttributes(
   routeHistory: readonly string[],
 ): TelemetryAttribute[] {
   const message = error instanceof Error ? error.message : undefined;
-  const stack = error instanceof Error ? error.stack?.replace(URL_SUFFIX, '') : undefined;
+  const stack = error instanceof Error ? error.stack?.replace(QUERY_OR_ADDRESS_FRAGMENT, '$1') : undefined;
   const steps = routeHistory.slice(-MAX_NAVIGATION_STEPS).join(' > ');
   return [
     ...attribute('exception.message', message),
