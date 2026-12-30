@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { View, type TextInput } from 'react-native';
+import { KeyboardGroup } from '@baukit/a11y-core/native';
 import {
   initialArchivePeriod,
   planArchivePeriod,
@@ -24,13 +25,18 @@ function usePeriodForm(timeZone: string, onReturn: () => void) {
   const navigation = useNavigation<{ setParams: (params: object) => void }>();
   const { from, to } = useLocalSearchParams<{ from?: string; to?: string }>();
   const [form, setForm] = useState(() => initialArchivePeriod({ from, to }, timeZone));
+  const [problem, setProblem] = useState<ArchivePeriodProblem>();
   const hasReturned = from !== undefined || to !== undefined;
   useEffect(() => {
     if (!hasReturned) return;
     navigation.setParams({ from: undefined, to: undefined });
     onReturn();
   }, [hasReturned, navigation, onReturn]);
-  return { form, setForm };
+  const change = (days: Partial<ArchivePeriodForm>): void => {
+    setProblem(undefined);
+    setForm((current) => ({ ...current, ...days }));
+  };
+  return { change, form, problem, setProblem };
 }
 
 /** Offers a new sign-in and tells how it ended. The period stays. */
@@ -86,15 +92,10 @@ export function ArchiveForm({
   const { t } = texts;
   const { ask, failure, reset } = archive;
   const styles = usePermissionStyles();
-  const { form, setForm } = usePeriodForm(timeZone, onReturn);
-  const [problem, setProblem] = useState<ArchivePeriodProblem>();
+  const { change, form, problem, setProblem } = usePeriodForm(timeZone, onReturn);
   const [signedIn, setSignedIn] = useState(false);
   const from = useRef<TextInput>(null);
   const to = useRef<TextInput>(null);
-  const change = (days: Partial<ArchivePeriodForm>): void => {
-    setProblem(undefined);
-    setForm((current) => ({ ...current, ...days }));
-  };
   const submit = (): void => {
     const plan = planArchivePeriod(form, timeZone);
     if (plan.status === 'ready') {
@@ -121,19 +122,21 @@ export function ArchiveForm({
         }}
         value={form.from}
       />
-      <TextField
-        error={errorOf('to')}
-        help={t('archive.help')}
-        inputRef={to}
-        label={t('archive.to')}
-        onChange={(value) => {
-          change({ to: value });
-        }}
-        value={form.to}
-      />
-      <View style={styles.actions}>
-        <ActionButton label={t('archive.ask')} onPress={submit} />
-      </View>
+      <KeyboardGroup style={styles.field}>
+        <TextField
+          error={errorOf('to')}
+          help={t('archive.help')}
+          inputRef={to}
+          label={t('archive.to')}
+          onChange={(value) => {
+            change({ to: value });
+          }}
+          value={form.to}
+        />
+        <View style={styles.actions}>
+          <ActionButton label={t('archive.ask')} onPress={submit} />
+        </View>
+      </KeyboardGroup>
       <Notice text={progress === undefined ? undefined : t(progress)} tone="muted" />
       <Notice
         text={failure === undefined ? undefined : texts.archiveFailure(failure)}

@@ -1,5 +1,6 @@
 import type { ReactElement, RefObject } from 'react';
 import { Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { KeyboardGroup } from '@baukit/a11y-core/native';
 import {
   addedRisks,
   groupPermissions,
@@ -38,7 +39,7 @@ export function TextField({
   const hint = error ?? help;
   const { described, hintText } = useSpokenHint(hint);
   return (
-    <View style={styles.field}>
+    <KeyboardGroup style={styles.field}>
       <Text style={styles.label}>{label}</Text>
       <TextInput
         {...described}
@@ -55,7 +56,7 @@ export function TextField({
       {hintText}
       <Text style={styles.muted}>{help}</Text>
       <Notice text={error} tone="error" />
-    </View>
+    </KeyboardGroup>
   );
 }
 
