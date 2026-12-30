@@ -11276,6 +11276,95 @@ case "$action" in
     ;;
 esac
 
+=== 3460 mobile/scripts/qa/maestro-dead-driver.py
+"""Explain why Maestro lost its iOS driver, and tell whether the flow may run once more.
+
+Usage: maestro-dead-driver.py SESSION_DIR
+
+SESSION_DIR is one directory below .maestro/tests. Without a lost driver the exit code is 1.
+Otherwise stderr gets the lost request, the driver's own last lines and the load of the host, and
+stdout gets one word:
+
+fresh     The driver's process is gone, no step of the flow has ended, and the lost request is one
+          that Maestro sends before it launches the app. A repeat starts from the same state.
+started   The driver's process is gone, and the flow may have changed something already.
+unproven  A request got no answer, and nothing shows that the driver's process is gone.
+"""
+
+import os
+import re
+import sys
+from pathlib import Path
+
+USAGE_ERROR = 2
+ARGUMENT_COUNT = 1
+DRIVER_LINES = 8
+LINE_WIDTH = 300
+LOST_REQUEST = re.compile(r"Transport unreachable while processing (\w+), latching")
+PORT_CLOSED = "Connection refused"
+STEP_STARTED = re.compile(r" RUNNING$")
+STEP_ENDED = re.compile(r" (COMPLETED|FAILED|SKIPPED|WARNED)$")
+SETUP_STEP = re.compile(r": (Define variables|Apply configuration) [A-Z]+$")
+REQUESTS_BEFORE_THE_LAUNCH = {"setPermissions", "terminateApp"}
+DRIVER_FAILURE = re.compile(r": error: -\[|^Restarting after unexpected exit")
+
+
+def read_lines(path: Path) -> list[str]:
+    return path.read_text(encoding="utf-8", errors="replace").splitlines()
+
+
+def driver_state(request: str, log: list[str], after_the_loss: list[str]) -> str:
+    if not any(PORT_CLOSED in line for line in after_the_loss):
+        return "unproven"
+    steps = [line for line in log if not SETUP_STEP.search(line)]
+    if any(STEP_ENDED.search(line) for line in steps):
+        return "started"
+    if request in REQUESTS_BEFORE_THE_LAUNCH:
+        return "fresh"
+    return "started" if any(STEP_STARTED.search(line) for line in steps) else "fresh"
+
+
+def driver_ending(session: Path) -> list[str]:
+    lines = [
+        line for path in sorted(session.glob("xctest_runner_*.log")) for line in read_lines(path)
+    ]
+    failure = next((i for i, line in enumerate(lines) if DRIVER_FAILURE.search(line)), len(lines))
+    ending = lines[: failure + 1][-DRIVER_LINES:]
+    return [line.strip()[:LINE_WIDTH] for line in ending if line.strip()]
+
+
+def report_lost_driver(session: Path, request: str, state: str) -> None:
+    ended = "did not answer" if state == "unproven" else "died"
+    one, five, fifteen = os.getloadavg()
+    lines = [
+        f"qa: Maestro's iOS driver {ended} during {request}",
+        *(f"qa:   driver: {line}" for line in driver_ending(session)),
+        f"qa:   host: load {one:.1f}, {five:.1f}, {fifteen:.1f} on {os.cpu_count()} cores",
+    ]
+    print("\n".join(lines), file=sys.stderr)
+
+
+def main(arguments: list[str]) -> int:
+    if len(arguments) != ARGUMENT_COUNT:
+        print(f"usage: {sys.argv[0]} SESSION_DIR", file=sys.stderr)
+        return USAGE_ERROR
+    session = Path(arguments[0])
+    maestro_log = session / "maestro.log"
+    log = read_lines(maestro_log) if maestro_log.is_file() else []
+    losses = ((n, lost) for n, line in enumerate(log) if (lost := LOST_REQUEST.search(line)))
+    number, lost = next(losses, (0, None))
+    if lost is None:
+        return 1
+    request = lost.group(1)
+    state = driver_state(request, log, log[number:])
+    report_lost_driver(session, request, state)
+    print(state)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+
 === 3306 mobile/scripts/qa/maestro-left-out.py
 """Name the flows in `.maestro` that a run leaves out, and stop the run when one is generated.
 
@@ -11638,10 +11727,13 @@ test('the product keeps a screens-skip.txt that parses', async () => {
   assert.ok(skippedPaths(text) instanceof Set);
 });
 
-=== 3244 mobile/scripts/sign-in-config.test.mjs
+=== 4089 mobile/scripts/sign-in-config.test.mjs
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { parseEnv } from 'node:util';
 
 const mobileRoot = join(import.meta.dirname, '..');
 const localAdapter = join(mobileRoot, 'src', 'sign-in', 'local.ts');
@@ -11649,21 +11741,45 @@ const productionAdapter = join(mobileRoot, 'src', 'sign-in', 'production.ts');
 const labAdapter = join(mobileRoot, 'src', 'sign-in', 'lab.ts');
 const clientHook = join(mobileRoot, 'src', 'sign-in', 'client-hook.ts');
 const qaBootstrapHook = join(mobileRoot, 'src', 'sign-in', 'qa-bootstrap.ts');
-const variables = ['NODE_ENV', 'BAUKIT_QA_BUILD', 'APP_VARIANT'];
-let loads = 0;
+const placeholder = 'https://example.test';
 
-async function withEnvironment(environment, load) {
-  const saved = process.env;
-  process.env = {
-    ...Object.fromEntries(Object.entries(saved).filter(([name]) => !variables.includes(name))),
-    ...environment,
-  };
-  try {
-    loads += 1;
-    return await load(loads);
-  } finally {
-    process.env = saved;
-  }
+function buildInput(example) {
+  if (example === '') return placeholder;
+  return /^https?:/u.test(example) ? new URL(new URL(example).pathname, placeholder).href : example;
+}
+
+/** A value for every input in `.env.example`, because an app may refuse a build without one. */
+const buildInputs = Object.fromEntries(
+  Object.entries(parseEnv(readFileSync(join(mobileRoot, '.env.example'), 'utf8'))).map(
+    ([name, example]) => [name, buildInput(example)],
+  ),
+);
+const shell = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([name]) => !/^(?:EXPO_|__EXPO_|APP_VARIANT$|BAUKIT_|NODE_ENV$|NODE_TEST_CONTEXT$)/u.test(name),
+  ),
+);
+
+const printResolved = `
+const { default: config } = await import('./metro.config.js');
+const files = ${JSON.stringify({
+  './sign-in/local': localAdapter,
+  './sign-in/client-hook': clientHook,
+})};
+const resolveRequest = (_context, name) => ({ type: 'sourceFile', filePath: files[name] ?? name });
+const resolved = [...Object.keys(files), 'expo-router'].map((name) =>
+  config.resolver.resolveRequest({ resolveRequest }, name, 'ios'),
+);
+console.log(JSON.stringify(resolved));
+`;
+
+/** Loads the Metro config in a process of its own, because Node keeps a loaded app config. */
+function loadMetroConfig(environment) {
+  return spawnSync(process.execPath, ['--input-type=module', '--eval', printResolved], {
+    cwd: mobileRoot,
+    encoding: 'utf8',
+    env: { ...shell, ...buildInputs, BAUKIT_LAB_DOMAIN: 'lab.example.com', ...environment },
+  });
 }
 
 const cases = [
@@ -11706,12 +11822,6 @@ const cases = [
     clientHook,
   ],
   [
-    'production lab variant with QA flag',
-    { NODE_ENV: 'production', APP_VARIANT: 'lab', BAUKIT_QA_BUILD: '1' },
-    labAdapter,
-    clientHook,
-  ],
-  [
     'development dev variant',
     { NODE_ENV: 'development', APP_VARIANT: 'dev' },
     labAdapter,
@@ -11720,36 +11830,26 @@ const cases = [
 ];
 
 for (const [name, environment, adapter, hook] of cases) {
-  test(`a ${name} build resolves ${adapter.split('/').at(-1)} and ${hook.split('/').at(-1)}`, async () => {
-    const config = await withEnvironment(
-      environment,
-      async (key) => (await import(`../metro.config.js?case=${key}`)).default,
-    );
-    const delegate = (_context, moduleName) => ({
-      type: 'sourceFile',
-      filePath:
-        moduleName === './sign-in/local'
-          ? localAdapter
-          : moduleName === './sign-in/client-hook'
-            ? clientHook
-            : moduleName,
-    });
-    const resolveRequest = (moduleName) =>
-      config.resolver.resolveRequest({ resolveRequest: delegate }, moduleName, 'ios');
-    assert.deepEqual(resolveRequest('./sign-in/local'), {
-      type: 'sourceFile',
-      filePath: adapter,
-    });
-    assert.deepEqual(resolveRequest('./sign-in/client-hook'), {
-      type: 'sourceFile',
-      filePath: hook,
-    });
-    assert.deepEqual(resolveRequest('expo-router'), {
-      type: 'sourceFile',
-      filePath: 'expo-router',
-    });
+  test(`a ${name} build resolves ${adapter.split('/').at(-1)} and ${hook.split('/').at(-1)}`, () => {
+    const { status, stdout, stderr } = loadMetroConfig(environment);
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(JSON.parse(stdout.trim().split('\n').at(-1)), [
+      { type: 'sourceFile', filePath: adapter },
+      { type: 'sourceFile', filePath: hook },
+      { type: 'sourceFile', filePath: 'expo-router' },
+    ]);
   });
 }
+
+test('a variant build with the QA flag does not start', () => {
+  const { status, stderr } = loadMetroConfig({
+    NODE_ENV: 'production',
+    APP_VARIANT: 'lab',
+    BAUKIT_QA_BUILD: '1',
+  });
+  assert.notEqual(status, 0);
+  assert.match(stderr, /APP_VARIANT and BAUKIT_QA_BUILD=1 cannot be combined/u);
+});
 
 === 521 mobile/scripts/variant-badge.test.mjs
 import assert from 'node:assert/strict';
@@ -12769,7 +12869,7 @@ export function formatRetryTime(retryAt: number, locale: string): string {
   return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(retryAt);
 }
 
-=== 2735 mobile/src/api.ts
+=== 2853 mobile/src/api.ts
 import * as Network from 'expo-network';
 import {
   OriginCooldown,
@@ -12808,6 +12908,9 @@ const connectivity = trackNetworkConnectivity(Network, () => {
 });
 
 export const telemetry = createAppTelemetry(apiBaseUrl);
+authClient.subscribeFailure?.((failure) => {
+  void telemetry.captureError(failure, { componentName: 'SignIn' });
+});
 
 const api = createAuthenticatedApiRuntime({
   auth: authClient,
@@ -18432,7 +18535,7 @@ export const signInAdapter: SignInAdapter = {
   client: nativeClient(),
 };
 
-=== 3501 mobile/src/sign-in/port.ts
+=== 3807 mobile/src/sign-in/port.ts
 import type {
   AuthorizationFailureReason,
   ClearSessionOptions,
@@ -18490,6 +18593,11 @@ export interface SignInClient {
   readonly initialize: () => Promise<OidcSession | undefined>;
   readonly subscribe: (listener: (session: OidcSession | undefined) => void) => () => void;
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;
+  /**
+   * Tells once about each distinct failure that the client hides behind its retries and that neither the
+   * network nor a sign-out explains. The error holds no message of the provider. The web build has none.
+   */
+  readonly subscribeFailure?: (listener: (failure: Error) => void) => () => void;
   /**
    * Tells that another tab signed in another account. The session of the one before is over then.
    * `restore` loads the next one and rejects like `initialize`. Only the web build has it.
@@ -18673,6 +18781,27 @@ export function SignInChoice({
     </>
   );
 }
+
+=== 705 mobile/src/sign-in-failure.test.ts
+import { expect, it, jest } from '@jest/globals';
+
+type Listener = (failure: Error) => void;
+
+const mockListeners: Listener[] = [];
+const mockCaptureError = jest.fn();
+jest.mock('./auth', () => ({
+  authClient: { subscribeFailure: (listener: Listener) => mockListeners.push(listener) },
+}));
+jest.mock('./telemetry', () => ({
+  createAppTelemetry: () => ({ captureError: mockCaptureError }),
+}));
+
+it('reports a failure that the sign-in client hides behind its retries', () => {
+  jest.requireActual('./api');
+  const failure = new Error('unexpected');
+  for (const listener of mockListeners) listener(failure);
+  expect(mockCaptureError.mock.calls).toEqual([[failure, { componentName: 'SignIn' }]]);
+});
 
 === 3288 mobile/src/sign-in-layout.test.tsx
 import { fireEvent, render, screen } from '@testing-library/react-native';
