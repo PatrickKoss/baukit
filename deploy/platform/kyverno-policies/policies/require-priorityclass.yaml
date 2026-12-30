@@ -43,7 +43,8 @@ spec:
         .split("\n").map(c, c.trim()).filter(c, c != "")
     - name: allowed
       expression: >-
-        ['platform-critical', 'platform-standard', 'tenant-standard'] + variables.clusterClasses +
+        ['platform-critical', 'platform-standard', 'platform-batch', 'tenant-standard'] +
+        variables.clusterClasses +
         (object.?metadata.?namespace.orValue(request.namespace) == "kube-system" ?
           ['system-cluster-critical', 'system-node-critical'] : [])
   validations:

@@ -12,7 +12,7 @@ results:
   - isValidatingPolicy: true
     policy: require-priorityclass
     kind: Pod
-    resources: [platform-pod, tenant-pod, kube-system-pod]
+    resources: [platform-pod, platform-check, tenant-pod, kube-system-pod]
     result: pass
   - isValidatingPolicy: true
     policy: require-priorityclass

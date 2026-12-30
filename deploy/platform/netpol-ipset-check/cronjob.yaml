@@ -32,7 +32,7 @@ spec:
             app.kubernetes.io/name: netpol-ipset-check
             app.kubernetes.io/part-of: baukit-platform
         spec:
-          priorityClassName: platform-standard
+          priorityClassName: platform-batch
           serviceAccountName: netpol-ipset-check
           enableServiceLinks: false
           restartPolicy: Never
