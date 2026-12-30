@@ -1,9 +1,10 @@
-{% if context.pwa and not context.web %}import { fakeAccessToken } from '@baukit/api-runtime/testing';
+{% if context.pwa and not context.web %}import { unverifiedTokenAccount } from '@baukit/api-runtime';
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 import type { ErasedProfile } from '@baukit/auth-web';
 import { expect, it } from '@jest/globals';
 
 import { otherErasures } from '../erased-profiles';
-import { browserSignInClient } from './browser-client';
+import { browserSignInClient, type BrowserProviderClient } from './browser-client';
 
 it('reports a profile that another tab erased before this sign-in', async () => {
   const erased = { profileId: 'profile-a' };
@@ -29,5 +30,33 @@ it('reports a profile that another tab erased before this sign-in', async () => 
   expect(reports).toEqual([erased]);
   expect(client.session()?.subject).toBe('user_1');
   stop();
+});
+
+it('passes on whose data goes when the refresh is refused for an erased profile', () => {
+  type Listener = Parameters<BrowserProviderClient['subscribeSessionExpired']>[0];
+  const tab: { expire?: Listener } = {};
+  const client = browserSignInClient(() => ({
+    login: () => Promise.resolve(),
+    handleCallback: () => Promise.resolve(false),
+    accessToken: () => Promise.resolve(undefined),
+    subscribeSessionExpired: (listener) => {
+      tab.expire = listener;
+      return () => undefined;
+    },
+    logout: () => Promise.resolve(true),
+    clearSession: () => undefined,
+  }));
+  const events: unknown[] = [];
+  client.subscribeSessionExpired((event) => events.push(event));
+  const account = unverifiedTokenAccount(fakeAccessToken({ sub: 'user_1' }));
+  const event = {
+    type: 'session-expired',
+    reason: 'profile_erased',
+    erased: { account },
+  } as const;
+
+  tab.expire?.(event);
+
+  expect(events).toEqual([event]);
 });
 {% endif %}
