@@ -92,7 +92,7 @@ functions = [
   "typescript/packages/sync-client/src/requests/notice.ts#openChangeNotice",
 ]
 model = "RequestQueue"
-test = "typescript/packages/sync-client/src/requests-send.property.test.ts#sends each request once and loses no outcome, whenever it arrives during a run"
+test = "typescript/packages/sync-client/src/requests-trace.property.test.ts#does each request at most once, whatever happens to two tabs and their requests"
 
 [[protocol]]
 name = "member-copy"

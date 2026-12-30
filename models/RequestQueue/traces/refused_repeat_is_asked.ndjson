@@ -1,0 +1,13 @@
+{"v":1,"model":"RequestQueue","seq":1,"clock":1,"node":"a","event":"TakeTurn","args":{"tab":"a"},"state":{}}
+{"v":1,"model":"RequestQueue","seq":2,"clock":2,"node":"a","event":"Send","args":{"send":1,"tab":"a"},"state":{"key":1,"state":"uncertain"}}
+{"v":1,"model":"RequestQueue","seq":3,"clock":3,"node":"a","event":"CallSend","args":{"key":1,"tab":"a"},"state":{}}
+{"v":1,"model":"RequestQueue","seq":4,"clock":4,"node":"network","event":"Lose","args":{"send":1},"state":{}}
+{"v":1,"model":"RequestQueue","seq":5,"clock":5,"node":"a","event":"EndRun","args":{"tab":"a"},"state":{}}
+{"v":1,"model":"RequestQueue","seq":6,"clock":6,"node":"b","event":"TakeTurn","args":{"tab":"b"},"state":{}}
+{"v":1,"model":"RequestQueue","seq":7,"clock":7,"node":"b","event":"Send","args":{"send":2,"tab":"b"},"state":{"key":1,"state":"uncertain"}}
+{"v":1,"model":"RequestQueue","seq":8,"clock":8,"node":"b","event":"CallSend","args":{"key":1,"tab":"b"},"state":{}}
+{"v":1,"model":"RequestQueue","seq":9,"clock":9,"node":"server","event":"Refuse","args":{"send":2},"state":{}}
+{"v":1,"model":"RequestQueue","seq":10,"clock":10,"node":"b","event":"HearRefusalOfRepeat","args":{"tab":"b"},"state":{}}
+{"v":1,"model":"RequestQueue","seq":11,"clock":11,"node":"b","event":"Ask","args":{"said":"not-applied","tab":"b"},"state":{"key":1,"state":"refused"}}
+{"v":1,"model":"RequestQueue","seq":12,"clock":12,"node":"b","event":"EndRun","args":{"tab":"b"},"state":{}}
+{"v":1,"model":"RequestQueue","seq":13,"clock":13,"node":"clock","event":"Expire","args":{"key":1},"state":{}}
