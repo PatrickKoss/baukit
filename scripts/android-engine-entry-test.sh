@@ -26,6 +26,10 @@ readonly CHECKS=(
   endless-spinner
 )
 readonly DECIDING_CHECKS=(timers animation-frames)
+readonly APKSIM_TEXT_REASON="apksim breaks characters above U+FFFF between the app and Expo modules"
+readonly APKSIM_TEXT_RESULT="app: GET /result?sqlite failed: Error: \
+record prefix is exact and keeps the order of all IDs: The local database contains an invalid record.; \
+record prefix that ends with the last character: The local database contains an invalid record."
 
 scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$scripts/.." && pwd)"
@@ -145,12 +149,22 @@ end_on_signals() {
 
 record() { echo "$1" | tee -a "$results/results.txt"; }
 
+last_result() { grep -F "app: GET /result?" "$1" | tail -n 1 || true; }
+
 run_check() {
   local check="$1" server=answering log="$results/$1.log"
   [[ "$check" != endless-spinner ]] || server=silent
   if run_stoppable "flow_on_$engine" "$check" "$server" >"$log" 2>&1; then
-    passed+=("$check")
-    record "PASS $check"
+    if [[ "$engine:$check" == apksim:sqlite ]]; then
+      failed+=("$check")
+      record "FAIL $check (passes now, so remove its known failure: $APKSIM_TEXT_REASON)"
+    else
+      passed+=("$check")
+      record "PASS $check"
+    fi
+  elif [[ "$engine:$check" == apksim:sqlite && "$(last_result "$log")" == *"$APKSIM_TEXT_RESULT" ]]; then
+    known+=("$check")
+    record "KNOWN $check ($APKSIM_TEXT_REASON, log $log)"
   else
     failed+=("$check")
     record "FAIL $check (log $log)"
@@ -162,7 +176,7 @@ report() {
   for check in "${DECIDING_CHECKS[@]}"; do
     [[ " ${failed[*]-} " != *" $check "* ]] || broken+=("$check")
   done
-  record "$engine: ${#passed[@]} of ${#CHECKS[@]} checks passed, failed: ${failed[*]:-none}"
+  record "$engine: ${#passed[@]} of ${#CHECKS[@]} checks passed, failed: ${failed[*]:-none}, known failures: ${known[*]:-none}"
   record "The deciding checks are ${DECIDING_CHECKS[*]}, failed: ${broken[*]:-none}"
   if [[ -n "${BAUKIT_GATE_TEST_REPORT_DIR:-}" ]]; then
     mkdir -p "$BAUKIT_GATE_TEST_REPORT_DIR"
@@ -205,6 +219,7 @@ container=""
 has_emulator=""
 passed=()
 failed=()
+known=()
 end_on_signals
 [[ -n "$apk" ]] || build_in_own_session
 "start_$engine"

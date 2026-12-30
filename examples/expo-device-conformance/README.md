@@ -71,8 +71,12 @@ BAUKIT_ENGINE_ENTRY_CGROUP_PARENT=tests.slice scripts/android-engine-entry-test.
 check fails. Timers and animation frames decide: without them the mobile tests cannot run on the engine.
 apksim runs in a container without a way out, with 4 cores and 6 GiB, in the slice you name. It uses
 the image that `bash templates/mobile/mobile/scripts/qa/android-apksim-image.sh build` builds once per host,
-with Maestro and `adb` inside. The `sqlite` check fails on apksim 0.110.0, because the engine breaks
-characters above U+FFFF in text that goes to an Expo module.
+with Maestro and `adb` inside.
+
+apksim 0.110.0 breaks characters above U+FFFF, such as emoji, in text between the app and Expo modules. Two
+cases of the `sqlite` check need them. The run prints that check as `KNOWN` and passes when exactly these two
+fail. It fails when another case fails, and also when the check passes again, so the entry goes away with the
+fault. Use google for a check that needs such text.
 
 A check prints its steps as `app: GET /step?...` in its log, so the last line of a failed run names the step
 that did not end.

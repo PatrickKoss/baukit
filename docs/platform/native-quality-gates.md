@@ -226,10 +226,11 @@ The device on `google` counts as the second one, so its flows read
 their own. `qa_maestro_flows` still gets 0. `qa_maestro_shards` names flows per device
 and cannot run beside `apksim` when one of them has the tag.
 
-`apksim` 0.110.0 breaks characters above U+FFFF, such as emoji, in text that the app
-passes to an Expo module, for example to `expo-sqlite`. The module calls the JNI
-function `NewStringUTF` with UTF-8. Android accepts that for these characters, the Java
-VM of `apksim` does not. Give a flow that stores or reads such text the tag `google-only`.
+`apksim` 0.110.0 breaks characters above U+FFFF, such as emoji, in text that passes
+between the app and an Expo module, in both directions. `expo-sqlite`, `expo-crypto` and
+`expo-file-system` all show it. Expo calls the JNI function `NewStringUTF` with UTF-8.
+Android accepts that for these characters, the Java VM of `apksim` does not. Give a flow
+that needs such text the tag `google-only`, so that it runs on `google`.
 
 Both containers carry the label `dev.baukit.qa.apksim` with a key of the state
 folder. `start`, `boot` and `stop` remove what has that label, so they also find
