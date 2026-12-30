@@ -39,6 +39,7 @@ import {
 
 export { enableAttempts } from './attempts.js';
 export { classifyDexieOpenFailure, type DexieOpenProbeOptions } from './open-probe.js';
+export { type DexieUpgrade, reportIndexFailure } from './upgrade-reason.js';
 export {
   DEXIE_REFUSED_ROWS_SCHEMA,
   DexieRefusedRowStore,

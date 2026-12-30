@@ -139,26 +139,26 @@ failure unchanged.
 
 ## Unique index failures during schema upgrades
 
-When a schema upgrade adds a unique index (`&column`) and existing rows contain
-duplicates, Chromium fails the first request in the `.upgrade(tx)` callback
-before the `versionchange` transaction ends, which can cause Dexie to lose the
-underlying `ConstraintError`. To preserve the `ConstraintError` in app upgrade
-callbacks, issue a native request on `tx.idbtrans` at the start of the callback
-and prevent its error from propagating:
+When a schema upgrade adds a unique index (`&column`) and stored rows contain duplicates, the first request of the
+`.upgrade()` callback fails with `InvalidStateError` in Chromium and with `AbortError` in WebKit. Dexie rejects `open()`
+with that error, so nothing names the index. `reportIndexFailure` waits until the browser has filled the new indexes and
+rejects with the `ConstraintError`:
 
 ```ts
+import { reportIndexFailure } from '@baukit/data-contracts-dexie';
+
 database
   .version(2)
   .stores({ items: 'id, &slug' })
-  .upgrade(async (tx) => {
-    const probe = tx.idbtrans.objectStore('items').count();
-    probe.onerror = (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    await tx.table('items').toArray();
-  });
+  .upgrade(
+    reportIndexFailure((transaction) =>
+      transaction.table('items').toCollection().modify({ isChecked: true }),
+    ),
+  );
 ```
+
+The stored rows stay as they were. To repair them, remove the duplicates in a version of its own before the version that
+adds the index.
 
 ## Verification
 
