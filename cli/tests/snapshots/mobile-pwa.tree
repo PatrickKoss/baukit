@@ -1,5 +1,5 @@
-4e58ea327dc9b973b2520ba6da352f3341544566135f75cc9cfceb785a3305c3  .agents/skills/baukit-accessibility/SKILL.md
-aff1525940e886527e5a87b99c31382cd23ff99b2e7f0ccb24fd319951359c88  .agents/skills/baukit-add-endpoint/SKILL.md
+8a72393e1d2b5e6901e22127fe9563b9fc1131a1347ada5f40321dbd1477c71b  .agents/skills/baukit-accessibility/SKILL.md
+7b29497e46df4c8b0dcb6083dcea12ef9171a1dd5b73039b9729ba83fad80f15  .agents/skills/baukit-add-endpoint/SKILL.md
 7c227af315e4eaea70637a90415ef14c34543b56874c82fe66cb79df348d9b02  .agents/skills/baukit-add-integration/SKILL.md
 03958d838ba9df3ff404118ed576df71b48ceb265f6d3f2ed823d73ee95b263e  .agents/skills/baukit-alert-triage/SKILL.md
 255ffa48554f059e09b199bd4782befc636e909e14024f66c43b496f490f2876  .agents/skills/baukit-code-conformance/SKILL.md
@@ -19,7 +19,7 @@ c693b659e2b3dc9d1e7dd40d7114086b365c4f9c64c5610ffd350551a50331c6  .agents/skills
 a81e2fbcfef3e539dddf8ec71d65aa3b6474536c899ebe206ba737cdf5dde2b4  .agents/skills/baukit-model/SKILL.md
 f66b67f1f17296c337d3bc39ea4c30e7b3095687a64952faac7469fd3ab580e7  .agents/skills/baukit-model-based-testing/SKILL.md
 545c9d37bd1a858c8553de8e9d3a8e77fc7e9267e6ad0105adb5f7790a8b30cc  .agents/skills/baukit-observability/SKILL.md
-a2068d707bfee183e81755211291aa5067e047883d7021a72320399f4eaf1ad7  .agents/skills/baukit-offline-sync/SKILL.md
+a55a36e0b328e928105b8460b079615f259f79dfc78b8504d086d06e669b627a  .agents/skills/baukit-offline-sync/SKILL.md
 78e554c80f88eae760f2b59f4da4dbd44efca83e7d495dd92315b86cf7d9fe39  .agents/skills/baukit-orchestrate/SKILL.md
 92bdd203ba13e43e93b40722508b6a04fde8c74bb86ceb813e6e79945a7b0a12  .agents/skills/baukit-orchestrate/brief-common.md
 44f45922cb14c3cd9a051f74fa5fe0094d9fbebddb93db2e1d1d89ecad637c2c  .agents/skills/baukit-orchestrate/brief-template.md
@@ -40,9 +40,9 @@ d9cb796230476ff762aa88499d3426d6c6517bd7c22844a1b902580592f74cb7  .agents/skills
 de2ca1525b6ac94fe6b15bec2ac89db772d9d17941171525ae41307c8cb638fe  .agents/skills/baukit-upgrade/SKILL.md
 aaab8b5af3f0064d7dd267fb50b9709f351cd072b9f75f66ccb1737eb6489a5a  .agents/skills/qa/SKILL.md
 40f93793e369a5453c6d48e29f80098a8736481e226abbdc1704c0144b5eca4a  .agents/skills/qa/references/native-mobile.md
-1c0e992e08c636590a729e5b90a3807d95826c2ab4beb1ca2838cf07f168b3d1  .baukit/template-files.toml
-4e58ea327dc9b973b2520ba6da352f3341544566135f75cc9cfceb785a3305c3  .claude/skills/baukit-accessibility/SKILL.md
-aff1525940e886527e5a87b99c31382cd23ff99b2e7f0ccb24fd319951359c88  .claude/skills/baukit-add-endpoint/SKILL.md
+73d630b19717d6199e05a8579aaf10572c86fc6393e52f503cf566650cce745c  .baukit/template-files.toml
+8a72393e1d2b5e6901e22127fe9563b9fc1131a1347ada5f40321dbd1477c71b  .claude/skills/baukit-accessibility/SKILL.md
+7b29497e46df4c8b0dcb6083dcea12ef9171a1dd5b73039b9729ba83fad80f15  .claude/skills/baukit-add-endpoint/SKILL.md
 7c227af315e4eaea70637a90415ef14c34543b56874c82fe66cb79df348d9b02  .claude/skills/baukit-add-integration/SKILL.md
 03958d838ba9df3ff404118ed576df71b48ceb265f6d3f2ed823d73ee95b263e  .claude/skills/baukit-alert-triage/SKILL.md
 255ffa48554f059e09b199bd4782befc636e909e14024f66c43b496f490f2876  .claude/skills/baukit-code-conformance/SKILL.md
@@ -62,7 +62,7 @@ c693b659e2b3dc9d1e7dd40d7114086b365c4f9c64c5610ffd350551a50331c6  .claude/skills
 a81e2fbcfef3e539dddf8ec71d65aa3b6474536c899ebe206ba737cdf5dde2b4  .claude/skills/baukit-model/SKILL.md
 f66b67f1f17296c337d3bc39ea4c30e7b3095687a64952faac7469fd3ab580e7  .claude/skills/baukit-model-based-testing/SKILL.md
 545c9d37bd1a858c8553de8e9d3a8e77fc7e9267e6ad0105adb5f7790a8b30cc  .claude/skills/baukit-observability/SKILL.md
-a2068d707bfee183e81755211291aa5067e047883d7021a72320399f4eaf1ad7  .claude/skills/baukit-offline-sync/SKILL.md
+a55a36e0b328e928105b8460b079615f259f79dfc78b8504d086d06e669b627a  .claude/skills/baukit-offline-sync/SKILL.md
 78e554c80f88eae760f2b59f4da4dbd44efca83e7d495dd92315b86cf7d9fe39  .claude/skills/baukit-orchestrate/SKILL.md
 92bdd203ba13e43e93b40722508b6a04fde8c74bb86ceb813e6e79945a7b0a12  .claude/skills/baukit-orchestrate/brief-common.md
 44f45922cb14c3cd9a051f74fa5fe0094d9fbebddb93db2e1d1d89ecad637c2c  .claude/skills/baukit-orchestrate/brief-template.md
