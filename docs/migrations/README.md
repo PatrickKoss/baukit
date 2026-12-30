@@ -77,29 +77,32 @@ file. To merge a changed file of your own, compare two renders as the
     must implement `getStoredValues`.
 17. Web and mobile apps with sign-in: copy the `error` property of the permission list from
     `src/permissions/access-fields.tsx`, so that "Choose at least one permission" goes away after a choice.
-18. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
+18. Phone apps that also run in the browser: copy `mobile/src/screen-marker.tsx` and its test, and take over
+    `useDeviceScheme` from `mobile/src/theme.ts` with its use in `mobile/src/app-shell.tsx`. Replace your own calls of
+    `useColorScheme()` with it. In a browser, `useColorScheme()` can miss a change between dark and light.
+19. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
     a damaged registry. Custom registry stores also need `setAside` and should add the optional `dropAside` so the
     damaged copy is removed on the next account deletion or `purgeSignedOutPartitions` run.
-19. Optional: web and mobile apps using `ScopedPersistenceLifecycle` can set `deleteDamagedStore` and offer
+20. Optional: web and mobile apps using `ScopedPersistenceLifecycle` can set `deleteDamagedStore` and offer
     `replaceDamaged` to recover from a damaged store. Check `state.error` first, because a failed migration or a newer
     database version also counts as damaged.
-20. Optional: web apps with a custom `Dexie` subclass can call `classifyDexieOpenFailure` in the catch of `open()` to
+21. Optional: web apps with a custom `Dexie` subclass can call `classifyDexieOpenFailure` in the catch of `open()` to
     report a full disk on WebKit as `storage_quota_exceeded`, and wrap `.upgrade()` callbacks that add a unique index
     in `reportIndexFailure`. Apps using `openDexieStore` get this without changes.
-21. Optional: apps adopting the offline request queue from `@baukit/sync-client/requests` must install the optional
+22. Optional: apps adopting the offline request queue from `@baukit/sync-client/requests` must install the optional
     peer dependencies `@baukit/api-runtime` and `@baukit/data-contracts`, use `countUnsentRequests` in
     `countUnsentChanges`, and keep `repeatForMs` below the server's receipt retention window. See
     [Offline requests](../guide/offline-requests.md).
-22. Optional: mobile apps using `@baukit/a11y-core/native` that want pages to follow a growing text field can replace
+23. Optional: mobile apps using `@baukit/a11y-core/native` that want pages to follow a growing text field can replace
     `<ScrollView {...keyboardAwareScrollProps}>` with `<KeyboardAwareScrollView>`, wrap the field and its button in
     `<KeyboardGroup>`, and remove custom scroll-to-field code. Give a multiline field its text as `value`, because on
     iOS an empty field without `value` never grows.
-23. Optional: backends tracing transactions that take several sync revisions can call `SyncTrace::commit_writes` with
+24. Optional: backends tracing transactions that take several sync revisions can call `SyncTrace::commit_writes` with
     one `RevisionWrite` per revision. Backends whose pull merges more than two tables can call
     `check_pull_conformance_with` or `assert_pull_conformance_with` with `PullConformanceOptions`.
-24. Optional: web and mobile apps with sign-in can list the stores of an account with `accountStores` in `local-data.ts`
+25. Optional: web and mobile apps with sign-in can list the stores of an account with `accountStores` in `local-data.ts`
     instead of writing `resetUserScopedState` and `erase` by hand. Keep `forgetErasureRequest` after `erase`.
-25. Optional: backends that need to know who may use the product in which hub organization can use
+26. Optional: backends that need to know who may use the product in which hub organization can use
     `baukit_suite::platform::member_copy` with the feature `member-copy`, see the
     [guide](../platform/member-copy.md). Copy `014_platform_member_copy.sql` into a forward migration, after those of
     baukit-jobs and baukit-erasure. Register `MemberJobs` and `member_sweep()` in the worker, call `erase` in
