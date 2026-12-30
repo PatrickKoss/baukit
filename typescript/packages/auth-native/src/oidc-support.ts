@@ -9,6 +9,7 @@ import type {
   OidcSession,
   SignInOptions,
 } from './index.js';
+import { notJson } from '@baukit/api-runtime/failure-reports';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { uiLocales } from '@baukit/api-runtime/ui-locales';
 import { withProviderDeadline } from './provider-deadline.js';
@@ -67,11 +68,6 @@ export function discoverProvider(
     (signal) => requestProviderMetadata(issuer, fetchImplementation, signal),
     () => new OidcError('discovery_failed'),
   );
-}
-
-/** Says that an answer is no JSON without quoting it, as the error of the engine does. */
-export function notJson(): SyntaxError {
-  return new SyntaxError('The answer is not JSON.');
 }
 
 async function requestProviderMetadata(

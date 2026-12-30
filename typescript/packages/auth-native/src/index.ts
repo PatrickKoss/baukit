@@ -29,7 +29,7 @@ export { isTerminalRefreshError, normalizeIssuer } from './oidc-support.js';
 export { subscribeAccountState, type AccountState } from './account-state.js';
 export { scheduleTokenRenewal, type TokenRenewalOptions } from './token-renewal.js';
 
-import { FailureReports } from './failure-reports.js';
+import { FailureReports } from '@baukit/api-runtime/failure-reports';
 import { PendingSignIn } from './pending-sign-in.js';
 import { withinStartWait } from './provider-deadline.js';
 import { serialStorage } from './serial-storage.js';

@@ -1,10 +1,10 @@
+import { notJson } from '@baukit/api-runtime/failure-reports';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 
 import type { NativeOidcEnvironment } from './native-oidc-types.js';
 import {
   isTerminalRefreshRejection,
   isTokenResponse,
-  notJson,
   readProviderError,
   type ReceivedTokenResponse,
 } from './oidc-support.js';

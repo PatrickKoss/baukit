@@ -1,6 +1,7 @@
-import { isClerkSessionRefusal } from '@baukit/api-runtime/clerk-refusal';
-import { OidcError, type OidcErrorCode } from '@baukit/api-runtime/oidc-error';
 import { isRecord } from '@baukit/type-guards';
+
+import { isClerkSessionRefusal } from './clerk-refusal.js';
+import { OidcError, type OidcErrorCode } from './oidc-error.js';
 
 const TOO_MANY_REQUESTS = 429;
 const SERVER_ERROR = 500;
@@ -14,6 +15,11 @@ const CONNECTION_ERROR_NAMES: ReadonlySet<unknown> = new Set([
 
 /** The Clerk SDK throws a plain `Error` whose message says `Network error at`. */
 const CONNECTION_ERROR_MESSAGE = /network ?error|network request failed|failed to fetch/iu;
+
+/** Says that an answer is no JSON without quoting it, as the error of the engine does. */
+export function notJson(): SyntaxError {
+  return new SyntaxError('The answer is not JSON.');
+}
 
 const UNEXPECTED_ANSWERS: ReadonlySet<OidcErrorCode> = new Set<OidcErrorCode>([
   'invalid_discovery_document',

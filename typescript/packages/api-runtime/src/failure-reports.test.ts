@@ -1,7 +1,8 @@
-import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { TimeLimitError } from '@baukit/async';
 import { expect, it, vi } from 'vitest';
+
 import { FailureReports } from './failure-reports.js';
+import { OidcError } from './oidc-error.js';
 
 const TOKEN = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyXzEyMyJ9.c2lnbmF0dXJl';
 
