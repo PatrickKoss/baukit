@@ -179,6 +179,8 @@ the inputs the proof should check.
 otherwise satisfy the Babel 7 peers of the React Native tooling in the workspace). `rust/.cargo/mutants.toml` and `cli/.cargo/mutants.toml` set the test
 tool to nextest and the timeout multiplier. `typescript/stryker.config.json` sets the Vitest runner
 and incremental mode; each package with a `mutate` script runs it through the turbo task `mutate`.
+Its tests run about five times slower under Stryker, so `typescript/vitest.mutation.config.ts` gives
+each of them 30 seconds instead of Vitest's 5. Stryker stops a hanging mutant by its own timer.
 
 The gate steps `mutants` and `ts-mutants` run on every change in their workspaces:
 
