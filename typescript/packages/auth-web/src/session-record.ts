@@ -45,6 +45,11 @@ export class SessionRecord {
     this.storage.setItem(this.clearedKey, 'true');
   }
 
+  /** A tab of an older version takes only the account away, and this record names the same person. */
+  public forgetEndedAccount(): void {
+    if (this.account() === undefined) this.storage.removeItem(this.tokenAccountKey);
+  }
+
   public issued(accessToken: string, options: { readonly newSignIn: boolean }): void {
     if (options.newSignIn) this.countSignIn();
     else this.countIssued();

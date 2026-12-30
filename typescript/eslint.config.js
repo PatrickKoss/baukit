@@ -50,8 +50,7 @@ const extraTsconfigs = [
 ];
 
 const signInBundle = {
-  files: ['packages/auth-web/src/**/*.ts'],
-  ignores: ['**/*.test.ts', '**/test-support/**'],
+  files: ['packages/auth-web/src/!(*.test).ts'],
   rules: {
     '@typescript-eslint/no-restricted-imports': [
       'error',

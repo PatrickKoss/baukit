@@ -259,3 +259,11 @@ function openBroadcastChannel(name: string): SessionChannel {
     },
   };
 }
+
+/** Whether one of the `current` subjects is known and is not `subject`. */
+export function isOtherSubject(
+  subject: string | undefined,
+  ...current: readonly (string | undefined)[]
+): boolean {
+  return current.some((other) => other !== undefined && other !== subject);
+}

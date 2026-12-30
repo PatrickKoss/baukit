@@ -1,4 +1,4 @@
-import { unverifiedTokenAccount } from '@baukit/api-runtime';
+import { unverifiedTokenAccount } from '@baukit/api-runtime/token-account';
 import { fakeAccessToken } from '@baukit/api-runtime/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -61,6 +61,31 @@ describe('an erasure whose answer never reached this browser', () => {
     expect(client.hasSession()).toBe(false);
     expect(browser.localStorage.getItem(TOKEN_ACCOUNT_KEY)).toBeNull();
     await expect.poll(() => sessionCalls(server, 'logout')).toHaveLength(1);
+  });
+
+  it('leaves nothing about the person when a tab of an older version took only the account away', async () => {
+    const { browser, restart } = await signedIn();
+    browser.localStorage.removeItem('product:account');
+    expect(browser.localStorage.getItem(TOKEN_ACCOUNT_KEY)).toContain('account-a');
+
+    await expect(restart().client.restore()).resolves.toBe(false);
+
+    expect(browser.localStorage.getItem(TOKEN_ACCOUNT_KEY)).toBeNull();
+  });
+
+  it('leaves nothing about the person when a tab of an older version tells it', async () => {
+    const { browser, restart } = await signedIn();
+    const { events } = restart();
+    browser.localStorage.removeItem('product:account');
+    const generation = Number(browser.localStorage.getItem('product:session-generation'));
+
+    const erased = { account: account('account-a', 100) };
+    browser.hub
+      .open('product:session')
+      .postMessage({ type: 'signed-out', cause: 'cleared', erased, generation });
+
+    await expect.poll(() => events).toEqual([erasedEvent(erased)]);
+    expect(browser.localStorage.getItem(TOKEN_ACCOUNT_KEY)).toBeNull();
   });
 
   it('ends the session also when the storage has no space for the report', async () => {

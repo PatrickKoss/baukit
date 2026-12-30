@@ -1,5 +1,6 @@
 import {
   browserSessionEnvironment,
+  isOtherSubject,
   readSessionMessage,
   type AccountHint,
   type BrowserSessionClientConfig,
@@ -185,6 +186,7 @@ export class BrowserSessionClient {
     }
     const hint = this.account();
     if (token === undefined && hint === undefined) {
+      this.record.forgetEndedAccount();
       return Promise.resolve(undefined);
     }
     this.refreshPromise ??= this.coordinatedRefresh(this.revision).finally(() => {
@@ -327,9 +329,7 @@ export class BrowserSessionClient {
 
   /** Whether this browser holds the session of another account than `subject`. */
   private replaced(subject: string | undefined): boolean {
-    return [this.subject, this.account()?.subject].some(
-      (current) => current !== undefined && current !== subject,
-    );
+    return isOtherSubject(subject, this.subject, this.account()?.subject);
   }
 
   private coordinatedRefresh(requestedAt: number): Promise<string | undefined> {
@@ -454,6 +454,7 @@ export class BrowserSessionClient {
     this.revision += 1;
     this.token = undefined;
     this.subject = undefined;
+    this.record.forgetEndedAccount();
     this.handoff.arrived();
     this.listeners.notify(signedOutEvent(message));
   }
