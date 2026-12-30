@@ -197,9 +197,9 @@ flavors export and scan the native bundles.
 
 The mobile-pwa-auth flavor serves the web export of the phone app to Chromium and WebKit with
 `scripts/mobile-pwa-local-data.mjs`. Its cases switch and delete accounts in several tabs, measure the
-tap areas (`tap-areas`) and scan the sign-in page, every signed-in page and an open dialog with axe in
-the dark and the light scheme (`axe-scan`). A WCAG A or AA violation fails the run, and so does text
-whose contrast axe cannot measure. `--case NAME` runs one of them.
+tap areas (`tap-areas`) and scan the sign-in page, every signed-in page and an open dialog with axe,
+with the navigation bar and the rail, in the dark and the light scheme (`axe-scan`). A WCAG A or AA
+violation fails the run, and so does text whose contrast axe cannot measure. `--case NAME` runs one of them.
 
 The fixture scripts regenerate each product from scratch on every run, into
 `.generated-fixture/flavors/<flavor>`, `affected` and `native-android`.

@@ -4,7 +4,7 @@ import { FIRST, json } from './server.mjs';
 import { tapAreaProblems } from './tap-geometry.mjs';
 
 /** The narrowest phone, with the text size a reader can ask for at most (WCAG 1.4.4). */
-const PHONE = { width: 320, height: 568 };
+export const PHONE = { width: 320, height: 568 };
 const LARGEST_TEXT = 2;
 
 const CONTROLS =
