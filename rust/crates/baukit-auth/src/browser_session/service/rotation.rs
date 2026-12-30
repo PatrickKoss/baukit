@@ -250,7 +250,10 @@ enum Held<T> {
 /// The outcome of another attempt to store a rotation.
 enum Again {
     Stored(Issued),
-    Ended { signed_in_again: bool },
+    Ended {
+        signed_in_again: bool,
+        reason: SessionError,
+    },
 }
 
 /// What the IdP issued for a head, until it is stored.
@@ -441,7 +444,9 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
                     tracing::info!(family_id = %family, "stored a rotated refresh token late");
                     return;
                 }
-                Ok(Again::Ended { signed_in_again }) => {
+                Ok(Again::Ended {
+                    signed_in_again, ..
+                }) => {
                     self.drop_token(turn, rotated, signed_in_again).await;
                     tracing::info!(family_id = %family, "dropped a rotated refresh token, because its session ended");
                     return;
@@ -486,7 +491,9 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         };
         let (transaction, head, refreshed_at) = match held {
             Held::Open(transaction, head, refreshed_at) => (transaction, head, refreshed_at),
-            Held::Ended(_) => return Err(SessionError::SessionExpired),
+            Held::Ended(mut transaction) => {
+                return Err(self.ended(&mut transaction, presented.0).await);
+            }
             Held::Stored | Held::Superseded => return Err(SessionError::RotationPending),
         };
         let refresh_token = match self.open(&head, REFRESH_TOKEN_FIELD).await {
@@ -549,7 +556,13 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         let mut polls = 0;
         loop {
             let mut transaction = self.store.begin(&access).await?;
-            let row = locked_match(&mut transaction, credential).await?;
+            let row = match locked_match(&mut transaction, credential).await {
+                Ok(row) => row,
+                Err(SessionError::SessionExpired) => {
+                    return Err(self.ended(&mut transaction, credential).await);
+                }
+                Err(error) => return Err(error),
+            };
             let (mut transaction, rotation) =
                 match self.step(turn, transaction, row, arrived).await? {
                     Step::Served(issued) => return Ok(Step::Served(issued)),
@@ -715,8 +728,12 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
     ) -> Result<Issued, SessionError> {
         match in_time(self.look_again(turn, rotated, backend)).await? {
             Again::Stored(issued) => Ok(issued),
-            Again::Ended { signed_in_again } => {
-                Err(self.drop_token(turn, rotated, signed_in_again).await)
+            Again::Ended {
+                signed_in_again,
+                reason,
+            } => {
+                self.drop_token(turn, rotated, signed_in_again).await;
+                Err(reason)
             }
         }
     }
@@ -726,19 +743,13 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
     ///
     /// Not once the user signed in again. The IdP may answer that by single sign-on with the
     /// session that this token belongs to, and revoking the token ends that session.
-    async fn drop_token(
-        &self,
-        turn: &Turn<'_>,
-        rotated: &Rotated,
-        signed_in_again: bool,
-    ) -> SessionError {
+    async fn drop_token(&self, turn: &Turn<'_>, rotated: &Rotated, signed_in_again: bool) {
         let family = rotated.rotation.head.family_id;
         self.trace.store_abandoned(turn, family).await;
         if !signed_in_again {
             let refresh_token = rotated.live_refresh_token().clone();
             self.revoke_at_idp(Some(refresh_token)).await;
         }
-        SessionError::SessionExpired
     }
 
     /// Stores the rotation after a failed attempt, unless the family ended meanwhile.
@@ -766,7 +777,15 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
                 let signed_in_again = transaction
                     .signed_in_since(&head.subject, head.family_id, rotated.refreshed_at)
                     .await?;
-                Ok(Again::Ended { signed_in_again })
+                let presented = rotated.rotation.presented.id;
+                let reason = match transaction.erased_session(presented).await? {
+                    Some(_) => SessionError::ProfileErased,
+                    None => SessionError::SessionExpired,
+                };
+                Ok(Again::Ended {
+                    signed_in_again,
+                    reason,
+                })
             }
             Held::Superseded => Err(SessionError::RotationPending),
         }

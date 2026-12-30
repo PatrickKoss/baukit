@@ -16,13 +16,16 @@ use uuid::Uuid;
 use super::crypto::SealedTokens;
 use crate::postgres::{PURGE_LIMIT, purged};
 use answers::PostgresAnswers;
+use erased_sessions::{erased_session, forget_erased_family};
 use pooled_transaction::{PooledTransaction, SILENT_BACKEND, answered};
-use session_locks::{lock_sessions, try_lock_sessions};
+use session_locks::{Farewell, lock_sessions, try_lock_sessions};
 
 mod answers;
+mod erased_sessions;
 mod pooled_transaction;
 mod session_locks;
 
+pub(super) use erased_sessions::ErasedSession;
 pub(super) use pooled_transaction::Backend;
 pub use session_locks::SessionErasureTarget;
 #[cfg(test)]
@@ -295,7 +298,12 @@ pub trait SessionTransaction: Send {
         family_id: Uuid,
         now: Timestamp,
     ) -> impl Future<Output = Result<(), sqlx::Error>> + Send;
-    /// Deletes every row of a family.
+    /// The session with that cookie id that a profile erasure ended.
+    fn erased_session(
+        &mut self,
+        id: Uuid,
+    ) -> impl Future<Output = Result<Option<ErasedSession>, sqlx::Error>> + Send;
+    /// Deletes every row of a family, also what a profile erasure kept of it.
     fn delete_family(
         &mut self,
         family_id: Uuid,
@@ -680,7 +688,12 @@ impl SessionTransaction for PostgresSessionTransaction {
         Ok(())
     }
 
+    async fn erased_session(&mut self, id: Uuid) -> Result<Option<ErasedSession>, sqlx::Error> {
+        answered(erased_session(self.open.connection()?, id)).await
+    }
+
     async fn delete_family(&mut self, family_id: Uuid) -> Result<(), sqlx::Error> {
+        answered(forget_erased_family(self.open.connection()?, family_id)).await?;
         answered(
             sqlx::query("DELETE FROM baukit_auth_browser_sessions WHERE family_id = $1")
                 .bind(family_id)
@@ -796,6 +809,10 @@ where
 }
 
 pub(crate) fn purges(pool: &PgPool) -> Purges {
+    family_purges(pool).with_all(erased_sessions::purges(pool))
+}
+
+fn family_purges(pool: &PgPool) -> Purges {
     let pool = pool.clone();
     Purges::new().with("baukit_auth_browser_sessions", move |now| {
         let pool = pool.clone();
@@ -811,8 +828,9 @@ pub(crate) fn purges(pool: &PgPool) -> Purges {
 
 /// Deletes every browser session of one subject.
 ///
-/// Use it for data-subject erasure and for "sign out everywhere". The refresh
-/// tokens stay valid at the IdP until it expires or revokes them.
+/// Use it for "sign out everywhere". The next refresh of each browser answers `session_expired`.
+/// When the profile goes too, call [`erase_profile_browser_sessions`]. The refresh tokens stay valid
+/// at the IdP until it expires or revokes them.
 ///
 /// It waits for each login that is being stored and each refresh and sign-out of the subject that is
 /// already running, and deletes the session that one stored. Later ones wait for the caller's
@@ -845,7 +863,31 @@ pub async fn erase_subject_browser_sessions(
     target: impl SessionErasureTarget,
     subject: &str,
 ) -> Result<u64, sqlx::Error> {
-    target.erase_subject(subject).await
+    target
+        .erase_subject(subject, Farewell::SessionExpired)
+        .await
+}
+
+/// Deletes every browser session of a subject whose profile is erased.
+///
+/// It works like [`erase_subject_browser_sessions`], and the next refresh of each browser answers
+/// `profile_erased`, so that the app there can delete its data too. For that it keeps the random id
+/// and the SHA-256 of the random secret of each cookie that a browser may still send, without the
+/// subject. A sign-out or a sign-in in that browser deletes them. Otherwise [`purges`](crate::purges)
+/// does once the idle lifetime of the session is over.
+///
+/// Call it in the transaction that erases the profile. The browser would otherwise delete data of a
+/// profile that is still there. It needs the table of
+/// [`POSTGRES_ERASED_SESSIONS_MIGRATION_SQL`](super::POSTGRES_ERASED_SESSIONS_MIGRATION_SQL).
+///
+/// # Errors
+///
+/// The same as [`erase_subject_browser_sessions`].
+pub async fn erase_profile_browser_sessions(
+    target: impl SessionErasureTarget,
+    subject: &str,
+) -> Result<u64, sqlx::Error> {
+    target.erase_subject(subject, Farewell::ProfileErased).await
 }
 
 #[cfg(test)]
