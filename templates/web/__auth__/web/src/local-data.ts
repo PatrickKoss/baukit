@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { ignoreFailure } from '@baukit/async';
 import {
+  accountStores,
   type ScopedPersistenceLifecycleState,
   WebStorageScopedPersistenceRegistryStore,
 } from '@baukit/data-contracts';
@@ -45,26 +46,49 @@ export function useAuthenticatedLocalData(
   session: PersistenceSession,
   queryClient: QueryClient,
 ): AuthenticatedLocalData {
-  const lifecycle = useMemo(
-    () =>
-      createProductPersistenceLifecycle<CachePartition>({
-        registry,
-        repairDamagedRegistry: { report: reportDamagedRegistry },
-        erasureMarker: profileErasureMarker,
-        open: () => Promise.resolve({ close: () => Promise.resolve() }),
-        erase: async ({ subject }) => {
-          accountConsent.forget(subject);
+  const lifecycle = useMemo(() => {
+    const stores = accountStores([
+      {
+        name: 'query-cache',
+        signedOut: () => {
           queryClient.clear();
-          await eraseSuiteConnection(subject);
-          await forgetErasureRequest(subject);
         },
-        resetUserScopedState: () => {
+        erased: () => {
           queryClient.clear();
+        },
+      },
+      {
+        name: 'analytics',
+        signedOut: () => {
           analytics.reset();
         },
-      }),
-    [queryClient],
-  );
+        erased: 'nothing-stored',
+      },
+      {
+        name: 'account-consent',
+        signedOut: 'kept',
+        erased: ({ subject }) => {
+          accountConsent.forget(subject);
+        },
+      },
+      {
+        name: 'suite-connection',
+        signedOut: 'kept',
+        erased: ({ subject }) => eraseSuiteConnection(subject),
+      },
+    ]);
+    return createProductPersistenceLifecycle<CachePartition>({
+      registry,
+      repairDamagedRegistry: { report: reportDamagedRegistry },
+      erasureMarker: profileErasureMarker,
+      open: () => Promise.resolve({ close: () => Promise.resolve() }),
+      erase: async (context) => {
+        await stores.erase(context);
+        await forgetErasureRequest(context.subject);
+      },
+      resetUserScopedState: stores.resetUserScopedState,
+    });
+  }, [queryClient]);
   const { profileId, account } = session;
   const retry = useCallback(() => {
     if (profileId === undefined) return;
