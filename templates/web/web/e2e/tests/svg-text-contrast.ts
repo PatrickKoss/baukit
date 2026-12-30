@@ -205,7 +205,7 @@ function pointTools(tools: PaintTools) {
   const isCutByImage = (text: SVGTextContentElement, { x, y }: DOMPoint): boolean => {
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
     const image = outermostSvg(text).getBoundingClientRect();
-    return x < image.left || x > image.right || y < image.top || y > image.bottom;
+    return x < image.left || x >= image.right || y < image.top || y >= image.bottom;
   };
   return { ...tools, isCutByImage, pointsOf };
 }

@@ -235,6 +235,29 @@ for (const [name, [body, reason]] of Object.entries(FAILS)) {
   });
 }
 
+/** The lowest measured points lie half a pixel above the bottom of a letter. */
+const LOWEST_POINT_PX = 0.5;
+const EDGES = [
+  { edge: 'bottom', size: 'height', transform: '' },
+  { edge: 'right', size: 'width', transform: 'transform="rotate(-90 50 50)"' },
+] as const;
+
+for (const { edge, size, transform } of EDGES) {
+  test(`a label with points exactly on the ${edge} edge of its SVG passes`, async ({ page }) => {
+    await show(page, chart(`<text x="50" y="50" fill="#111111" ${transform}>Label</text>`));
+    await page.locator('#chart').evaluate(
+      (svg, { inset, side }) => {
+        const text = svg.querySelector('text');
+        if (text === null) throw new Error('the chart has no label');
+        const { height, y } = text.getExtentOfChar(0);
+        svg.setAttribute(side, String(y + height - inset));
+      },
+      { inset: LOWEST_POINT_PX, side: size },
+    );
+    expect(await findings(page)).toEqual([]);
+  });
+}
+
 const BELOW_THE_FOLD = '<div style="height: 1500px"></div>';
 
 test('labels below the fold are measured and the page stays where it was', async ({ page }) => {
