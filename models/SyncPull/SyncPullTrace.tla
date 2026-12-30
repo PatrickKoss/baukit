@@ -1,9 +1,9 @@
 ---------------------------- MODULE SyncPullTrace ----------------------------
-(* Trace spec for SyncPull, fixed design. Each line is one committed write, a
+(* Trace spec for SyncPull, fixed design. Each line is one committed write transaction, a
    purged tombstone, or one step of a pull; the matching model action must
    fire with the logged rows, and the logged state must hold afterwards.
    Nothing is silent. Rows are numbered as the trace first sees them, the two rows
-   of one write in id order, and a row's table is its parity (TraceTableOf).
+   of one revision in id order, and a row's table is its parity (TraceTableOf).
    KeyLt compares two row numbers only at one revision, so no other pair needs
    its id order. The isolation level is chosen per pull on Begin, so
    TraceView and TraceSnapshot replace View and Snapshot. See README.md. *)
@@ -20,6 +20,7 @@ pull == <<iso, lim, unread>>
 TraceSchema ==
     [WriteOne |-> [args |-> {"live", "row", "table"}, state |-> {"counter"}],
      WriteSameRev |-> [args |-> {"row1", "row2", "table1", "table2"}, state |-> {"counter"}],
+     WriteRevs |-> [args |-> {"live", "revs", "rows", "tables"}, state |-> {"counter"}],
      Purge |-> [args |-> {"row"}, state |-> {}, optional |-> {"horizon"}],
      Erase |-> [args |-> {}, state |-> {"counter", "horizon"}],
      Begin |-> [args |-> {"isolation", "resync"}, state |-> {}, optional |-> {"hi"}],
@@ -46,9 +47,11 @@ TraceTableOf == [r \in TraceRows |-> (r % 2) + 1]
 \* The tables the trace names in a write or a read. A table the trace never
 \* names never had a row, so the client pulls exactly these.
 TableArgs == {"table", "table1", "table2"}
-TraceTables ==
-    UNION {{TraceLog[i].args[k] : k \in TableArgs \cap DOMAIN TraceLog[i].args} :
-           i \in 1..Len(TraceLog)}
+Elements(list) == {list[i] : i \in DOMAIN list}
+TablesOf(args) ==
+    {args[k] : k \in TableArgs \cap DOMAIN args}
+        \cup IF "tables" \in DOMAIN args THEN Elements(args.tables) ELSE {}
+TraceTables == UNION {TablesOf(TraceLog[i].args) : i \in 1..Len(TraceLog)}
 
 TraceView == IF iso = "RR" THEN snap ELSE srv
 TraceSnapshot == srv
@@ -71,6 +74,30 @@ IsWriteSameRev ==
     /\ TableOf[logline.args.row1] = logline.args.table1
     /\ TableOf[logline.args.row2] = logline.args.table2
     /\ WriteSameRev(logline.args.row1, logline.args.row2, TRUE)
+    /\ Logged(logline.state, "counter", counter')
+    /\ UNCHANGED pull
+
+\* Entry i of the lists is one stamp, in the order of the transaction. A revision stamps one
+\* row, or two live rows in id order, as WriteOne and WriteSameRev do.
+StampsInOrder(revs, rows, live) ==
+    /\ \A i \in 1..Len(revs) - 1 :
+           \/ revs[i] < revs[i + 1]
+           \/ revs[i] = revs[i + 1] /\ rows[i] < rows[i + 1] /\ live[i] /\ live[i + 1]
+    /\ \A i \in 1..Len(revs) - 2 : revs[i] # revs[i + 2]
+
+LastStamp(rows, r) == CHOOSE i \in DOMAIN rows : rows[i] = r /\ \A j \in i + 1..Len(rows) : rows[j] # r
+
+\* The revisions follow the counter without a gap, and commit together.
+IsWriteRevs ==
+    /\ IsEvent("WriteRevs")
+    /\ LET args == logline.args
+           last == [r \in Elements(args.rows) |->
+                       LET i == LastStamp(args.rows, r)
+                       IN  [step |-> args.revs[i] - counter, live |-> args.live[i]]]
+       IN  /\ StampsInOrder(args.revs, args.rows, args.live)
+           /\ \A i \in DOMAIN args.rows : TableOf[args.rows[i]] = args.tables[i]
+           /\ WriteRevs(last, Cardinality(Elements(args.revs)))
+           /\ Elements(args.revs) = counter + 1..counter'
     /\ Logged(logline.state, "counter", counter')
     /\ UNCHANGED pull
 
@@ -151,6 +178,7 @@ IsAbort ==
 TraceNext ==
     \/ IsWriteOne
     \/ IsWriteSameRev
+    \/ IsWriteRevs
     \/ IsPurge
     \/ IsErase
     \/ IsBegin

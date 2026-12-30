@@ -8,7 +8,7 @@ A paged sync pull for one owner against concurrent writers and tombstone purge. 
 |---|---|
 | `counter`, writers commit in revision order | `sync_revisions` row, `baukit-sync/src/revision.rs` (`UPDATE ... RETURNING` holds the row lock until commit) |
 | `WriteSameRev` | one revision stamped on every row of a push, all live or all tombstones (`baukit-sync/src/lib.rs` example, F-06) |
-| `WriteCross` | one transaction writing two tables with two revisions (F-07) |
+| `WriteRevs`, `WriteCross` | one transaction that takes several revisions, for example one per record. `WriteCross` is the case of two tables and two revisions (F-07) |
 | `Purge` | `purge_tombstones` and `raise_horizons` (`baukit-sync/src/purge.rs`); it locks `sync_revisions` `FOR UPDATE`, so it waits for an open pull |
 | `Erase` | the product's account erasure (`PostgresProfileErasure` in the template); it locks the owner's `sync_revisions` row `FOR UPDATE`, deletes the rows and raises counter and horizon to one new revision |
 | `Begin` | `open_pull_window` (`FOR KEY SHARE` plus `check_pass_position` in `horizon.rs`); resync on a cursor below the horizon or inside its revision |
@@ -22,6 +22,10 @@ nothing a single nondeterministic writer does not.
 Fixed design (`Design = "fixed"`): `Begin` reads the high-water mark `hi` first, every query filters
 `revision <= hi` and uses a `(revision, id)` tuple cursor, and the client applies only the smallest key
 across tables (a merged page), or jumps to `(hi, max id)` when nothing is left.
+
+`Next` has `WriteCross` and no longer transaction. With one row, or two live rows, per revision, `WriteRevs` ends in the
+state that one `WriteOne` or `WriteSameRev` per revision reaches when no pull step runs between them. TLC and the
+inductive invariant already cover those steps.
 
 ## Invariants
 
@@ -104,13 +108,14 @@ so traces from one device and the golden traces check as before. `ReadTable` log
 a `ReadRow` line in `unread`. Each `ReadRow` must be the smallest of them in key order, and the next `ReadTable`,
 `Finish` or `Abort` needs `unread` to be empty. A trace that ends inside a pull may end before the last rows are named.
 
-`WriteOne`, `WriteSameRev` and `Purge` follow a database commit. `Erase` and `Finish` come before theirs, while the transaction still holds the lock that orders it against other pulls. A write's counter `UPDATE` does not conflict with the pull guard's `FOR KEY SHARE`, so `SyncTrace::commit_write` commits and logs under an in-process lock that `open_pull_window` also holds across the guard and `Begin`: a pull's `hi` and its `Begin` line then sit on the same side of every `WriteOne`. The lock exists only with the `trace-validation` feature. They are logged only by
-`SyncTrace::committed_write` and by the purge's `committed` step in `trace.rs`.
+`WriteOne`, `WriteSameRev`, `WriteRevs` and `Purge` follow a database commit. `Erase` and `Finish` come before theirs, while the transaction still holds the lock that orders it against other pulls. A write's counter `UPDATE` does not conflict with the pull guard's `FOR KEY SHARE`, so `SyncTrace::commit_write` and `commit_writes` commit and log under an in-process lock that `open_pull_window` also holds across the guard and `Begin`: a pull's `hi` and its `Begin` line then sit on the same side of every write. The lock exists only with the `trace-validation` feature. They are logged only by
+`SyncTrace::committed_writes` and by the purge's `committed` step in `trace.rs`.
 
 | Event | Model action | Logged by | `args` | `state` |
 |---|---|---|---|---|
 | `WriteOne` | `WriteOne(row, live)` | `commit_write` (or `committed_write`) with one row, after the write transaction commits | `live`, `owner`, `row`, `table` | `counter` (the revision `next_revision` returned) |
 | `WriteSameRev` | `WriteSameRev(row1, row2, TRUE)` | `committed_write` with two live rows, `row1 < row2` | `owner`, `row1`, `row2`, `table1`, `table2` | `counter` |
+| `WriteRevs` | `WriteRevs(last, count)`, where `last` is computed from the lists | `commit_writes` (or `committed_writes`) with two or more revisions. Entry `i` of each list is one stamped row, in the order of the transaction | `live`, `owner`, `revs`, `rows`, `tables` | `counter` (the last revision) |
 | `Purge` | `Purge(row)` | `SyncTrace::purge_tombstones`, after each batch commits, once per removed tombstone in revision order; owners the trace never saw are skipped | `owner`, `row` | `horizon` on the owner's last line of the batch |
 | `Erase` | `Erase` | `SyncTrace::erased`, inside the account erasure's transaction after it locked the owner's `sync_revisions` row `FOR UPDATE`; owners the trace never saw are skipped | `owner` | `counter`, `horizon` (both the retired revision) |
 | `Begin` | `Begin` | `SyncTrace::open_pull_window`; `resync` is true when it returned `ResyncRequired` | `isolation` (`RC` or `RR`), `owner`, `resync` | `hi` (the window's `hi`) unless resync |
@@ -118,6 +123,10 @@ a `ReadRow` line in `unread`. Each `ReadRow` must be the smallest of them in key
 | `ReadRow` | none; checks that the row is the next one of the last query, at that version | `table_read`, once per returned row in key order | `owner`, `row`, `table` | `live`, `rev` |
 | `Finish` | `Finish` | `page_served` after `merge_pull_page`, before the pull commits | `drained` (`more` is false), `owner` | `cursor_rev`, `pass` (the page's `horizonRevision`, -1 for none), and `cursor_row` unless drained |
 | `Abort` | `Abort` | `pull_failed` when a statement after `Begin` fails, before the transaction rolls back | `owner` | none |
+
+A transaction with several revisions is one line, because its revisions commit together. One line per revision would
+let the trace of a pull that saw half a transaction pass. `revs` must continue the counter without a gap. A row may occur at more than one
+revision, and its last stamp counts.
 
 ### Paired test
 
@@ -134,6 +143,8 @@ and writes `SyncPull/pull_v7-<seed>.ndjson`. `sync_pull_trace_pages_of_three_mat
 `SyncPull/pull_trace_page3-<seed>.ndjson` and `pull_trace_page50-<seed>.ndjson`.
 `sync_pull_trace_erases_match_the_model` also deletes every row of the owner now and then, as an erasure does,
 and writes `SyncPull/pull_erase-<seed>.ndjson`. The device then has to resync.
+`sync_pull_trace_several_revisions_match_the_model` takes up to three revisions in one write transaction, may stamp a
+row more than once, and writes `SyncPull/pull_revisions-<seed>.ndjson`.
 
 The model's `PageSize` constant is the `LIMIT` of the fixed design. `ReadTable` returns the `PageSize`
 smallest keys of a table, and `Finish` cuts the page at the smallest last key of the tables that filled
@@ -171,6 +182,9 @@ catches the revert.
 | `traces/pull_fails_after_begin.ndjson` | accepted | a pull fails after `Begin`, logs `Abort`, and the next pull starts from the old cursor |
 | `traces/failed_pull_without_abort_rejected_at_10.ndjson` | rejected at 10 | the same run without the `Abort` line: the next `Begin` finds a pull still open |
 | `traces/aborted_pull_moves_cursor_rejected_at_12.ndjson` | rejected at 12 | after the `Abort` the next pull reads as if the failed pull had moved the cursor |
+| `traces/several_revisions_in_one_write.ndjson` | accepted | one transaction takes three revisions, stamps one row twice and two rows at one revision; one row per page |
+| `traces/pull_between_two_revisions_of_one_write_rejected_at_2.ndjson` | rejected at 2 | a pull whose `hi` lies between two revisions of one transaction |
+| `traces/write_skips_a_revision_rejected_at_2.ndjson` | rejected at 2 | the second transaction starts one revision too late, so a write has no line |
 
 ### Failed pulls
 

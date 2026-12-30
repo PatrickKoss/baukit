@@ -62,7 +62,8 @@ The server decides whether a client can miss a row. In the pull handler:
    tables as the cursor: a table that filled its limit earlier loses rows.
 
 Prove it with `baukit_test::check_pull_conformance` against PostgreSQL. It uses two tables, a limit of one per
-table and writes while it pages. `<baukit>/docs/migrations/sync-pull-window.md` has the SQL and the change for
+table and writes while it pages. For another number of tables use `check_pull_conformance_with` with
+`PullConformanceOptions::default().with_tables(n)`, and give the adapter every table that the page merges. `<baukit>/docs/migrations/sync-pull-window.md` has the SQL and the change for
 an endpoint with the old cursor.
 
 ## Make replay and deletion converge

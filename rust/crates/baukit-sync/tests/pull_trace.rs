@@ -19,7 +19,8 @@
 //! device in `args.client`, and `SyncPullTrace.project` checks each device as the model's one
 //! client. `pull_failures` fails some pulls before a table query and logs
 //! `Abort`, as a pull does when its database goes away mid-pull. `pull_erase` deletes the
-//! owner's rows between pulls and logs `Erase`. Table `notes`
+//! owner's rows between pulls and logs `Erase`. `pull_revisions` takes up to three revisions in
+//! one write transaction and logs `WriteRevs`. Table `notes`
 //! is the model's table 1, `tags` table 2.
 use std::{
     collections::BTreeMap,
@@ -32,7 +33,7 @@ use baukit_sync::{
     horizon::PullCursorError,
     pull::{PullCursor, PullWindow, merge_pull_page},
     purge::{PullGuardError, TombstoneTable},
-    trace::{PullIsolation, SyncTrace, TracedRow},
+    trace::{PullIsolation, RevisionWrite, SyncTrace, TracedRow},
 };
 use baukit_test::PostgresTestContainer;
 use baukit_trace::{SelectedTraceSink, TraceRun};
@@ -52,6 +53,7 @@ const SEEDS: u64 = 8;
 const FAILURE_ODDS: usize = 4;
 const ERASE_ODDS: usize = 8;
 const STEPS: usize = 40;
+const MOST_REVISIONS: usize = 3;
 
 const PURGEABLE: [TombstoneTable; 2] = [
     TombstoneTable::new(
@@ -144,6 +146,22 @@ async fn sync_pull_trace_erases_match_the_model() -> Result<(), TestError> {
     Ok(())
 }
 
+/// One write transaction may take several revisions, and may stamp a row more than once.
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn sync_pull_trace_several_revisions_match_the_model() -> Result<(), TestError> {
+    let (_fixture, pool) = fixture().await?;
+    for seed in 1..=SEEDS {
+        let run = TraceRun::new("pull_revisions", seed)?;
+        let trace = SyncTrace::from_sink(SelectedTraceSink::from_env(run));
+        let mut machine = Machine::new(&pool, seed, &trace, Ids::V7, PAGE_3, &[]).await?;
+        machine.several_revisions = true;
+        machine.run().await?;
+        trace.finish().await?;
+    }
+    Ok(())
+}
+
 /// Two devices of one owner pull in turns while the writer and purger run.
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
@@ -198,6 +216,8 @@ struct Machine<'a> {
     failures: bool,
     /// Now and then the owner's rows are erased.
     erases: bool,
+    /// A write transaction takes up to `MOST_REVISIONS` revisions.
+    several_revisions: bool,
 }
 
 /// One device's trace, replica and cursor.
@@ -265,6 +285,7 @@ impl<'a> Machine<'a> {
             next_value: 0,
             failures: false,
             erases: false,
+            several_revisions: false,
         })
     }
 
@@ -275,7 +296,7 @@ impl<'a> Machine<'a> {
             }
             match self.random.below(10) {
                 0..=4 => {
-                    let writes = self.writes();
+                    let writes = self.transaction();
                     self.write(&writes).await?;
                 }
                 5 => self.purge().await?,
@@ -300,6 +321,16 @@ impl<'a> Machine<'a> {
     /// The trace skips the erase of an owner it has no line of.
     const fn wrote(&self) -> bool {
         self.next_id > 0
+    }
+
+    /// The writes of one transaction, a batch per revision.
+    fn transaction(&mut self) -> Vec<Vec<Write>> {
+        let revisions = if self.several_revisions {
+            1 + self.random.below(MOST_REVISIONS)
+        } else {
+            1
+        };
+        (0..revisions).map(|_| self.writes()).collect()
     }
 
     /// One row (live or a tombstone), or two distinct live rows: the model's
@@ -349,20 +380,37 @@ impl<'a> Machine<'a> {
         }
     }
 
-    async fn write(&mut self, writes: &[Write]) -> Result<(), TestError> {
-        let revision = write(self.pool, self.owner, writes).await?;
-        record(&mut self.reference, writes);
-        let rows: Vec<TracedRow> = writes
+    async fn write(&mut self, batches: &[Vec<Write>]) -> Result<(), TestError> {
+        let mut transaction = self.pool.begin().await?;
+        let mut stamped = Vec::with_capacity(batches.len());
+        for writes in batches {
+            let revision = baukit_sync::next_revision(&mut transaction, self.owner).await?;
+            for write in writes {
+                upsert(&mut transaction, self.owner, revision, write).await?;
+            }
+            let rows: Vec<TracedRow> = writes
+                .iter()
+                .map(|write| TracedRow {
+                    table: write.table,
+                    id: write.id,
+                    live: !write.deleted,
+                })
+                .collect();
+            stamped.push((revision, rows));
+        }
+        let revisions: Vec<RevisionWrite<'_>> = stamped
             .iter()
-            .map(|write| TracedRow {
-                table: write.table,
-                id: write.id,
-                live: !write.deleted,
+            .map(|(revision, rows)| RevisionWrite {
+                revision: *revision,
+                rows,
             })
             .collect();
         self.trace
-            .committed_write(self.owner, revision, &rows)
-            .await;
+            .commit_writes(transaction, self.owner, &revisions)
+            .await?;
+        for writes in batches {
+            record(&mut self.reference, writes);
+        }
         Ok(())
     }
 
@@ -403,7 +451,7 @@ impl<'a> Machine<'a> {
     async fn full_pull(&mut self, device: usize) -> Result<(), TestError> {
         let repeatable = self.random.below(2) == 0;
         loop {
-            let concurrent = (self.random.below(3) == 0).then(|| self.writes());
+            let concurrent = (self.random.below(3) == 0).then(|| self.transaction());
             let page = self.pull(device, repeatable, concurrent.as_deref()).await?;
             let state = &mut self.devices[device];
             let page = match page {
@@ -434,7 +482,7 @@ impl<'a> Machine<'a> {
         &mut self,
         device: usize,
         repeatable: bool,
-        concurrent: Option<&[Write]>,
+        concurrent: Option<&[Vec<Write>]>,
     ) -> Result<Pulled, TestError> {
         let isolation = if repeatable {
             PullIsolation::RepeatableRead
@@ -513,7 +561,7 @@ impl<'a> Machine<'a> {
         &mut self,
         mut transaction: Transaction<'_, Postgres>,
         trace: &SyncTrace,
-        unwritten: Option<&[Write]>,
+        unwritten: Option<&[Vec<Write>]>,
     ) -> Result<Pulled, TestError> {
         let failed = sqlx::query("SELECT 1 / 0").execute(&mut *transaction).await;
         assert!(failed.is_err(), "division by zero must fail the pull");
@@ -553,16 +601,6 @@ fn apply_row(replica: &mut BTreeMap<Uuid, i64>, row: &Row) {
     } else {
         replica.insert(row.id, row.value);
     }
-}
-
-async fn write(pool: &PgPool, owner: Uuid, writes: &[Write]) -> Result<i64, TestError> {
-    let mut transaction = pool.begin().await?;
-    let revision = baukit_sync::next_revision(&mut transaction, owner).await?;
-    for write in writes {
-        upsert(&mut transaction, owner, revision, write).await?;
-    }
-    transaction.commit().await?;
-    Ok(revision)
 }
 
 async fn upsert(
