@@ -13,7 +13,7 @@ model for a server with `If-Match` or a base revision in the push. [ClientSync](
 | `next` | `unsent`: the edits made since then, combined into one |
 | `Edit` | `enqueue` |
 | `Submit` | `flush`, and `retry` for an edit that was sent before. The server compares the revision, as `ensure_current_revision` in `rust/crates/baukit-http/src/precondition.rs` does |
-| `Settle` | the `accepted` or `conflict` result. With `both` the waiting edit goes into the same conflict, as in the queue. Without it the device sends the edit with its old base, and the server refuses it |
+| `Settle` | the `accepted` result, or a `conflict` result together with the `reset` that ends it. With `both` the waiting edit goes into the same conflict, as in the queue. Without it the device sends the edit with its old base, and the server refuses it |
 | `Edit` after a conflict | `reset` to the server's revision and `enqueue`, when the user keeps the own value |
 | `held` | the newest version the device has stored, also while an edit hides it |
 | `Fetch`, `ApplyPage` | one pull page. The device can apply the same page twice |
@@ -59,9 +59,31 @@ Each `_current` config checks the one invariant that must catch its design.
 | `ClientSyncBase_page_is_dropped_current.cfg` | violation of `Converged`: the device drops a page that arrives while an edit waits, and stores its cursor |
 | `ClientSyncBase_unguarded_page_current.cfg` | violation of `AcceptedStays`: a page pulled before the edit was accepted takes the edit off the screen |
 
+## Trace validation
+
+`revisioned-writes-trace.property.test.ts` in `@baukit/data-contracts` gives random commands to the real queue. A small
+server in the test decides each write by its base revision and knows an edit that comes again. The run has lost answers
+with a retry, several edits behind one in flight, writes of another device, and conflicts with and without a waiting edit.
+
+Each line has `base`, `sent`, `next` and `conflict` from the snapshot of the queue. The snapshot does not name the value
+in flight. While the status is `writing`, `sent` is therefore the value of the last request that the queue gave to `write`.
+
+After a conflict the queue keeps its old base and collects edits until the product calls `reset`. The model has one step
+for this. `ClientSyncBaseTrace.tla` takes it at the `Reset` line, and at the `Conflict` line only the queue's own
+fields may change. An edit in between waits behind the refused one and goes into the same conflict.
+
+The rejected goldens come from a queue with the bug in the name, on the same commands as the accepted one:
+
+| Rejected | Accepted |
+|---|---|
+| `waiting_edit_keeps_old_base_rejected_at_4.ndjson` | `waiting_edit_takes_accepted_base.ndjson` |
+| `conflict_moves_base_rejected_at_5.ndjson` | `conflict_stops_waiting_edit.ndjson` |
+| `edit_replaces_sent_rejected_at_4.ndjson` | `lost_answer_repeats_sent_edit.ndjson` |
+
 ## Not covered
 
-- Traces. `revisioned-writes.test.ts` tests the queue, and no trace spec checks a device against this model.
+- Traces of `Fetch` and `ApplyPage`. The write queue has no pull pages, and no trace checks a device that pulls.
+- A request that gets lost before the server decides. `Submit` always has a decision, so the traces lose only answers.
 - `rejected` results, `cancel`, and a switch to another account or document.
 - A full resync and the purge of tombstones, see ClientSync.
 - More than one row, and a server that merges fields instead of refusing the edit.

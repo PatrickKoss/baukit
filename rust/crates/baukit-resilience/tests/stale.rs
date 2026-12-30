@@ -285,3 +285,35 @@ async fn readers_of_a_stale_value_do_not_wait_for_the_refresh() {
     assert_eq!(refresher.await.unwrap(), read(2, Freshness::Fetched));
     assert_eq!(source.calls(), 2);
 }
+
+#[tokio::test]
+async fn a_failed_fetch_after_the_expiry_reaches_the_source_once() {
+    let clock = Arc::new(ManualClock::new());
+    let cache = StaleCache::with_clock(
+        StalePolicy::new(FRESH, Duration::ZERO, COOLDOWN),
+        Arc::<ManualClock>::clone(&clock),
+    );
+    let source = Source::new();
+    let _ = cache.get_or_refresh(|| source.ok(1)).await;
+    clock.advance(FRESH);
+    let fetch = || {
+        cache.get_or_refresh(|| async {
+            tokio::task::yield_now().await;
+            source.down().await
+        })
+    };
+    let cooling = Err(StaleCacheError::CoolingDown {
+        retry_after: COOLDOWN,
+    });
+
+    let (first, second, third) = tokio::join!(fetch(), fetch(), fetch());
+
+    assert_eq!(first, Err(StaleCacheError::Fetch(Down)));
+    assert_eq!(second, cooling);
+    assert_eq!(third, cooling);
+    assert_eq!(source.calls(), 2);
+
+    clock.advance(COOLDOWN);
+    let next = cache.get_or_refresh(|| source.ok(2)).await;
+    assert_eq!(next, read(2, Freshness::Fetched));
+}

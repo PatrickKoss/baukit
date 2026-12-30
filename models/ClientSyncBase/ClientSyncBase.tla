@@ -4,7 +4,7 @@
 \* Guards: rust/crates/baukit-http/src/precondition.rs
 \* Mutant: models/ClientSyncBase/ClientSyncBase.tla: `sentBase = rev` -> `sentBase <= rev`
 \* Mutant: models/ClientSyncBase/ClientSyncBase.tla: `held' = Max(held, page)` -> `held' = held`
-\* Synced: 245c39dd15b9d8f6d448ee4cb26c564d314c3cd7
+\* Synced: da79c1c4bd9efd4fab3c461fb29d341416ae0527
 (* One device and one row. Other writers change the row at the server. The
    device sends one edit at a time and names the revision it was made on. The
    server takes the edit only when the row still has that revision. Otherwise
@@ -146,6 +146,7 @@ Settle(answer, both) ==
     /\ UNCHANGED <<rev, others, got, made, saw, replaced, page, cursor, overwrote>>
 
 \* One pull runs at a time, so a new page takes the place of one that got lost.
+\* trace: not observed (the write queue has no pull pages)
 Fetch ==
     /\ rev > 0
     /\ page' = rev
@@ -155,6 +156,7 @@ Fetch ==
 \* While an edit waits, the page changes neither the screen nor the base. The device
 \* stores the version beside them, because the cursor moves past it. The same page can
 \* come again.
+\* trace: not observed (the write queue has no pull pages)
 ApplyPage ==
     /\ page # 0
     /\ page' \in {page, 0}
