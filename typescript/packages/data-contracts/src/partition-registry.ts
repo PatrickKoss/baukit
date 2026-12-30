@@ -23,7 +23,11 @@ import {
   type PartitionOwner,
   type RefusedOwner,
 } from './partition-owner.js';
-import { restoreRegistryEntry, type RegistryEntry } from './registry-document.js';
+import {
+  isMissingAfterRepair,
+  restoreRegistryEntry,
+  type RegistryEntry,
+} from './registry-document.js';
 import { repairDamagedRegistry, type DamagedRegistryRepair } from './registry-repair.js';
 import { limited } from './storage-limit.js';
 import type {
@@ -84,13 +88,16 @@ export class PartitionRegistry {
 
   /**
    * After a repair, an account that is not in the registry can still have a partition. Gives it an entry before
-   * its deletion, so the deletion finds the data and a later start can finish it.
+   * its deletion, so the deletion finds the data and a later start can finish it. Returns whether it did.
+   * Callers mark a listed account first, because the mark must not wait for the digest of the store name.
    */
-  private async restore(subject: string, refused?: PartitionOwner): Promise<void> {
+  private async restore(subject: string, refused?: PartitionOwner): Promise<boolean> {
     const { namespace, registry, repairDamagedRegistry: repair } = this.options;
-    if (repair === undefined) return;
+    if (repair === undefined) return false;
+    if (!(await limited(isMissingAfterRepair(registry, namespace, subject)))) return false;
     const entry = await this.derivedEntry(subject, refused);
     await limited(restoreRegistryEntry(registry, namespace, entry));
+    return true;
   }
 
   /** The store of a subject that signs in. Gives it an entry, or asks the product's resolver. */
@@ -255,9 +262,15 @@ export class PartitionRegistry {
     return reports;
   }
 
+  /** Marks a listed account at the call, before a running transition ends. */
+  public reportErased(subject: string): Promise<void> {
+    return limited(recordScopedPersistenceErasure({ ...this.options, subject }));
+  }
+
+  /** Marks the account as part of its deletion. Callers serialize it, because it can add an entry. */
   public async markErased(subject: string): Promise<void> {
-    await this.restore(subject);
-    await limited(recordScopedPersistenceErasure({ ...this.options, subject }));
+    await this.reportErased(subject);
+    if (await this.restore(subject)) await this.reportErased(subject);
   }
 
   /** Stores a report at its call. Returns the subjects that it proves erased. */
@@ -269,7 +282,6 @@ export class PartitionRegistry {
     const owner = await ownerOfAccount(account, this.options);
     await confirming;
     if (owner === undefined) return [];
-    if (profileId !== undefined) await this.restore(profileId, owner);
     const refused = { owner, profileId };
     return limited(recordOwnerReport({ ...this.options, refused, confirmed, isSelected }));
   }
@@ -284,13 +296,14 @@ export class PartitionRegistry {
     if (owner === undefined) return { outcome: 'not-found', erased: [] };
     if (profileId !== undefined) {
       this.unmarked.add(erased);
-      await this.restore(profileId, owner);
     }
     const refused = { owner, profileId };
     const { confirmed } = this;
-    const marked = await limited(
-      recordOwnerErasure({ ...this.options, refused, confirmed, isSelected }),
-    );
+    const record = () =>
+      limited(recordOwnerErasure({ ...this.options, refused, confirmed, isSelected }));
+    const found = await record();
+    const isRestored = profileId !== undefined && (await this.restore(profileId, owner));
+    const marked = isRestored ? await record() : found;
     if (profileId === undefined) return marked;
     if (!(marked.isSelected ?? isSelected(profileId))) this.unmarked.delete(erased);
     else if (marked.isSelected === undefined) return { ...marked, outcome: 'waits-for-close' };

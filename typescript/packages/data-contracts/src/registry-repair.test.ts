@@ -266,6 +266,28 @@ describe('what the repair leaves alone', () => {
     expect(report).not.toHaveBeenCalled();
   });
 
+  it('marks a deletion before anything slow, so it never lands after the next sign-in', async () => {
+    const { start, registry } = await deviceWithTwoAccounts();
+    const { options } = repairing();
+    let isStuck = false;
+    const app = start({
+      ...options,
+      digest: (value) =>
+        isStuck
+          ? new Promise<never>(() => undefined)
+          : Promise.resolve(value.length.toString(16).padStart(64, '0')),
+      erase: () => new Promise<never>(() => undefined),
+    });
+    await app.selectSubject('profile-c');
+    isStuck = true;
+
+    void app.handleProfileErased('profile-c');
+
+    await vi.waitFor(async () => {
+      expect(await registry.read()).toContain('"erasing":true');
+    });
+  });
+
   it('retries after a read that failed', async () => {
     const { start, registry, left } = await deviceWithTwoAccounts();
     const { report, options } = repairing();

@@ -203,7 +203,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     const erase = this.options.erase;
     if (erase !== undefined) {
       void ignoreFailure(
-        this.registry.markErased(subject),
+        this.registry.reportErased(subject),
         'the deletion marks the partition again and reports the error',
       );
     }

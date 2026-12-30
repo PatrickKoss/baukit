@@ -198,6 +198,20 @@ function findRegistryEntry(
   return findNamespace(registry, namespace)?.subjects.find((entry) => entry.subject === subject);
 }
 
+/** Whether a registry that replaced a damaged one does not name the account. */
+export function isMissingAfterRepair(
+  store: ScopedPersistenceRegistryStore,
+  namespaceName: string,
+  subject: string,
+): Promise<boolean> {
+  return withRegistryLock(store, () =>
+    updateRegistry(store, (document) => {
+      const isKnown = findRegistryEntry(document, namespaceName, subject) !== undefined;
+      return { result: document.rebuilt === true && !isKnown, changed: false };
+    }),
+  );
+}
+
 /** Adds `entry` to a registry that replaced a damaged one and does not name the account. */
 export function restoreRegistryEntry(
   store: ScopedPersistenceRegistryStore,
