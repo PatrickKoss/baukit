@@ -325,7 +325,7 @@ class StoppedShardTest(unittest.TestCase):
         stopped.set()
         tested = mutants.CargoRun("rust", "store", "shard-1", Path("store"), [])
         shard = mutants.ShardRun(mutants.Shard(1, mutants.NIGHT_SHARDS), [tested], statuses=[0])
-        shard.test(mock.Mock(spec=mutants.SharedPostgres), None, stopped)
+        shard.test(mock.Mock(spec=mutants.SharedServers), None, stopped)
         with contextlib.redirect_stdout(io.StringIO()) as output:
             shard.report()
         self.assertIn("was cut off and does not count as covered", output.getvalue())
@@ -346,7 +346,7 @@ class StoppedShardTest(unittest.TestCase):
                 for name in ("run_with_every_feature", "test_missed_against_workspace")
             }
             with self.subTest(stopped_in=stopped_in), mock.patch.multiple(mutants, **fakes):
-                shard.test(mock.Mock(spec=mutants.SharedPostgres), None, stopped)
+                shard.test(mock.Mock(spec=mutants.SharedServers), None, stopped)
                 self.assertFalse(shard.covered)
 
 

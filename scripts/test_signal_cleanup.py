@@ -74,9 +74,10 @@ def cli_tests(sandbox: Sandbox) -> list[str]:
     return ["sh", "scripts/cli-tests.sh"]
 
 
-def shared_postgres(sandbox: Sandbox) -> list[str]:
-    sandbox.copy("scripts/shared-postgres.sh", "scripts/nextest-postgres.sh")
-    return ["sh", "scripts/shared-postgres.sh", "one"]
+def shared_server(sandbox: Sandbox) -> list[str]:
+    servers = ("nextest-postgres", "nextest-keycloak")
+    sandbox.copy("scripts/shared-server.sh", *(f"scripts/{name}.sh" for name in servers))
+    return ["sh", "scripts/shared-server.sh", "postgres", "one"]
 
 
 def generated_fixture_gate(sandbox: Sandbox) -> list[str]:
@@ -187,7 +188,7 @@ def platform_images(sandbox: Sandbox) -> list[str]:
 SCRIPTS: dict[str, Script] = {
     "rust-tests.sh": rust_tests,
     "cli-tests.sh": cli_tests,
-    "shared-postgres.sh": shared_postgres,
+    "shared-server.sh": shared_server,
     "generated-fixture-gate.sh": generated_fixture_gate,
     "keycloak-browser.sh": keycloak_browser,
     "schemathesis-nightly.sh": schemathesis,
