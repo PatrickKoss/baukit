@@ -6,8 +6,6 @@ import type { ThemePreference } from './app-preferences';
 import { defaultAppearance } from './settings/appearance';
 import { AppThemeProvider, useTheme } from './theme';
 
-jest.unmock('react-native/Libraries/Utilities/useColorScheme');
-
 type Look = 'light' | 'dark';
 
 function nativeLook(device: Look) {
