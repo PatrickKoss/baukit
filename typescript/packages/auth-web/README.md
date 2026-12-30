@@ -346,12 +346,29 @@ auth.subscribeFailure((failure) => {
 });
 ```
 
-Each distinct failure arrives once. A missing network, a time limit, a 401, 408, 425, 429 or 5xx, a used code, an
-HTML page or an empty answer in place of JSON and a sign-out are never told. The name says what happened, such as
-`OidcError discovery_failed 404` or `ClerkError api_response_error 400 host_invalid`. A 404 page in HTML looks
-like the page of a firewall, so check a new issuer once by hand. The error also holds stack frames without the query of an
-address, but not the message of the provider. Subscribe before the first call, because an earlier failure is told
-only when it happens again.
+Each distinct failure arrives once. A missing network, a time limit, a 408, 425, 429 or 5xx, an HTML page or an
+empty answer with the status 200 and the end of a session are never told. The name says what happened, such as
+`OidcError discovery_failed 404` or `ClerkError api_response_error 400 host_invalid`. The error also holds stack
+frames without the query of an address, but not the message of the provider. Subscribe before the first call,
+because an earlier failure is told only when it happens again.
+
+- `not_json` at the end, as in `OidcError refresh_failed 403 not_json`, means that the 4xx came with an HTML page
+  or without a body. A proxy, a firewall or a wrong path answers like that, not the backend or the provider.
+- `OidcError token_exchange_failed 400` means that the backend or the provider refused the code. A single report is
+  mostly a code that got too old. Many of them point to a redirect URI that the backend does not allow.
+- `OidcError refresh_failed 401` and `OidcError logout_failed 401` mean that the 401 has neither the code
+  `session_expired` nor `profile_erased`, so something in front of the session routes sent it. A refresh still
+  signs the browser out.
+
+The vendor SDKs hide some failures, and these are not told:
+
+- AuthKit ends the session on every refused refresh that is not a 408, 429, 500, 502, 503 or 504, also on the 403
+  of a firewall. It passes on neither the status nor the answer, so `WorkOsWebClient` signs out with
+  `refresh_rejected` as if WorkOS had refused the session. It does not say either why it could not redeem a code.
+- Clerk's SDK hides why its first load failed, unless Clerk itself refused it with a 4xx. The client gets the reason
+  at its next attempt, and tells about it then. When the browser still has Clerk's session cookie, the SDK goes on with it and
+  there is no next attempt. An HTML page in place of Clerk's answer is never told, because the SDK leaves out
+  its status.
 
 ### `OidcClient`
 

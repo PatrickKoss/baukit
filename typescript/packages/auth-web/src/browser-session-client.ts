@@ -82,8 +82,9 @@ export class BrowserSessionClient {
   private clearings = 0;
   private readonly failures = new FailureReports();
   /**
-   * Tells once about each distinct answer of the wrong shape that ended a refresh, a code exchange or the
-   * provider discovery. A missing network, an outage, an HTML page and a sign-out are never told.
+   * Tells once about each distinct answer of the wrong shape and each 4xx that ended a refresh, a code
+   * exchange, a sign-out or the provider discovery. A missing network, an outage, an HTML page with the status
+   * 200 and the end of a session are never told.
    */
   public readonly subscribeFailure = this.failures.subscribe;
 
@@ -94,7 +95,7 @@ export class BrowserSessionClient {
     this.oidc = new OidcClient(config, environment, this.failures);
     this.environment = environment;
     this.providerSignOut = new ProviderSignOut(this.oidc, environment, config);
-    this.backend = new SessionBackend(config.apiBaseUrl, environment.fetch, this.failures.report);
+    this.backend = new SessionBackend(config.apiBaseUrl, environment.fetch, this.failures);
     this.refreshLeewayMs = refreshLeewayMs(config.refreshLeewaySeconds);
     const prefix = this.oidc.storageKeyPrefix;
     this.record = new SessionRecord(environment.localStorage, prefix);

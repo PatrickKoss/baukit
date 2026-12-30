@@ -32,10 +32,24 @@ export async function readIssuedSession(response: Response): Promise<IssuedSessi
 /** Why the backend refused to renew a session. */
 export type SessionEnd = 'refresh_rejected' | 'profile_erased';
 
-/** A 401 ends the session whatever its body says. */
-export async function readSessionEnd(response: Response): Promise<SessionEnd> {
-  const error = parseApiErrorEnvelope(await readJson(response), response.status);
-  return error?.code === 'profile_erased' ? 'profile_erased' : 'refresh_rejected';
+export interface Unauthorized {
+  /** A 401 ends the session whatever its body says. */
+  readonly reason: SessionEnd;
+  /** Set when the answer names no end of a session, as that of a proxy in front of the backend. */
+  readonly foreign?: { readonly cause?: SyntaxError };
+}
+
+export async function readUnauthorized(response: Response): Promise<Unauthorized> {
+  const reason = 'refresh_rejected';
+  let body: unknown;
+  try {
+    body = await withTimeLimit(response.json(), BODY_TIMEOUT_MS);
+  } catch (error) {
+    return error instanceof SyntaxError ? { reason, foreign: { cause: notJson() } } : { reason };
+  }
+  const code = parseApiErrorEnvelope(body, response.status)?.code;
+  if (code === 'profile_erased') return { reason: code };
+  return code === 'session_expired' ? { reason } : { reason, foreign: {} };
 }
 
 export interface ExchangedSession extends IssuedSession {
