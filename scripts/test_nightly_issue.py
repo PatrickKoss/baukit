@@ -65,7 +65,9 @@ class NightlyWorkflowTests(unittest.TestCase):
         crash_needs = jobs[CRASH_JOB]["needs"]
         self.assertEqual(set(fuzz_jobs.split(",")), {crash_needs, jobs[crash_needs]["needs"]})
         self.assertIn("reported", jobs[CRASH_JOB]["outputs"])
-        self.assertIn("--crash-artifact-prefix fuzz-crash-shard-", jobs[CRASH_JOB]["steps"][-1]["run"])
+        self.assertIn(
+            "--crash-artifact-prefix fuzz-crash-shard-", jobs[CRASH_JOB]["steps"][-1]["run"]
+        )
 
 
 if __name__ == "__main__":

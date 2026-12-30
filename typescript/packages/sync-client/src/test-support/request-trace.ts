@@ -111,6 +111,7 @@ export class RequestTrace {
     this.lines.push([{ node, event, args, state }]);
   }
 
+  /** Emits the run to a `TraceSink` from `@baukit/trace-validation`. */
   write(sink: SyncConformanceTraceSink): void {
     for (const line of this.lines.flat()) sink.emit({ model: MODEL, ...line });
     sink.finish();

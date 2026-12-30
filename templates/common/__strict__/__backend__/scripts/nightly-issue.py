@@ -10,8 +10,8 @@ They open no second issue when REPORTER succeeded.
 import argparse
 import json
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 from process_runner import run_process
 
@@ -42,8 +42,7 @@ def open_issue(title: str = TITLE) -> str | None:
     matches = [
         issue
         for issue in json.loads(listed)
-        if issue["title"] == title
-        and (issue.get("author") or {}).get("login") in BOT_AUTHORS
+        if issue["title"] == title and (issue.get("author") or {}).get("login") in BOT_AUTHORS
     ]
     if not matches:
         return None

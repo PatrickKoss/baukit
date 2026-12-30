@@ -145,8 +145,20 @@ class NightlyIssueTest(unittest.TestCase):
 
     def test_updates_oldest_open_bot_issue_without_using_broken_app_filter(self) -> None:
         existing = [
-            {"number": 122, "title": TITLE, "state": "open", "author": "app/github-actions", "texts": ["second"]},
-            {"number": 119, "title": TITLE, "state": "open", "author": "app/github-actions", "texts": ["first"]},
+            {
+                "number": 122,
+                "title": TITLE,
+                "state": "open",
+                "author": "app/github-actions",
+                "texts": ["second"],
+            },
+            {
+                "number": 119,
+                "title": TITLE,
+                "state": "open",
+                "author": "app/github-actions",
+                "texts": ["first"],
+            },
         ]
         self.state.write_text(json.dumps(existing))
         self.run_night(proofs="failure")
