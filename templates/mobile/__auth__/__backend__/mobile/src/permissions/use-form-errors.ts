@@ -11,6 +11,8 @@ export interface FormErrors {
   /** The search for objects, to correct a refused choice with. */
   readonly searchInput: InputRef;
   readonly errorOf: (field: PermissionField, text: string) => string | undefined;
+  /** Whether the API refused the field in the last request. */
+  readonly isRefused: (field: PermissionField) => boolean;
   /** Marks `invalid` and focuses the first of these fields that has an input. */
   readonly mark: (invalid: readonly PermissionField[]) => void;
 }
@@ -32,6 +34,7 @@ export function useFormErrors(
     searchInput,
     errorOf: (field, text) =>
       invalid.includes(field) || refused.includes(field) ? text : undefined,
+    isRefused: (field) => refused.includes(field),
     mark: (fields) => {
       setInvalid(fields);
       const all: typeof inputs = { ...inputs, ...limitInputs, resources: searchInput };
