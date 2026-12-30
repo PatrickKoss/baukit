@@ -101,13 +101,15 @@ HOST_KEYS = frozenset(
 )
 DEFAULT_SLICE = "agents.slice"
 SAFE_SLICE = re.compile(r"[A-Za-z0-9_]+(-[A-Za-z0-9_]+)*\.slice")
-# These need an emulator or this host's Docker images, or they leave files that later steps read.
+# These need the Android SDK, an emulator or this host's Docker images, or they leave files that
+# later steps read.
 LOCAL_STEPS = frozenset(
     {
         "android-build",
         "android-boot",
         "android-e2e",
         "images",
+        "native-unit",
         "web-install",
         "web-build",
         "mobile-install",
