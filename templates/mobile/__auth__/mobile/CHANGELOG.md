@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+{% if context.pwa and not context.web %}### Added
+
+- Telemetry gets each distinct failure once that the sign-in client of the web build hides behind its retries.
+
+{% endif %}### Fixed
+
+{% if context.backend %}- The account pages keep a text field and its button above the keyboard, also while the field grows.
+{% endif %}- The start of local data has its own texts for a damaged account list and for a deletion that did not finish.
+
 ## [0.54.0] - 2026-12-31
 
 ### Added

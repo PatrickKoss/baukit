@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- Telemetry gets each distinct failure once that the sign-in client hides behind its retries. It holds no message of the provider, and a missing network or a sign-out is not reported.
+
+### Fixed
+
+- A browser that heard nothing of an account deletion deletes its local data at the next start.
+- The start of local data has its own texts for a damaged account list and for a deletion that did not finish.
+
 ## [0.54.0] - 2026-12-31
 
 ### Added

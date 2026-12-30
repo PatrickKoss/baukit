@@ -4,6 +4,10 @@ All notable changes to `baukit-resilience` are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- `StaleCache` docs state what waiting callers get when a fetch fails: with `failure_cooldown` they get `StaleCacheError::CoolingDown`, without it they fetch one after another, and if the fetching caller is dropped a waiting caller fetches.
+
 ## [0.54.0] - 2026-12-31
 
 ## [0.53.0] - 2026-12-29

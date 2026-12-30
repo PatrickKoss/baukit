@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Breaking
+
+- `ScopedPersistenceRegistryStore.withLock` is required.
+- The storage passed to `WebStorageScopedPersistenceRegistryStore` also needs `removeItem`. `localStorage` has it.
+
+### Added
+
+- `KeyValueScopedPersistenceRegistryStore` over any storage with `get`, `set` and `delete`, `repairDamagedRegistry` (`DamagedRegistryRepair`), `replaceDamaged` (`ReplaceDamagedResult`) with the `deleteDamagedStore` hook, and optional `dropAside` on `ScopedPersistenceRegistryStore`.
+
+### Changed
+
+- A damaged registry reports `registry-damaged` instead of `identity-mismatch`. Failed erasures report `unfinished-erasure-failed` or `account-erasure-failed` with the subject.
+
+### Fixed
+
+- An account that stays open for more than 30 days is no longer purged as unused.
+- The `<key>.damaged` copy of a damaged account list is deleted on the next account deletion on the device, or by `purgeSignedOutPartitions` once the repair is older than `unusedForMs`. A failed deletion goes to `repairDamagedRegistry.report` and the next purge retries it.
+
 ## 0.54.0
 
 ### Breaking

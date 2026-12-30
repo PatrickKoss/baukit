@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- A session renewal refused with `profile_erased` (read from the backend error envelope) reports the erased account in `erased`. `BrowserSessionClient.onOtherProfileErased` notifies a page that closed too early on the next start.
+- `subscribeFailure(listener)` on the OIDC, Clerk and WorkOS clients reports each distinct failure once that a retry hides and that neither the network nor a sign-out explains. The report holds names, codes, a status and stack frames, never a message or a token.
+
 ## 0.54.0
 
 ### Added

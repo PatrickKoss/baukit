@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- Failure reports come from `@baukit/api-runtime`; the public names stay the same.
+
+### Fixed
+
+- A Clerk session with status `pending` no longer counts as signed in. A bound or stored person stays, `accessToken()` rejects with a retryable `refresh_failed`, and the client recovers once the session is active.
+
 ## 0.54.0
 
 ### Added

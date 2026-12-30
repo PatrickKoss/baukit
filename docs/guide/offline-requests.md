@@ -69,6 +69,9 @@ React Native has no `crypto.randomUUID`. Pass `keyFactory: randomUUID` from `exp
 `add` rejects with the `StorageError` code `storage_quota_exceeded` when the device has no space left. Nothing is
 stored then, so keep the form open.
 
+It rejects with `request_body_invalid` when `decode` does not accept the body or the body is no JSON, which is a
+fault in your code. It rejects with `request_queue_unreadable` when the list itself cannot be read, see below.
+
 ## Two ways to be sure
 
 A key is good for a limited time. After it the queue must learn in another way whether the server has done the

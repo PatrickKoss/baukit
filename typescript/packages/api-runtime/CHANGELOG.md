@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- `ApiRequestInit.expectedAccount` (`ExpectedAccount`) binds a stored request to one account and fails with `account_changed` if the session or token belongs to another account. `requestsSent(error)` reports how many send attempts were made before the error.
+- `@baukit/api-runtime/failure-reports` exports `FailureReports` and `notJson` for custom sign-in clients.
+
 ## 0.54.0
 
 ### Breaking
