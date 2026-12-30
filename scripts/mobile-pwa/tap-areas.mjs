@@ -90,22 +90,26 @@ async function openActivity(page) {
 
 /** React Native presses a control in a browser with Enter only, unless the app adds Space. */
 async function pressKeys(page, role, name) {
-  const control = page.getByRole(role, { name });
+  const control = page.getByRole(role, { name, exact: true });
   let checked = await control.isChecked();
   for (const key of ['Space', 'Enter']) {
     await control.press(key);
     checked = !checked;
-    await page.getByRole(role, { name, checked }).waitFor({ timeout: STEP_TIMEOUT_MS });
+    await page
+      .getByRole(role, { name, exact: true, checked })
+      .waitFor({ timeout: STEP_TIMEOUT_MS });
   }
 }
 
 /** The page of add-switch-page.mjs. A click on the label and one on the switch each toggle once. */
 async function openSwitches(page) {
-  const row = page.getByRole('switch', { name: 'Summary' });
+  const row = page.getByRole('switch', { name: 'Summary', exact: true });
   const state = async (checked) =>
-    page.getByRole('switch', { name: 'Summary', checked }).waitFor({ timeout: STEP_TIMEOUT_MS });
+    page
+      .getByRole('switch', { name: 'Summary', exact: true, checked })
+      .waitFor({ timeout: STEP_TIMEOUT_MS });
   await state(false);
-  await row.getByText('Summary').click();
+  await row.getByText('Summary', { exact: true }).click();
   await state(true);
   const { width, height } = await row.boundingBox();
   await row.click({ position: { x: width - 10, y: height / 2 } });
