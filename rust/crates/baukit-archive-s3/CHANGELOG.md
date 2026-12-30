@@ -4,6 +4,8 @@ All notable changes to `baukit-archive-s3` are documented here.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
 ### Added
 
 - First release. `S3ArchiveStore` implements `ArchiveStore` for S3-compatible object stores and sends every request through `baukit-egress` (`ARCHIVE_DESTINATION`).

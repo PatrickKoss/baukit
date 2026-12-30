@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
 {% if context.web %}- `web/scripts/image-smoke.sh` removes the volumes of its containers too.
 {% endif %}{% if context.quality_strict and context.mobile %}- The gate removes the volumes of the emulator containers too.
 {% endif %}{% if context.mobile %}- `mobile/scripts/qa/android.sh` runs Android QA on `google` (default) or `apksim` (Docker container without KVM or the Android SDK, built with `android-apksim-image.sh build`). With `apksim`, `make e2e-android` also runs `google-only` Maestro flows on a Google emulator, and `test_android.py` requires a reason comment on every `google-only` tag.

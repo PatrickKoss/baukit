@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
 ### Breaking
 
 - The default cache probe `rustc-nightly` is removed from the gate settings check; remove `rustc-nightly` from `[quality.cache.steps]` or probe lists unless defined under `[quality.cache.probes]`.

@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+## 0.54.0
+
 ### Added
 
 - `@baukit/a11y-core/native` exports `SwitchRow`, a setting row with role `switch` that is at least 44 points high (48 on Android). Screen readers see one control with label, state, disabled, busy and an optional hint.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.54.0 train.
 
 ## 0.53.0
 

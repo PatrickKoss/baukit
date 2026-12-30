@@ -4,6 +4,8 @@ All notable changes to `baukit-credential-vault` are documented here.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
 ### Added
 
 - `RecordKey` generates and restores a random 32-byte AES-256 key for the records of one owner and builds a `CredentialCipher` with `RecordKey::VERSION`. The key has no `Debug` implementation and zeroizes its bytes on drop.

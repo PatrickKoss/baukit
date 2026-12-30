@@ -4,6 +4,8 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
 ### Changed
 
 - `next_revision` and `current_revision_for_update` take a `&mut PgConnection`, so a port that lends only its connection can call them. A `&mut Transaction` still works.

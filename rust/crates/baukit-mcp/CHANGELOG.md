@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
 ### Breaking
 
 - `ScopedTool` has the required fields `asks_first` and `selects`. Tools without `selects` are hidden from and closed to a credential limited to chosen objects.

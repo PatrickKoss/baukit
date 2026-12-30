@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.54.0] - 2026-12-31
+
 ### Added
 
 - A page whose query holds a one-time code opens again after sign-in when the parameter is named in `SIGN_IN_SECRETS` and read with `useHeldParams`.

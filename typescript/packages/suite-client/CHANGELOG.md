@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.54.0
+
 ### Breaking
 
 - `SuiteErrorCode` includes `unavailable`.
@@ -15,6 +17,18 @@
 ### Fixed
 
 - German suite messages use `EP` instead of `XP`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.54.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.54.0
+  - @baukit/integrations-client@0.54.0
+  - @baukit/localization-core@0.54.0
+  - @baukit/type-guards@0.54.0
 
 ## 0.53.0
 

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
 ### Added
 
 - The OpenTelemetry collector counts calls between workloads before tail sampling as `traces_service_graph_request_total{client, server, connection_type, failed}` on port 8889, with a `service-graph` PodMonitor and matching network policies. `validate.sh` checks that the collector version was reviewed for the `service_graph` connector.

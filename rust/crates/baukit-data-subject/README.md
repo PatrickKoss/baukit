@@ -8,7 +8,7 @@ add [consent records](#consent-records) and the [activity feed](#activity) of a 
 
 ```toml
 [dependencies]
-baukit-data-subject = { version = "0.53", default-features = false }
+baukit-data-subject = { version = "0.54", default-features = false }
 serde_json = "1"
 ```
 

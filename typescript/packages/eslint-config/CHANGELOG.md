@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.54.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.54.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/ui-tokens@0.54.0
+
 ## 0.53.0
 
 ### Added

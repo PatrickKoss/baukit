@@ -4,6 +4,8 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
 ### Breaking
 
 - `ActivityEntry` and `NewActivity` have the field `decision: Option<ActivityDecision>`, recording the owner's answer to an agent that had to ask first. Activity events are now version 3, and `0003_baukit_activity_decisions.sql` adds the column.

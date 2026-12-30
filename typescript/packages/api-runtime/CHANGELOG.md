@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.54.0
+
 ### Breaking
 
 - With `sessionSubject`, an API answer that arrives after another account signed in rejects with `account_changed`, whether it succeeded or failed, including a later body read through the response or its clone. A failed answer is attached as `cause`.
@@ -21,6 +23,17 @@
 ### Fixed
 
 - The permissions client sends changes to API tokens and agent grants while network failures hold the origin. Lists stay held unless the caller passes `passNetworkHold`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.54.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.54.0
+  - @baukit/localization-core@0.54.0
+  - @baukit/type-guards@0.54.0
 
 ## 0.53.0
 

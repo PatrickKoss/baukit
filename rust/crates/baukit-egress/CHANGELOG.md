@@ -4,6 +4,8 @@ All notable changes to `baukit-egress` are documented here.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
 ### Added
 
 - `UnguardedCalls` counts calls of a library that opens its own connection, such as an SMTP client, in `egress_requests_total`.

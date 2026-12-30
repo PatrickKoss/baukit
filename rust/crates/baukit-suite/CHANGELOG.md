@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
 ### Breaking
 
 - `SuiteLinkStore` has the required method `begin_system_transaction` for calls without an account session.

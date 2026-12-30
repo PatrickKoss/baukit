@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
 ### Breaking
 
 - `PostgresConsentStore::record` fails outside `with_write_fence` and `with_system_writes`, so consent routes mounted outside the write fence answer 500.

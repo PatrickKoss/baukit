@@ -2,9 +2,22 @@
 
 ## Unreleased
 
+## 0.54.0
+
 ### Added
 
 - `freshLogin` on login options asks the identity provider for a new sign-in even when a session is open.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.54.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/api-runtime@0.54.0
+  - @baukit/async@0.54.0
+  - @baukit/type-guards@0.54.0
 
 ## 0.53.0
 

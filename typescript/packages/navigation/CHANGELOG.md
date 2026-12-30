@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.54.0
+
 ### Added
 
 - A `memory` route can set `opensAt` so the web build opens that page after sign-in.
@@ -10,6 +12,16 @@
 ### Fixed
 
 - In a web build, the dialog around an opened menu of `@baukit/navigation/native` has the name of the menu. Before, a screen reader found a dialog without a name.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.54.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/a11y-core@0.54.0
+  - @baukit/ui-tokens@0.54.0
 
 ## 0.53.0
 

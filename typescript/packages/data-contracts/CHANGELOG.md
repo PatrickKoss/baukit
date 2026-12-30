@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.54.0
+
 ### Breaking
 
 - `ProfileErasureMarkerStore` replaces `mark(subject)` and `isMarked` with `mark(subject, stage)` and `stageOf(subject)`, where stage is `'asked'` or `'confirmed'` (an old mark reads as `'asked'`). Local data is deleted only after the server confirms the erasure.
@@ -14,6 +16,16 @@
 ### Fixed
 
 - `StoredProfileErasureMarkers` writes the marks of one account one after another, so a concurrent `'asked'` mark no longer replaces `'confirmed'`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.54.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/api-runtime@0.54.0
+  - @baukit/async@0.54.0
 
 ## 0.53.0
 

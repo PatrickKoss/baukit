@@ -4,6 +4,8 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
 ### Breaking
 
 - `ApiToken`, `ClientGrant`, `NewApiToken` and `ClientGrantChange` have the fields `write_limit_per_day`, `spend_limit_per_day`, `ask_first` and `resources`.

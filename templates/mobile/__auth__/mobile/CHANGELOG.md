@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.54.0] - 2026-12-31
+
 ### Added
 
 - A `memory` route can set `opensAt` so the Expo web build opens that page after sign-in and `useHeldParams` returns the one-time code.

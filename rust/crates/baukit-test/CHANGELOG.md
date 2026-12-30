@@ -4,6 +4,8 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
 ### Added
 
 - `InMemoryCredentialUsage` (with `reserve_spend`, `return_spend`, `writes`, `spent` and `SpendRefusal`), `InMemoryPendingActionStore` and `InMemorySelectableObjects`. The in-memory token and grant fakes store daily limits and chosen objects.
