@@ -954,11 +954,8 @@ fn strict_generation_is_capability_driven_and_matches_golden_tree() -> anyhow::R
             backend
         );
         assert_eq!(workflow.contains("playwright install --with-deps"), web);
-        assert_eq!(
-            workflow
-                .contains("actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1"),
-            mobile
-        );
+        assert_eq!(workflow.contains("run: bash scripts/ci-java.sh"), mobile);
+        assert_eq!(root.join("scripts/ci-java.sh").is_file(), mobile);
     }
 
     let parent = tempfile::tempdir()?;
