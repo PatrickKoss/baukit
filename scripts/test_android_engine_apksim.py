@@ -179,7 +179,7 @@ class ApksimEngineTests(unittest.TestCase):
 
     def test_start_runs_the_app_beside_the_services_and_logs_prints_its_output(self):
         output = self.passes("start")
-        self.assertIn("qa: Android engine apksim 0.109.0", output)
+        self.assertIn("qa: Android engine apksim 0.110.0", output)
         self.assertEqual(self.product.events.read_text().splitlines(), ["services start", "build"])
         device = self.device()
         self.assertEqual(self.passes("logs", device), "I MainActivity: first frame\n")
@@ -284,7 +284,7 @@ class ApksimEngineTests(unittest.TestCase):
         result = self.run_engine("install", DOCKER_FAILURE="no-frame")
         self.assertEqual(result.returncode, 1)
         self.assertIn("I MainActivity: first frame", result.stderr)
-        self.assertIn("the app drew no first frame on apksim 0.109.0", result.stderr)
+        self.assertIn("the app drew no first frame on apksim 0.110.0", result.stderr)
 
     def test_install_without_a_build_needs_the_apk(self):
         self.passes("boot")

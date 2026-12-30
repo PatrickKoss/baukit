@@ -200,4 +200,4 @@ falco = "falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f
 # the tool installer does not unpack, so it runs as an image.
 k6 = "grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276"
 # The Android engine apksim of the mobile templates. apksim.Dockerfile holds the same pin.
-apksim = "ghcr.io/aglose/apksim:0.109.0@sha256:ad9f0f5b9ed614f973fedb362cb98e87bb9efb13c47a89011eb89847084b6997"
+apksim = "ghcr.io/aglose/apksim:0.110.0@sha256:3b92eacab2dbd4b9d294a0a6756246b9cb4fc6ac6c8d68b1452de031f29d7799"
