@@ -76,7 +76,9 @@ export class CacheLock {
   }
 }
 
-async function takeNumbered(settings: CacheLockSettings): Promise<NumberedLockFile | 'again' | 'wait'> {
+async function takeNumbered(
+  settings: CacheLockSettings,
+): Promise<NumberedLockFile | 'again' | 'wait'> {
   const highest = Math.max(0, ...(await lockNumbers(settings.path)));
   if (highest > 0 && !(await isFree(`${settings.path}.${String(highest)}`, settings))) {
     return 'wait';
