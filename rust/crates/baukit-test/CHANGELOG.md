@@ -17,6 +17,7 @@ All notable changes to `baukit-test` are documented here.
 
 - `check_access_table` calls `AsksFirst` routes and lists them in `AccessTableReport.unasked`.
 - The job store conformance suite requires a new claim number per claim and refuses a released lease.
+- `StartContainer::start_container` pulls a missing image again, twice at most, when the registry answers 429 or 5xx or the connection drops.
 - `baukit-test` now depends on `baukit-audit`.
 - The suite fixture `error-codes.json` lists `unavailable`.
 

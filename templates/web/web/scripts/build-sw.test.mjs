@@ -65,13 +65,15 @@ test('an Expo worker build requires an export and checks the deployed artifact',
   await assert.rejects(buildWorker({ ...options, check: true }), /Worker artifact is stale/);
 });
 
-async function builtSite(t, enabled = true) {
-  const { webDirectory } = await fixture(t, enabled);
+async function builtSite(t) {
+  const { root, webDirectory } = await fixture(t, true);
+  await rm(join(root, 'baukit.toml'));
   const site = join(webDirectory, 'dist');
   await mkdir(join(site, 'assets'), { recursive: true });
   await mkdir(join(site, '_expo', 'static', 'js', 'web'), { recursive: true });
   await writeFile(join(site, 'index.html'), '<html></html>\n');
   await writeFile(join(site, 'sw.js'), 'startWorker();\n');
+  await writeFile(join(site, 'baukit-pwa-worker.js'), '');
   await writeFile(join(site, 'assets', 'app-1a.js'), '');
   await writeFile(join(site, 'assets', 'app-1a.js.map'), '');
   await writeFile(join(site, 'assets', 'app-1a.css'), '');
@@ -120,7 +122,8 @@ test('a second run changes nothing, and another build gets another id', async (t
 });
 
 test('a build without a worker or without PWA support gets no list', async (t) => {
-  const { options, readWorker } = await builtSite(t, false);
+  const { site, options, readWorker } = await builtSite(t);
+  await rm(join(site, 'baukit-pwa-worker.js'));
   await listBuildFiles(options);
   assert.equal(await readWorker(), 'startWorker();\n');
 

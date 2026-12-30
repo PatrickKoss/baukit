@@ -17,12 +17,12 @@ use baukit_telemetry::{
     DeploymentEnvironment, ExemplarRecorder, HTTP_DURATION_BUCKETS, ProcessKind, ServiceIdentity,
     testing::TraceCapture,
 };
+use baukit_test::StartContainer as _;
 use metrics_exporter_prometheus::{Matcher, PrometheusBuilder};
 use serde_json::Value;
 use testcontainers::{
     GenericImage, ImageExt as _,
     core::{IntoContainerPort as _, WaitFor},
-    runners::AsyncRunner as _,
 };
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
@@ -192,7 +192,7 @@ async fn prometheus_parses_the_openmetrics_scrape_and_keeps_the_trace_exemplar()
             "--enable-feature=exemplar-storage",
         ])
         .with_labels(baukit_test::container_labels())
-        .start()
+        .start_container()
         .await?;
     let prometheus = SocketAddr::from((
         Ipv4Addr::LOCALHOST,

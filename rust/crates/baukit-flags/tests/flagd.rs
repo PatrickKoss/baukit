@@ -3,10 +3,8 @@
 use std::time::{Duration, Instant};
 
 use baukit_flags::{ErrorCode, EvaluationContext, FlagPort, FlagdOfrep, Flags, Reason};
-use testcontainers::{
-    ContainerAsync, GenericImage, ImageExt as _, core::IntoContainerPort as _,
-    runners::AsyncRunner as _,
-};
+use baukit_test::StartContainer as _;
+use testcontainers::{ContainerAsync, GenericImage, ImageExt as _, core::IntoContainerPort as _};
 use url::Url;
 
 const FLAGD_IMAGE: &str = "ghcr.io/open-feature/flagd";
@@ -41,7 +39,7 @@ async fn start_flagd() -> Result<(ContainerAsync<GenericImage>, Flags), Box<dyn 
         .with_copy_to(FLAG_FILE, FLAGS.as_bytes().to_vec())
         .with_cmd(["start", "--uri", "file:/etc/flagd/flags.json"])
         .with_labels(baukit_test::container_labels())
-        .start()
+        .start_container()
         .await?;
     let host = container.get_host().await?;
     let port = container.get_host_port_ipv4(OFREP_PORT).await?;

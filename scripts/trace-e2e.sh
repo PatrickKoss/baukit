@@ -1003,7 +1003,13 @@ closing_events() {
       echo "ErasureSaga EraseCommit Inline"
       echo "JobLease Complete"
       ;;
-    refresh-cancel) echo "BffSessionFamily CommitStore Begin Replay" ;;
+    refresh-cancel)
+      if logged_in_order BffSessionFamily "CommitStore Begin GraceLapse"; then
+        echo "BffSessionFamily CommitStore Begin GraceLapse RecoverHead CommitStore"
+      else
+        echo "BffSessionFamily CommitStore Begin Replay"
+      fi
+      ;;
     two-workers | worker-kill) echo "JobLease Complete" ;;
     f05) echo "JobLease Claim Claim Complete" ;;
     delete-during-sync)

@@ -30,3 +30,4 @@ ENV PATH="/opt/maestro/bin:/opt/platform-tools:${PATH}" \
     MAESTRO_CLI_NO_ANALYTICS=1 \
     MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true \
     MAESTRO_OPTS="-Xmx768m -XX:ActiveProcessorCount=2 -Duser.home=/tmp"
+USER 65534:65534

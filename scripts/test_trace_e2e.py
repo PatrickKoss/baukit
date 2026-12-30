@@ -669,7 +669,8 @@ case "$*" in
     cd "$BAUKIT_TRACE_HOST_DIR"
     write_events JobLease "${FAKE_JOB_EVENTS:-Claim Claim Complete}" >database.ndjson
     mkdir -p BffSessionFamily
-    write_events BffSessionFamily "CommitStore Begin Replay" >BffSessionFamily/replay.ndjson
+    write_events BffSessionFamily "${FAKE_SESSION_EVENTS:-CommitStore Begin Replay}" \
+      >BffSessionFamily/refresh.ndjson
     exit "${FAKE_EXPORT_STATUS:-0}"
     ;;
 esac
@@ -920,6 +921,28 @@ class TraceE2eFixtureGateTest(unittest.TestCase):
         code, output = self.scenario(TRACED, accepted, 0, "fixture-gate", FAKE_LOST_PULLS="1")
         self.assertEqual(code, 3, output)
         self.assertRegex(output, r"result=no SyncPull trace holds Finish( Finish)* in this order")
+
+    def test_a_refresh_after_the_grace_window_ends_with_a_new_cookie(self) -> None:
+        dist = self.fixture / "web/dist"
+        dist.mkdir(parents=True)
+        (dist / "index.html").touch()
+        lapsed = "Begin IdpRefresh CommitStore Begin GraceLapse"
+        for events, expected in (
+            ("Begin IdpRefresh CommitStore Begin Replay", 0),
+            ("Begin IdpRefresh CommitStore Begin", 3),
+            (f"{lapsed} RecoverHead CommitStore", 0),
+            (f"{lapsed} RecoverHead", 3),
+            (lapsed, 3),
+        ):
+            with self.subTest(events=events):
+                code, output = self.scenario(
+                    TRACED,
+                    "ok out/BffSessionFamily/part-0.ndjson",
+                    0,
+                    "refresh-cancel",
+                    FAKE_SESSION_EVENTS=events,
+                )
+                self.assertEqual(code, expected, output)
 
     def test_the_browser_scenario_ends_with_a_line_of_every_lossy_trace(self) -> None:
         self.tools.replace("python3", STACK_PYTHON)
