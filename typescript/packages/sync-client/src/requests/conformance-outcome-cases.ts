@@ -11,9 +11,29 @@ import {
   rejection,
   scenario,
   signal,
+  type ConformanceApp,
   type ConformanceWorld,
   type Scenario,
 } from './conformance-world.js';
+
+function holdNextAnswer({ server }: ConformanceWorld) {
+  const [sending, answering] = [signal(), signal()];
+  server.next(async (commit) => {
+    sending.reach();
+    await answering.reached;
+    return commit();
+  });
+  return { sending, answering };
+}
+
+async function untilTwoRequests(app: ConformanceApp): Promise<void> {
+  const stored = signal();
+  const stop = app.queue.subscribe(() => {
+    if (app.requests().length > 1) stored.reach();
+  });
+  await stored.reached;
+  stop();
+}
 
 const texts = ({ server }: ConformanceWorld) => server.posts.map(({ text }) => text);
 
@@ -111,12 +131,7 @@ export const outcomeCases: readonly [string, Scenario][] = [
   }),
   scenario('stops waiting when the signal aborts, and the send goes on', async (world) => {
     const app = await world.openApp();
-    const [sending, answering] = [signal(), signal()];
-    world.server.next(async (commit) => {
-      sending.reach();
-      await answering.reached;
-      return commit();
-    });
+    const { sending, answering } = holdNextAnswer(world);
     const caller = new AbortController();
     const outcome = app.addAndSend('one', { signal: caller.signal });
     await sending.reached;
@@ -131,22 +146,13 @@ export const outcomeCases: readonly [string, Scenario][] = [
   }),
   scenario('tells the outcome of a request that an active run takes', async (world) => {
     const app = await world.openApp();
-    const [sending, answering] = [signal(), signal()];
-    world.server.next(async (commit) => {
-      sending.reach();
-      await answering.reached;
-      return commit();
-    });
+    const { sending, answering } = holdNextAnswer(world);
     await app.add('one');
     const run = app.run();
     await sending.reached;
-    const stored = signal();
-    const stop = app.queue.subscribe(() => {
-      if (app.requests().length > 1) stored.reach();
-    });
+    const both = untilTwoRequests(app);
     const outcome = app.addAndSend('two');
-    await stored.reached;
-    stop();
+    await both;
     answering.reach();
     const { id, ...rest } = await outcome;
     assertEqual(rest, { name: 'sent', result: { id } }, 'the outcome');
@@ -156,22 +162,13 @@ export const outcomeCases: readonly [string, Scenario][] = [
   }),
   scenario('does not send again what another queue takes', async (world) => {
     const [first, second] = await openTwo(world);
-    const [sending, answering] = [signal(), signal()];
-    world.server.next(async (commit) => {
-      sending.reach();
-      await answering.reached;
-      return commit();
-    });
+    const { sending, answering } = holdNextAnswer(world);
     await first.add('one');
     const run = first.run();
     await sending.reached;
-    const seen = signal();
-    const stop = first.queue.subscribe(() => {
-      if (first.requests().length > 1) seen.reach();
-    });
+    const both = untilTwoRequests(first);
     const outcome = second.addAndSend('two');
-    await seen.reached;
-    stop();
+    await both;
     answering.reach();
     await run;
     const { name, ...rest } = await outcome;
