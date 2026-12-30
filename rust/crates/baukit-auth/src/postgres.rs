@@ -36,9 +36,9 @@ const OWNER_LOCK_NAMESPACE: &str = "baukit_auth.api_tokens:";
 ///
 /// Grants are written in the same `INSERT` as the digest, so a token and its
 /// grants commit together or not at all. `touch_last_used` only moves
-/// `last_used_at` forward, so concurrent requests keep the latest use. It skips
-/// a row that another transaction holds, so a request never waits for the write
-/// of another request with the same token.
+/// `last_used_at` forward. It skips a row that another transaction holds, so a
+/// request never waits for the write of another request with the same token. Of
+/// several requests at the same moment, the stored use can be an earlier one.
 ///
 /// `A` records each created and revoked token in the transaction of the change, naming the account `K`
 /// resolves; see [`Self::with_audit_events`].

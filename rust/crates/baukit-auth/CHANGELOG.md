@@ -34,7 +34,7 @@ All notable changes to `baukit-auth` are documented here.
 - **Breaking:** `NewApiToken::new` takes the permissions and the expiry. A token needs 1 to 64 permissions of the form `<resource>:<action>` and expires within 365 days (`MAX_API_TOKEN_LIFETIME`). `expires_at` of `NewApiToken` and `ApiTokenRecord` is a `Timestamp`.
 - **Breaking:** a second call of `Caller::with_user_permissions` can only narrow the first limit. Before, it replaced it.
 - **Breaking:** `ApiTokenStore::list_for_owner` and `ClientGrantStore::list_for_owner` take the time. They return at most 200 rows (`MAX_LISTED_API_TOKENS`, `MAX_LISTED_CLIENT_GRANTS`), active ones first, then newest first. Before, the list had no bound and no order by state.
-- Recording the last use of an API token skips a row that a transaction holds, so it no longer waits for one.
+- Recording the last use of an API token skips a row that a transaction holds, so it no longer waits for one. Of several requests at the same moment, the stored use can be an earlier one.
 - **Breaking:** `ApiTokenStoreError::Internal` holds the error of the adapter as `Arc<dyn Error + Send + Sync>` and returns it from `source()`. Before, it held a `String`. `ApiTokenStoreError::internal` takes an error, a `String` or a `&str`, no longer any type with `Display`. The enum no longer has `PartialEq` and `Eq`, so compare with `matches!`.
 - `API token store verification failed` has the field `cause` with the SQLSTATE, table and constraint of a database error.
 - The router of the browser session writes one ERROR line for a store or an audit log that is down, `request answered as unavailable` with the cause. Before, it wrote two lines.

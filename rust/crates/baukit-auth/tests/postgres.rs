@@ -1,5 +1,5 @@
 #![cfg(test)]
-use std::{collections::BTreeSet, error::Error, num::NonZeroU32, sync::Arc};
+use std::{collections::BTreeSet, error::Error, num::NonZeroU32, sync::Arc, time::Duration};
 
 use baukit_auth::{
     ApiTokenError, ApiTokenPolicyRejection, ApiTokenService, ApiTokenStore, ApiTokenVerifier,
@@ -17,6 +17,7 @@ type TestError = Box<dyn Error + Send + Sync>;
 const ACTIVE_LIMIT: NonZeroU32 = NonZeroU32::new(3).expect("three is not zero");
 const CONCURRENT_ISSUES: usize = 10;
 const CONCURRENT_TOUCHES: i64 = 32;
+const HELD_ROW_LIMIT: Duration = Duration::from_secs(20);
 const PURGE_BATCH: NonZeroU32 = NonZeroU32::new(1).expect("one is not zero");
 
 struct RejectingVerifier;
@@ -301,7 +302,7 @@ async fn erasing_an_owner_erases_only_their_tokens() -> Result<(), TestError> {
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
-async fn concurrent_last_used_updates_keep_the_latest_instant() -> Result<(), TestError> {
+async fn last_use_never_moves_back_and_never_waits_for_a_held_row() -> Result<(), TestError> {
     let (_container, pool) = fixture().await?;
     let store = Arc::new(PostgresApiTokenStore::new(pool.clone()));
     let tokens = ApiTokenService::new(Arc::<PostgresApiTokenStore>::clone(&store));
@@ -310,7 +311,12 @@ async fn concurrent_last_used_updates_keep_the_latest_instant() -> Result<(), Te
         .issue_at(owner_id, request("Busy", instant()), instant())
         .await?;
     let token_id = issued.token.id;
+    let last_used = async || -> Result<Option<Timestamp>, TestError> {
+        Ok(tokens.list_for_owner(owner_id).await?[0].last_used_at)
+    };
 
+    let earlier = instant() + SignedDuration::from_secs(CONCURRENT_TOUCHES / 2);
+    store.touch_last_used(token_id, earlier).await?;
     let offsets = (0..CONCURRENT_TOUCHES).map(|offset| (offset * 7) % CONCURRENT_TOUCHES);
     let touches = offsets
         .map(|offset| {
@@ -325,17 +331,25 @@ async fn concurrent_last_used_updates_keep_the_latest_instant() -> Result<(), Te
     for touch in touches {
         touch.await??;
     }
-    let latest = instant() + SignedDuration::from_secs(CONCURRENT_TOUCHES - 1);
-    assert_eq!(
-        tokens.list_for_owner(owner_id).await?[0].last_used_at,
-        Some(latest)
-    );
+    assert!(last_used().await? >= Some(earlier));
 
+    let latest = instant() + SignedDuration::from_secs(CONCURRENT_TOUCHES);
+    store.touch_last_used(token_id, latest).await?;
+    assert_eq!(last_used().await?, Some(latest));
     store.touch_last_used(token_id, instant()).await?;
-    assert_eq!(
-        tokens.list_for_owner(owner_id).await?[0].last_used_at,
-        Some(latest)
-    );
+    assert_eq!(last_used().await?, Some(latest));
+
+    let mut held = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM api_tokens WHERE id = $1 FOR SHARE")
+        .bind(token_id)
+        .execute(&mut *held)
+        .await?;
+    let later = latest + SignedDuration::from_secs(1);
+    tokio::time::timeout(HELD_ROW_LIMIT, store.touch_last_used(token_id, later)).await??;
+    assert_eq!(last_used().await?, Some(latest));
+    held.commit().await?;
+    store.touch_last_used(token_id, later).await?;
+    assert_eq!(last_used().await?, Some(later));
     Ok(())
 }
 
