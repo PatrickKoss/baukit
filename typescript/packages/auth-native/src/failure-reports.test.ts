@@ -3,7 +3,9 @@ import { TimeLimitError } from '@baukit/async';
 import { expect, it, vi } from 'vitest';
 import { FailureReports } from './failure-reports.js';
 
-const TOKEN = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyXzEyMyJ9.c2lnbmF0dXJl';
+const TOKEN = [JSON.stringify({ alg: 'RS256' }), JSON.stringify({ sub: 'user_123' }), 'signature']
+  .map(btoa)
+  .join('.');
 
 function told(...failures: readonly unknown[]): readonly Error[] {
   const reports = new FailureReports();

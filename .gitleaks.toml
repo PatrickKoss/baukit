@@ -73,3 +73,9 @@ description = "Idempotency key operation-trace-01 of the data-subject trace test
 condition = "AND"
 commits = ["0465bd683dbd0854f25b74bc66b7ba9f575a8f1c"]
 paths = ['''^rust/crates/baukit-data-subject/tests/server/operation_trace\.rs$''']
+
+[[allowlists]]
+description = "Made-up token for user_123 in the failure report test, now built from its parts; its signature part is the word signature"
+condition = "AND"
+commits = ["254089225ced68a20a91b808a54e0685c699e2d4"]
+paths = ['''^typescript/packages/auth-native/src/failure-reports\.test\.ts$''']
