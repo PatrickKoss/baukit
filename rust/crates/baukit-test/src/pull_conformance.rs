@@ -1,11 +1,17 @@
 //! Pull-pagination conformance for product sync endpoints.
 //!
 //! The pull SQL is product-owned. This check drives writes that stamp several
-//! rows with one revision across two tables with interleaved revisions,
-//! overwrites rows while a pull is paging, pages with a per-table limit of 1,
-//! and asserts that the client replica equals the source of truth.
+//! rows with one revision across the pulled tables with interleaved revisions,
+//! overwrites rows while a pull is paging, and asserts that the client replica
+//! equals the source of truth. [`PullConformanceOptions`] sets how many tables
+//! the page merges and the limit per table, two tables and one row by default.
 
-use std::{collections::BTreeMap, fmt, future::Future};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    future::Future,
+    num::{NonZeroU32, NonZeroUsize},
+};
 
 use uuid::Uuid;
 
@@ -13,8 +19,7 @@ const ROWS_PER_REVISION: usize = 3;
 const SEED_REVISIONS: usize = 3;
 const CONCURRENT_WRITES: usize = 6;
 const MAX_PAGES: usize = 10_000;
-const PAGE_SIZE: u32 = 1;
-/// Number of tables the adapter must serve; `write` gets `0..PULL_CONFORMANCE_TABLES`.
+/// Number of tables an adapter must serve by default; `write` gets `0..PULL_CONFORMANCE_TABLES`.
 pub const PULL_CONFORMANCE_TABLES: usize = 2;
 
 /// `(revision, id)` position after the last applied row.
@@ -40,6 +45,52 @@ pub struct PullConformancePage {
     pub next: PullConformanceCursor,
     /// Whether the client should pull again right away.
     pub more: bool,
+}
+
+/// How many tables a pull page merges, and the limit per table.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PullConformanceOptions {
+    tables: NonZeroUsize,
+    limit: NonZeroU32,
+}
+
+impl Default for PullConformanceOptions {
+    /// [`PULL_CONFORMANCE_TABLES`] tables and one row per table and page.
+    fn default() -> Self {
+        Self {
+            tables: NonZeroUsize::MIN.saturating_add(PULL_CONFORMANCE_TABLES - 1),
+            limit: NonZeroU32::MIN,
+        }
+    }
+}
+
+impl PullConformanceOptions {
+    /// The number of tables one page merges. `write` gets `0..tables`, so name every table that the
+    /// pull reads.
+    #[must_use]
+    pub const fn with_tables(mut self, tables: NonZeroUsize) -> Self {
+        self.tables = tables;
+        self
+    }
+
+    /// The `limit` that `pull` gets. For an endpoint with a fixed page size, pass that size: the
+    /// check rejects a page with more than `limit` rows for each table on average, and writes enough
+    /// rows for more than one page.
+    #[must_use]
+    pub const fn with_limit(mut self, limit: NonZeroU32) -> Self {
+        self.limit = limit;
+        self
+    }
+
+    fn rows_per_table(self) -> usize {
+        usize::try_from(self.limit.get()).unwrap_or(usize::MAX)
+    }
+
+    /// Enough revisions that every table holds more rows than one page takes.
+    fn seed_revisions(self) -> usize {
+        let per_table = self.rows_per_table() / ROWS_PER_REVISION + 1;
+        SEED_REVISIONS.max(per_table.saturating_mul(self.tables.get()))
+    }
 }
 
 /// Product adapter exercised by [`check_pull_conformance`].
@@ -108,7 +159,17 @@ pub async fn assert_pull_conformance<A: PullConformanceAdapter>(adapter: &A) {
     }
 }
 
-/// Runs the pull-pagination conformance check.
+/// Panics with the violation when [`check_pull_conformance_with`] fails.
+pub async fn assert_pull_conformance_with<A: PullConformanceAdapter>(
+    adapter: &A,
+    options: PullConformanceOptions,
+) {
+    if let Err(error) = check_pull_conformance_with(adapter, options).await {
+        panic!("pull conformance failed: {error}");
+    }
+}
+
+/// Runs the pull-pagination conformance check with [`PullConformanceOptions::default`].
 ///
 /// # Errors
 ///
@@ -116,32 +177,44 @@ pub async fn assert_pull_conformance<A: PullConformanceAdapter>(adapter: &A) {
 pub async fn check_pull_conformance<A: PullConformanceAdapter>(
     adapter: &A,
 ) -> Result<(), PullConformanceError> {
+    check_pull_conformance_with(adapter, PullConformanceOptions::default()).await
+}
+
+/// Runs the pull-pagination conformance check for the tables and the limit of `options`.
+///
+/// # Errors
+///
+/// Returns the first [`PullConformanceError`] found.
+pub async fn check_pull_conformance_with<A: PullConformanceAdapter>(
+    adapter: &A,
+    options: PullConformanceOptions,
+) -> Result<(), PullConformanceError> {
     let owner = adapter
         .create_owner()
         .await
         .map_err(|_| PullConformanceError::Adapter("create_owner"))?;
-    let ids: Vec<Uuid> = (0..ROWS_PER_REVISION * SEED_REVISIONS)
+    let ids: Vec<Uuid> = (0..ROWS_PER_REVISION.saturating_mul(options.seed_revisions()))
         .map(|_| Uuid::now_v7())
         .collect();
-    let mut source = Source::default();
+    let mut source = Source::new(options.tables);
     for chunk in ids.chunks(ROWS_PER_REVISION) {
         source.write(adapter, owner, chunk).await?;
     }
-    for id in (0..2 * PULL_CONFORMANCE_TABLES).map(|_| Uuid::now_v7()) {
+    for id in (0..options.tables.get().saturating_mul(2)).map(|_| Uuid::now_v7()) {
         source.write(adapter, owner, &[id]).await?;
     }
     let mut replica = BTreeMap::new();
-    let pulled = pull_all(adapter, owner, &mut replica, (0, Uuid::nil()));
+    let pulled = pull_all(adapter, options, owner, &mut replica, (0, Uuid::nil()));
     let written = write_while_paging(adapter, owner, &ids, &mut source);
     let (pulled, written) = tokio::join!(pulled, written);
     written?;
     let cursor = pulled?;
-    pull_all(adapter, owner, &mut replica, cursor).await?;
+    pull_all(adapter, options, owner, &mut replica, cursor).await?;
     source.compare(&replica)
 }
 
-#[derive(Default)]
 struct Source {
+    table_count: NonZeroUsize,
     rows: BTreeMap<Uuid, i64>,
     tables: BTreeMap<Uuid, usize>,
     next_value: i64,
@@ -149,13 +222,23 @@ struct Source {
 }
 
 impl Source {
+    const fn new(table_count: NonZeroUsize) -> Self {
+        Self {
+            table_count,
+            rows: BTreeMap::new(),
+            tables: BTreeMap::new(),
+            next_value: 0,
+            writes: 0,
+        }
+    }
+
     async fn write<A: PullConformanceAdapter>(
         &mut self,
         adapter: &A,
         owner: Uuid,
         ids: &[Uuid],
     ) -> Result<(), PullConformanceError> {
-        let fresh_table = self.writes % PULL_CONFORMANCE_TABLES;
+        let fresh_table = self.writes % self.table_count;
         self.writes += 1;
         let mut by_table: BTreeMap<usize, Vec<(Uuid, i64)>> = BTreeMap::new();
         for id in ids {
@@ -214,16 +297,17 @@ async fn write_while_paging<A: PullConformanceAdapter>(
 
 async fn pull_all<A: PullConformanceAdapter>(
     adapter: &A,
+    options: PullConformanceOptions,
     owner: Uuid,
     replica: &mut BTreeMap<Uuid, i64>,
     mut cursor: PullConformanceCursor,
 ) -> Result<PullConformanceCursor, PullConformanceError> {
     for _ in 0..MAX_PAGES {
         let page = adapter
-            .pull(owner, cursor, PAGE_SIZE)
+            .pull(owner, cursor, options.limit.get())
             .await
             .map_err(|_| PullConformanceError::Adapter("pull"))?;
-        check_page(&page, cursor)?;
+        check_page(&page, options, cursor)?;
         replica.extend(page.rows.iter().map(|row| (row.id, row.value)));
         cursor = page.next;
         if !page.more {
@@ -236,10 +320,13 @@ async fn pull_all<A: PullConformanceAdapter>(
 
 fn check_page(
     page: &PullConformancePage,
+    options: PullConformanceOptions,
     after: PullConformanceCursor,
 ) -> Result<(), PullConformanceError> {
-    let per_table = usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
-    let too_long = page.rows.len() > per_table.saturating_mul(PULL_CONFORMANCE_TABLES);
+    let most_rows = options
+        .rows_per_table()
+        .saturating_mul(options.tables.get());
+    let too_long = page.rows.len() > most_rows;
     let mut previous = after;
     for row in &page.rows {
         let position = (row.revision, row.id);
@@ -253,3 +340,7 @@ fn check_page(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "pull_conformance_tests.rs"]
+mod tests;

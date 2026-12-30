@@ -1,6 +1,11 @@
 //! Holds `MemorySyncStore` equal to the PostgreSQL reference schema on generated command
 //! streams, and runs the pull-conformance helper against the memory store.
-use std::{collections::HashMap, error::Error, num::NonZeroUsize, path::PathBuf};
+use std::{
+    collections::HashMap,
+    error::Error,
+    num::{NonZeroU32, NonZeroUsize},
+    path::PathBuf,
+};
 
 use baukit_sync::{
     memory::{MemorySyncError, MemorySyncRow, MemorySyncStore, MemorySyncWrite},
@@ -9,8 +14,8 @@ use baukit_sync::{
 };
 use baukit_test::{
     DifferentialConfig, DifferentialRng, DifferentialSubject, PULL_CONFORMANCE_TABLES,
-    PullConformanceAdapter, PullConformanceCursor, PullConformancePage, PulledRow,
-    assert_differential, assert_pull_conformance,
+    PullConformanceAdapter, PullConformanceCursor, PullConformanceOptions, PullConformancePage,
+    PulledRow, assert_differential, assert_pull_conformance, assert_pull_conformance_with,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -507,4 +512,14 @@ async fn memory_store_passes_the_pull_conformance_helper() {
         PULL_CONFORMANCE_TABLES,
     )))
     .await;
+}
+
+#[tokio::test]
+async fn memory_store_with_three_tables_passes_the_pull_conformance_helper() {
+    let tables = NonZeroUsize::MIN.saturating_add(2);
+    let options = PullConformanceOptions::default()
+        .with_tables(tables)
+        .with_limit(NonZeroU32::MIN.saturating_add(3));
+    let store = MemoryConformance(MemorySyncStore::new(tables.get()));
+    assert_pull_conformance_with(&store, options).await;
 }

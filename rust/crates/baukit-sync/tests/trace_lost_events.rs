@@ -4,7 +4,7 @@
 
 use std::process::Command;
 
-use baukit_sync::trace::{SyncTrace, TracedRow};
+use baukit_sync::trace::{RevisionWrite, SyncTrace, TracedRow};
 use baukit_trace::{SelectedTraceSink, TraceRun};
 use uuid::Uuid;
 
@@ -22,14 +22,21 @@ fn live(id: u128) -> TracedRow {
     }
 }
 
-async fn losses(test: &str, writes: &[Vec<TracedRow>]) -> Result<usize, TestError> {
+/// Commits one transaction for each entry of `transactions`, with one revision per inner list.
+async fn losses(test: &str, transactions: &[Vec<Vec<TracedRow>>]) -> Result<usize, TestError> {
     if std::env::var_os(CHILD_ENV).is_some() {
         let dir = tempfile::tempdir()?;
         let sink =
             SelectedTraceSink::from_dir(Some(dir.path().as_os_str()), TraceRun::new("lost", 0)?);
         let trace = SyncTrace::from_sink(sink);
-        for (revision, rows) in (1..).zip(writes) {
-            trace.committed_write(OWNER, revision, rows).await;
+        let mut revisions = 1..;
+        for transaction in transactions {
+            let writes: Vec<RevisionWrite<'_>> = transaction
+                .iter()
+                .zip(revisions.by_ref())
+                .map(|(rows, revision)| RevisionWrite { revision, rows })
+                .collect();
+            trace.committed_writes(OWNER, &writes).await;
         }
         return Ok(0);
     }
@@ -57,7 +64,11 @@ fn expected(count: usize) -> usize {
 
 #[tokio::test]
 async fn a_write_the_model_has_is_no_loss() -> Result<(), TestError> {
-    let writes = [vec![live(1)], vec![live(2), live(3)]];
+    let writes = [
+        vec![vec![live(1)]],
+        vec![vec![live(2), live(3)]],
+        vec![vec![live(1)], vec![live(2), live(3)], vec![live(1)]],
+    ];
     let lost = losses("a_write_the_model_has_is_no_loss", &writes).await?;
     assert_eq!(lost, 0);
     Ok(())
@@ -66,7 +77,11 @@ async fn a_write_the_model_has_is_no_loss() -> Result<(), TestError> {
 /// Two requests of one owner create rows at once, and the higher id commits first.
 #[tokio::test]
 async fn ids_that_arrive_out_of_order_are_no_loss() -> Result<(), TestError> {
-    let writes = [vec![live(5)], vec![live(1)], vec![live(3), live(2)]];
+    let writes = [
+        vec![vec![live(5)]],
+        vec![vec![live(1)]],
+        vec![vec![live(3), live(2)]],
+    ];
     let lost = losses("ids_that_arrive_out_of_order_are_no_loss", &writes).await?;
     assert_eq!(lost, 0);
     Ok(())
@@ -74,8 +89,17 @@ async fn ids_that_arrive_out_of_order_are_no_loss() -> Result<(), TestError> {
 
 #[tokio::test]
 async fn a_write_of_three_rows_is_reported() -> Result<(), TestError> {
-    let writes = [vec![live(1), live(2), live(3)]];
+    let writes = [vec![vec![live(1), live(2), live(3)]]];
     let lost = losses("a_write_of_three_rows_is_reported", &writes).await?;
+    assert_eq!(lost, expected(1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_transaction_with_one_revision_of_three_rows_is_reported() -> Result<(), TestError> {
+    let writes = [vec![vec![live(1)], vec![live(1), live(2), live(3)]]];
+    let test = "a_transaction_with_one_revision_of_three_rows_is_reported";
+    let lost = losses(test, &writes).await?;
     assert_eq!(lost, expected(1));
     Ok(())
 }
@@ -83,10 +107,10 @@ async fn a_write_of_three_rows_is_reported() -> Result<(), TestError> {
 #[tokio::test]
 async fn an_owner_whose_trace_stops_is_reported_once() -> Result<(), TestError> {
     let writes = [
-        vec![live(5)],
-        vec![live(1)],
-        vec![live(1), live(5)],
-        vec![live(6)],
+        vec![vec![live(5)]],
+        vec![vec![live(1)]],
+        vec![vec![live(1), live(5)]],
+        vec![vec![live(6)]],
     ];
     let lost = losses("an_owner_whose_trace_stops_is_reported_once", &writes).await?;
     assert_eq!(lost, expected(1));
