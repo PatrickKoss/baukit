@@ -261,8 +261,19 @@ WHERE total_failures > 0;
 
 Background jobs 1 and 3 are TimescaleDB's own built-in policies (telemetry and job history retention), not product jobs.
 A login that calls `hypertable_size()` needs `USAGE` on the schema `_timescaledb_internal`, where TimescaleDB stores the
-chunks. The same right lets a login read chunks directly, past the row level security of the hypertable. If you revoke it
-from the app login for that reason, read the sizes with another login.
+chunks. `PUBLIC` has it after `CREATE EXTENSION`. Don't revoke it from the app login: TimescaleDB looks up its own tables
+in that schema at the first query of each session, so every query on any table then fails with
+`permission denied for schema _timescaledb_internal` (tested with 2.32.3). A test that starts as `postgres` and switches
+with `SET ROLE` misses this, so test with a real login.
+
+Row level security covers the hypertable, not its chunks, and each new chunk copies the grants of the hypertable. A login
+with `SELECT` on the hypertable can therefore read the rows of every tenant from a chunk that it names. To close that,
+grant the app login nothing on the hypertable. Give it a view with `security_barrier` instead, owned by a `NOLOGIN` role
+that has the rights on the hypertable, is not its owner and has no `BYPASSRLS`. The policies then still apply through the
+view, also to writes. Check it as the app login with a `SELECT` on a chunk from `show_chunks()`, which must fail.
+
+A continuous aggregate cannot have row level security, and it shows the rows of every tenant to a login with `SELECT` on
+it. Give the app login a `security_barrier` view that filters by the tenant setting instead.
 
 A new TimescaleDB image does not update the extension in a database that exists already. After the rollout, compare both
 versions in every database that has it, `template1` included:
