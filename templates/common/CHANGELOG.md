@@ -29,6 +29,7 @@
 {% endif %}{% if context.platform and not context.auth_enabled %}- An erasure that the hub already closed no longer stays pending or holds back later reports.
 {% endif %}{% if context.web %}- The UI exploration workflow uploads only the trace file of a failed run and keeps it for 7 days.
 {% endif %}{% if context.backend and context.auth_oidc %}- `make keycloak-theme-browser-test` installs Chromium in products without a web app, and its containers start with the administrator in `KEYCLOAK_ADMIN_USERNAME` and `KEYCLOAK_ADMIN_PASSWORD`.
+{% endif %}{% if context.backend and context.mobile %}- `mobile/scripts/qa/services.sh` finds the backend when `CARGO_TARGET_DIR` is set. Before, it stopped with `No such file or directory`.
 {% endif %}{% if context.mobile %}- On iOS, `run-maestro.sh` gives Maestro's driver 270 s to start instead of 120 s, because a slow Mac needs more. `MAESTRO_DRIVER_STARTUP_TIMEOUT` sets another limit.
 {% endif %}{% if context.quality_strict %}- The gate keeps its stored passes when only a test of the gate changes, such as `scripts/gate.test.py`. Before, such a change reran every step.
 {% endif %}

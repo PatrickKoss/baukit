@@ -4,7 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 state_dir="${BAUKIT_QA_STATE_DIR:-$root/mobile/.qa}"
 action="${1:-start}"
-qa_backend_bin_dir="$root/backend/target/debug"
+qa_backend_bin_dir="${CARGO_TARGET_DIR:-$root/backend/target}/debug"
 {% if context.backend %}compose_project="${BAUKIT_QA_COMPOSE_PROJECT:-{{ context.app_name }}-mobile-qa}"
 postgres_port="${BAUKIT_QA_POSTGRES_PORT:-{{ context.qa_ports.postgres }}}"
 redis_port="${BAUKIT_QA_REDIS_PORT:-{{ context.qa_ports.redis }}}"

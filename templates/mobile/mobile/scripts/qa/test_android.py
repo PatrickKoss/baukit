@@ -21,7 +21,13 @@ AUTH_ENABLED: bool = "{{ context.auth_enabled }}".lower() == "true"
 AUTH_OIDC: bool = "{{ context.auth_oidc }}".lower() == "true"
 HAS_BACKEND: bool = "{{ context.backend }}".lower() == "true"
 CALLER_SETTING_PREFIXES = ("BAUKIT_", "CCACHE_", "EXPO_", "PRUEFSTAND_", "RCT_USE_", "pnpm_config_")
-CALLER_SETTINGS = ("APP_VARIANT", "JAVA_TOOL_OPTIONS", "MAESTRO_DIR", "USE_CCACHE")
+CALLER_SETTINGS = (
+    "APP_VARIANT",
+    "CARGO_TARGET_DIR",
+    "JAVA_TOOL_OPTIONS",
+    "MAESTRO_DIR",
+    "USE_CCACHE",
+)
 BROKER = "https://pruefstand.invalid"
 LEASE_DEADLINE_SECONDS = 30
 POLL_INTERVAL_SECONDS = 0.05
@@ -1761,6 +1767,25 @@ done
         )
         self.environment["PATH"] = f"{fake_bin}:{self.environment['PATH']}"
         (self.scripts / "local.sh").write_text(f'qa_backend_bin_dir="{custom}"\n')
+        self.run_script("services.sh")
+        self.run_script("services.sh", "stop")
+        self.assertIn("migrate-ran", self.events.read_text())
+
+    @unittest.skipUnless(HAS_BACKEND, "services.sh hooks need a generated backend")
+    def test_backend_binaries_come_from_the_target_directory_of_cargo(self) -> None:
+        fake_bin = self.root / "bin"
+        self.executable(fake_bin / "docker", "exit 0\n")
+        self.executable(fake_bin / "curl", "exit 0\n")
+        self.executable(
+            fake_bin / "cargo",
+            'bins="$CARGO_TARGET_DIR/debug"\n'
+            'mkdir -p "$bins"\n'
+            'printf "#!/bin/sh\\necho migrate-ran >> \\"$EVENTS\\"\\n" > "$bins/migrate"\n'
+            'printf "#!/bin/bash\\nexec -a \\"\\$0\\" sleep 30\\n" > "$bins/api"\n'
+            'chmod +x "$bins/migrate" "$bins/api"\n',
+        )
+        self.environment["PATH"] = f"{fake_bin}:{self.environment['PATH']}"
+        self.environment["CARGO_TARGET_DIR"] = str(self.root / "shared-target")
         self.run_script("services.sh")
         self.run_script("services.sh", "stop")
         self.assertIn("migrate-ran", self.events.read_text())
