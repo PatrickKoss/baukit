@@ -96,7 +96,9 @@ for candidate in sorted(mobile.glob("app.config.*")):
 product_ts = mobile / "src/product.ts"
 if product_ts.is_file():
     candidates.append(product_ts)
-gradle_output = set(mobile.glob("modules/*/android/build"))
+not_in_the_app = {
+    folder for name in ("build", "src/test") for folder in mobile.glob(f"modules/*/android/{name}")
+}
 for directory in ("plugins", "assets", "modules"):
     base = mobile / directory
     if base.is_dir():
@@ -104,7 +106,7 @@ for directory in ("plugins", "assets", "modules"):
             sorted(
                 path
                 for path in base.rglob("*")
-                if path.is_file() and gradle_output.isdisjoint(path.parents)
+                if path.is_file() and not_in_the_app.isdisjoint(path.parents)
             )
         )
 
@@ -246,6 +248,13 @@ embed_js_bundle() {
 if [[ -n "${BAUKIT_QA_GRADLE_LOG:-}" ]]; then
   mkdir -p "$(dirname "$BAUKIT_QA_GRADLE_LOG")"
   : > "$BAUKIT_QA_GRADLE_LOG"
+fi
+if [[ -n "${BAUKIT_QA_UNIT_TEST_MODULES:-}" ]]; then
+  export BAUKIT_QA_UNIT_TEST_MODULES
+  NODE_ENV=production run_gradle "${gradle[@]}" --continue \
+    --init-script "$root/mobile/scripts/qa/module-tests.init.gradle" \
+    -PreactNativeArchitectures="$architecture" :testLocalModules
+  exit
 fi
 if [[ "$qa_apk_variant" == debug ]]; then
   embed_js_bundle
