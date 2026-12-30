@@ -380,4 +380,69 @@ describe('SyncScheduler retry', () => {
       () => new SyncScheduler(run, environment, { retry: { maxRetries: 1.5, delayMs: () => 0 } }),
     ).toThrow(RangeError);
   });
+
+  it.each([
+    ['trigger', 'requestFollowUp'],
+    ['requestFollowUp', 'trigger'],
+  ] as const)('starts one run for %s and %s when idle', async (first, second) => {
+    const { run } = failingRun(0);
+    const scheduler = new SyncScheduler(run, retryEnvironment());
+
+    void scheduler[first]();
+    await scheduler[second]();
+
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts one more run for trigger and requestFollowUp during a run, and none for trigger', async () => {
+    const run = vi.fn(settle);
+    const scheduler = new SyncScheduler(run, retryEnvironment());
+
+    const first = scheduler.trigger();
+    await Promise.resolve();
+    expect(run).toHaveBeenCalledTimes(1);
+    void scheduler.trigger();
+    await first;
+    expect(run).toHaveBeenCalledTimes(1);
+
+    const next = scheduler.trigger();
+    await Promise.resolve();
+    expect(run).toHaveBeenCalledTimes(2);
+    void scheduler.trigger();
+    void scheduler.requestFollowUp();
+    await next;
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
+  it('ends a retry delay for trigger and requestFollowUp, and not for requestFollowUp', async () => {
+    const { run } = failingRun(1);
+    const scheduler = new SyncScheduler(run, retryEnvironment(), { retry: retryOptions().options });
+    const task = scheduler.trigger();
+    await settle();
+
+    void scheduler.requestFollowUp();
+    await settle();
+    expect(run).toHaveBeenCalledTimes(1);
+
+    void scheduler.trigger();
+    void scheduler.requestFollowUp();
+    await task;
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for the retry delay when a run fails that trigger and requestFollowUp joined', async () => {
+    const environment = retryEnvironment();
+    const { run } = failingRun(1);
+    const scheduler = new SyncScheduler(run, environment, { retry: retryOptions().options });
+    const task = scheduler.trigger();
+    await Promise.resolve();
+    void scheduler.trigger();
+    void scheduler.requestFollowUp();
+    await settle();
+    expect(run).toHaveBeenCalledTimes(1);
+
+    environment.elapseRetryDelay();
+    await task;
+    expect(run).toHaveBeenCalledTimes(2);
+  });
 });
