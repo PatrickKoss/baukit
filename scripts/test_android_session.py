@@ -59,6 +59,7 @@ class AndroidSessionTests(unittest.TestCase):
             text=True,
             timeout=qa.HANG_WATCHDOG_SECONDS,
             check=False,
+            start_new_session=True,
         )
         self.assertEqual(start.returncode, 0, start.stderr)
 
@@ -131,6 +132,7 @@ class AndroidSessionTests(unittest.TestCase):
                     "BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS": "60",
                     "BAUKIT_QA_ANDROID_POOL_LEASE_TTL_SECONDS": "1",
                 },
+                start_new_session=True,
             )
             self.addCleanup(start.wait)
             self.addCleanup(start.kill)
