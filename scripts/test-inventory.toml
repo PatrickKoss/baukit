@@ -241,7 +241,7 @@ evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:{stem}" }]
 [[run]]
 step = "model-traces"
 files = [
-  "rust/crates/baukit-audit/src/archive_job/cleanup/trace_tests.rs",
+  "rust/crates/baukit-audit/src/archive_job/{cleanup,ownership,service}/trace_tests.rs",
   "rust/crates/baukit-auth/src/**/{trace_tests,session_family_model}.rs",
 ]
 evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:lib/{stem}" }]
