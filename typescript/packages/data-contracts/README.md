@@ -762,8 +762,9 @@ if (result.status === 'unsent-changes' && (await personAgrees(result.count))) {
 - `purgeSignedOutPartitions({ unusedForMs })` deletes partitions without unsent changes that nobody used
   for that long. `kept` names every other one with the reason `recent`, `unsent-changes`, `unreadable` or
   `delete-failed`. An entry of `deleted` can have an `entryError` too. The purge never deletes an unreadable partition.
-- The lifecycle records the time when a partition opens and when it closes. A partition from an older
-  version has no time yet, so the first purge starts it.
+- The lifecycle records the time when a partition opens and when it closes, and once a day while it is
+  open. After the device slept, that takes up to a minute, and a tab that the browser froze records nothing
+  until it runs again. A partition from an older version has no time yet, so the first purge starts it.
 - Without `countUnsentChanges` every partition is `unreadable`. Don't return 0 from the hook unless the
   product has no outbox and no drafts.
 - The selected account is never listed or deleted. Another browser tab can still use an account that

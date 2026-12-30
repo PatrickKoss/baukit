@@ -10,6 +10,8 @@ import {
 import type { PersistenceIdentityMismatchError } from './identity-error.js';
 import { requiredIdentityPart } from './identity-error.js';
 import { resolveScopedStore } from './identity.js';
+import { LifecycleState } from './lifecycle-state.js';
+import { renewUseWhileOpen } from './open-partition-use.js';
 import { PartitionErasures } from './partition-erasures.js';
 import { PartitionRegistry } from './partition-registry.js';
 import type {
@@ -47,8 +49,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   private lastSelectedPartition: OpenScopedPersistenceContext | undefined;
   private transitionTail: Promise<void> = Promise.resolve();
   private revision = 0;
-  private currentState: ScopedPersistenceLifecycleState<TPersistence> = { status: 'signed-out' };
-  private readonly listeners = new Set<() => void>();
+  private readonly states = new LifecycleState<TPersistence>();
   private readonly registry: PartitionRegistry;
   private readonly erasures: PartitionErasures;
   private readonly unanswered: UnansweredErasures;
@@ -59,9 +60,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
       registry: this.registry,
       erase: options.erase,
       isSelected: this.isSelected,
-      failuresChanged: () => {
-        this.notify();
-      },
+      failuresChanged: this.states.notify,
       deleted: (subject) => {
         if (this.lastSelectedPartition?.subject === subject) this.lastSelectedPartition = undefined;
       },
@@ -69,14 +68,17 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     this.unanswered = new UnansweredErasures({
       registry: this.registry,
       isSelected: this.isSelected,
-      changed: () => {
-        this.notify();
-      },
+      changed: this.states.notify,
+    });
+    renewUseWhileOpen({
+      state: this.states,
+      now: () => this.now(),
+      renew: () => this.enqueue(() => this.recordActiveUse()),
     });
   }
 
   public get state(): ScopedPersistenceLifecycleState<TPersistence> {
-    return this.currentState;
+    return this.states.current;
   }
 
   /**
@@ -107,10 +109,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
 
   /** Calls `listener` after every state change. Returns a function that stops it. */
   public subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
+    return this.states.subscribe(listener);
   }
 
   /** Returns no persistence while a transition is pending or blocked. */
@@ -186,7 +185,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
         'the deletion marks the partition again and reports the error',
       );
     }
-    if (this.anotherSubjectSelected(subject)) {
+    if (this.states.isAnotherRequested(subject)) {
       return this.enqueue(() => this.erasures.eraseUnselected(subject));
     }
     const revision = ++this.revision;
@@ -224,9 +223,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
       try {
         return await this.erasures.eraseAccount(erased, reporting);
       } catch (cause) {
-        const { status } = this.lifecycleState;
-        const isAnotherSelected = status === 'ready' || status === 'initializing';
-        if (revision === this.revision && !isAnotherSelected) {
+        if (revision === this.revision && this.states.requested === undefined) {
           this.blockErasedProfile({ cleanup: 'failed', error: erasureFailure(cause) });
         }
         throw cause;
@@ -284,16 +281,11 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   }
 
   private get lifecycleState(): ScopedPersistenceLifecycleState<TPersistence> {
-    return this.currentState;
+    return this.states.current;
   }
 
   private set lifecycleState(next: ScopedPersistenceLifecycleState<TPersistence>) {
-    this.currentState = next;
-    this.notify();
-  }
-
-  private notify(): void {
-    for (const listener of this.listeners) listener();
+    this.states.current = next;
   }
 
   private signedOutAccess(): SignedOutPartitionAccess {
@@ -319,12 +311,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   private readonly isSelected = (subject: string): boolean =>
     this.activePartition?.subject === subject || this.isRequested(subject);
 
-  /** Whether the app wants `subject` open. A partition that is still closing is not requested. */
-  private readonly isRequested = (subject: string): boolean => {
-    const state = this.lifecycleState;
-    if (state.status === 'ready') return state.partition.subject === subject;
-    return state.status === 'initializing' && state.subject === subject;
-  };
+  private readonly isRequested = (subject: string): boolean => this.states.requested === subject;
 
   private now(): number {
     return this.options.now?.() ?? Date.now();
@@ -334,11 +321,8 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     return this.registry.recordUse(subject, this.now());
   }
 
-  private anotherSubjectSelected(subject: string): boolean {
-    const state = this.lifecycleState;
-    if (state.status === 'ready') return state.partition.subject !== subject;
-    if (state.status === 'initializing') return state.subject !== subject;
-    return false;
+  private async recordActiveUse(): Promise<void> {
+    if (this.activePartition !== undefined) await this.recordUse(this.activePartition.subject);
   }
 
   private closeAndBlock(
@@ -346,7 +330,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     blocked: ScopedPersistenceLifecycleState<TPersistence>,
   ): Promise<void> {
     requiredIdentityPart(subject, 'Signalled subject');
-    if (this.anotherSubjectSelected(subject)) return Promise.resolve();
+    if (this.states.isAnotherRequested(subject)) return Promise.resolve();
     const revision = ++this.revision;
     this.lifecycleState = blocked;
     return this.enqueue(async () => {
@@ -455,7 +439,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
       dataDeleted = left !== undefined && erase !== undefined;
       if (left !== undefined) throw left;
     } catch (cause) {
-      if (this.anotherSubjectSelected(subject)) {
+      if (this.states.isAnotherRequested(subject)) {
         this.erasures.recordFailure(partition, { error: erasureFailure(cause), dataDeleted });
       }
       throw cause;

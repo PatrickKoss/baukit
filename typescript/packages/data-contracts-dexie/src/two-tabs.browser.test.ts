@@ -2,13 +2,21 @@ import {
   KeyValueScopedPersistenceRegistryStore,
   listScopedPersistenceRegistryEntries,
   resolveScopedStore,
+  ScopedPersistenceLifecycle,
+  WebStorageScopedPersistenceRegistryStore,
 } from '@baukit/data-contracts';
 import type { ContractTestRecord } from '@baukit/data-contracts/vitest';
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
-import { openDexieStore } from './index.js';
+import { dexiePartitionStorage, type DexieStore, openDexieStore } from './index.js';
 
 const KEY = 'accounts';
+const DAY = 86_400_000;
+const RECORD: ContractTestRecord = { id: 'note', label: 'note', payload: 1 };
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 it('keeps the accounts that two tabs add to one IndexedDB registry at the same time', async () => {
   const databaseName = `baukit-two-tabs-${crypto.randomUUID()}`;
@@ -50,4 +58,36 @@ it('keeps the accounts that two tabs add to one IndexedDB registry at the same t
     'third-1',
   ]);
   await Promise.all(tabs.map(({ store }) => store.close()));
+});
+
+it('keeps the data of an account that is open in another tab for 40 days', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const namespace = `baukit-two-tabs-${crypto.randomUUID()}`;
+  const clock = { now: Date.now() };
+  const openTab = () =>
+    new ScopedPersistenceLifecycle<DexieStore<ContractTestRecord>>({
+      namespace,
+      registry: new WebStorageScopedPersistenceRegistryStore(() => localStorage, namespace),
+      open: ({ storeName }) => openDexieStore<ContractTestRecord>(storeName),
+      ...dexiePartitionStorage<ContractTestRecord>({
+        countUnsentChanges: () => Promise.resolve(0),
+      }),
+      resetUserScopedState: () => undefined,
+      now: () => clock.now,
+    });
+  const [open, other] = [openTab(), openTab()];
+  const partition = await open.selectSubject('account');
+  await partition?.persistence.records.put(RECORD);
+  const recorded = localStorage.getItem(namespace);
+  clock.now += 40 * DAY;
+  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.waitFor(() => {
+    expect(localStorage.getItem(namespace)).not.toBe(recorded);
+  });
+
+  const { deleted } = await other.purgeSignedOutPartitions({ unusedForMs: 30 * DAY });
+
+  expect(deleted).toEqual([]);
+  await expect(open.current()?.persistence.records.get(RECORD.id)).resolves.toMatchObject(RECORD);
+  await open.clear();
 });
