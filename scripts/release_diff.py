@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -277,8 +278,10 @@ def newest_release(tags: list[str]) -> str | None:
     return max(releases, key=lambda tag: version_key(tag) or (0, 0, 0), default=None)
 
 
-def git(*args: str, cwd: Path = ROOT) -> str:
-    return run_process(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+def git(*args: str, cwd: Path = ROOT, env: dict[str, str] | None = None) -> str:
+    return run_process(
+        ["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True
+    ).stdout
 
 
 def release_below_head(root: Path = ROOT) -> str | None:
@@ -296,9 +299,19 @@ def previous_tag() -> str:
     return tag
 
 
-def snapshot_commit() -> str:
-    stash = git("stash", "create").strip()
-    return stash or git("rev-parse", "HEAD").strip()
+def snapshot_commit(root: Path = ROOT) -> str:
+    """The commit of the tracked files as they are now.
+
+    `git stash create` exits with 1 when only the times of files changed. A refreshed copy of the
+    index prevents that, and needs no lock on the index that other steps read at the same time.
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        index = Path(directory) / "index"
+        shutil.copyfile(root / git("rev-parse", "--git-path", "index", cwd=root).strip(), index)
+        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+        run_process(["git", "update-index", "-q", "--refresh"], cwd=root, env=env, check=False)
+        stash = git("stash", "create", cwd=root, env=env).strip()
+    return stash or git("rev-parse", "HEAD", cwd=root).strip()
 
 
 def add_worktree(path: Path, commit: str) -> None:
