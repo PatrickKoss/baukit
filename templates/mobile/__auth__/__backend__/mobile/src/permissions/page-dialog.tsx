@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState, type PropsWithChildren, type ReactElement } from 'react';
-import { Modal, Platform, ScrollView, Text, View } from 'react-native';
+import { Modal, Platform, Text, View } from 'react-native';
 import { focusAccessibilityElement, useOverlayA11y } from '@baukit/a11y-core';
-import { keyboardAwareScrollProps, KeyboardAwareView } from '@baukit/a11y-core/native';
+import { KeyboardAwareScrollView, KeyboardAwareView } from '@baukit/a11y-core/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionButton } from '../action-button';
@@ -80,11 +80,7 @@ export function PageDialog({
       visible
     >
       <KeyboardAwareView style={[styles.backdrop, edges]} testID="dialog-backdrop">
-        <ScrollView
-          {...keyboardAwareScrollProps}
-          contentContainerStyle={styles.dialogScroll}
-          testID="dialog-scroll"
-        >
+        <KeyboardAwareScrollView contentContainerStyle={styles.dialogScroll} testID="dialog-scroll">
           <View
             {...containerProps}
             {...(IS_WEB ? {} : { ...spoken, role: 'dialog' })}
@@ -109,7 +105,7 @@ export function PageDialog({
               <ActionButton label={submit} onPress={onSubmit} />
             </View>
           </View>
-        </ScrollView>
+        </KeyboardAwareScrollView>
       </KeyboardAwareView>
     </Modal>
   );
