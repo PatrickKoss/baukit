@@ -588,6 +588,9 @@ importers:
 
   packages/data-contracts-dexie:
     devDependencies:
+      '@baukit/async':
+        specifier: workspace:*
+        version: link:../async
       '@baukit/data-contracts':
         specifier: workspace:*
         version: link:../data-contracts
