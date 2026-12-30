@@ -80,6 +80,11 @@ stall_seconds="${BAUKIT_QA_MAESTRO_STALL_SECONDS:-300}"
   echo "qa: BAUKIT_QA_MAESTRO_STALL_SECONDS must be a positive integer" >&2
   exit 2
 }
+if [[ "$platform" == ios ]]; then
+  # Maestro gives its driver 2 minutes, and a hosted Mac has needed more. This is 90 percent of the
+  # stall window in milliseconds, so Maestro names a dead driver before the stall check stops it.
+  export MAESTRO_DRIVER_STARTUP_TIMEOUT="${MAESTRO_DRIVER_STARTUP_TIMEOUT:-$((stall_seconds * 900))}"
+fi
 # Covers the last hierarchy poll of a timed-out wait and the poll interval; the longest gap
 # between two Maestro log lines at host load 15 to 30 was 7 s.
 declared_wait_margin_seconds=60
