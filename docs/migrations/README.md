@@ -59,26 +59,37 @@ binaries.
     If you changed `scripts/quality-gate.sh`, take over the `native-unit` line of the step table and `step_native_unit`.
     Copy `scripts/gate_counts.py`, `scripts/gate_remote.py`, `mobile/scripts/qa/build-android.sh` and
     `mobile/scripts/qa/module-tests.init.gradle`.
-13. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
+13. Web and mobile apps: in each `pnpm-workspace.yaml` remove `peerDependencyRules` and add
+    `'eslint-plugin-jsx-a11y>eslint:peer': '10'` and `'eslint-plugin-react-native-a11y>eslint:peer': '10'` under
+    `overrides`. Then run `corepack pnpm install --lockfile-only`. No package version changes.
+14. Backends with TimescaleDB: if `baukit check security` reports a policy, give the table an owner that may log in, or
+    remove the policy and add its job with `add_job` as a role that may. Never revoke `USAGE` on
+    `_timescaledb_internal` from the app login, every query of it would fail. The GitOps README has the details.
+15. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
     a damaged registry. Custom registry stores also need `setAside` and should add the optional `dropAside` so the
     damaged copy is removed on the next account deletion or `purgeSignedOutPartitions` run.
-14. Optional: web and mobile apps using `ScopedPersistenceLifecycle` can set `deleteDamagedStore` and offer
+16. Optional: web and mobile apps using `ScopedPersistenceLifecycle` can set `deleteDamagedStore` and offer
     `replaceDamaged` to recover from a damaged store. Check `state.error` first, because a failed migration or a newer
     database version also counts as damaged.
-15. Optional: web apps with a custom `Dexie` subclass can call `classifyDexieOpenFailure` in the catch of `open()` to
+17. Optional: web apps with a custom `Dexie` subclass can call `classifyDexieOpenFailure` in the catch of `open()` to
     report a full disk on WebKit as `storage_quota_exceeded`, and wrap `.upgrade()` callbacks that add a unique index
     in `reportIndexFailure`. Apps using `openDexieStore` get this without changes.
-16. Optional: apps adopting the offline request queue from `@baukit/sync-client/requests` must install the optional
+18. Optional: apps adopting the offline request queue from `@baukit/sync-client/requests` must install the optional
     peer dependencies `@baukit/api-runtime` and `@baukit/data-contracts`, use `countUnsentRequests` in
     `countUnsentChanges`, and keep `repeatForMs` below the server's receipt retention window. See
     [Offline requests](../guide/offline-requests.md).
-17. Optional: mobile apps using `@baukit/a11y-core/native` that want pages to follow a growing text field can replace
+19. Optional: mobile apps using `@baukit/a11y-core/native` that want pages to follow a growing text field can replace
     `<ScrollView {...keyboardAwareScrollProps}>` with `<KeyboardAwareScrollView>`, wrap the field and its button in
     `<KeyboardGroup>`, and remove custom scroll-to-field code. Give a multiline field its text as `value`, because on
     iOS an empty field without `value` never grows.
-18. Optional: backends tracing transactions that take several sync revisions can call `SyncTrace::commit_writes` with
+20. Optional: backends tracing transactions that take several sync revisions can call `SyncTrace::commit_writes` with
     one `RevisionWrite` per revision. Backends whose pull merges more than two tables can call
     `check_pull_conformance_with` or `assert_pull_conformance_with` with `PullConformanceOptions`.
+21. Optional: web and mobile apps with sign-in can list the stores of an account with `accountStores` in `local-data.ts`
+    instead of writing `resetUserScopedState` and `erase` by hand. Keep `forgetErasureRequest` after `erase`. In
+    `mobile/src/app-preference-state.ts`, pass `runtime.savedPreferences` to `lastUsed.write` and copy
+    `savedPreferences` from `mobile/src/app-preferences.ts`. A `PreferenceController` of your own needs
+    `getStoredValues`.
 
 ## Upgrading 0.53.0 to 0.54.0
 

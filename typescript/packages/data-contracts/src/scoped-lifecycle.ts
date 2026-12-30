@@ -174,7 +174,10 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     return this.enqueue(() => this.damagedStore.replace(subject));
   }
 
-  /** Closes and deletes the active partition, then removes its registry mapping. */
+  /**
+   * Closes and deletes the active partition, then removes its registry mapping. Only for an account that the
+   * server erased: when a step fails, the next transition finishes the deletion.
+   */
   public eraseActivePartition(): Promise<boolean> {
     const partition = this.current();
     if (partition === undefined) return Promise.resolve(false);

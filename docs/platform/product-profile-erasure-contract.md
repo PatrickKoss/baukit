@@ -104,8 +104,9 @@ tell the user that device cleanup is incomplete. The product must not present
 that result as a full success. Products normally inject
 a small `eraseLocalPartition` adapter that awaits
 `ScopedPersistenceLifecycle.eraseActivePartition()` and handles its boolean
-result. The lifecycle closes the store, resets user-scoped memory, deletes device
-data, and removes the registry entry in that order.
+result. The lifecycle marks the account as erased, closes the store, resets
+user-scoped memory, deletes device data, and removes the registry entry in that
+order. When a step fails, the next transition finishes the erasure.
 
 Pass `erasureMarker` here and to the lifecycle, so a crash can neither leave the data of an
 erased profile on the device nor delete the data of a profile that still exists. The mark has

@@ -52,8 +52,8 @@ call `eraseActivePartition()` inside the product-profile sequence's
 `eraseLocalPartition` adapter. That adapter returns `Promise<void>`, so it must
 also decide whether the lifecycle's `false` result is an expected no-op or a
 local cleanup failure. The lifecycle method immediately hides a ready partition
-and publishes `signed-out`, then runs the serialized transition: close the store,
-reset user-scoped memory, call `erase`, and remove the registry mapping. It
+and publishes `signed-out`, then runs the serialized transition: mark the account as
+erased, close the store, reset user-scoped memory, call `erase`, and remove the registry mapping. It
 resolves `true` after those steps finish. With no ready partition it resolves
 `false`; with a ready partition but no configured `erase` hook it rejects.
 

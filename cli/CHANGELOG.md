@@ -6,6 +6,7 @@
 
 - `baukit check` knows the `baukit_auth_erased_sessions` table and its purge through `baukit_auth::purges`.
 - New platform products get `backend/migrations/0046_platform.sql`.
+- `baukit check security` reports a TimescaleDB policy whose hypertable or continuous aggregate belongs to a role that the migrations create with `NOLOGIN`, because TimescaleDB starts no job for such an owner.
 
 ## [0.54.0] - 2026-12-31
 
