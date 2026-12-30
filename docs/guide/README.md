@@ -10,6 +10,7 @@ The guide shows how to do one task with baukit at a time. Each page links the cr
 - [Backend](backend.md): runtime, config, HTTP, the error envelope, the ops listener and OpenAPI drift.
 - [Authentication](auth.md): OIDC, Clerk and WorkOS, tokens, browser sessions and a local Keycloak.
 - [Data and sync](data-and-sync.md): sync tables, pull windows, push batches and the client sync loop.
+- [Send single requests later](offline-requests.md): keep requests on the device and send each of them once in effect.
 - [Jobs](jobs.md): the outbox, the worker, leases and recurring jobs.
 - [Lease tables](lease-tables.md): a table of your own that several workers claim rows from, with its test and model.
 - [Remote MCP](mcp.md): the OAuth flow, tool ports, client setup and personal access tokens.

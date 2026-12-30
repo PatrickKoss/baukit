@@ -78,3 +78,12 @@ name = "pending-action"
 table = "pending_actions"
 model = "PendingAction"
 test = "rust/crates/baukit-auth/tests/pending_action_trace.rs#pending_action_trace_matches_the_model"
+
+[[protocol]]
+name = "request-queue"
+functions = [
+  "typescript/packages/sync-client/src/requests/turn.ts#takeTurn",
+  "typescript/packages/sync-client/src/requests/notice.ts#openChangeNotice",
+]
+model = "RequestQueue"
+test = "typescript/packages/sync-client/src/requests-send.property.test.ts#sends each request once and loses no outcome, whenever it arrives during a run"

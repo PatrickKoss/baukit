@@ -154,6 +154,13 @@ client key store takes `ttlMs` for it. Keep `ttlMs` plus the longest time a requ
 queue of the app below both retentions together. A `ttlMs` below `expires_at` gives the user the
 stored answer instead of an error.
 
+A client that keeps requests on the device counts from the first attempt, not from the moment the user
+made the request. The server knows a key only from the first attempt on, so a request that waited 60 days
+without one still goes out with its key. The device must stop repeating before `forget_at`, less the
+slowest request and an error of its clock. Between `expires_at` and `forget_at` a repeat does nothing. The
+server answers `idempotency_key_expired`, and the client has to find out in another way whether the write
+happened. [Send single requests later](../guide/offline-requests.md) does both.
+
 Cleanup deletes rows in bounded batches, for example
 `WITH batch AS MATERIALIZED (SELECT pk ... WHERE expires_at < now() ORDER BY expires_at LIMIT $1 FOR
 UPDATE SKIP LOCKED) DELETE ... WHERE pk IN (SELECT pk FROM batch)`, looped until a batch comes back
@@ -267,6 +274,8 @@ The error comes once. The next call for the same intent gets a new key and write
 or a fresh look at the server's data has to decide in between.
 
 - No Baukit package repeats this error by itself. `createApiFetch` retries 429, 502, 503 and 504 only.
+- The queue of `@baukit/sync-client/requests` asks the app with `isApplied`, or repeats a request whose ID
+  the server keeps for ever.
 - An outbox or a queue of your own must not repeat it either. Take the item out of the automatic
   retries, load the server's state and drop the item when its effect is there. Otherwise ask the user.
 - The error comes also when each send ended with a 4xx. The store cannot see that nothing is in doubt.

@@ -1,19 +1,19 @@
-import {
-  type KeyValueStore,
-  type MaybePromise,
-  type OpenScopedPersistenceContext,
-  type RecordStore,
-  type RefusedRowStore,
-  type ReentrantStorageTransaction,
-  type SchemaMetadataStore,
-  type ScopedPartitionStorage,
-  type StoredRecord,
-  type TransactionalStorageStore,
-  normalizeStorageError,
+import type {
+  KeyValueStore,
+  MaybePromise,
+  OpenScopedPersistenceContext,
+  RecordStore,
+  RefusedRowStore,
+  ReentrantStorageTransaction,
+  SchemaMetadataStore,
+  ScopedPartitionStorage,
+  StoredRecord,
+  TransactionalStorageStore,
 } from '@baukit/data-contracts';
 
 import { ScopedStatements } from './connection.js';
 import { deleteExpoSqliteDatabase, type ExpoSqliteFiles } from './database-files.js';
+import { normalizeSqliteError } from './full-disk.js';
 import {
   type ExpoSqliteDatabase,
   QueuedDatabase,
@@ -99,7 +99,7 @@ class ExpoSqliteTransaction<T extends StoredRecord> implements ReentrantStorageT
     try {
       return await operation(this);
     } catch (cause) {
-      throw normalizeStorageError(cause);
+      throw normalizeSqliteError(cause);
     }
   }
 
@@ -158,7 +158,7 @@ export class ExpoSqliteStore<T extends StoredRecord> implements TransactionalSto
     try {
       return await this.queued.enqueue(() => this.runExclusive(operation));
     } catch (cause) {
-      throw normalizeStorageError(cause);
+      throw normalizeSqliteError(cause);
     }
   }
 

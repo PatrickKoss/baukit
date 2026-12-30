@@ -731,3 +731,26 @@ What stays open:
   can interrupt both calls, and an ending hook then runs in the newest session.
 - The runtime compares subjects, not sessions. A request that waits while A signs out and in again goes
   out with A's new token.
+
+### Work that was stored for one account
+
+The runtime binds a request to the account that is signed in when the request starts. A request that waited on
+the device belongs to the account that stored it. Pass that account with the call:
+
+```ts
+const account = { subject: profileId, tokenSubject: unverifiedTokenAccount(token)?.subject };
+
+await apiFetch('/notes', { method: 'POST', body, expectedAccount: account });
+```
+
+Before each send, `sessionSubject` must return `subject`, and the `sub` of the token that goes out must equal
+`tokenSubject`. Otherwise the call rejects with `account_changed`. The runtime compares both, because
+`sessionSubject` can still name the old account when the token already belongs to the next one. Set
+`tokenSubject` to `undefined` for opaque tokens and cookie sessions. A runtime without `sessionSubject`, and a
+session that names nobody, reject too.
+
+`requestsSent(error)` tells how often the failed call reached the transport. 0 proves that nothing left the
+device. With 2 or more, an earlier try can have worked although the last one got a 4xx. `undefined` means that
+the error does not come from a call of this package, for example an error while reading the body. The class of
+an error is no such proof, because a cooldown can also refuse the second try of a call.
+[The request queue](../sync-client/README.md#request-queue) builds on both.

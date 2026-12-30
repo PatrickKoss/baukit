@@ -27,6 +27,15 @@ pending row for the same entity visible. Network, server, cancellation, and loca
 leave uncertain work pending. Keep accepted-revision stamping product-owned and never let an older
 stamp replace a newer local payload.
 
+## Queue single requests
+
+If the app only has to deliver requests later and syncs no rows, do not build an outbox. Use
+`createRequestQueue` from `@baukit/sync-client/requests` and follow `<baukit>/docs/guide/offline-requests.md`.
+The route must take an idempotency key. Pass `account` on as `expectedAccount` in `send` and `isApplied`, let the
+errors of `@baukit/api-runtime` through, keep `repeatForMs` below the server's `forget_at`, and count the list
+with `countUnsentRequests` in `countUnsentChanges`. Register `createRequestQueueConformanceTests` on the
+app's real storage.
+
 ## Check the timestamps of a push
 
 If the merge compares client timestamps, take them as `baukit_sync::hlc::ClientTimestamp` in the request and

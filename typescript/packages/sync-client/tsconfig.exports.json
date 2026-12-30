@@ -13,7 +13,13 @@
       "path": "."
     },
     {
+      "path": "../api-runtime"
+    },
+    {
       "path": "../async"
+    },
+    {
+      "path": "../data-contracts"
     },
     {
       "path": "../localization-core"

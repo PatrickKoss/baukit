@@ -36,6 +36,12 @@ const extraTsconfigs = [
     },
   },
   {
+    files: ['packages/sync-client/src/**/*.browser.test.ts'],
+    languageOptions: {
+      parserOptions: { project: ['./packages/sync-client/tsconfig.browser.json'] },
+    },
+  },
+  {
     files: ['packages/sync-client/type-tests/**'],
     languageOptions: {
       parserOptions: { project: ['./packages/sync-client/tsconfig.exports.json'] },

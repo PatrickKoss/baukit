@@ -5,6 +5,7 @@ import type { Client, ClientOptions } from 'openapi-fetch';
 
 import type { CooldownOptions, OriginCooldown } from './cooldown.js';
 import type { ApiError, HttpError } from './errors.js';
+import type { ExpectedAccount } from './expected-account.js';
 import { fetchSettings, runFetch } from './fetch.js';
 import type { TokenAccount } from './token-account.js';
 
@@ -36,6 +37,8 @@ export {
   type TokenAccount,
 } from './token-account.js';
 export { isAccountChangedError, type AccountChangedError } from './account.js';
+export type { ExpectedAccount } from './expected-account.js';
+export { requestsSent } from './sent.js';
 export {
   ApiError,
   ApiUnavailableError,
@@ -129,6 +132,12 @@ export interface ApiRequestInit extends RequestInit {
    * never for a call that a timer or a loop makes. A hold from `Retry-After` still rejects.
    */
   readonly passNetworkHold?: boolean;
+  /**
+   * Set it for work that was stored for one account. Before each send the session and the token must
+   * belong to that account, otherwise the request fails with `account_changed`. A runtime without
+   * `sessionSubject`, or a session that names nobody, fails too.
+   */
+  readonly expectedAccount?: ExpectedAccount;
 }
 
 /** The fetch shape accepted by browsers, React Native, and `openapi-fetch`. */

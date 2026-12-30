@@ -200,6 +200,13 @@ function insert(transaction: SqliteTransaction, label: string): Promise<SQLiteRu
   return transaction.run(INSERT_EVENT, label);
 }
 
+/** The store names the full disk, and the connection passes on what SQLite said. */
+async function expectFullDisk(transaction: Promise<unknown>, failure: Error): Promise<void> {
+  const error: unknown = await transaction.catch((cause: unknown) => cause);
+  const named = { code: 'storage_quota_exceeded', cause: failure };
+  if (error !== failure) expect(error).toMatchObject(named);
+}
+
 afterEach(async () => {
   for (const { script } of databases) script.releaseAll();
   await settle();
@@ -306,7 +313,8 @@ describe.each(ADAPTERS)('$name transaction that SQLite rolled back itself', ({ o
     const { script, stored, transaction } = await open();
     const failure = script.fillDisk('b');
 
-    await expect(transaction((write) => Promise.all(['a', 'b', 'c', 'd'].map(write)))).rejects.toBe(
+    await expectFullDisk(
+      transaction((write) => Promise.all(['a', 'b', 'c', 'd'].map(write))),
       failure,
     );
 
@@ -317,13 +325,14 @@ describe.each(ADAPTERS)('$name transaction that SQLite rolled back itself', ({ o
     const { script, stored, transaction } = await open();
     const failure = script.fillDisk('b');
 
-    await expect(
+    await expectFullDisk(
       transaction(async (write) => {
         await write('a');
         await expect(write('b')).rejects.toBe(failure);
         await expect(write('c')).rejects.toMatchObject({ code: 'storage_closed' });
       }),
-    ).rejects.toBe(failure);
+      failure,
+    );
 
     await expect(stored()).resolves.toEqual([]);
   });
