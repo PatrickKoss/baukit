@@ -286,9 +286,14 @@ For a single server document edited in place, rather than a synced collection, u
 `createRevisionedWriteQueue` from `@baukit/data-contracts/revisioned-writes`. It sends one write at
 a time against an expected revision and keeps unknown outcomes apart from newer edits.
 
+### Send a single request made offline
+
+For a request that belongs to no synced row, such as a message or an order, use `createRequestQueue`
+from `@baukit/sync-client/requests`. [Offline requests](offline-requests.md) describes it.
+
 ## 7. Run the client sync loop
 
-`@baukit/sync-client` has no runtime dependencies at its root. You write the engine. The package
+`@baukit/sync-client` needs only `@baukit/type-guards` at its root. You write the engine. The package
 supplies these parts around it.
 
 ### Schedule runs

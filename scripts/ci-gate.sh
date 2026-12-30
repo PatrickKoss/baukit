@@ -679,7 +679,7 @@ step_template_duplicates() {
 }
 step_package_dependencies() { counted python3 scripts/check-package-dependencies.py; }
 step_ts_browser() {
-  counted scripts/ts-browser.sh --log-dir "$gate_log_dir" data-contracts-dexie navigation csp pwa-web
+  counted scripts/ts-browser.sh --log-dir "$gate_log_dir"
 }
 
 step_keycloak_browser() {

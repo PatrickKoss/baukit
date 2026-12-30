@@ -33,6 +33,7 @@ interleaving of a small instance.
 | M-24 | [ArchiveOwner](ArchiveOwner/README.md) | `rust/crates/baukit-audit/src/archive_job/ownership.rs` and `postgres_ownership.rs` | none | `archive_job/ownership_tests.rs` in `baukit-audit` |
 | M-25 | [ArchiveHoldBack](ArchiveHoldBack/README.md) | `rust/crates/baukit-audit/src/archive_job/service.rs` and `partial.rs` | none | `archive_job/service_tests.rs` in `baukit-audit` |
 | M-26 | [ClientSyncBase](ClientSyncBase/README.md) | `typescript/packages/data-contracts/src/revisioned-writes.ts` and `rust/crates/baukit-http/src/precondition.rs` | none | `revisioned-writes.test.ts` and `revisioned-writes-trace.property.test.ts` in `data-contracts` |
+| M-27 | [RequestQueue](RequestQueue/README.md) | `typescript/packages/sync-client/src/requests` | none | `requests-send.property.test.ts` in `sync-client` |
 
 ## Config convention
 

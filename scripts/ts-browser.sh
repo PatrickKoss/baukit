@@ -40,7 +40,7 @@ case "$log_dir" in
 esac
 
 if [[ ${#suites[@]} -eq 0 ]]; then
-    suites=(data-contracts-dexie navigation csp pwa-web)
+    suites=(data-contracts-dexie sync-client navigation csp pwa-web)
 fi
 
 # shellcheck source=scripts/playwright-browsers.sh
