@@ -114,3 +114,28 @@ for (const [name, menu] of [
     expect(await contrastFindings(page)).toEqual({ low: [], unmeasured: ['#text'] });
   });
 }
+
+test('text scrolled out of an open dialog is measured, and the dialog stays scrolled', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.setContent(`<!doctype html>
+    <html lang="en">
+      <title>Page with a dialog</title>
+      <main><h1>Page</h1></main>
+      <div style="position: fixed; inset: 0; padding: 100px 16px; background: rgb(0 0 0 / 55%)">
+        <section role="dialog" aria-modal="true" aria-label="Form" tabindex="0" id="dialog"
+          style="height: 200px; overflow: auto; color: #111111; background: #ffffff">
+          <p id="first">The first text</p>
+          <p id="pale" style="${LOW_CONTRAST}">Pale text</p>
+          <p style="margin-top: 600px">The last text</p>
+        </section>
+      </div>
+    </html>`);
+  const dialog = page.locator('#dialog');
+  await dialog.evaluate((element) => {
+    element.scrollTop = 400;
+  });
+  expect(await contrastFindings(page)).toEqual({ low: ['#pale'], unmeasured: [] });
+  await expect(dialog).toHaveJSProperty('scrollTop', 400);
+});
