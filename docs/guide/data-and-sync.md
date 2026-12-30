@@ -250,6 +250,26 @@ Storage adapters implement `TransactionalStorageStore`. Baukit ships
 A custom adapter proves itself with the suites from `@baukit/data-contracts/vitest`, such as
 `describeTransactionalStorageContract` and `describeScopedPersistenceContract`.
 
+### List every store per account
+
+Put every module-level cache, sync status store, or native reminder store into one `accountStores`
+list from `@baukit/data-contracts` and pass its `resetUserScopedState` and `erase` hooks to
+`ScopedPersistenceLifecycle`. Both fields are required, so every store states what happens on
+sign-out (`'kept'` when persisted data stays) and on erasure (`'nothing-stored'` when nothing is on
+the device). Each store runs in list order even if an earlier one fails:
+
+```ts
+const stores = accountStores([
+  { name: 'sync-status', signedOut: () => syncStatus.reset(), erased: 'nothing-stored' },
+  {
+    name: 'reminders',
+    signedOut: () => reminders.removeAll(),
+    erased: ({ subject }) => reminders.eraseAccount(subject),
+  },
+  { name: 'item-cache', signedOut: () => itemCache.clear(), erased: 'nothing-stored' },
+]);
+```
+
 ### Never delete a store because of its version
 
 A browser database whose version differs from the one your code declares is a normal state. An older tab is still
