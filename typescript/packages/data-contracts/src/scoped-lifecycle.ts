@@ -185,9 +185,17 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     this.activePartition = undefined;
     this.lifecycleState = { status: 'signed-out' };
     return this.enqueue(async () => {
-      await closeAndResetState(partition.persistence, this.options.resetUserScopedState);
+      const marking = this.registry.markErased(partition.subject);
+      const marked = ignoreFailure(marking, 'reported below, after the deletion');
+      this.erasures.tryAgainLater(partition);
+      try {
+        await closeAndResetState(partition.persistence, this.options.resetUserScopedState);
+      } finally {
+        await marked;
+      }
       const entryError = await this.erasures.erasePartition(partition, erase);
-      if (entryError !== undefined) throw entryError;
+      const left = (await marking.then(() => undefined, erasureFailure)) ?? entryError;
+      if (left !== undefined) throw left;
       if (revision === this.revision) this.lifecycleState = { status: 'signed-out' };
       return true;
     });
