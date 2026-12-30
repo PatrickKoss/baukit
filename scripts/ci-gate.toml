@@ -333,6 +333,7 @@ migrations = 30
 "examples/expo-device-conformance/package.json" = ["ts", "expo-device"]
 "examples/expo-device-conformance/pnpm-lock.yaml" = ["ts", "expo-device"]
 "examples/expo-device-conformance/pnpm-workspace.yaml" = ["ts", "expo-device"]
+"scripts/expo_ios_keyboard_probe.py" = ["expo-device"]
 "scripts/expo_keyboard_probe.py" = ["expo-device"]
 "typescript/packages/a11y-core/src/keyboard-aware-scroll-view.tsx" = ["expo-device"]
 "typescript/packages/a11y-core/src/keyboard-aware-view.tsx" = ["expo-device"]
