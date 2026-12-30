@@ -156,7 +156,7 @@ function createStyles(theme: AppTheme) {
     choices: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.small },
     choice: {
       alignItems: 'center',
-      borderColor: theme.color.border,
+      borderColor: theme.color.muted,
       borderRadius: theme.radius.button,
       borderWidth: 2,
       flexDirection: 'row',

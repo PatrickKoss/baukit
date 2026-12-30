@@ -77,7 +77,7 @@ function createDialogStyles(theme: AppTheme) {
     field: { gap: theme.space.small },
     label: { color: theme.color.text, fontSize: 16, fontWeight: '600' },
     input: {
-      borderColor: theme.color.border,
+      borderColor: theme.color.muted,
       borderRadius: theme.radius.button,
       borderWidth: 2,
       color: theme.color.text,
