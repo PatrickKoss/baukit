@@ -17,6 +17,7 @@ import {
   normalizeResponseError,
 } from './errors.js';
 import { REQUEST_ID_HEADER } from './headers.js';
+import { expectedAccountCheck, type AccountCheck } from './expected-account.js';
 import {
   asksToPassNetworkHold,
   holdForRetryAfter,
@@ -43,6 +44,7 @@ import {
   type NormalizedRetryOptions,
 } from './retry.js';
 import { retryAfterDelayMs } from './retry-after.js';
+import { countingSends } from './sent.js';
 import { attemptSignal } from './timeout.js';
 import { refusedAccount } from './token-account.js';
 import {
@@ -74,6 +76,7 @@ export interface FetchSettings {
 interface FetchContext extends FetchSettings {
   readonly requestId: string;
   readonly account: RequestAccount;
+  readonly requireExpectedAccount: AccountCheck;
 }
 
 interface AttemptState {
@@ -107,11 +110,21 @@ export async function runFetch(
   input: RequestInfo | URL,
   init: ApiRequestInit | undefined,
 ): Promise<Response> {
+  return countingSends(settings, (counted) => fetchOnce(counted, input, init));
+}
+
+async function fetchOnce(
+  settings: FetchSettings,
+  input: RequestInfo | URL,
+  init: ApiRequestInit | undefined,
+): Promise<Response> {
   const context: FetchContext = {
     ...settings,
     requestId: settings.requestIdFactory(),
     account: new RequestAccount(settings.options.sessionSubject),
+    requireExpectedAccount: expectedAccountCheck(input, init, settings.options.sessionSubject),
   };
+  context.requireExpectedAccount();
   const request = await prepareRequest(context, input, init);
   const state: AttemptState = {
     request,
@@ -176,6 +189,7 @@ async function sendAttempt(context: FetchContext, state: AttemptState): Promise<
     throw new TypeError('API request body cannot be replayed');
   }
   if (isApiRequest(attempt.url, context.baseUrl)) context.account.requireSame();
+  context.requireExpectedAccount(attempt);
   state.useOriginalRequest = false;
   state.timedOut = false;
   const scope = attemptSignal(state.request.signal, context.requestTimeoutMs);
