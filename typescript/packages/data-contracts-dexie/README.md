@@ -112,6 +112,54 @@ Quota failures surface as `StorageError` with code
 `storage_quota_exceeded`. After `close()` resolves, operations fail with code
 `storage_closed`.
 
+## Diagnosing failed database opens
+
+On a full disk, WebKit can reject `open()` with `UnknownError: Unable to open
+database file on disk`, which looks like a damaged database. `openDexieStore`
+calls `classifyDexieOpenFailure` automatically when `open()` fails. Apps with
+their own `Dexie` subclass can call it in their `open()` catch handler:
+
+```ts
+import { classifyDexieOpenFailure } from '@baukit/data-contracts-dexie';
+
+try {
+  await database.open();
+} catch (cause) {
+  database.close();
+  throw await classifyDexieOpenFailure(cause);
+}
+```
+
+When `cause` is an `UnknownError`, `classifyDexieOpenFailure` opens a temporary
+database under a unique name, writes 4 MiB into it, and deletes it afterwards.
+If that write fails with a quota or `UnknownError`, it returns a `StorageError`
+with code `storage_quota_exceeded` so callers do not offer to delete the user's
+data. Any other outcome (including timeout or `blocked`) returns the original
+failure unchanged.
+
+## Unique index failures during schema upgrades
+
+When a schema upgrade adds a unique index (`&column`) and stored rows contain duplicates, the first request of the
+`.upgrade()` callback fails with `InvalidStateError` in Chromium and with `AbortError` in WebKit. Dexie rejects `open()`
+with that error, so nothing names the index. `reportIndexFailure` waits until the browser has filled the new indexes and
+rejects with the `ConstraintError`:
+
+```ts
+import { reportIndexFailure } from '@baukit/data-contracts-dexie';
+
+database
+  .version(2)
+  .stores({ items: 'id, &slug' })
+  .upgrade(
+    reportIndexFailure((transaction) =>
+      transaction.table('items').toCollection().modify({ isChecked: true }),
+    ),
+  );
+```
+
+The stored rows stay as they were. To repair them, remove the duplicates in a version of its own before the version that
+adds the index.
+
 ## Verification
 
 `pnpm test` uses `fake-indexeddb` and stays fast. The browser suite is a
