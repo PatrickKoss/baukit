@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { addressWithCode } from './mobile-pwa/address-with-code.mjs';
+import { axeScan } from './mobile-pwa/axe-scan.mjs';
 import { heldPage } from './mobile-pwa/held-page.mjs';
 import { localData } from './mobile-pwa/local-data.mjs';
 import { STEP_TIMEOUT_MS } from './mobile-pwa/pages.mjs';
@@ -19,7 +20,8 @@ import {
 /**
  * Opens the web export of a generated mobile app in Chromium and WebKit, with several tabs of one
  * browser. It signs in, switches and deletes accounts, and reads what the browser still stores. It
- * also measures the size and the place of every control on a small phone with large text.
+ * also measures the size and the place of every control on a small phone with large text, and scans
+ * every page with axe in the dark and the light scheme.
  *
  * Usage: mobile-pwa-local-data.mjs [--case NAME ...] DIST_DIR ISSUER [BROWSER ...]
  *
@@ -36,6 +38,7 @@ const CASES = {
   'held-page': heldPage,
   'slow-first-visit': slowFirstVisit,
   'tap-areas': tapAreas,
+  'axe-scan': axeScan,
 };
 
 const { values, positionals } = parseArgs({

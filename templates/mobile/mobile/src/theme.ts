@@ -5,12 +5,13 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useSyncExternalStore,
   type ReactElement,
 } from 'react';
 import { DarkTheme, DefaultTheme, ThemeProvider as NavigationThemeProvider } from 'expo-router';
 import type { Theme as NavigationTheme } from 'expo-router';
 import { NavigationBar } from 'expo-navigation-bar';
-import { Appearance, Platform, StatusBar, useColorScheme } from 'react-native';
+import { Appearance, Platform, StatusBar } from 'react-native';
 import type { AppearanceValues } from '@baukit/preferences-core';
 import { deriveAccentRoles, parseTokens, type DesignTokens } from '@baukit/ui-tokens';
 
@@ -168,9 +169,25 @@ export function createTheme(
   };
 }
 
+function subscribeToAppearance(onChange: () => void): () => void {
+  const subscription = Appearance.addChangeListener(onChange);
+  return () => {
+    subscription.remove();
+  };
+}
+
+/**
+ * The look of the device. `useColorScheme` of React Native for Web subscribes again after each render, so a component
+ * misses the change that made another one render first
+ * (https://github.com/necolas/react-native-web/blob/0.21.2/packages/react-native-web/src/exports/useColorScheme/index.js).
+ */
+export function useDeviceScheme(): ReturnType<typeof Appearance.getColorScheme> {
+  return useSyncExternalStore(subscribeToAppearance, () => Appearance.getColorScheme());
+}
+
 export function resolveThemeScheme(
   mode: ThemePreference,
-  systemScheme: ReturnType<typeof useColorScheme>,
+  systemScheme: ReturnType<typeof Appearance.getColorScheme>,
 ): ResolvedThemeScheme {
   if (mode !== 'system') {
     return mode;
@@ -224,7 +241,7 @@ export function AppThemeProvider({
   children,
   persistAppearance,
 }: AppThemeProviderProps): ReactElement {
-  const systemScheme = useColorScheme();
+  const systemScheme = useDeviceScheme();
   const { mode, primary, secondary } = appearance;
   const resolvedScheme = resolveThemeScheme(mode, systemScheme);
   const theme = useMemo(

@@ -7,7 +7,7 @@ import {
   useMemo,
   useState,
 } from 'react';
-import { ActivityIndicator, StyleSheet, useColorScheme, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import type { AnalyticsClient, ConsentState } from '@baukit/analytics-core';
 import type { ConsentNotice } from '@baukit/api-runtime/consent';
 import { ignoreFailure } from '@baukit/async';
@@ -30,7 +30,7 @@ import type { AppPreferenceRecord, AppPreferences } from './app-preferences';
 import { purchaseFlow } from './purchases';
 import { type AppPreferenceStore, openAppPreferenceStore } from './record-store';
 import { createDeviceAppearance } from './settings/device-appearance';
-import { AppThemeProvider, createTheme, resolveThemeScheme } from './theme';
+import { AppThemeProvider, createTheme, resolveThemeScheme, useDeviceScheme } from './theme';
 import { PRODUCT_NAME } from './product';
 import { ScreenMarker } from './screen-marker';
 
@@ -120,7 +120,7 @@ export function AppShell({
     preferenceSubjectId === undefined ? DEVICE_PREFERENCE_SUBJECT : preferenceSubjectId;
   const purchases = purchaseFlow();
   const services = usePreferenceServices(telemetry);
-  const systemScheme = useColorScheme();
+  const systemScheme = useDeviceScheme();
   const [lastUsed] = useState(() => createDeviceAppearance(telemetry));
   const state = usePreferenceRuntime(services, subjectId, accountConsent === undefined, lastUsed);
   useSyncedPreferences(state, syncRevision, telemetry);

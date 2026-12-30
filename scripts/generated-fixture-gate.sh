@@ -517,6 +517,7 @@ mobile_checks() {
         local issuer
         issuer=$(sed -n 's/^EXPO_PUBLIC_OIDC_ISSUER=//p' "$fixture/mobile/.env.example")
         node --test scripts/mobile-pwa/tap-geometry.test.mjs
+        node --test scripts/mobile-pwa/axe-findings.test.mjs
         scripts/with-loopback-network.sh node scripts/mobile-pwa-local-data.mjs "$fixture/mobile/dist" "$issuer"
     fi
     if [[ "$flavor" == mobile-pwa-clerk || "$flavor" == mobile-pwa-workos ]]; then

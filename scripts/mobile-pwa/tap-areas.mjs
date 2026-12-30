@@ -299,31 +299,39 @@ async function problemsOf(page, { name, within }) {
   return [...normal, ...(await measure(LARGEST_TEXT))];
 }
 
-/**
- * Measures every control of the app: large enough for a finger, and none on top of another. On the way
- * it compares the headings, the dialog and the first focus of each page with what a screen reader should find.
- */
-export async function tapAreas({ context, server, origin, step }) {
+/** Opens the sign-in page and then, signed in, every page of the app. Calls `visit` with each one. */
+export async function visitPages({ context, server, origin, step }, visit) {
   server.answers = accountAnswers();
-  step('measure the sign-in page');
+  step('visit the sign-in page');
   const page = await openSignIn(context, origin);
   await page.setViewportSize(PHONE);
-  const problems = await problemsOf(page, { name: 'sign-in' });
+  await visit(page, { name: 'sign-in' });
 
   step('sign in');
   await page.reload();
   await signIn(page, FIRST);
   await PAGES[0].open(page);
   for (const entry of PAGES) {
-    step(`measure ${entry.name}`);
+    step(`visit ${entry.name}`);
     await page.goto(`${origin}${entry.path}`);
     await entry.open(page);
+    await visit(page, entry);
+  }
+}
+
+/**
+ * Measures every control of the app: large enough for a finger, and none on top of another. On the way
+ * it compares the headings, the dialog and the first focus of each page with what a screen reader should find.
+ */
+export async function tapAreas(tools) {
+  const problems = [];
+  await visitPages(tools, async (page, entry) => {
     problems.push(
       ...(await titleFocusProblems(page, entry)),
       ...(await outlineProblems(page, entry)),
       ...(await problemsOf(page, entry)),
     );
-  }
-  step('compare the tap areas');
+  });
+  tools.step('compare the tap areas');
   if (problems.length > 0) throw new Error(`Tap areas:\n${problems.join('\n')}`);
 }
