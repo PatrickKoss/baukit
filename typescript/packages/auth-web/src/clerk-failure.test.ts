@@ -192,7 +192,7 @@ it('tells what Clerk refused with codes and the status', async () => {
 });
 
 it.each([
-  ...OUTAGES.filter(([why]) => why !== 'a proxy answers 401'),
+  ...OUTAGES,
   ['a login page answers', new SyntaxError('Unexpected token <')] as const,
   ...REFUSALS,
 ])('tells nothing when %s', async (_why, cause) => {

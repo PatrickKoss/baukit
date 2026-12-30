@@ -1,6 +1,6 @@
 import { isRecord } from '@baukit/type-guards';
 
-import { notJson } from '@baukit/api-runtime/failure-reports';
+import { notJson, refusalCause } from '@baukit/api-runtime/failure-reports';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { normalizeIssuer, requiredUrl } from './oidc-helpers.js';
 import type { OidcProviderMetadata } from './oidc-client.js';
@@ -60,7 +60,10 @@ async function readProvider(
     throw new OidcError('discovery_failed');
   }
   if (!response.ok) {
-    throw new OidcError('discovery_failed', { status: response.status });
+    throw new OidcError('discovery_failed', {
+      status: response.status,
+      ...(await refusalCause(response)),
+    });
   }
   let value: unknown;
   try {

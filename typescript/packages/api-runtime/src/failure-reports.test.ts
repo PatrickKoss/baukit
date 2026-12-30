@@ -1,7 +1,7 @@
 import { TimeLimitError } from '@baukit/async';
 import { expect, it, vi } from 'vitest';
 
-import { FailureReports } from './failure-reports.js';
+import { FailureReports, refusalCause } from './failure-reports.js';
 import { OidcError } from './oidc-error.js';
 
 const TOKEN = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyXzEyMyJ9.c2lnbmF0dXJl';
@@ -47,8 +47,16 @@ it.each([
   ['an outage of Clerk', clerkError(503)],
   ['too many requests', clerkError(429)],
   ['a sign-out', clerkError(401, 'signed_out')],
+  ['a firewall in front of Clerk', clerkError(401, 'blocked')],
+  ['a request that came too late for Clerk', clerkError(408)],
   ['a session that is gone', clerkError(404, 'resource_not_found')],
   ['an outage of the provider', new OidcError('refresh_failed', { status: 503, retryable: true })],
+  ['the end of the session', new OidcError('refresh_failed', { status: 401 })],
+  ['a request that came too late', new OidcError('refresh_failed', { status: 408 })],
+  ['a request that came too early', new OidcError('refresh_failed', { status: 425 })],
+  ['a rate limit of the provider', new OidcError('discovery_failed', { status: 429 })],
+  ['a code that is used or too old', new OidcError('token_exchange_failed', { status: 400 })],
+  ['a redirect without a page', new OidcError('discovery_failed', { status: 304 })],
   [
     'a login page in front of the provider',
     new OidcError('invalid_discovery_document', { cause: new SyntaxError('no JSON') }),
@@ -61,6 +69,9 @@ it.each([
   ['TypeError', new TypeError(`Cannot read ${TOKEN}`)],
   ['ClerkError api_response_error 400 host_invalid', clerkError(400, 'host_invalid')],
   ['OidcError issuer_mismatch', new OidcError('issuer_mismatch')],
+  ['OidcError discovery_failed 404', new OidcError('discovery_failed', { status: 404 })],
+  ['OidcError refresh_failed 403', new OidcError('refresh_failed', { status: 403 })],
+  ['OidcError token_exchange_failed 422', new OidcError('token_exchange_failed', { status: 422 })],
   [
     'OidcError invalid_token_response',
     new OidcError('refresh_failed', { cause: new OidcError('invalid_token_response') }),
@@ -72,6 +83,46 @@ it.each([
   const everything = `${String(report)} ${report?.stack ?? ''} ${JSON.stringify(report)}`;
   expect(everything).not.toContain(TOKEN);
   expect(everything).not.toContain('person@example.test');
+});
+
+it.each([
+  ['the page of a firewall', new Response(`<html>${TOKEN}</html>`, { status: 403 }), []],
+  ['nothing', new Response(null, { status: 404 }), []],
+  [
+    'JSON',
+    new Response(`{"error":"${TOKEN}"}`, { status: 404 }),
+    ['OidcError discovery_failed 404'],
+  ],
+])(
+  'tells about a refusal with %s only when the service itself sent it',
+  async (_what, answer, names) => {
+    const { status } = answer;
+    const error = new OidcError('discovery_failed', { status, ...(await refusalCause(answer)) });
+    expect(told(error).map(({ name }) => name)).toEqual(names);
+    expect(`${String(error)} ${String(error.cause)}`).not.toContain(TOKEN);
+  },
+);
+
+it('waits a limited time for the text of a refusal', async () => {
+  vi.useFakeTimers();
+  try {
+    const refusal = refusalCause({ status: 403, json: () => new Promise(() => undefined) });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(refusal).resolves.toMatchObject({ cause: { name: 'SyntaxError' } });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('watches work without changing how it ends', async () => {
+  const reports = new FailureReports();
+  const listener = vi.fn();
+  reports.subscribe(listener);
+  await expect(reports.watch(Promise.resolve('session'))).resolves.toBe('session');
+  expect(listener).not.toHaveBeenCalled();
+  const failure = new OidcError('issuer_mismatch');
+  await expect(reports.watch(Promise.reject(failure))).rejects.toBe(failure);
+  expect(listener).toHaveBeenCalledTimes(1);
 });
 
 it('names the place of the failure', () => {

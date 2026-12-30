@@ -186,7 +186,7 @@ The backend `message` is public, safe fallback text. Localized clients should re
 
 The sign-in packages throw the `OidcError` of `@baukit/api-runtime/oidc-error`. Import it from `@baukit/auth-web` or `@baukit/auth-native`, which export the same class. `retryable` says that another try can succeed without a new sign-in, so keep the account.
 
-`FailureReports` of `@baukit/api-runtime/failure-reports` is behind `subscribeFailure` of these packages. You need it only in a sign-in client of your own: call `report(cause)` where you turn a failure into a retry. It tells each distinct failure once, stays silent about the network, an outage and a sign-out, and passes on names, codes, a status and stack frames, never a message.
+`FailureReports` of `@baukit/api-runtime/failure-reports` is behind `subscribeFailure` of these packages. You need it only in a sign-in client of your own: call `report(cause)` where you turn a failure into a retry, or wrap the work in `watch(promise)`. Give the `OidcError` of a refused request its `status` and the `cause` of `await refusalCause(response)`, which tells the page of a firewall from an answer of the service. `FailureReports` tells each distinct failure once, stays silent about the network, an outage and a sign-out, and passes on names, codes, a status and stack frames, never a message.
 
 `uiLocales(locale)` of `@baukit/api-runtime/ui-locales` turns the `locale` function of the sign-in packages into the value of `ui_locales`. It returns `undefined` when the function throws or returns anything but language tags. You need it only in a sign-in client of your own.
 

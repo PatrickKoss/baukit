@@ -131,13 +131,8 @@ export class OidcClient {
     return this.metadata();
   }
 
-  private async requestMetadata(): Promise<OidcProviderMetadata> {
-    try {
-      return await discoverProvider(this.config.issuer, this.environment.fetch);
-    } catch (cause) {
-      this.failures.report(cause);
-      throw cause;
-    }
+  private requestMetadata(): Promise<OidcProviderMetadata> {
+    return this.failures.watch(discoverProvider(this.config.issuer, this.environment.fetch));
   }
 
   /**

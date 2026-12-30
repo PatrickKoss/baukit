@@ -5,7 +5,7 @@ import type { NativeOidcEnvironment } from './native-oidc-types.js';
 import {
   isTerminalRefreshRejection,
   isTokenResponse,
-  readProviderError,
+  readRefusal,
   type ReceivedTokenResponse,
 } from './oidc-support.js';
 import { withProviderDeadline } from './provider-deadline.js';
@@ -52,8 +52,9 @@ async function requestTokens(
   }
   const receivedAt = environment.now();
   if (!response.ok) {
-    const providerError = await readProviderError(response);
+    const { providerError, ...explained } = await readRefusal(response);
     throw new OidcError(failureCode, {
+      ...explained,
       status: response.status,
       retryable:
         failureCode === 'refresh_failed' &&

@@ -337,8 +337,8 @@ token content.
 
 The clients try again after a failed load or refresh, and their errors do not say what went wrong inside.
 `subscribeFailure` of `BrowserSessionClient`, `OidcClient`, `ClerkWebClient` and `WorkOsWebClient` tells about
-the failures that a retry will probably not cure, such as an answer of the wrong shape. Send them to your error
-reporter:
+the failures that a retry will probably not cure, such as a wrong issuer or an answer of the wrong shape. Send
+them to your error reporter:
 
 ```ts
 auth.subscribeFailure((failure) => {
@@ -346,9 +346,10 @@ auth.subscribeFailure((failure) => {
 });
 ```
 
-Each distinct failure arrives once. A missing network, a time limit, a 429 or 5xx, an HTML page in place of JSON
-and a sign-out are never told. The name says what happened, such as `OidcError invalid_token_response` or
-`ClerkError api_response_error 400 host_invalid`. The error also holds stack frames without the query of an
+Each distinct failure arrives once. A missing network, a time limit, a 401, 408, 425, 429 or 5xx, a used code, an
+HTML page or an empty answer in place of JSON and a sign-out are never told. The name says what happened, such as
+`OidcError discovery_failed 404` or `ClerkError api_response_error 400 host_invalid`. A 404 page in HTML looks
+like the page of a firewall, so check a new issuer once by hand. The error also holds stack frames without the query of an
 address, but not the message of the provider. Subscribe before the first call, because an earlier failure is told
 only when it happens again.
 

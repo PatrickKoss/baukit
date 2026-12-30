@@ -1,10 +1,14 @@
+import { withTimeLimit } from '@baukit/async';
 import { isRecord } from '@baukit/type-guards';
 
 import { isClerkSessionRefusal } from './clerk-refusal.js';
 import { OidcError, type OidcErrorCode } from './oidc-error.js';
 
-const TOO_MANY_REQUESTS = 429;
+const BAD_REQUEST = 400;
 const SERVER_ERROR = 500;
+/** 401 ends a session, and 408, 425 and 429 only ask for another try. */
+const EXPECTED_REFUSALS: ReadonlySet<number> = new Set([401, 408, 425, 429]);
+const REFUSAL_TEXT_MS = 5_000;
 
 /** An answer that is no JSON comes from a login page or a firewall in front of the provider. */
 const CONNECTION_ERROR_NAMES: ReadonlySet<unknown> = new Set([
@@ -41,6 +45,26 @@ export function notJson(): SyntaxError {
   return new SyntaxError('The answer is not JSON.');
 }
 
+function isExpectedStatus(status: number): boolean {
+  return status >= SERVER_ERROR || EXPECTED_REFUSALS.has(status);
+}
+
+/**
+ * The `cause` for the `OidcError` of a refused request. An answer that is no JSON comes from a firewall or
+ * the login page of a network, so `FailureReports` stays silent about it. The text itself goes nowhere.
+ */
+export async function refusalCause(
+  response: Pick<Response, 'status' | 'json'>,
+): Promise<{ readonly cause?: SyntaxError }> {
+  if (isExpectedStatus(response.status)) return {};
+  try {
+    await withTimeLimit(response.json(), REFUSAL_TEXT_MS);
+    return {};
+  } catch {
+    return { cause: notJson() };
+  }
+}
+
 const UNEXPECTED_ANSWERS: ReadonlySet<OidcErrorCode> = new Set<OidcErrorCode>([
   'invalid_discovery_document',
   'invalid_token_response',
@@ -57,15 +81,20 @@ function isClerkError(cause: Record<string, unknown>): boolean {
   return cause['clerkError'] === true;
 }
 
+/** A 400 for a code says that the code is used or too old, so the person signs in again. */
+function isFault({ code, status }: OidcError): boolean {
+  if (UNEXPECTED_ANSWERS.has(code)) return true;
+  if (status === undefined || status < BAD_REQUEST || isExpectedStatus(status)) return false;
+  return !(code === 'token_exchange_failed' && status === BAD_REQUEST);
+}
+
 /** Whether the network, an outage of the provider or the end of the session explains the failure. */
 function isExpected(cause: unknown): boolean {
-  if (cause instanceof OidcError) return !UNEXPECTED_ANSWERS.has(cause.code);
+  if (cause instanceof OidcError) return !isFault(cause);
   if (!isRecord(cause)) return cause === undefined;
   if (isClerkSessionRefusal(cause)) return true;
   const { name, message, status } = cause;
-  if (isClerkError(cause) && typeof status === 'number') {
-    return status >= SERVER_ERROR || status === TOO_MANY_REQUESTS;
-  }
+  if (isClerkError(cause) && typeof status === 'number') return isExpectedStatus(status);
   return (
     CONNECTION_ERROR_NAMES.has(name) ||
     CONNECTION_ERROR_CODES.has(cause['code']) ||
@@ -81,7 +110,9 @@ function errorCodes(errors: unknown): readonly unknown[] {
 
 /** The kind of the error in names, codes and a status, such as `ClerkError api_response_error 400`. */
 function describe(cause: unknown): string {
-  if (cause instanceof OidcError) return `OidcError ${cause.code}`;
+  if (cause instanceof OidcError) {
+    return ['OidcError', cause.code, cause.status].filter((word) => word !== undefined).join(' ');
+  }
   if (!isRecord(cause)) return typeof cause;
   const words = isClerkError(cause)
     ? ['ClerkError', cause['code'], cause['status'], ...errorCodes(cause['errors'])]
@@ -119,6 +150,16 @@ export class FailureReports {
     return () => {
       this.listeners.delete(listener);
     };
+  };
+
+  /** Reports the failure of `work`, which ends as it would without this. */
+  public readonly watch = async <Value>(work: Promise<Value>): Promise<Value> => {
+    try {
+      return await work;
+    } catch (cause) {
+      this.report(cause);
+      throw cause;
+    }
   };
 
   public readonly report = (failure: unknown): void => {

@@ -9,7 +9,7 @@ import type {
   OidcSession,
   SignInOptions,
 } from './index.js';
-import { notJson } from '@baukit/api-runtime/failure-reports';
+import { notJson, refusalCause } from '@baukit/api-runtime/failure-reports';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { uiLocales } from '@baukit/api-runtime/ui-locales';
 import { withProviderDeadline } from './provider-deadline.js';
@@ -82,7 +82,10 @@ async function requestProviderMetadata(
     throw new OidcError('discovery_failed');
   }
   if (!response.ok) {
-    throw new OidcError('discovery_failed', { status: response.status });
+    throw new OidcError('discovery_failed', {
+      status: response.status,
+      ...(await refusalCause(response)),
+    });
   }
   let value: unknown;
   try {
@@ -134,7 +137,10 @@ async function requestSubject(
     throw new OidcError('userinfo_failed');
   }
   if (!response.ok) {
-    throw new OidcError('userinfo_failed', { status: response.status });
+    throw new OidcError('userinfo_failed', {
+      status: response.status,
+      ...(await refusalCause(response)),
+    });
   }
   let value: unknown;
   try {
@@ -256,12 +262,17 @@ export function makeSession(
   });
 }
 
-export async function readProviderError(response: Response): Promise<string | undefined> {
+/** The error code of the provider, or the `cause` for an answer that is not from the provider. */
+export async function readRefusal(
+  response: Response,
+): Promise<{ readonly providerError?: string; readonly cause?: SyntaxError }> {
   try {
     const value: unknown = await response.json();
-    return isRecord(value) && typeof value['error'] === 'string' ? value['error'] : undefined;
+    return isRecord(value) && typeof value['error'] === 'string'
+      ? { providerError: value['error'] }
+      : {};
   } catch {
-    return undefined;
+    return { cause: notJson() };
   }
 }
 
