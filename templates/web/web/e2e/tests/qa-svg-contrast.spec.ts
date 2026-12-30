@@ -71,7 +71,7 @@ const PASSES: Record<string, string> = {
   'a color in oklch': chart(label('style="fill: oklch(0.3 0.1 250)"')),
   'gray text that the viewBox makes large': chart(
     label('style="fill: #888888"'),
-    'viewBox="0 0 100 30" width="200" height="60"',
+    'viewBox="0 10 100 30" width="200" height="60"',
   ),
   'text on two shapes of one color': chart(
     `<rect width="45" height="60" fill="#1d4ed8" /><rect x="45" width="155" height="60" fill="#1d4ed8" />${label('style="fill: #ffffff"')}`,
