@@ -8,7 +8,8 @@ use crate::{AuditChain, AuditError};
 
 /// The column takes 128, and the key of a chain adds up to 8.
 const MAX_TENANT_LEN: usize = 120;
-const MAX_CODE_LEN: usize = 64;
+/// Longest [`Code`], in bytes.
+pub const MAX_CODE_LEN: usize = 64;
 const MAX_BILLING_REFERENCE_LEN: usize = 128;
 /// The version whose entries store `consent_changed` in the privacy class.
 const CONSENT_AS_PRIVACY_VERSION: u32 = 1;

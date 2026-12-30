@@ -106,6 +106,7 @@ struct ActivityArchiveRequestsDto {
 #[into_params(parameter_in = Query)]
 struct ResultQuery {
     /// `nextCursor` of the page before.
+    #[param(pattern = "^[0-9]{1,9}$")]
     cursor: Option<String>,
 }
 

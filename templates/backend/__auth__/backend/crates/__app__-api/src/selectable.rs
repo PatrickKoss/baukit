@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use baukit_auth::{
     Principal,
-    access::MAX_CHOSEN_OBJECTS,
+    access::{MAX_CHOSEN_OBJECTS, MAX_PERMISSION_LENGTH},
     chosen_objects::{
         CheckedObjects, INVALID_RESOURCES_CODE, InvalidResources, ObjectCheckError,
         SelectableObject, SelectableObjects, SelectableObjectsError, SelectablePage,
@@ -15,12 +15,17 @@ use baukit_auth::{
 };
 use baukit_http::{ApiError, ApiPath, ApiQuery, ErrorEnvelope};
 use serde::{Deserialize, Serialize};
-use utoipa::{IntoParams, OpenApi, ToSchema};
+use utoipa::{
+    IntoParams, OpenApi, PartialSchema, ToSchema,
+    openapi::{ArrayBuilder, KnownFormat, ObjectBuilder, RefOr, Schema, SchemaFormat, Type},
+};
 use uuid::Uuid;
 
 use crate::{ApiPorts, ApiState, credentials::RETRY_AFTER, credentials::owner_of};
 
 const MAX_SEARCH_LENGTH: usize = 200;
+const UUID_LENGTH: usize = 36;
+const UUID_PATTERN: &str = "[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
 
 /// The chosen objects by type.
 pub(crate) type ChosenIds = BTreeMap<String, Vec<Uuid>>;
@@ -69,11 +74,49 @@ pub struct SelectableParams {
     /// A part of the name.
     #[param(max_length = 200)]
     pub search: Option<String>,
-    /// At most 100 ids, separated by commas. The answer has the names of those that still exist, on one
-    /// page.
+    #[param(schema_with = ids_schema, required = false)]
     pub ids: Option<String>,
     /// The `nextCursor` of the page before.
     pub cursor: Option<String>,
+}
+
+fn ids_schema() -> ObjectBuilder {
+    ObjectBuilder::new()
+        .schema_type(Type::String)
+        .description(Some(
+            "At most 100 ids, separated by commas. The answer has the names of those that still exist, \
+             on one page.",
+        ))
+        .max_length(Some(MAX_CHOSEN_OBJECTS * (UUID_LENGTH + 1) - 1))
+        .pattern(Some(format!("^{UUID_PATTERN}(,{UUID_PATTERN})*$")))
+}
+
+/// The objects of a request by type, in the schema only.
+pub(crate) enum ChosenResources {}
+
+impl ToSchema for ChosenResources {}
+
+impl PartialSchema for ChosenResources {
+    fn schema() -> RefOr<Schema> {
+        let id = ObjectBuilder::new()
+            .schema_type(Type::String)
+            .format(Some(SchemaFormat::KnownFormat(KnownFormat::Uuid)));
+        let ids = ArrayBuilder::new()
+            .items(id)
+            .min_items(Some(1))
+            .max_items(Some(MAX_CHOSEN_OBJECTS));
+        let object_type = ObjectBuilder::new()
+            .schema_type(Type::String)
+            .max_length(Some(MAX_PERMISSION_LENGTH))
+            .pattern(Some("^[a-z0-9._-]+$"));
+        ObjectBuilder::new()
+            .schema_type(Type::Object)
+            .description(Some("1 to 100 objects for each type"))
+            .property_names(Some(object_type))
+            .additional_properties(Some(ids))
+            .min_properties(Some(1))
+            .into()
+    }
 }
 
 pub(crate) fn selectable_routes<P: ApiPorts>() -> Router<ApiState<P>> {
