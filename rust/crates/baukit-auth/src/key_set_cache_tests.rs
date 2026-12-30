@@ -225,6 +225,50 @@ async fn known_ids_survive_an_outage_until_the_stale_window_ends() {
 }
 
 #[tokio::test]
+async fn a_refused_lookup_names_the_rest_of_the_cooldown() {
+    let source = Arc::new(ScriptedSource::default());
+    let clock = Arc::new(ManualClock::new());
+    let cache = cache(&source, &clock);
+    assert!(cache.key_for("a").await.is_err());
+
+    let passed = Duration::from_secs(3);
+    clock.advance(passed);
+    assert!(matches!(
+        cache.key_for("a").await,
+        Err(KeyLookupError::Unavailable { retry_after }) if retry_after == COOLDOWN - passed
+    ));
+}
+
+#[tokio::test]
+async fn the_cooldown_of_an_unknown_id_does_not_delay_the_refresh_of_a_known_one() {
+    let source = Arc::new(ScriptedSource::default());
+    let clock = Arc::new(ManualClock::new());
+    let cache = cache_with_cooldown(&source, &clock, FRESH_FOR * 2);
+    source.serve(Some(&[("a", 1)]));
+    cache.key_for("a").await.expect("prime");
+    assert!(cache.key_for("missing").await.is_err());
+    assert_eq!(source.fetches(), 2);
+
+    clock.advance(FRESH_FOR);
+    assert_eq!(cache.key_for("a").await.ok(), Some(1));
+    settle(&cache).await;
+    assert_eq!(source.fetches(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fetch_that_replaces_an_overdue_one_stops_it() {
+    let source = Arc::new(ScriptedSource::default());
+    let clock = Arc::new(ManualClock::new());
+    let cache = cache(&source, &clock);
+    source.hold(true);
+    start(&cache, "a".to_owned()).await;
+    clock.advance(FETCH_WAIT_LIMIT);
+    start(&cache, "a".to_owned()).await;
+    assert_eq!(source.fetches(), 2);
+    assert_eq!(source.held.receiver_count(), 1, "one fetch is still open");
+}
+
+#[tokio::test]
 async fn a_panicking_background_refresh_does_not_block_later_refreshes() {
     let source = Arc::new(ScriptedSource::default());
     let clock = Arc::new(ManualClock::new());
@@ -262,6 +306,13 @@ async fn unknown_ids_refresh_once_and_are_negatively_cached() {
         ));
     }
     assert_eq!(source.fetches(), 3);
+
+    clock.advance(COOLDOWN);
+    assert!(cache.key_for("missing").await.is_err());
+    assert_eq!(source.fetches(), 3, "still known to be unknown");
+    clock.advance(UNKNOWN_KEY_TTL - COOLDOWN);
+    assert!(cache.key_for("missing").await.is_err());
+    assert_eq!(source.fetches(), 4);
 }
 
 #[test]
