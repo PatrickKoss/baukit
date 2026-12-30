@@ -5,7 +5,7 @@
 \* Guards: typescript/packages/sync-client/src/requests/turn.ts
 \* Guards: typescript/packages/sync-client/src/requests/deliver.ts
 \* Mutant: models/RequestQueue/RequestQueue.tla: `doing[t] = "nothing" /\ (turn = t \/ ~Has("turns"))` -> `doing[t] = "nothing"`
-\* Synced: 793d7d0ed5d002d1ed6fc368b38a645bdda7021e
+\* Synced: e44c5699da9dba55c473c32aae7148f913c1b80d
 (* Two tabs share one stored request. A tab sends it only during its turn, marks
    it before it sends, and can end at any moment. Requests arrive late or never.
    The server keeps effect and receipt in one transaction and forgets the
