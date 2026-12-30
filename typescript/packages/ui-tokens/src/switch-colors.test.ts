@@ -42,52 +42,39 @@ function chroma({ r, g, b }: ReturnType<typeof hexToRgb>): number {
 }
 
 describe('deriveSwitchColors', () => {
-  it(
-    'reaches 3:1 between knob, track and card in both states for any colors',
-    () => {
-      fc.assert(
-        fc.property(fc.record({ card, on: color, off: color, knob: color }), (input) => {
-          expect(lowestContrast(input)).toBeGreaterThanOrEqual(LIMIT);
-        }),
-        RUNS,
-      );
-    },
-    15_000,
-  );
+  it('reaches 3:1 between knob, track and card in both states for any colors', () => {
+    fc.assert(
+      fc.property(fc.record({ card, on: color, off: color, knob: color }), (input) => {
+        expect(lowestContrast(input)).toBeGreaterThanOrEqual(LIMIT);
+      }),
+      RUNS,
+    );
+  }, 15_000);
 
-  it(
-    'returns a track unchanged when a knob fits it and moves it when none does',
-    () => {
-      fc.assert(
-        fc.property(card, color, color, (background, track, knob) => {
-          const moved =
-            deriveSwitchColors({ card: background, on: track, off: track, knob }).on.track !==
-            track;
-          if (grayKnobFits(track, background, CLEARLY_ABOVE)) expect(moved).toBe(false);
-          if (!grayKnobFits(track, background, CLEARLY_BELOW)) expect(moved).toBe(true);
-        }),
-        RUNS,
-      );
-    },
-    15_000,
-  );
+  it('returns a track unchanged when a knob fits it and moves it when none does', () => {
+    fc.assert(
+      fc.property(card, color, color, (background, track, knob) => {
+        const moved =
+          deriveSwitchColors({ card: background, on: track, off: track, knob }).on.track !== track;
+        if (grayKnobFits(track, background, CLEARLY_ABOVE)) expect(moved).toBe(false);
+        if (!grayKnobFits(track, background, CLEARLY_BELOW)) expect(moved).toBe(true);
+      }),
+      RUNS,
+    );
+  }, 15_000);
 
-  it(
-    'keeps the hue of a track that it moves',
-    () => {
-      fc.assert(
-        fc.property(card, color, (background, on) => {
-          const { track } = deriveSwitchColors({ card: background, on, off: on, knob: '#fff' }).on;
-          const [before, after] = [hexToRgb(on), hexToRgb(track)];
-          fc.pre(chroma(before) >= 48 && chroma(after) >= 48);
-          const distance = Math.abs(hue(before) - hue(after));
-          expect(Math.min(distance, 360 - distance)).toBeLessThanOrEqual(2);
-        }),
-        RUNS,
-      );
-    },
-    15_000,
-  );
+  it('keeps the hue of a track that it moves', () => {
+    fc.assert(
+      fc.property(card, color, (background, on) => {
+        const { track } = deriveSwitchColors({ card: background, on, off: on, knob: '#fff' }).on;
+        const [before, after] = [hexToRgb(on), hexToRgb(track)];
+        fc.pre(chroma(before) >= 48 && chroma(after) >= 48);
+        const distance = Math.abs(hue(before) - hue(after));
+        expect(Math.min(distance, 360 - distance)).toBeLessThanOrEqual(2);
+      }),
+      RUNS,
+    );
+  }, 15_000);
 
   it('gives a dark accent on a white card a lighter knob than a mid-tone accent', () => {
     const { on: dark, off: middle } = deriveSwitchColors({
