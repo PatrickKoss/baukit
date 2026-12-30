@@ -419,7 +419,7 @@ esac
             path.chmod(0o755)
 
     def end_lock_keeper(self) -> None:
-        """A boot without cleanup leaves the keeper, which would write its log while the folder goes."""
+        """A boot without cleanup leaves the keeper, which would write a log into the folder."""
         lock = self.root / "cache/baukit/android-emulators.lock"
         self.assertEqual(HOST_LOCK.release(lock, str(self.root / "examples/conformance")), 0)
 
