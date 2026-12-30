@@ -47,7 +47,6 @@ it.each([
   ['an outage of Clerk', clerkError(503)],
   ['too many requests', clerkError(429)],
   ['a sign-out', clerkError(401, 'signed_out')],
-  ['a firewall in front of Clerk', clerkError(401, 'blocked')],
   ['a request that came too late for Clerk', clerkError(408)],
   ['a session that is gone', clerkError(404, 'resource_not_found')],
   ['an outage of the provider', new OidcError('refresh_failed', { status: 503, retryable: true })],
@@ -68,6 +67,9 @@ it.each([
 it.each([
   ['TypeError', new TypeError(`Cannot read ${TOKEN}`)],
   ['ClerkError api_response_error 400 host_invalid', clerkError(400, 'host_invalid')],
+  ['ClerkError api_response_error 401 blocked', clerkError(401, 'blocked')],
+  ['OidcError discovery_failed 401', new OidcError('discovery_failed', { status: 401 })],
+  ['OidcError token_exchange_failed 401', new OidcError('token_exchange_failed', { status: 401 })],
   ['OidcError issuer_mismatch', new OidcError('issuer_mismatch')],
   ['OidcError discovery_failed 404', new OidcError('discovery_failed', { status: 404 })],
   ['OidcError refresh_failed 403', new OidcError('refresh_failed', { status: 403 })],
@@ -102,6 +104,25 @@ it.each([
     expect(`${String(error)} ${String(error.cause)}`).not.toContain(TOKEN);
   },
 );
+
+it.each([
+  [400, undefined, ['OidcError token_exchange_failed 400']],
+  [400, new SyntaxError(TOKEN), ['OidcError token_exchange_failed 400 not_json']],
+  [304, undefined, []],
+  [408, undefined, []],
+  [429, new SyntaxError(TOKEN), []],
+  [503, undefined, []],
+])('tells once about a refused request with %i', (status, cause, names) => {
+  const reports = new FailureReports();
+  const listener = vi.fn<(failure: Error) => void>();
+  reports.subscribe(listener);
+  const options = cause === undefined ? { status } : { status, cause };
+  const error = new OidcError('token_exchange_failed', options);
+  reports.reportRefusal(error);
+  reports.reportRefusal(error);
+  expect(listener.mock.calls.map(([{ name }]) => name)).toEqual(names);
+  expect(listener.mock.calls.map(([{ stack }]) => stack).join()).not.toContain(TOKEN);
+});
 
 it('waits a limited time for the text of a refusal', async () => {
   vi.useFakeTimers();
