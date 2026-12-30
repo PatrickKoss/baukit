@@ -32,6 +32,9 @@
 {% endif %}{% if context.backend and context.mobile %}- `mobile/scripts/qa/services.sh` finds the backend when `CARGO_TARGET_DIR` is set. Before, it stopped with `No such file or directory`.
 {% endif %}{% if context.mobile %}- On iOS, `run-maestro.sh` gives Maestro's driver 270 s to start instead of 120 s, because a slow Mac needs more. `MAESTRO_DRIVER_STARTUP_TIMEOUT` sets another limit.
 {% endif %}{% if context.quality_strict %}- The gate keeps its stored passes when only a test of the gate changes, such as `scripts/gate.test.py`. Before, such a change reran every step.
+{% endif %}{% if context.web %}- The contrast scan of SVG text no longer reports text as cut off when a measured point lies exactly on the edge of the SVG, or when the SVG starts at half a pixel in WebKit.
+{% endif %}{% if context.mobile and context.auth_enabled %}- Telemetry gets each distinct failure once that the sign-in client hides behind its retries, such as an answer of the provider with missing fields. It holds no message of the provider, and a missing network or a sign-out is not reported.
+{% endif %}{% if context.mobile and context.auth_enabled %}- `sign-in-config.test.mjs` and `variant-environment.test.mjs` pass in an app that requires more addresses in its configuration.
 {% endif %}
 
 ## [0.53.0] - 2026-12-29

@@ -26,6 +26,7 @@
 - `baukit check data-inventory` fails on a vendor SDK, an allowed browser origin or a recognised vendor webhook without an entry.
 - The `rust-boxed-future` lint rule allows the return type of `HttpService::call` in `object_store`.
 - `docs/platform-architecture.json` keeps `[egress.*]` entries without an arrow on the app's node.
+- `baukit check` and `baukit doctor` accept the same rate-limited merges. `baukit check` now fails on a route added after the limiter, as in `rate_limited(x, limits).route(..)`.
 
 ### Fixed
 
@@ -35,6 +36,7 @@
 - `baukit platform observe` rejects unsafe `destination` labels before writing edges, evidence or gaps.
 - `baukit compliance inventory init` names a Rust file it cannot read.
 - `baukit check test-programs --root .` works outside a git repository.
+- `baukit doctor` follows an MCP router function into a module of a binary below `src/bin/`, also with `#[path]`.
 
 ## [0.53.0] - 2026-12-29
 
