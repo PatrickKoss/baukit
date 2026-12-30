@@ -23,7 +23,7 @@ export function AccessFields({
   credential,
   form,
   onChange,
-  errors: { errorOf, limitInputs, searchInput },
+  errors: { errorOf, isRefused, limitInputs, searchInput },
   permissionsError,
 }: {
   readonly known: readonly Permission[];
@@ -54,6 +54,7 @@ export function AccessFields({
         onChange={(objects) => {
           onChange({ objects });
         }}
+        refused={isRefused('resources')}
         searchRef={searchInput}
       />
       <AskFirstFields
