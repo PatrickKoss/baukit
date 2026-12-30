@@ -4,7 +4,7 @@ import axe from 'axe-core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { untranslated } from '../test-untranslated';
-import { AGENT, FakeApi, PERMISSIONS, refusal, SECRET, TOKEN } from './test-api';
+import { AGENT, FakeApi, PERMISSIONS, refusal, SECRET, TOKEN, type Body } from './test-api';
 
 const mocks = vi.hoisted(() => ({ api: { fetch: vi.fn() } }));
 vi.mock('../api', () => ({
@@ -36,7 +36,7 @@ const COCOA = { id: 'c', name: 'COCOA' };
 let api: FakeApi;
 
 /** Answers like the API: names for `ids`, one match for a search, else two pages. */
-function selectable(query: URLSearchParams): unknown {
+function selectable(query: URLSearchParams): Body<'GET /selectable/item'> {
   const all = [TEA, MILK, COCOA];
   const ids = query.get('ids')?.split(',');
   const search = query.get('search');

@@ -19,34 +19,34 @@ export const ACTIVE_AGENT = {
   clientId: 'https://assistant.example/client.json',
   label: 'Owner assistant',
   permissions: ['items:read', 'reports:read'],
-  askFirst: [] as string[],
+  askFirst: [],
   createdAt: daysFromNow(-20),
   expiresAt: daysFromNow(70),
   lastUsedAt: daysFromNow(-1),
   active: true,
-};
+} as const;
 
 const REVOKED_AGENT = {
   id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1a02',
   clientId: 'https://helper.example/client.json',
   permissions: ['items:read'],
-  askFirst: [] as string[],
+  askFirst: [],
   createdAt: daysFromNow(-60),
   expiresAt: daysFromNow(30),
   revokedAt: daysFromNow(-10),
   active: false,
-};
+} as const;
 
 export const ACTIVE_TOKEN = {
   id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1b01',
   name: 'Owner script',
   displayPrefix: 'pat_4fQ2',
   permissions: ['items:read', 'items:write'],
-  askFirst: [] as string[],
+  askFirst: [],
   createdAt: daysFromNow(-85),
   expiresAt: daysFromNow(5),
   active: true,
-};
+} as const;
 
 export const OPEN_QUESTION = {
   id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1c01',
@@ -54,11 +54,11 @@ export const OPEN_QUESTION = {
   permissions: ['items:delete'],
   via: 'oauth_client',
   viaId: ACTIVE_AGENT.id,
-  state: 'pending' as const,
+  state: 'pending',
   createdAt: daysFromNow(0),
   expiresAt: daysFromNow(1),
   target: { id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1d01', name: 'Old notes' },
-};
+} as const;
 
 const PERMISSION_LIST = {
   version: 1,

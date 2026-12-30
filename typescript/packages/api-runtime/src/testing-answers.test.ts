@@ -1,6 +1,6 @@
 import { expectTypeOf, it } from 'vitest';
 
-import type { ApiAnswer, ApiCall, RefusalAnswer, SuccessAnswer } from './testing.js';
+import type { ApiAnswer, ApiCall, RefusalAnswer, SuccessAnswer, SuccessBody } from './testing.js';
 
 interface Item {
   id: string;
@@ -48,6 +48,12 @@ it('accepts only the declared success of a call', () => {
   type Remove = SuccessAnswer<ApiPaths, 'DELETE /items/item-1'>;
   expectTypeOf<{ status: 204 }>().toExtend<Remove>();
   expectTypeOf<{ status: 200; body: Record<string, never> }>().not.toExtend<Remove>();
+});
+
+it('takes readonly test data for a body', () => {
+  type List = SuccessBody<ApiPaths, 'GET /items'>;
+  expectTypeOf<readonly [{ readonly id: 'a'; readonly name: 'TEA' }]>().toExtend<List>();
+  expectTypeOf<readonly [{ readonly id: 'a' }]>().not.toExtend<List>();
 });
 
 it('also answers from the query, with a refusal or with something unreadable', () => {

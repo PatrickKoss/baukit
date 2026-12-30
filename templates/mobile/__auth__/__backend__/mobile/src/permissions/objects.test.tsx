@@ -37,8 +37,8 @@ function selectable(query: URLSearchParams) {
   const all = [TEA, MILK, COCOA];
   const ids = query.get('ids')?.split(',');
   const search = query.get('search');
-  const page = (items: readonly unknown[], nextCursor: string | null = null) => ({
-    status: 200,
+  const page = (items: readonly (typeof TEA)[], nextCursor: string | null = null) => ({
+    status: 200 as const,
     body: { items, nextCursor },
   });
   if (ids !== undefined) return page(all.filter(({ id }) => ids.includes(id)));

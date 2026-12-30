@@ -1,9 +1,6 @@
-import { FakeApi } from '../permissions/test-api';
+import { FakeApi, type Body } from '../permissions/test-api';
 
-interface Entry {
-  readonly occurredAt: string;
-  readonly [field: string]: unknown;
-}
+type Entry = Body<'GET /me/activity'>['items'][number];
 
 export const FEED = 'GET /me/activity';
 
@@ -11,7 +8,7 @@ export const FEED = 'GET /me/activity';
 export function feedEntry(
   id: string,
   daysAgo = 0,
-  entry: Readonly<Record<string, unknown>> = {},
+  entry: Partial<Entry> = {},
 ): Entry {
   const occurredAt = new Date();
   occurredAt.setHours(12, 0, 0, 0);
@@ -28,6 +25,12 @@ export function feedEntry(
     ...entry,
   };
 }
+
+/** An entry of another server version, which the API document of this one does not describe. */
+export const foreignEntry = (id: string, fields: Readonly<Record<string, unknown>>): Entry => ({
+  ...feedEntry(id),
+  ...fields,
+});
 
 /** Answers each request with the entries of its period, as the server does. */
 export function answerFeed(

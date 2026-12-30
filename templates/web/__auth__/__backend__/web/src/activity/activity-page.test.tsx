@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { AGENT, FakeApi, refusal, TOKEN } from '../permissions/test-api';
 import { untranslated } from '../test-untranslated';
-import { answerFeed, apiWithFeed, FEED, feedEntry } from './test-feed';
+import { answerFeed, apiWithFeed, FEED, feedEntry, foreignEntry } from './test-feed';
 
 const mocks = vi.hoisted(() => ({ api: { fetch: vi.fn() } }));
 vi.mock('../api', () => ({
@@ -89,8 +89,8 @@ it.each([
   [{ via: { kind: 'api_token', id: 'gone' } }, / by a deleted token\.$/u],
   [{ actor: { kind: 'support' }, via: undefined }, / by Support\.$/u],
   [{ actor: { kind: 'robot' }, via: undefined }, / by an unknown source\.$/u],
-])('names what it does not know: %j', async (entry, text) => {
-  serve(apiWithFeed([feedEntry('FIRST', 0, entry)]));
+])('names what it does not know: %j', async (fields, text) => {
+  serve(apiWithFeed([foreignEntry('FIRST', fields)]));
   open();
   expect((await screen.findByRole('listitem')).textContent).toMatch(text);
 });
@@ -281,7 +281,7 @@ it('offers the sign-in to a signed-out person and loads nothing', async () => {
 });
 
 it('says what the person answered to an agent that asked first', async () => {
-  const answered = (answer: string) => ({ decision: { answer, pendingActionId: 'action-1' } });
+  const answered = (answer: 'approved' | 'rejected') => ({ decision: { answer, pendingActionId: 'action-1' } });
   serve(
     apiWithFeed([
       feedEntry('YES', 0, answered('approved')),

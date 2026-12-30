@@ -7,6 +7,7 @@ import type {
   ApiAnswer,
   ApiCall,
   RefusalAnswer,
+  SuccessBody,
   UnreadableAnswer,
 } from '@baukit/api-runtime/testing';
 
@@ -23,6 +24,9 @@ interface FakeAnswer {
 }
 
 type StoredAnswer = FakeAnswer | ((query: URLSearchParams) => FakeAnswer);
+
+/** What the API sends on success of `Call`. */
+export type Body<Call extends ApiCall<paths>> = SuccessBody<paths, Call>;
 
 export interface FakeRequest {
   readonly call: string;
@@ -43,7 +47,7 @@ export const TOKEN = {
   name: 'BACKUP',
   displayPrefix: 'pat_4fQ2',
   permissions: ['items:read'],
-  askFirst: [] as string[],
+  askFirst: [],
   createdAt: '2026-12-01T10:00:00Z',
   expiresAt: '2100-01-01T10:00:00Z',
   active: true,
@@ -54,7 +58,7 @@ export const AGENT = {
   clientId: 'https://assistant.example/client.json',
   label: 'HELPER',
   permissions: ['items:read', 'old-reports:read'],
-  askFirst: [] as string[],
+  askFirst: [],
   createdAt: '2026-12-01T10:00:00Z',
   expiresAt: '2100-01-01T10:00:00.123456Z',
   active: true,
@@ -68,15 +72,20 @@ export const REVOKED_AGENT = {
   active: false,
 };
 
-export const QUESTION = {
+/** A question as the API sends it once it has an answer: without its target. */
+export const ENDED_QUESTION = {
   id: 'action-1',
   kind: 'item.delete',
   permissions: ['items:delete'],
   via: 'oauth_client',
   viaId: 'grant-1',
-  state: 'pending' as const,
   createdAt: '2026-12-20T10:00:00Z',
   expiresAt: '2100-01-01T10:00:00Z',
+};
+
+export const QUESTION = {
+  ...ENDED_QUESTION,
+  state: 'pending' as const,
   target: { id: 'item-1', name: 'BOOK' },
 };
 

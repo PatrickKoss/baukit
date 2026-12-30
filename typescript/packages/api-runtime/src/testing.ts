@@ -5,6 +5,7 @@ export type {
   ApiCall,
   RefusalAnswer,
   SuccessAnswer,
+  SuccessBody,
   UnreadableAnswer,
 } from './testing-answers.js';
 

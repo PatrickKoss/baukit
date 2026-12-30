@@ -1,13 +1,12 @@
 import type { RefObject } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react-native';
-import type { ActivityEntry } from '@baukit/api-runtime/activity';
 import { router, Stack } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
 
 import ActivityRoute from '../../app/settings/activity';
 import { initializeI18n } from '../localization/i18n';
-import { activityAnswer } from '../test/activity-api';
+import { activityAnswer, type SentEntry } from '../test/activity-api';
 import { FakeApi, refusal } from '../test/permissions-api';
 import { untranslated } from '../test/untranslated';
 
@@ -52,7 +51,7 @@ const DAY_MS = 86_400_000;
 const PERIOD = 'January 1, 2026 to January 31, 2026';
 
 const startOf = (day: string): string => new Date(`${day}T00:00:00`).toISOString();
-const entry = (label: string, days: number): ActivityEntry => ({
+const entry = (label: string, days: number): SentEntry => ({
   id: label.toLowerCase(),
   occurredAt: new Date(Date.now() - days * DAY_MS).toISOString(),
   action: 'item.created',
@@ -79,7 +78,7 @@ const page = (items: readonly unknown[], nextCursor: string | null = null) => ({
 let api: FakeApi;
 let appStateListeners: ((state: AppStateStatus) => void)[] = [];
 
-function serve(entries: readonly ActivityEntry[]): void {
+function serve(entries: readonly SentEntry[]): void {
   const next = new FakeApi();
   next.set(FEED, activityAnswer(entries));
   api = next;

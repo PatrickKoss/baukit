@@ -2,6 +2,8 @@ type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type SuccessStatus = 200 | 201 | 202 | 204;
 type AnswerHeaders = Readonly<Record<string, string>>;
 
+type Immutable<T> = T extends object ? { readonly [Key in keyof T]: Immutable<T[Key]> } : T;
+
 type Operation<Paths, Path extends keyof Paths, M extends Method> =
   Lowercase<M> extends keyof Paths[Path] ? NonNullable<Paths[Path][Lowercase<M>]> : never;
 
@@ -19,7 +21,7 @@ type SuccessOf<Responses> = {
   [Status in Extract<keyof Responses, SuccessStatus>]: Responses[Status] extends {
     content: { 'application/json': infer Body };
   }
-    ? { readonly status: Status; readonly body: Body; readonly headers?: AnswerHeaders }
+    ? { readonly status: Status; readonly body: Immutable<Body>; readonly headers?: AnswerHeaders }
     : { readonly status: Status; readonly body?: undefined; readonly headers?: AnswerHeaders };
 }[Extract<keyof Responses, SuccessStatus>];
 
@@ -41,6 +43,9 @@ export type SuccessAnswer<Paths, Call extends ApiCall<Paths>> = {
       : never;
   }[Method];
 }[keyof Paths];
+
+/** The body of that answer, for test data that is written apart from the answer. */
+export type SuccessBody<Paths, Call extends ApiCall<Paths>> = SuccessAnswer<Paths, Call>['body'];
 
 /** A refusal in the error envelope of the API. */
 export interface RefusalAnswer {

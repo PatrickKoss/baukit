@@ -114,7 +114,7 @@ it('shows which permissions ask and keeps one that this version does not know', 
 
 it.each([
   ['the list of permissions', PERMISSIONS, { askFirst: [] }],
-  ['the assistant', ASKABLE, {}],
+  ['the assistant', ASKABLE, { askFirst: undefined }],
 ])('offers nothing when %s comes from a server without the question', async (_, known, fields) => {
   api.set('GET /permissions', { status: 200, body: { version: 1, permissions: known } });
   answerAgent(fields);
