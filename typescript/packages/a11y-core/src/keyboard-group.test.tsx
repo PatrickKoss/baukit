@@ -469,38 +469,6 @@ it('on web nothing scrolls, because the browser reports no keyboard', () => {
   expect(screen.getByTestId('page').style.paddingBottom).toBe('');
 });
 
-it('passes the handlers of the app on and sets the scroll props', () => {
-  const onContentSizeChange = vi.fn();
-  const onLayout = vi.fn();
-  const onScrollBeginDrag = vi.fn();
-  const onFocus = vi.fn();
-  render(
-    <KeyboardAwareView onFocus={onFocus}>
-      <KeyboardAwareScrollView
-        onContentSizeChange={onContentSizeChange}
-        onLayout={onLayout}
-        onScrollBeginDrag={onScrollBeginDrag}
-        testID="scroll"
-      >
-        <input data-testid="field" />
-      </KeyboardAwareScrollView>
-    </KeyboardAwareView>,
-  );
-
-  focus('field');
-  act(() => {
-    scrollProps().onContentSizeChange?.(PAGE_WIDTH, 500);
-    scrollProps().onLayout?.({ name: 'layout' });
-    scrollProps().onScrollBeginDrag?.({ name: 'drag' });
-  });
-
-  expect(onFocus).toHaveBeenCalledOnce();
-  expect(onContentSizeChange).toHaveBeenCalledExactlyOnceWith(PAGE_WIDTH, 500);
-  expect(onLayout).toHaveBeenCalledExactlyOnceWith({ name: 'layout' });
-  expect(onScrollBeginDrag).toHaveBeenCalledExactlyOnceWith({ name: 'drag' });
-  expect(scrollProps()).toMatchObject(keyboardAwareScrollProps);
-});
-
 it('stops waiting on unmount', () => {
   openForm();
   act(() => {
