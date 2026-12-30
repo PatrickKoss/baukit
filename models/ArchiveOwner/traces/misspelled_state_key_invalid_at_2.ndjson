@@ -1,2 +1,2 @@
-{"v":1,"model":"ArchiveOwner","seq":1,"clock":1,"node":"original","event":"Start","args":{},"state":{}}
+{"v":1,"model":"ArchiveOwner","seq":1,"clock":1,"node":"original","event":"Start","args":{"block":2},"state":{}}
 {"v":1,"model":"ArchiveOwner","seq":2,"clock":2,"node":"original","event":"Propose","args":{"fresh":true},"state":{"valeu":1}}
