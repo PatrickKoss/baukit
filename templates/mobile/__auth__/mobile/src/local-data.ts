@@ -9,10 +9,7 @@ import {
 } from 'react';
 import * as Crypto from 'expo-crypto';
 import { ignoreFailure } from '@baukit/async';
-import type {
-  OpenScopedPersistenceContext,
-  TransactionalStorageStore,
-} from '@baukit/data-contracts';
+import { accountStores, type TransactionalStorageStore } from '@baukit/data-contracts';
 import {
   type PersistenceSession,
   type SessionPersistence,
@@ -45,18 +42,34 @@ async function erasePreferences(profileId: string): Promise<void> {
   }
 }
 
-async function erasePartition({ subject, storeName }: OpenScopedPersistenceContext): Promise<void> {
-  const results = await Promise.allSettled([
-    deletePartition(storeName).then(async () => {
+const stores = accountStores([
+  {
+    name: 'partition',
+    signedOut: 'kept',
+    erased: async ({ subject, storeName }) => {
+      await deletePartition(storeName);
       (await loadAccountConsent()).forget(subject);
-    }),
-    erasePreferences(subject),
-    eraseSuiteConnection(subject),
-  ]);
-  const failure = results.find((result) => result.status === 'rejected');
-  if (failure !== undefined) throw failure.reason;
-  await forgetErasureRequest(subject);
-}
+    },
+  },
+  {
+    name: 'preferences',
+    signedOut: 'kept',
+    erased: ({ subject }) => erasePreferences(subject),
+  },
+  {
+    name: 'suite-connection',
+    signedOut: 'kept',
+    erased: ({ subject }) => eraseSuiteConnection(subject),
+  },
+  {
+    name: 'analytics',
+    signedOut: async () => {
+      const analytics = await loadAnalytics();
+      analytics.reset();
+    },
+    erased: 'nothing-stored',
+  },
+]);
 
 const localDataLifecycle = createProductPersistenceLifecycle<TransactionalStorageStore<Item>>({
   registry: partitionRegistry,
@@ -67,12 +80,12 @@ const localDataLifecycle = createProductPersistenceLifecycle<TransactionalStorag
   },
   digest,
   erasureMarker: profileErasureMarker,
-  erase: erasePartition,
-  open: ({ storeName }) => openPartition(storeName),
-  resetUserScopedState: async () => {
-    const analytics = await loadAnalytics();
-    analytics.reset();
+  erase: async (context) => {
+    await stores.erase(context);
+    await forgetErasureRequest(context.subject);
   },
+  open: ({ storeName }) => openPartition(storeName),
+  resetUserScopedState: stores.resetUserScopedState,
 });
 
 export interface AuthenticatedLocalData extends SessionPersistence<
