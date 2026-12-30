@@ -363,6 +363,10 @@ Without the CLI of your old version, compare the new render with your own files 
     - Your own iOS flows that launch with `clearState: true` need `stopApp: false`. Step 55 of
       [Upgrading 0.52.0 to 0.53.0](#upgrading-0520-to-0530) explains why.
     - With a backend, copy `services.sh` from the same folder too. It finds the backend when `CARGO_TARGET_DIR` is set.
+41. Mobile apps: copy `mobile/src/settings/choice-group.tsx`. Its choices now have the border color `theme.color.muted`,
+    because `theme.color.border` is close to the background color. Use `muted` for the border of your own input fields and
+    choices too. With a backend and sign-in, also copy `mobile/src/permissions/`: its pages end above an open keyboard,
+    and the first tap on a button works while the keyboard is open.
 
 ## Upgrading 0.52.0 to 0.53.0
 
