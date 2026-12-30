@@ -65,3 +65,26 @@ test('the handlers of the app still run', async () => {
   expect(onLayout.mock.calls).toEqual([[layout]]);
   expect(onScrollBeginDrag.mock.calls).toEqual([[drag]]);
 });
+
+test('typing into the focused field ends the stop after a scroll by hand', async () => {
+  jest.spyOn(Keyboard, 'isVisible').mockReturnValue(true);
+  const input = createRef<TextInput>();
+  await render(
+    <KeyboardAwareView>
+      <KeyboardAwareScrollView testID="scroll">
+        <TextInput ref={input} testID="field" />
+        <TextInput testID="other" />
+      </KeyboardAwareScrollView>
+    </KeyboardAwareView>,
+  );
+  await fireEvent(screen.getByTestId('scroll'), 'scrollBeginDrag', { nativeEvent: {} });
+  if (!input.current) throw new Error('the field is not mounted');
+  jest.spyOn(TextInput.State, 'currentlyFocusedInput').mockReturnValue(input.current);
+  const typed = { target: input.current, nativeEvent: { text: 'a', eventCount: 1 } };
+
+  await fireEvent(screen.getByTestId('other'), 'change', { ...typed, target: {} });
+  expect(screen.getByTestId('scroll').props['scrollsChildToFocus']).toBe(false);
+
+  await fireEvent(screen.getByTestId('field'), 'change', typed);
+  expect(screen.getByTestId('scroll').props['scrollsChildToFocus']).toBeUndefined();
+});

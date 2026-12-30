@@ -25,7 +25,7 @@ interface KeyboardPage {
   readonly addScrollView: () => Remove;
   /** Scrolls to the focused field and its group once the last change is on the screen. */
   readonly follow: () => void;
-  /** Leaves the page where a person scrolled it. */
+  /** Leaves the page where a person scrolled it, until they type. */
   readonly hold: () => void;
   readonly isHeld: boolean;
 }
@@ -62,6 +62,8 @@ function useMarkedViews(): {
 
 interface KeyboardPageControls {
   readonly page: KeyboardPage;
+  /** Goes back to the focused field and its group after a scroll by hand. */
+  readonly resume: () => void;
   /** Lets the page follow again after a scroll by hand. */
   readonly release: () => void;
   readonly showField: (alignsTallField: boolean) => void;
@@ -116,6 +118,12 @@ export function useKeyboardPage(viewRef: RefObject<HostInstance | null>): Keyboa
     });
   }, [groupsRef, showField]);
 
+  const resume = useCallback(() => {
+    if (!heldRef.current) return;
+    release();
+    follow();
+  }, [follow, release]);
+
   const addScrollView = useCallback((): Remove => {
     scrollViewsRef.current += 1;
     return () => {
@@ -127,5 +135,5 @@ export function useKeyboardPage(viewRef: RefObject<HostInstance | null>): Keyboa
     () => ({ addGroup, addInnerPage, addScrollView, follow, hold, isHeld }),
     [addGroup, addInnerPage, addScrollView, follow, hold, isHeld],
   );
-  return { page, release, showField };
+  return { page, release, resume, showField };
 }

@@ -4,7 +4,7 @@
 
 ### Added
 
-- `@baukit/a11y-core/native` exports `KeyboardGroup` and `KeyboardAwareScrollView`, which keep a text field and its button above the keyboard even while the field grows.
+- `@baukit/a11y-core/native` exports `KeyboardGroup` and `KeyboardAwareScrollView`, which keep a text field and its button above the keyboard even while the field grows. After a scroll by hand, the first typed character shows both again.
 
 ### Fixed
 
