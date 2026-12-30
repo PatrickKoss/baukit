@@ -11,6 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
+from expo_ios_keyboard_probe import SAMPLE_MARKER
 from process_runner import run_process, start_process
 from test_android_qa import TEMPLATES, render
 
@@ -130,9 +131,48 @@ fi
 case "$*" in
   *"ANSWER=Allow "*) start-app "$ALLOW_RESULT" ;;
   *"ANSWER=Don.t Allow "*) start-app "$DENY_RESULT" ;;
+  *"ANSWER=keyboard-"*)
+    echo "link $(cat "$STATE/container/Documents/conformance-link.txt")" >> "$EVENTS"
+    [[ "$*" == *keyboard-on* ]] && start-app "$KEYBOARD_ON" || start-app "$KEYBOARD_OFF"
+    ;;
 esac
 [[ -z "${PROMPT_MISSING:-}" ]] || exit 1
 """
+
+
+def recording(is_wrapped: bool, jumps_by: int | None = None) -> str:
+    """What the probe page writes: a keyboard at 539 and a field that grows by 20 per line."""
+    jump = jumps_by if jumps_by is not None else 0 if is_wrapped else 217
+    grown, focused, next_line = (
+        (616 + above + height + 48 - 539 if is_wrapped else 0)
+        for above, height in ((0, 108), (0, 48), (192, 128))
+    )
+    steps = (
+        (0, 0, 0, 0, focused),
+        (3, 0, 0, 0, grown),
+        (3, 0, 1, 0, grown + 192 if is_wrapped else 0),
+        (3, 0, 1, 2, 0),
+        (3, 1, 1, 2, jump),
+        (4, 1, 1, 2, next_line),
+    )
+    lines = []
+    for number, (added, characters, blocks, drags, offset) in enumerate(steps):
+        row, top = 136 + 192 * blocks - offset, 616 + 192 * blocks - offset
+        bottom = top + 48 + 20 * added
+        sample = {
+            "ms": number * 1000,
+            "lines": added,
+            "characters": characters,
+            "blocks": blocks,
+            "drags": drags,
+            "offset": offset,
+            "keyboardTop": 539,
+            "field": [top, bottom],
+            "submit": [bottom, bottom + 48],
+            "firstRow": [row, row + 48],
+        }
+        lines.append(SAMPLE_MARKER + json.dumps(sample))
+    return "\n".join(lines)
 
 
 def is_running(pid: int) -> bool:
@@ -157,6 +197,7 @@ class ExpoIosTestCase(unittest.TestCase):
         self.events.touch()
         self.copy("scripts/expo-conformance.sh")
         self.copy("scripts/expo-ios-conformance.sh")
+        self.copy("scripts/expo_ios_keyboard_probe.py")
         self.copy(f"{QA_SCRIPTS}/ios-app-crashes.py")
         self.copy(f"{QA_SCRIPTS}/install-maestro.sh")
         self.run_script = self.copy(f"examples/{self.example}/scripts/run-ios.sh")
@@ -250,6 +291,8 @@ class DeviceRunTest(ExpoIosTestCase):
             MAESTRO_VERSION=pin.stdout.strip(),
             ALLOW_RESULT=f"{self.VECTORS}\n{self.SQLITE}\n{self.GRANTED}",
             DENY_RESULT=f"{self.VECTORS}\n{self.DENIED}",
+            KEYBOARD_ON=recording(is_wrapped=True),
+            KEYBOARD_OFF=recording(is_wrapped=False),
         )
 
     def maestro_runs(self, answer: str) -> int:
@@ -284,9 +327,9 @@ class DeviceRunTest(ExpoIosTestCase):
             r"simctl install TEST-UDID .*ANSWER=Don\.t Allow ",
         )
         maestro_calls = self.maestro_lines()
-        self.assertEqual(len(maestro_calls), 2)
-        self.assertNotIn("--no-reinstall-driver", maestro_calls[0])
-        self.assertIn("--no-reinstall-driver", maestro_calls[1])
+        self.assertEqual(
+            [("--no-reinstall-driver" in call) for call in maestro_calls], [False, True, True, True]
+        )
         self.assertEqual(
             counts_file.read_text(encoding="utf-8").splitlines(),
             [
@@ -297,6 +340,50 @@ class DeviceRunTest(ExpoIosTestCase):
             ],
         )
         self.assert_stopped()
+
+    def test_the_keyboard_group_runs_without_and_with_the_wrapper(self) -> None:
+        result = self.run_app()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = self.events.read_text(encoding="utf-8")
+        self.assertEqual(
+            re.findall(r"^link (.*)$", events, re.MULTILINE),
+            [f"baukit-conformance://keyboard/group/{mode}" for mode in ("off", "on")],
+        )
+        self.assertIn("typed: scroll offset went from 0.0 to 217.0", result.stdout)
+        self.assertIn("typed: ok", result.stdout)
+        self.assert_stopped()
+
+    def test_a_page_that_jumps_fails_with_the_numbers_of_both_runs(self) -> None:
+        result = self.run_app(KEYBOARD_ON=recording(is_wrapped=True, jumps_by=217))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("iOS keyboard group on: typed: scroll offset went from 0.0", result.stderr)
+        self.assertIn("iOS keyboard group off:", result.stdout)
+        self.assert_stopped()
+
+    def test_a_check_that_passes_without_the_wrapper_fails_after_both_runs(self) -> None:
+        result = self.run_app(KEYBOARD_OFF=recording(is_wrapped=False, jumps_by=0))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("typed passes without the wrapper", result.stderr)
+        self.assertIn("iOS keyboard group on:", result.stdout)
+
+    def test_a_keyboard_flow_that_stops_halfway_names_the_missing_steps(self) -> None:
+        half = "\n".join(recording(is_wrapped=True).splitlines()[:3])
+
+        result = self.run_app(KEYBOARD_ON=half)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("nothing was recorded for scrolled-by-hand, typed, next-line", result.stderr)
+        self.assertIn("the last of 3 samples: keyboard at 539.0, field 383.0", result.stderr)
+
+    def test_a_driver_that_dies_in_the_keyboard_flow_gets_a_new_one(self) -> None:
+        result = self.run_app(DEATH_ON_RUN="3", TAPS_BEFORE_DEATH="2")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("driver died in the keyboard flow off", result.stderr)
+        self.assertEqual(self.maestro_runs("keyboard-off"), 2)
 
     def test_device_suite_fails_when_sqlite_marker_is_missing(self) -> None:
         result = self.run_app(ALLOW_RESULT=f"{self.VECTORS}\n{self.GRANTED}")
@@ -475,7 +562,7 @@ class DeviceRunTest(ExpoIosTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("driver died before a tap on 'Don.t Allow'", result.stderr)
         maestro_calls = self.maestro_lines()
-        expected_calls = 3
+        expected_calls = 5
         self.assertEqual(len(maestro_calls), expected_calls)
         self.assertNotIn("--no-reinstall-driver", maestro_calls[0])
         self.assertIn("--no-reinstall-driver", maestro_calls[1])
