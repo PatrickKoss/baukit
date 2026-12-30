@@ -1,0 +1,6 @@
+{"v":1,"model":"ClientSyncBase","seq":1,"clock":1,"node":"device","event":"Edit","args":{"edit":1},"state":{"base":0,"conflict":0,"next":1,"sent":0}}
+{"v":1,"model":"ClientSyncBase","seq":2,"clock":2,"node":"device","event":"Submit","args":{"base":0,"edit":1},"state":{"base":0,"conflict":0,"next":0,"rev":1,"sent":1}}
+{"v":1,"model":"ClientSyncBase","seq":3,"clock":3,"node":"device","event":"Edit","args":{"edit":2},"state":{"base":0,"conflict":0,"next":2,"sent":1}}
+{"v":1,"model":"ClientSyncBase","seq":4,"clock":4,"node":"device","event":"Settle","args":{"edit":1,"rev":1},"state":{"base":1,"conflict":0,"next":2,"sent":0}}
+{"v":1,"model":"ClientSyncBase","seq":5,"clock":5,"node":"device","event":"Submit","args":{"base":1,"edit":2},"state":{"base":1,"conflict":0,"next":0,"rev":2,"sent":2}}
+{"v":1,"model":"ClientSyncBase","seq":6,"clock":6,"node":"device","event":"Settle","args":{"edit":2,"rev":2},"state":{"base":2,"conflict":0,"next":0,"sent":0}}

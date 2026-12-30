@@ -32,7 +32,7 @@ interleaving of a small instance.
 | M-23 | [PendingAction](PendingAction/README.md) | `rust/crates/baukit-auth/src/client_grant/recheck.rs`, `recheck/postgres.rs`, `pending_action/postgres.rs`, `pending_action/postgres/send.rs` and `pending_action/postgres/cleanup.rs` | none | `pending_action_trace.rs` in `baukit-auth` |
 | M-24 | [ArchiveOwner](ArchiveOwner/README.md) | `rust/crates/baukit-audit/src/archive_job/ownership.rs` and `postgres_ownership.rs` | none | `archive_job/ownership_tests.rs` in `baukit-audit` |
 | M-25 | [ArchiveHoldBack](ArchiveHoldBack/README.md) | `rust/crates/baukit-audit/src/archive_job/service.rs` and `partial.rs` | none | `archive_job/service_tests.rs` in `baukit-audit` |
-| M-26 | [ClientSyncBase](ClientSyncBase/README.md) | `typescript/packages/data-contracts/src/revisioned-writes.ts` and `rust/crates/baukit-http/src/precondition.rs` | none | `revisioned-writes.test.ts` in `data-contracts` |
+| M-26 | [ClientSyncBase](ClientSyncBase/README.md) | `typescript/packages/data-contracts/src/revisioned-writes.ts` and `rust/crates/baukit-http/src/precondition.rs` | none | `revisioned-writes.test.ts` and `revisioned-writes-trace.property.test.ts` in `data-contracts` |
 
 ## Config convention
 
@@ -232,7 +232,8 @@ Testcontainers, so the step needs Docker. `trace_tests` in `scripts/ci-gate.sh` 
 accepted, and a copy with one claim moved after the job's next event, which must be rejected. The step
 then runs the TypeScript C-02 test in `@baukit/data-contracts` and the account switch tests in
 `@baukit/auth-native` and `@baukit/api-runtime`, which write ClientAccountSwitch traces through
-`@baukit/trace-validation`. A change under `models/`, `rust/crates/`, the template OpenAPI
+`@baukit/trace-validation`. In `@baukit/data-contracts` it also runs `partition-owner-trace.property.test.ts` for
+ErasedPartitionOwner and `revisioned-writes-trace.property.test.ts` for ClientSyncBase. A change under `models/`, `rust/crates/`, the template OpenAPI
 documents, `scripts/trace_to_tla.py`, `typescript/packages/data-contracts/`,
 `typescript/packages/auth-native/`, `typescript/packages/api-runtime/` or
 `typescript/packages/trace-validation/` selects the step.

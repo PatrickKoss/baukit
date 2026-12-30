@@ -146,6 +146,7 @@ Settle(answer, both) ==
     /\ UNCHANGED <<rev, others, got, made, saw, replaced, page, cursor, overwrote>>
 
 \* One pull runs at a time, so a new page takes the place of one that got lost.
+\* trace: not observed (the write queue has no pull pages)
 Fetch ==
     /\ rev > 0
     /\ page' = rev
@@ -155,6 +156,7 @@ Fetch ==
 \* While an edit waits, the page changes neither the screen nor the base. The device
 \* stores the version beside them, because the cursor moves past it. The same page can
 \* come again.
+\* trace: not observed (the write queue has no pull pages)
 ApplyPage ==
     /\ page # 0
     /\ page' \in {page, 0}
