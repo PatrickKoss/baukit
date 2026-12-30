@@ -637,6 +637,10 @@ deletion still runs, and `cleanup` is `failed`. The same goes for a registry tha
 that was set before then stays, and the next start deletes again. With a custom `resolveStore` the call asks it
 for the store name, so `erase` also runs for a profile that this device never had.
 
+When a start finds an unfinished deletion of the account that signs in and the deletion fails again, the state
+is blocked with `unfinished-erasure-failed` and the `subject`. Offer a retry as for `initialization-failed`:
+the next `selectSubject` deletes again.
+
 While another profile is selected or opens, `handleProfileErased(subject)` deletes the partition of `subject` in
 the background. The open partition, the state and the user memory stay as they are. The call resolves when the
 data is gone or this device never had it. When the deletion fails, or the registry cannot be read, it rejects.
@@ -714,7 +718,7 @@ It still rejects when a deletion fails.
 packages. The registry entry then records which account and token confirmed the profile, as a digest of the
 issuer and the subject. A partition without such an owner is never erased this way, so accounts erased
 before the product passed `account` stay until `purgeSignedOutPartitions` removes them. When the deletion
-fails, `handleAccountErased` rejects and the state is `profile-erased` with `cleanup: 'failed'`, unless
+fails, `handleAccountErased` rejects and the state is blocked with `account-erasure-failed` and the `subject`, unless
 another profile is selected by then. The next transition tries again. A partition of another account that
 can't be deleted does not reject this call. `failedErasures` lists it with its `subject` and `error`, and
 `dataDeleted: true` when the data is gone and only the registry entry is left. The listeners of `subscribe` hear when an entry comes or goes. Leave `account` out

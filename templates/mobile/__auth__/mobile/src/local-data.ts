@@ -78,7 +78,7 @@ const localDataLifecycle = createProductPersistenceLifecycle<TransactionalStorag
 export interface AuthenticatedLocalData extends SessionPersistence<
   TransactionalStorageStore<Item>
 > {
-  /** Opens the partition again after it failed with "initialization-failed". */
+  /** Opens the partition again after "initialization-failed" or "unfinished-erasure-failed". */
   readonly retry: () => void;
 }
 

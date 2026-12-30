@@ -36,7 +36,7 @@ interface CachePartition {
 
 export type LocalDataState = ScopedPersistenceLifecycleState<CachePartition>;
 export interface AuthenticatedLocalData extends SessionPersistence<CachePartition> {
-  /** Opens the partition again after it failed with "initialization-failed". */
+  /** Opens the partition again after "initialization-failed" or "unfinished-erasure-failed". */
   readonly retry: () => void;
 }
 

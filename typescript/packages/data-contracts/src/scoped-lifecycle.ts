@@ -2,10 +2,12 @@ import { ignoreFailure } from '@baukit/async';
 
 import { closeAndResetState } from './close-persistence.js';
 import {
+  accountErasureFailure,
   erasureFailure,
   missingEraseHook,
   openingFailure,
   profileErasedError,
+  unfinishedErasureFailure,
 } from './erasure-errors.js';
 import type { PersistenceIdentityMismatchError } from './identity-error.js';
 import { requiredIdentityPart } from './identity-error.js';
@@ -215,7 +217,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
    * Erases the partitions that `erased.account` owns, also when this process never opened them. With a
    * `profileId`, the ID passed to `selectSubject`, only that one. Never the selected one: it goes when it
    * closes if `profileId` names it, else it stays. `AccountErasure` lists the cases. When it fails, it
-   * rejects, the state reports `cleanup: 'failed'` unless another profile is selected, and the next
+   * rejects, the state reports `account-erasure-failed` unless another profile is selected, and the next
    * transition tries again. A failure of an earlier account is only in `failedErasures`.
    */
   public handleAccountErased(erased: ErasedProfile): Promise<AccountErasure> {
@@ -226,7 +228,8 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
         return await this.erasures.eraseAccount(erased, reporting);
       } catch (cause) {
         if (revision === this.revision && this.states.requested === undefined) {
-          this.blockErasedProfile({ cleanup: 'failed', error: erasureFailure(cause) });
+          const subject = this.erasures.subjectOf(cause) ?? erased.profileId;
+          this.lifecycleState = accountErasureFailure(subject, cause);
         }
         throw cause;
       }
@@ -356,6 +359,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     account: TokenAccount | undefined,
     revision: number,
   ): Promise<ScopedPersistencePartition<TPersistence> | undefined> {
+    let isErasing = false;
     try {
       await this.closeAndReset();
       if (revision !== this.revision) return undefined;
@@ -368,8 +372,11 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
       const context = await this.registry.resolve(subject);
       if (revision !== this.revision) return undefined;
       this.lastSelectedPartition = context;
-      if (await this.finishMarkedErasure(context, revision)) return undefined;
-      if (await this.registry.recordOpening(subject, this.now(), account)) {
+      if (
+        (await this.isErasureMarked(subject)) ||
+        (await this.registry.recordOpening(subject, this.now(), account))
+      ) {
+        isErasing = true;
         await this.finishErasure(context, revision);
         return undefined;
       }
@@ -384,7 +391,11 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
       this.publish(partition);
       return partition;
     } catch (cause) {
-      if (revision === this.revision) this.lifecycleState = openingFailure(cause);
+      if (revision === this.revision) {
+        this.lifecycleState = isErasing
+          ? unfinishedErasureFailure(subject, cause)
+          : openingFailure(cause);
+      }
       throw cause;
     }
   }
@@ -399,14 +410,8 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     this.lifecycleState = { status: 'blocked', reason: 'profile-erased', cleanup, error };
   }
 
-  private async finishMarkedErasure(
-    context: OpenScopedPersistenceContext,
-    revision: number,
-  ): Promise<boolean> {
-    const unfinished = this.erasures.isUnfinished(context.subject);
-    if (!unfinished && !(await this.registry.isMarkedErased(context.subject))) return false;
-    await this.finishErasure(context, revision);
-    return true;
+  private async isErasureMarked(subject: string): Promise<boolean> {
+    return this.erasures.isUnfinished(subject) || this.registry.isMarkedErased(subject);
   }
 
   private async finishErasure(

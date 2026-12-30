@@ -66,6 +66,26 @@ export type ScopedPersistenceLifecycleState<TPersistence extends ClosableScopedP
     }
   | {
       readonly status: 'blocked';
+      /**
+       * The partition of `subject` did not open because an earlier run left its deletion unfinished, and it
+       * failed again. The next `selectSubject` tries again.
+       */
+      readonly reason: 'unfinished-erasure-failed';
+      readonly subject: string;
+      readonly error: Error;
+    }
+  | {
+      readonly status: 'blocked';
+      /**
+       * `handleAccountErased` could not delete the partition of `subject`. The next transition tries again.
+       * `subject` is missing when neither the report nor the registry names the profile.
+       */
+      readonly reason: 'account-erasure-failed';
+      readonly subject: string | undefined;
+      readonly error: Error;
+    }
+  | {
+      readonly status: 'blocked';
       readonly reason: 'profile-erased';
       readonly cleanup: ProfileErasureCleanup;
       readonly error: Error;

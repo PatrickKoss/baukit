@@ -325,7 +325,7 @@ describe('authenticated local data', () => {
     });
     await rerender({ profileId: 'profile-repeated-delete', sessionExpiredReason: undefined });
     await waitFor(() => {
-      expect(result.current.state).toMatchObject({ reason: 'initialization-failed' });
+      expect(result.current.state).toMatchObject({ reason: 'unfinished-erasure-failed' });
     });
     expect(mockDatabaseFiles).not.toContain(file);
 

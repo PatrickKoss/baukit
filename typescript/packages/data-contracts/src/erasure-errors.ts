@@ -9,6 +9,13 @@ interface BlockedOpening {
   readonly error: Error;
 }
 
+interface BlockedErasure<TReason extends string, TSubject> {
+  readonly status: 'blocked';
+  readonly reason: TReason;
+  readonly subject: TSubject;
+  readonly error: Error;
+}
+
 export function missingEraseHook(): Error {
   return new Error('Active partition erasure requires a configured persistence erase hook.');
 }
@@ -32,4 +39,20 @@ export function openingFailure(cause: unknown): BlockedOpening {
     reason: reasonOf(cause),
     error: cause instanceof Error ? cause : new Error('Local data initialization failed.'),
   };
+}
+
+export function unfinishedErasureFailure(
+  subject: string,
+  cause: unknown,
+): BlockedErasure<'unfinished-erasure-failed', string> {
+  const error = erasureFailure(cause);
+  return { status: 'blocked', reason: 'unfinished-erasure-failed', subject, error };
+}
+
+export function accountErasureFailure(
+  subject: string | undefined,
+  cause: unknown,
+): BlockedErasure<'account-erasure-failed', string | undefined> {
+  const error = erasureFailure(cause);
+  return { status: 'blocked', reason: 'account-erasure-failed', subject, error };
 }

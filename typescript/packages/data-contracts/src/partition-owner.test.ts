@@ -137,7 +137,7 @@ describe('an account that was erased while the app was closed', () => {
     await expect(failing.handleAccountErased({ account: account('a', DAY + 1) })).rejects.toThrow(
       'disk',
     );
-    expect(failing.state).toMatchObject({ reason: 'profile-erased', cleanup: 'failed' });
+    expect(failing.state).toMatchObject({ reason: 'account-erasure-failed', subject: 'profile-a' });
     expect(erase).toHaveBeenCalledOnce();
     expect(await left()).toEqual(['profile-a', 'profile-b']);
 
@@ -239,7 +239,7 @@ describe('a failed erasure of an account', () => {
     const erasure = app.handleAccountErased({ account: account('a', DAY + 1) });
 
     await expect(erasure).rejects.toThrow('unreadable');
-    expect(app.state).toMatchObject({ reason: 'profile-erased', cleanup: 'failed' });
+    expect(app.state).toMatchObject({ reason: 'account-erasure-failed' });
   });
 });
 

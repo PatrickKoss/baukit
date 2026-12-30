@@ -243,8 +243,9 @@ Other production exports used by this contract include
 `recheckServerSubjectBeforeSyncAdoption`, and
 `isPersistenceIdentityMismatchError`. The lifecycle state statuses are
 `signed-out`, `initializing`, `ready`, and `blocked`. Blocked reasons are
-`identity-mismatch`, `registry-damaged`, `initialization-failed`, `session-expired`, and
-`profile-erased`. Only `profile-erased` states have a `cleanup` field with values
+`identity-mismatch`, `registry-damaged`, `initialization-failed`, `unfinished-erasure-failed`,
+`account-erasure-failed`, `session-expired`, and `profile-erased`. The two `-erasure-failed` states name the
+`subject` whose partition could not be deleted. Only `profile-erased` states have a `cleanup` field with values
 `pending`, `complete`, or `failed`. The lifecycle hides an old handle immediately,
 waits for close and user-memory reset, and publishes the new partition only after
 the injected open/migrate/hydrate hook finishes. Product auth integration calls

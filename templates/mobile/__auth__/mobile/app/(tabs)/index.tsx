@@ -112,7 +112,8 @@ function LocalDataBlocked({
 }): ReactElement | null {
   const { t } = useTranslation('status');
   if (state.status !== 'blocked') return null;
-  const canRetry = state.reason === 'initialization-failed';
+  const canRetry =
+    state.reason === 'initialization-failed' || state.reason === 'unfinished-erasure-failed';
   return (
     <>
       <Text accessibilityLiveRegion="assertive" style={styles.error}>
