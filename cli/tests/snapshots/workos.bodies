@@ -15117,7 +15117,7 @@ export function deletePartition(storeName: string): Promise<void> {
   );
 }
 
-=== 2134 mobile/src/permissions/access-fields.tsx
+=== 2186 mobile/src/permissions/access-fields.tsx
 import type { ReactElement } from 'react';
 import {
   usablePermissions,
@@ -15143,7 +15143,7 @@ export function AccessFields({
   credential,
   form,
   onChange,
-  errors: { errorOf, limitInputs, searchInput },
+  errors: { errorOf, isRefused, limitInputs, searchInput },
   permissionsError,
 }: {
   readonly known: readonly Permission[];
@@ -15174,6 +15174,7 @@ export function AccessFields({
         onChange={(objects) => {
           onChange({ objects });
         }}
+        refused={isRefused('resources')}
         searchRef={searchInput}
       />
       <AskFirstFields
@@ -15196,13 +15197,69 @@ export function AccessFields({
   );
 }
 
-=== 2597 mobile/src/permissions/account-page.tsx
+=== 1904 mobile/src/permissions/account-page.test.tsx
+import type { ReactElement } from 'react';
+import { StyleSheet, Text } from 'react-native';
+import { cleanup, screen } from '@testing-library/react-native';
+import { Stack } from 'expo-router';
+import { renderRouter } from 'expo-router/testing-library';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+
+import { initializeI18n } from '../localization/i18n';
+import { createTheme } from '../theme';
+import { AccountPage } from './account-page';
+
+jest.mock('../api-session', () => ({ useApiSessionSubject: () => 'alice' }));
+jest.mock('../auth', () => ({ useAuth: () => ({ subject: 'alice' }) }));
+jest.mock('../theme', () => {
+  const theme = jest.requireActual<typeof import('../theme')>('../theme');
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
+});
+
+const INSETS = { top: 48, bottom: 24, left: 0, right: 0 };
+
+function Page(): ReactElement {
+  return (
+    <SafeAreaInsetsContext.Provider value={INSETS}>
+      <AccountPage intro="Intro" title="Activity">
+        <Text>Field</Text>
+      </AccountPage>
+    </SafeAreaInsetsContext.Provider>
+  );
+}
+
+beforeEach(async () => {
+  await initializeI18n('en');
+  await renderRouter({ _layout: () => <Stack />, index: Page }, { initialUrl: '/' });
+});
+afterEach(cleanup);
+
+it('ends above the navigation bar', () => {
+  expect(screen.getByTestId('account-page')).toHaveStyle({
+    backgroundColor: createTheme('light').color.background,
+    flex: 1,
+    paddingBottom: INSETS.bottom,
+  });
+});
+
+it('takes the first tap on a button while the keyboard is open', () => {
+  const { props } = screen.getByTestId('account-page-scroll');
+  expect(props['automaticallyAdjustKeyboardInsets']).toBe(true);
+  expect(props['keyboardShouldPersistTaps']).toBe('handled');
+  expect(StyleSheet.flatten(props['contentContainerStyle'] as object)).toMatchObject({
+    padding: createTheme('light').space.large,
+  });
+});
+
+=== 3011 mobile/src/permissions/account-page.tsx
 import { useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Platform, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useRouteHeadingFocus } from '@baukit/a11y-core';
+import { keyboardAwareScrollProps, KeyboardAwareView } from '@baukit/a11y-core/native';
 import { useGoUp } from '@baukit/navigation/expo-router';
 import { useTranslation } from 'react-i18next';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionButton } from '../action-button';
 import { useApiSessionSubject } from '../api-session';
@@ -15250,23 +15307,30 @@ export function AccountPage({
   readonly children: ReactNode;
 }): ReactElement {
   const styles = usePermissionStyles();
+  const { bottom } = useSafeAreaInsets();
   const { subject } = useAuth();
   const heading = useRef<Text>(null);
   useFocusEffect(useRouteHeadingFocus(heading, true));
   return (
-    <ScrollView contentContainerStyle={styles.page} style={styles.screen}>
-      <Text
-        accessibilityRole="header"
-        ref={heading}
-        style={styles.title}
-        {...routeHeadingFocusProps}
+    <KeyboardAwareView style={[styles.screen, { paddingBottom: bottom }]} testID="account-page">
+      <ScrollView
+        {...keyboardAwareScrollProps}
+        contentContainerStyle={styles.page}
+        testID="account-page-scroll"
       >
-        {title}
-      </Text>
-      <Text style={styles.text}>{intro}</Text>
-      <SettingsButton />
-      <ConfirmedAccount key={subject}>{children}</ConfirmedAccount>
-    </ScrollView>
+        <Text
+          accessibilityRole="header"
+          ref={heading}
+          style={styles.title}
+          {...routeHeadingFocusProps}
+        >
+          {title}
+        </Text>
+        <Text style={styles.text}>{intro}</Text>
+        <SettingsButton />
+        <ConfirmedAccount key={subject}>{children}</ConfirmedAccount>
+      </ScrollView>
+    </KeyboardAwareView>
   );
 }
 
@@ -15671,6 +15735,54 @@ export function CreatedToken({
   );
 }
 
+=== 1636 mobile/src/permissions/field-contrast.test.tsx
+import { createRef } from 'react';
+import { StyleSheet, type StyleProp, type TextInput, type ViewStyle } from 'react-native';
+import { render, screen } from '@testing-library/react-native';
+import { contrastRatio } from '@baukit/ui-tokens';
+
+import { defaultAppearance } from '../settings/appearance';
+import { RadioField } from '../settings/choice-group';
+import { AppThemeProvider, createTheme } from '../theme';
+import { TextField } from './form-fields';
+
+const READABLE_CONTROL = 3;
+
+it.each(['light', 'dark'] as const)(
+  'draws an empty field and a free choice that stand out in the %s theme',
+  async (mode) => {
+    const appearance = { ...defaultAppearance, mode };
+    await render(
+      <AppThemeProvider appearance={appearance} persistAppearance={() => Promise.resolve()}>
+        <TextField
+          error={undefined}
+          help="Help"
+          inputRef={createRef<TextInput>()}
+          label="Name"
+          onChange={jest.fn()}
+          value=""
+        />
+        <RadioField
+          choices={[{ value: 'all', label: 'All' }]}
+          error={undefined}
+          hint="Hint"
+          label="Reach"
+          onChoose={jest.fn()}
+          selected="only"
+        />
+      </AppThemeProvider>,
+    );
+    const { background } = createTheme(mode).color;
+    for (const control of [screen.getByLabelText('Name'), screen.getByRole('radio')]) {
+      const { style }: { style?: StyleProp<ViewStyle> } = control.props;
+      const { borderColor } = StyleSheet.flatten(style);
+      expect(contrastRatio(String(borderColor), background)).toBeGreaterThanOrEqual(
+        READABLE_CONTROL,
+      );
+    }
+  },
+);
+
 === 1952 mobile/src/permissions/limit-fields.tsx
 import type { ReactElement, RefObject } from 'react';
 import { Text, View, type TextInput } from 'react-native';
@@ -15755,132 +15867,6 @@ export function Notice({
     if (text !== undefined) announce(text, { assertive: tone === 'error' });
   }, [text, tone]);
   return text === undefined ? null : <Text style={styles[tone]}>{text}</Text>;
-}
-
-=== 4020 mobile/src/permissions/object-fields.tsx
-import type { ReactElement, RefObject } from 'react';
-import { View, type TextInput } from 'react-native';
-import {
-  hasUnknownLimit,
-  invalidObjectTypes,
-  lostChoices,
-  objectChoice,
-  objectTypes,
-  usablePermissions,
-  type ObjectChoice,
-  type ObjectChoices,
-  type Permission,
-} from '@baukit/api-runtime/permissions';
-
-import { RadioField } from '../settings/choice-group';
-import { Notice } from './notice';
-import { ObjectPicker } from './object-picker';
-import { useObjectTexts } from './object-texts';
-import { usePermissionStyles } from './styles';
-import { useTexts } from './texts';
-import { useObjectNames } from './use-objects';
-
-function TypeField({
-  type,
-  choice,
-  onChange,
-  invalid,
-  searchRef,
-}: {
-  readonly type: string;
-  readonly choice: ObjectChoice;
-  readonly onChange: (choice: ObjectChoice) => void;
-  readonly invalid: boolean;
-  readonly searchRef: RefObject<TextInput | null> | undefined;
-}): ReactElement {
-  const { t, ofType } = useObjectTexts();
-  const styles = usePermissionStyles();
-  const names = useObjectNames(type, choice.ids);
-  const { ids, onlyChosen } = choice;
-  const refusal = ids.length === 0 ? ofType(type, 'needed') : t('refused');
-  return (
-    <View style={styles.field}>
-      <RadioField
-        choices={[
-          { value: 'all', label: ofType(type, 'all') },
-          { value: 'only', label: ofType(type, 'only') },
-        ]}
-        error={undefined}
-        hint={ofType(type, 'help')}
-        label={ofType(type, 'legend')}
-        onChoose={(value) => {
-          onChange({ ...choice, onlyChosen: value === 'only' });
-        }}
-        selected={onlyChosen ? 'only' : 'all'}
-      />
-      {onlyChosen ? (
-        <ObjectPicker
-          choice={choice}
-          error={invalid ? refusal : undefined}
-          names={names}
-          onChange={onChange}
-          searchRef={searchRef}
-          type={type}
-        />
-      ) : null}
-    </View>
-  );
-}
-
-/**
- * For each type of object that can limit a checked permission: all objects, or only chosen ones. It
- * shows nothing when no permission names a type. It always says when a choice goes away, because the
- * remaining permissions can reach more without it.
- */
-export function ObjectFields({
-  known,
-  form,
-  onChange,
-  invalid,
-  searchRef,
-}: {
-  readonly known: readonly Permission[];
-  readonly form: { readonly permissions: readonly string[]; readonly objects: ObjectChoices };
-  readonly onChange: (objects: ObjectChoices) => void;
-  /** Whether the form or the API refused the choice. */
-  readonly invalid: boolean;
-  /** The search field to correct a refused choice with. */
-  readonly searchRef: RefObject<TextInput | null>;
-}): ReactElement | null {
-  const { list } = useTexts();
-  const { t, count } = useObjectTexts();
-  const types = objectTypes(known, form);
-  const lost = lostChoices(known, form);
-  const newer = hasUnknownLimit(known, form);
-  if (types.length === 0 && lost.types.length === 0 && !newer) return null;
-  const incomplete = invalidObjectTypes(known, form);
-  const usable = usablePermissions(known, form);
-  const closed = form.permissions.filter((scope) => !usable.includes(scope));
-  const notes = [
-    ...(newer ? [t('newer')] : []),
-    ...(closed.length === 0 ? [] : [t('blocked', { permissions: list(closed) })]),
-    ...lost.types.map((type) =>
-      t('lost', { choice: count(type, objectChoice(form, type).ids.length) }),
-    ),
-    ...(lost.opensAll ? [t('opensAll')] : []),
-  ];
-  return (
-    <>
-      {types.map((type) => (
-        <TypeField
-          choice={objectChoice(form, type)}
-          invalid={invalid && (incomplete.length === 0 || incomplete.includes(type))}
-          key={type}
-          onChange={(choice) => {
-            onChange({ ...form.objects, [type]: choice });
-          }}
-          searchRef={type === (incomplete[0] ?? types[0]) ? searchRef : undefined}
-          type={type}
-        />
-      ))}
-      <Notice text={notes.length === 0 ? undefined : notes.join(' ')} tone="error" />
-    </>
-  );
 }
 
 === 1364 mobile/src/permissions/object-texts.ts
@@ -16392,7 +16378,7 @@ export function useHiddenFromRecentApps(): boolean {
   return true;
 }
 
-=== 3854 mobile/src/permissions/styles.ts
+=== 3853 mobile/src/permissions/styles.ts
 import { Platform, StyleSheet } from 'react-native';
 
 import { mutedTextStyle, titledScreenStyles } from '../screen-styles';
@@ -16472,7 +16458,7 @@ function createDialogStyles(theme: AppTheme) {
     field: { gap: theme.space.small },
     label: { color: theme.color.text, fontSize: 16, fontWeight: '600' },
     input: {
-      borderColor: theme.color.border,
+      borderColor: theme.color.muted,
       borderRadius: theme.radius.button,
       borderWidth: 2,
       color: theme.color.text,
@@ -16622,7 +16608,7 @@ export function useAccountLoad<T>(load: (init: ApiRequestInit) => Promise<T>): A
   return { ...data, retry };
 }
 
-=== 1713 mobile/src/permissions/use-form-errors.ts
+=== 1887 mobile/src/permissions/use-form-errors.ts
 import { useRef, useState, type RefObject } from 'react';
 import type { TextInput } from 'react-native';
 import type { LimitField, PermissionField } from '@baukit/api-runtime/permissions';
@@ -16636,6 +16622,8 @@ export interface FormErrors {
   /** The search for objects, to correct a refused choice with. */
   readonly searchInput: InputRef;
   readonly errorOf: (field: PermissionField, text: string) => string | undefined;
+  /** Whether the API refused the field in the last request. */
+  readonly isRefused: (field: PermissionField) => boolean;
   /** Marks `invalid` and focuses the first of these fields that has an input. */
   readonly mark: (invalid: readonly PermissionField[]) => void;
 }
@@ -16657,6 +16645,7 @@ export function useFormErrors(
     searchInput,
     errorOf: (field, text) =>
       invalid.includes(field) || refused.includes(field) ? text : undefined,
+    isRefused: (field) => refused.includes(field),
     mark: (fields) => {
       setInvalid(fields);
       const all: typeof inputs = { ...inputs, ...limitInputs, resources: searchInput };
@@ -27737,7 +27726,7 @@ async function start(root: Root): Promise<void> {
 followSettings(document.documentElement, window.matchMedia('(prefers-color-scheme: dark)'));
 void start(createRoot(element));
 
-=== 2311 web/src/permissions/access-fields.tsx
+=== 2363 web/src/permissions/access-fields.tsx
 import type { ReactElement, RefObject } from 'react';
 import {
   usablePermissions,
@@ -27763,7 +27752,7 @@ export function AccessFields({
   credential,
   form,
   onChange,
-  errors: { errorOf, limitInputs, searchInput },
+  errors: { errorOf, isRefused, limitInputs, searchInput },
   permissionsError,
   firstPermission,
 }: {
@@ -27797,6 +27786,7 @@ export function AccessFields({
         onChange={(objects) => {
           onChange({ objects });
         }}
+        refused={isRefused('resources')}
         searchRef={searchInput}
       />
       <AskFirstFields
@@ -29306,7 +29296,7 @@ export function useAccountLoad<T>(load: (init: ApiRequestInit) => Promise<T>): A
   return { ...data, retry };
 }
 
-=== 1694 web/src/permissions/use-form-errors.ts
+=== 1868 web/src/permissions/use-form-errors.ts
 import { useRef, useState, type RefObject } from 'react';
 import type { LimitField, PermissionField } from '@baukit/api-runtime/permissions';
 
@@ -29319,6 +29309,8 @@ export interface FormErrors {
   /** The search for objects, to correct a refused choice with. */
   readonly searchInput: InputRef;
   readonly errorOf: (field: PermissionField, text: string) => string | undefined;
+  /** Whether the API refused the field in the last request. */
+  readonly isRefused: (field: PermissionField) => boolean;
   /** Marks `invalid` and focuses the first of these fields that has an input. */
   readonly mark: (invalid: readonly PermissionField[]) => void;
 }
@@ -29340,6 +29332,7 @@ export function useFormErrors(
     searchInput,
     errorOf: (field, text) =>
       invalid.includes(field) || refused.includes(field) ? text : undefined,
+    isRefused: (field) => refused.includes(field),
     mark: (fields) => {
       setInvalid(fields);
       const all: typeof inputs = { ...inputs, ...limitInputs, resources: searchInput };
