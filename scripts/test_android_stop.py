@@ -315,6 +315,9 @@ class HostLockOutlivesItsOwnerTests(unittest.TestCase):
         self.assertEqual(blocked.returncode, 1)
         for part in (str(self.root / "project-a"), f"pid {holder['pid']}", "make qa-android-down"):
             self.assertIn(part, blocked.stderr)
+        written = self.lock.stat().st_mtime_ns
+        time.sleep(3 * host_lock.HOST_LOCK.POLL_SECONDS)
+        self.assertEqual(self.lock.stat().st_mtime_ns, written, "the same text is written again")
         services.write_text(original)
         self.assertEqual(self.android("project-a", "stop").returncode, 0)
         self.assertTrue(lock_is_free(self.lock))
