@@ -69,7 +69,7 @@ impl Driver {
         let subjects = f.subject_count().await?;
         let token = f.token("privacy", "data-subject.erase")?;
         let (_, accepted) = f
-            .post(&token, "first-request", request_body(&[SUBJECT]))
+            .post(&token, "the-first-request", request_body(&[SUBJECT]))
             .await?;
         let mut driver = Self {
             f,
