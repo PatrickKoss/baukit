@@ -16530,7 +16530,7 @@ async function start(root: Root): Promise<void> {
 followSettings(document.documentElement, window.matchMedia('(prefers-color-scheme: dark)'));
 void start(createRoot(element));
 
-=== 2311 web/src/permissions/access-fields.tsx
+=== 2363 web/src/permissions/access-fields.tsx
 import type { ReactElement, RefObject } from 'react';
 import {
   usablePermissions,
@@ -16556,7 +16556,7 @@ export function AccessFields({
   credential,
   form,
   onChange,
-  errors: { errorOf, limitInputs, searchInput },
+  errors: { errorOf, isRefused, limitInputs, searchInput },
   permissionsError,
   firstPermission,
 }: {
@@ -16590,6 +16590,7 @@ export function AccessFields({
         onChange={(objects) => {
           onChange({ objects });
         }}
+        refused={isRefused('resources')}
         searchRef={searchInput}
       />
       <AskFirstFields
@@ -18099,7 +18100,7 @@ export function useAccountLoad<T>(load: (init: ApiRequestInit) => Promise<T>): A
   return { ...data, retry };
 }
 
-=== 1694 web/src/permissions/use-form-errors.ts
+=== 1868 web/src/permissions/use-form-errors.ts
 import { useRef, useState, type RefObject } from 'react';
 import type { LimitField, PermissionField } from '@baukit/api-runtime/permissions';
 
@@ -18112,6 +18113,8 @@ export interface FormErrors {
   /** The search for objects, to correct a refused choice with. */
   readonly searchInput: InputRef;
   readonly errorOf: (field: PermissionField, text: string) => string | undefined;
+  /** Whether the API refused the field in the last request. */
+  readonly isRefused: (field: PermissionField) => boolean;
   /** Marks `invalid` and focuses the first of these fields that has an input. */
   readonly mark: (invalid: readonly PermissionField[]) => void;
 }
@@ -18133,6 +18136,7 @@ export function useFormErrors(
     searchInput,
     errorOf: (field, text) =>
       invalid.includes(field) || refused.includes(field) ? text : undefined,
+    isRefused: (field) => refused.includes(field),
     mark: (fields) => {
       setInvalid(fields);
       const all: typeof inputs = { ...inputs, ...limitInputs, resources: searchInput };

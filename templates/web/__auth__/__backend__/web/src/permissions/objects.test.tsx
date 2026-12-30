@@ -20,6 +20,7 @@ const CREATE = 'POST /api-tokens';
 const PATCH = 'PATCH /agent-grants/grant-1';
 const SELECTABLE = 'GET /selectable/item';
 const NEEDED = 'Choose at least one item, or select "All items".';
+const REFUSED = /^The server did not accept this choice/u;
 const SESSION: Parameters<typeof PermissionsPage>[0]['session'] = {
   authenticated: true,
   finishingSignIn: false,
@@ -112,6 +113,8 @@ it('does not save "Only chosen items" without an item, and says why', async () =
   expect(api.sent(CREATE)).toEqual([]);
 
   await form.toggle('TEA');
+  expect(form.queryByText(NEEDED)).toBeNull();
+  expect(form.queryByText(REFUSED)).toBeNull();
   form.press('Remove: TEA');
   form.press('Create token');
   expect(form.getByText(NEEDED)).toBeTruthy();
@@ -201,7 +204,7 @@ it('says when the server refuses the choice', async () => {
   const form = await openChange();
   await form.toggle('MILK');
   form.press('Save');
-  expect(await form.findByText(/^The server did not accept this choice/u)).toBeTruthy();
+  expect(await form.findByText(REFUSED)).toBeTruthy();
 });
 
 it('stops at 100 items', async () => {

@@ -98,13 +98,16 @@ export function ObjectFields({
   form,
   onChange,
   invalid,
+  refused,
   searchRef,
 }: {
   readonly known: readonly Permission[];
   readonly form: { readonly permissions: readonly string[]; readonly objects: ObjectChoices };
   readonly onChange: (objects: ObjectChoices) => void;
-  /** Whether the form or the API refused the choice. */
+  /** Whether the form found a choice incomplete or the API refused it. */
   readonly invalid: boolean;
+  /** Whether the API refused the choice. */
+  readonly refused: boolean;
   /** The search field to correct a refused choice with. */
   readonly searchRef: RefObject<HTMLInputElement | null>;
 }): ReactElement | null {
@@ -134,7 +137,7 @@ export function ObjectFields({
       {types.map((type) => (
         <TypeField
           choice={objectChoice(form, type)}
-          invalid={invalid && (incomplete.length === 0 || incomplete.includes(type))}
+          invalid={incomplete.length === 0 ? refused : invalid && incomplete.includes(type)}
           key={type}
           onChange={(choice) => {
             onChange({ ...form.objects, [type]: choice });
