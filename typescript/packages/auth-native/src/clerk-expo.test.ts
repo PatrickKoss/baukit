@@ -369,3 +369,55 @@ it('keeps a stored person signed in while the session is pending and recovers wh
   expect(second.client.session()?.accessToken).toBe(freshToken);
   expect(expired).not.toHaveBeenCalled();
 });
+
+it('keeps a bound session when it turns pending and recovers once it is active again', async () => {
+  const values = new Map<string, string>();
+  const storage: SecureStoragePort = {
+    get: (key) => Promise.resolve(values.get(key) ?? null),
+    set: (key, value) => {
+      values.set(key, value);
+      return Promise.resolve();
+    },
+    delete: (key) => {
+      values.delete(key);
+      return Promise.resolve();
+    },
+  };
+  const makeToken = (iat: number) => {
+    const payload = btoa(
+      JSON.stringify({
+        iss: 'https://clerk.example.test',
+        sub: 'user_123',
+        sid: 'sess_abcdefghijklmnop',
+        iat,
+        exp: 4_000_000_000,
+      }),
+    ).replace(/=+$/u, '');
+    return `header.${payload}.abcdefghijklmnopqrstuvwxyz`;
+  };
+  const initialToken = makeToken(100);
+  const freshToken = makeToken(200);
+  sdk.getToken.mockResolvedValue(initialToken);
+  const { client, Provider } = createClerkExpoClient('pk_test', storage);
+  const expired = vi.fn();
+  client.subscribeSessionExpired(expired);
+  render(createElement(Provider, {}, 'content'));
+  await client.initialize();
+  expect(client.session()?.accessToken).toBe(initialToken);
+  expect(values.size).toBe(1);
+
+  sdk.sessionStatus = 'pending';
+  await expect(client.accessToken({ forceRefresh: true })).rejects.toMatchObject({
+    code: 'refresh_failed',
+    retryable: true,
+  });
+  expect(client.session()?.accessToken).toBe(initialToken);
+  expect(values.size).toBe(1);
+  expect(expired).not.toHaveBeenCalled();
+
+  sdk.sessionStatus = 'active';
+  sdk.getToken.mockResolvedValue(freshToken);
+  expect(await client.accessToken({ forceRefresh: true })).toBe(freshToken);
+  expect(client.session()?.accessToken).toBe(freshToken);
+  expect(expired).not.toHaveBeenCalled();
+});

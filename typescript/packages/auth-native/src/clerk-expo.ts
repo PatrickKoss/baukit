@@ -120,6 +120,10 @@ function activeSession(clerk: Clerk, held: HeldSession): Clerk['session'] {
   return session?.status === 'pending' ? undefined : session;
 }
 
+function isPendingSession(clerk: Clerk, held: HeldSession): boolean {
+  return (clerk.session ?? held.session)?.status === 'pending';
+}
+
 /**
  * The SDK shares a running token request with every later call and drops the late answer of one that left
  * its cache. So a request leaves the cache only when it gets no answer at all.
@@ -132,6 +136,7 @@ function clerkPort(
 ): ClerkNativePort {
   return {
     subject: () => activeSession(clerk, held)?.user.id,
+    isPending: () => isPendingSession(clerk, held),
     getToken: async (skipCache) => {
       const session = activeSession(clerk, held);
       if (!session) return null;
