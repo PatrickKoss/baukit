@@ -13,11 +13,9 @@ const READABLE_CONTROL = 3;
 it.each(['light', 'dark'] as const)(
   'draws an empty field and a free choice that stand out in the %s theme',
   async (mode) => {
+    const appearance = { ...defaultAppearance, mode };
     await render(
-      <AppThemeProvider
-        appearance={{ ...defaultAppearance, mode }}
-        persistAppearance={() => Promise.resolve()}
-      >
+      <AppThemeProvider appearance={appearance} persistAppearance={() => Promise.resolve()}>
         <TextField
           error={undefined}
           help="Help"
