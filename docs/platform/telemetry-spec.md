@@ -160,8 +160,13 @@ outcomes `allowed` or `limited`.
 | `suite_events_ingested_total` | counter | `outcome` (`granted`, `no_rule`, `capped`, `duplicate`, `rejected`, `unauthorized`) |
 | `suite_emission_skipped_total` | counter | `reason` (`invalid`, `timeout`, `storage`) |
 | `suite_cleanup_failures_total` | counter | none |
+| `platform_member_reads_total` | counter | `outcome` (`stored`, `outdated`, `hub_unavailable`, `refused`, `budget_spent`, `too_many_members`, `failed`) |
+| `platform_member_requests_oldest_age_seconds` | gauge | none |
+| `platform_member_requests_checked_timestamp_seconds` | gauge | none |
 
 The names are fixed. The product comes from the scrape labels (`service`, `environment`), not from a name prefix. `suite_deliveries_total` counts each peer delivery attempt, and `deferred` means an open egress breaker held it back. `withheld` means the product held the event back before any call. `suite_emission_skipped_total` counts live events that never reached the jobs outbox. `suite_cleanup_failures_total` counts hourly cleanup runs that hit a storage error.
+
+The three `platform_member_*` metrics exist only in a worker that runs the jobs of `platform::member_copy`. `platform_member_reads_total` counts the reads of members from the hub. `outdated` means a newer write overtook the read, so the copy did not take its answer. The sweep of the member copy sets the two gauges every five minutes, in the process that ran it. The age is that of the oldest member the copy still has to read, 0 when there is none. With several workers, trust only the age whose `checked` time is recent.
 
 ### 2.12 Sync (owned by `baukit-sync`)
 

@@ -34,6 +34,7 @@ interleaving of a small instance.
 | M-25 | [ArchiveHoldBack](ArchiveHoldBack/README.md) | `rust/crates/baukit-audit/src/archive_job/service.rs` and `partial.rs` | none | `archive_job/service/trace_tests.rs` in `baukit-audit` |
 | M-26 | [ClientSyncBase](ClientSyncBase/README.md) | `typescript/packages/data-contracts/src/revisioned-writes.ts` and `rust/crates/baukit-http/src/precondition.rs` | none | `revisioned-writes.test.ts` and `revisioned-writes-trace.property.test.ts` in `data-contracts` |
 | M-27 | [RequestQueue](RequestQueue/README.md) | `typescript/packages/sync-client/src/requests` | none | `requests-send.property.test.ts` in `sync-client` |
+| M-28 | [MemberCopy](MemberCopy/README.md) | `rust/crates/baukit-suite/src/platform/member_copy` | rejected designs | `tests/member_copy/trace.rs` and the other tests of `tests/member_copy` in `baukit-suite` |
 
 ## Config convention
 

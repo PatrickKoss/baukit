@@ -1,0 +1,7 @@
+{"v":1,"model":"MemberCopy","seq":1,"clock":1,"node":"hub","event":"Join","args":{"person":3},"state":{}}
+{"v":1,"model":"MemberCopy","seq":2,"clock":2,"node":"inbox","event":"Request","args":{"lane":"membership","person":3},"state":{"open":[0,3]}}
+{"v":1,"model":"MemberCopy","seq":3,"clock":3,"node":"job","event":"Start","args":{"person":0,"read":"job"},"state":{}}
+{"v":1,"model":"MemberCopy","seq":4,"clock":4,"node":"job","event":"Page","args":{"last":3,"read":"job"},"state":{"named":0}}
+{"v":1,"model":"MemberCopy","seq":5,"clock":5,"node":"hub","event":"Seat","args":{"person":3},"state":{}}
+{"v":1,"model":"MemberCopy","seq":6,"clock":6,"node":"inbox","event":"Request","args":{"lane":"seat","person":3},"state":{"open":[0,3]}}
+{"v":1,"model":"MemberCopy","seq":7,"clock":7,"node":"job","event":"Write","args":{"read":"job"},"state":{"members":[],"open":[]}}

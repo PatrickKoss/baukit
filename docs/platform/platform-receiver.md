@@ -725,13 +725,15 @@ is `HubError::Unauthorized`, a missing scope or a foreign product is
 `HubError::Rejected` with status 403, a bad cursor is `HubError::Rejected` with
 `invalid_pagination`, and 408, 429 and 5xx map to `OrganizationError::Unavailable`.
 
+To keep all members in your database, use [`member_copy`](member-copy.md) instead of a loop like the one above. Events
+and pages overtake each other, and the module stores them in the right order.
+
 For other routes with query parameters, call
 `hub.get_json_with_query(&segments, &[(name, value)])`. Names and values are
 form-encoded in the given order, path segments are percent-encoded as in
 `get_json`, and an empty slice sends no `?`. The call uses the same cached token,
-single 401 retry and `HubError` mapping. Laufbefund and
-bauvisite can drop their own client-credentials token fetch
-and page the seat directory through the shared `HubClient`.
+single 401 retry and `HubError` mapping, so a product needs no client-credentials
+token fetch of its own.
 
 The contract tests in `tests/platform_hub.rs` serve the recorded hub bodies from
 [`fixtures/platform-api/v1`](../../fixtures/platform-api/README.md) on a local mock

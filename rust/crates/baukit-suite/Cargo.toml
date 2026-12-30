@@ -23,6 +23,10 @@ jobs = ["runtime", "dep:baukit-runtime"]
 runtime = ["postgres", "dep:baukit-core", "dep:baukit-telemetry", "dep:baukit-credential-vault", "baukit-credential-vault/managed-keys", "dep:baukit-ratelimit", "dep:rand", "dep:tokio"]
 delivery = ["runtime", "dep:baukit-egress", "dep:reqwest"]
 platform = ["dep:utoipa", "dep:axum", "dep:baukit-http", "dep:baukit-core", "dep:baukit-egress", "dep:reqwest", "dep:tokio", "dep:aws-lc-rs", "dep:baukit-auth", "baukit-auth/client-auth", "dep:baukit-resilience", "dep:tracing"]
+# The product's copy of who may use it in which organization, with its event handler and jobs.
+member-copy = ["platform", "postgres", "dep:baukit-ratelimit"]
+# `platform::member_copy::FakeDirectory`. Only for tests.
+test-support = ["member-copy"]
 # The hub side of a signed platform delivery and its SuiteInbox `Send` trace,
 # for tests, the trace stand-in example and trace fixtures. Products never
 # enable it.
@@ -72,7 +76,7 @@ proptest-state-machine.workspace = true
 metrics-util.workspace = true
 baukit-core = { path = "../baukit-core", features = ["webhook-signature"] }
 baukit-credential-vault = { path = "../baukit-credential-vault", features = ["managed-keys", "test-support"] }
-baukit-suite = { path = ".", features = ["postgres", "http", "jobs", "delivery", "platform", "hub-stand-in"] }
+baukit-suite = { path = ".", features = ["postgres", "http", "jobs", "delivery", "platform", "hub-stand-in", "test-support"] }
 baukit-test = { path = "../baukit-test", features = ["observability", "sqlx-postgres", "suite", "platform-conformance", "test-support"] }
 baukit-erasure = { path = "../baukit-erasure", features = ["test-support"] }
 baukit-jobs = { path = "../baukit-jobs", features = ["test-support"] }
