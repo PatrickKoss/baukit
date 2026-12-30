@@ -44,7 +44,12 @@ def values(name):
     return [arguments[index + 1] for index, word in enumerate(arguments) if word == name]
 
 
-if action == "run":
+if action == "run" and values("--network")[0].startswith("container:"):
+    name = values("--network")[0].removeprefix("container:")
+    if not (world / "containers" / name).exists():
+        sys.exit(f"docker: no container {name}")
+    (world / "wifi").write_text(json.dumps(arguments))
+elif action == "run":
     (name,), (label,) = values("--name"), values("--label")
     container = world / "containers" / name
     if container.exists():
@@ -110,6 +115,7 @@ class Product:
             "android.sh",
             "android-apksim-flow.sh",
             "android-apksim-image.sh",
+            "android-apksim-wifi.sh",
             "android-app-log.py",
             "apksim.Dockerfile",
             "default-build-variant.py",
@@ -206,6 +212,18 @@ class ApksimEngineTests(unittest.TestCase):
                 self.assertEqual(arguments.count("--env"), 1)
                 self.assertNotIn("hidden", text)
                 self.assertNotIn("--publish", arguments)
+
+    def test_only_a_container_that_ends_at_once_may_add_the_wifi_of_the_device(self):
+        self.passes("boot", BAUKIT_QA_APKSIM_CGROUP_PARENT="tests.slice")
+        wifi = " ".join(json.loads((self.world / "wifi").read_text()))
+        self.assertIn(f"--network container:{self.device()} ", wifi)
+        self.assertIn("--rm", wifi)
+        self.assertIn("--cap-drop ALL --cap-add NET_ADMIN --security-opt no-new-privileges", wifi)
+        self.assertIn("--cgroup-parent tests.slice", wifi)
+        self.assertNotIn("--detach", wifi)
+        self.assertNotIn("--volume", wifi)
+        for arguments in self.containers().values():
+            self.assertNotIn("--cap-add", arguments)
 
     def test_the_relay_passes_only_the_ports_of_the_test_services(self):
         (self.product.scripts / "local.sh").write_text("qa_reverse_ports=(4000)\n")

@@ -136,7 +136,7 @@ class EngineEntryTest(unittest.TestCase):
         return [call for call in calls if call[0] == action]
 
     def assert_container_is_gone(self) -> None:
-        (started,) = self.docker_calls("run")
+        started = self.docker_calls("run")[0]
         name = started[started.index("--name") + 1]
         self.assertIn(["rm", "--force", "--volumes", name], self.docker_calls("rm"))
 
@@ -155,11 +155,11 @@ class EngineEntryTest(unittest.TestCase):
         self.assertIn("PASS endless-spinner", (self.reports / "engine-entry.txt").read_text())
         self.assert_container_is_gone()
 
-    def test_the_container_has_no_network_and_stays_in_its_limits_and_slice(self) -> None:
+    def test_the_container_has_no_way_out_and_stays_in_its_limits_and_slice(self) -> None:
         result = self.run_script("apksim", str(self.apk))
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        (started,) = self.docker_calls("run")
+        started, wifi = self.docker_calls("run")
         self.assertRegex(started[-2], r"^baukit-apksim:[0-9a-f]{12}$")
         for option, value in (
             ("--network", "none"),
@@ -172,6 +172,9 @@ class EngineEntryTest(unittest.TestCase):
         self.assertFalse({"-e", "--env", "--env-file", "--privileged"} & set(started))
         volumes = [started[at + 1] for at, word in enumerate(started) if word == "--volume"]
         self.assertTrue(all(volume.endswith(":ro") for volume in volumes), volumes)
+        name = started[started.index("--name") + 1]
+        self.assertEqual(wifi[wifi.index("--network") + 1], f"container:{name}")
+        self.assertEqual(wifi[wifi.index("--cgroup-parent") + 1], "tests.slice")
 
     def test_a_failing_check_fails_the_run_and_the_others_still_run(self) -> None:
         result = self.run_script("apksim", str(self.apk), FAILS="timers endless-spinner")

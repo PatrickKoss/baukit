@@ -43,6 +43,7 @@ class AndroidSplitTests(unittest.TestCase):
             "android-apksim-flow.sh",
             "android-apksim-image.sh",
             "android-apksim-relay.py",
+            "android-apksim-wifi.sh",
             "android-engine-apksim.sh",
             "apksim.Dockerfile",
             "install-maestro.sh",

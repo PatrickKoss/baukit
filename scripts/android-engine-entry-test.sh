@@ -109,6 +109,8 @@ start_apksim() {
     --volume "$flows:/test/flows:ro" \
     --volume "$scripts:/test/scripts:ro" \
     --workdir /tmp --entrypoint sleep "$image" infinity >/dev/null
+  bash "$repo/templates/mobile/mobile/scripts/qa/android-apksim-wifi.sh" \
+    "$container" "$image" "$BAUKIT_ENGINE_ENTRY_CGROUP_PARENT"
 }
 
 flow_on_apksim() {

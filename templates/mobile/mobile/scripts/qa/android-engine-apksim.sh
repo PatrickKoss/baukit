@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the app on apksim, in a container without a network. A relay in a second container takes
+# Runs the app on apksim, in a container without a way out. A relay in a second container takes
 # connections to the test services, and to nothing else. Both carry a label with a key of this
 # checkout, so `start`, `boot` and `stop` find what a killed run left. Both end on their own too.
 set -euo pipefail
@@ -139,6 +139,7 @@ boot_device() {
     --volume "$engine_dir/app:/qa/app:ro" \
     --volume "$scripts/android-apksim-flow.sh:/qa/flow.sh:ro" \
     --volume "$debug_dir:$debug_dir" "${flows[@]}"
+  bash "$scripts/android-apksim-wifi.sh" "$device" "$image" "${BAUKIT_QA_APKSIM_CGROUP_PARENT:-}"
   await_relay
   echo "qa: apksim runs in $device"
 }

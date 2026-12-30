@@ -174,7 +174,9 @@ fails never starts again on the other engine. `qa-android-down` and `qa-down` ig
 choice and stop what any engine left running.
 
 `apksim` runs the app in a container. It needs Linux and Docker, and neither KVM
-nor the Android SDK. The container has no network. A second container passes
+nor the Android SDK. The container has a network interface that leads nowhere, because
+`apksim` shows the app the interfaces of its container and a phone without one is
+offline. A second container passes
 connections to the ports of the API, of Keycloak and of `qa_reverse_ports` on the
 host's loopback address, and to nothing else. The device gets 4 CPUs and 6 GiB,
 the relay 1 CPU and 128 MiB, and `BAUKIT_QA_APKSIM_CGROUP_PARENT` puts both in a
@@ -223,6 +225,11 @@ The device on `google` counts as the second one, so its flows read
 `BAUKIT_QA_SHARD_INDEX=1`, `qa_maestro_env` gets 1, and both engines can use users of
 their own. `qa_maestro_flows` still gets 0. `qa_maestro_shards` names flows per device
 and cannot run beside `apksim` when one of them has the tag.
+
+`apksim` 0.110.0 breaks characters above U+FFFF, such as emoji, in text that the app
+passes to an Expo module, for example to `expo-sqlite`. The module calls the JNI
+function `NewStringUTF` with UTF-8. Android accepts that for these characters, the Java
+VM of `apksim` does not. Give a flow that stores or reads such text the tag `google-only`.
 
 Both containers carry the label `dev.baukit.qa.apksim` with a key of the state
 folder. `start`, `boot` and `stop` remove what has that label, so they also find
