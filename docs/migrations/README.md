@@ -372,10 +372,12 @@ Without the CLI of your old version, compare the new render with your own files 
     because `theme.color.border` is close to the background color. Use `muted` for the border of your own input fields and
     choices too. With a backend and sign-in, also copy `mobile/src/permissions/`: its pages end above an open keyboard,
     and the first tap on a button works while the keyboard is open.
-42. Web and mobile apps: set `glob@13: 14.0.9`, `glob@14: 14.0.9`, `js-yaml@3: 3.15.3`, `js-yaml@4: 4.3.3`,
-    `ws@7: 7.5.15` and `ws@8: 8.23.4` under `overrides` in `web/pnpm-workspace.yaml` and `mobile/pnpm-workspace.yaml`,
-    then run `corepack pnpm install` in both folders. `osv` reports GHSA-c2rc-mfgr-7g6v and GHSA-hp5p-9wvv-f553 for
-    older glob versions, GHSA-2xrw-5p2q-h55j for js-yaml, and GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr for ws.
+42. Web and mobile apps: set `glob@13: 15.0.20`, `glob@14: 15.0.20`, `js-yaml@3: 3.15.3`, `js-yaml@4: 4.3.3`,
+    `minimatch@10: 11.0.31`, `minimatch@11: 11.0.31`, `ws@7: 7.5.15` and `ws@8: 8.23.4` under `overrides` in
+    `web/pnpm-workspace.yaml` and `mobile/pnpm-workspace.yaml`, then run `corepack pnpm install` in both folders. `osv`
+    reports GHSA-c2rc-mfgr-7g6v, GHSA-hp5p-9wvv-f553 and GHSA-ph72-6qx5-m2gq for older glob versions,
+    GHSA-2xrw-5p2q-h55j for js-yaml, and GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr for ws. glob 15 needs
+    minimatch 11.0.31 and has no stream functions. If your app depends on glob 10.4 or newer directly, move it to 15 too.
     - Mobile apps: also copy `mobile/scripts/qa/test_android.py`. A script call in it may take 60 s instead of 15 s.
 
 ## Upgrading 0.52.0 to 0.53.0
