@@ -42,7 +42,7 @@ TRACE = """
 """
 TRACE_CHECK = """
 grep -q true "$1/t.ndjson" && exit 0
-echo "FAIL  Demo/t.ndjson: expected accepted, got rejected at line 1"
+echo "FAIL  Demo/t.ndjson: expected accepted, got rejected at line 1REASON"
 exit 1
 """
 
@@ -54,7 +54,7 @@ class ProofMutantsTest(unittest.TestCase):
         self.root = Path(directory.name).resolve()
         self.workspace = "rust"
         self.write(".gitignore", "target\n")
-        self.write("models/trace-check.sh", TRACE_CHECK)
+        self.write("models/trace-check.sh", TRACE_CHECK.replace("REASON", ""))
         self.git("init", "--quiet")
 
     def git(self, *args: str) -> None:
@@ -121,10 +121,13 @@ class ProofMutantsTest(unittest.TestCase):
                 self.assertGreater(source.stat().st_mtime_ns, build.stat().st_mtime_ns)
 
     def test_a_rejected_trace_fails_the_proof(self) -> None:
-        status, output = self.run_kernel("cost < left", TRACE)
+        for reason in ("", ": role is member in the trace, the model expects none"):
+            with self.subTest(reason=reason):
+                self.write("models/trace-check.sh", TRACE_CHECK.replace("REASON", reason))
+                status, output = self.run_kernel("cost < left", TRACE)
 
-        self.assertEqual(status, 0, output)
-        self.assertIn("got rejected at line 1", output)
+                self.assertEqual(status, 0, output)
+                self.assertIn(f"got rejected at line 1{reason}\n", output)
 
     def test_changed_since_selects_proofs_of_changed_files(self) -> None:
         self.run_kernel("cost < left", EXACT, "P-01")

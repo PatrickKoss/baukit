@@ -7,6 +7,9 @@ import unittest
 from pathlib import Path
 
 from process_runner import run_process
+from test_verification_scripts import load
+
+proof_mutants = load("proof-mutants")
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "models"
@@ -154,6 +157,11 @@ class TlcVerdictTests(unittest.TestCase):
                 with self.subTest(batch=batch, output=output, status=status):
                     result = self.check_trace(output, status, batch)
                     self.assertIn(expected, result.stdout, result.stderr)
+                    self.assertEqual(
+                        bool(proof_mutants.REJECTED_TRACE.search(result.stdout)),
+                        "at line" in expected,
+                        result.stdout,
+                    )
 
     def test_output_names_the_fallback_and_its_reason(self) -> None:
         batch = self.check_trace(INCOMPLETE, SAFETY_VIOLATION, "1")
