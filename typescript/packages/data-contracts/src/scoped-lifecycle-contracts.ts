@@ -105,6 +105,11 @@ export interface ScopedPersistenceLifecycleOptions<
   readonly open: (context: OpenScopedPersistenceContext) => Promise<TPersistence>;
   /** Deletes a closed partition. Every method that erases local data requires it. */
   readonly erase?: ScopedPartitionStorage['erase'];
+  /**
+   * Deletes only the store that `replaceDamaged` replaces. The account stays, so keep its consent, links and
+   * other settings. Pass the `erase` hook when it deletes nothing but the store.
+   */
+  readonly deleteDamagedStore?: ScopedPartitionStorage['erase'];
   /** Without it every signed-out partition counts as unreadable, so a purge keeps them all. */
   readonly countUnsentChanges?: ScopedPartitionStorage['countUnsentChanges'];
   readonly resetUserScopedState: () => MaybePromise<void>;

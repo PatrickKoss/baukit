@@ -1,6 +1,7 @@
 import { ignoreFailure } from '@baukit/async';
 
 import { closeAndResetState } from './close-persistence.js';
+import { DamagedStore, type ReplaceDamagedResult } from './damaged-store.js';
 import {
   accountErasureFailure,
   erasureFailure,
@@ -54,6 +55,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   private readonly registry: PartitionRegistry;
   private readonly erasures: PartitionErasures;
   private readonly unanswered: UnansweredErasures;
+  private readonly damagedStore: DamagedStore<TPersistence>;
 
   public constructor(private readonly options: ScopedPersistenceLifecycleOptions<TPersistence>) {
     this.registry = new PartitionRegistry({
@@ -73,6 +75,14 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
       registry: this.registry,
       isSelected: this.isSelected,
       changed: this.states.notify,
+    });
+    this.damagedStore = new DamagedStore({
+      states: this.states,
+      revision: () => this.revision,
+      startTransition: () => ++this.revision,
+      openStore: (context) => options.open(context),
+      deleteStore: options.deleteDamagedStore,
+      open: (subject, revision) => this.selectSubjectLocked(subject, undefined, revision),
     });
     renewUseWhileOpen({
       state: this.states,
@@ -153,14 +163,22 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     });
   }
 
+  /**
+   * For a press, after the person agreed to lose what the store holds. Deletes `subject`'s store when its
+   * failed opening blocks the lifecycle, and opens an empty one. The account stays registered. A full disk is
+   * no damage.
+   */
+  public replaceDamaged(subject: string): Promise<ReplaceDamagedResult<TPersistence>> {
+    requiredIdentityPart(subject, 'Subject of the damaged store');
+    return this.enqueue(() => this.damagedStore.replace(subject));
+  }
+
   /** Closes and deletes the active partition, then removes its registry mapping. */
   public eraseActivePartition(): Promise<boolean> {
     const partition = this.current();
     if (partition === undefined) return Promise.resolve(false);
     const erase = this.options.erase;
-    if (erase === undefined) {
-      return Promise.reject(missingEraseHook());
-    }
+    if (erase === undefined) return Promise.reject(missingEraseHook());
 
     const revision = ++this.revision;
     this.activePartition = undefined;
@@ -381,7 +399,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
         return undefined;
       }
       if (revision !== this.revision) return undefined;
-      const persistence = await this.options.open(context);
+      const persistence = await this.damagedStore.openStore(context, revision);
       if (revision !== this.revision) {
         await persistence.close();
         await this.options.resetUserScopedState();

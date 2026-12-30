@@ -758,6 +758,31 @@ const lifecycle = new ScopedPersistenceLifecycle({
 - Conflicting store names and a registry of a newer version stay blocked. A read that failed changes nothing.
 - The option throws with `resolveStore`, and with a registry store that has no `setAside`.
 
+### Damaged store
+
+A store that does not open blocks its account with `initialization-failed`. When the error says that the file
+is damaged, offer to replace it. Its data is lost, also changes that never reached the server, so ask first:
+
+```ts
+const lifecycle = new ScopedPersistenceLifecycle({
+  // the other options
+  deleteDamagedStore: ({ storeName }) => deleteDatabase(storeName),
+});
+
+const result = await lifecycle.replaceDamaged(profileId);
+if (result.status === 'delete-failed' || result.status === 'open-failed') showFailure(result);
+```
+
+- `deleteDamagedStore` deletes only the store. The account stays registered, so the hook keeps its consent and
+  links. Pass the `erase` hook when that deletes nothing else. Without the hook the call rejects.
+- `not-damaged` means that nothing was deleted. The account is not the blocked one, another transition ran
+  first, the block has another cause than the `open` hook, or the hook failed with a `StorageError`.
+- A full disk, `storage_quota_exceeded`, is a `StorageError` and never counts as damage.
+- Every other error of the `open` hook counts, also a failed migration. Look at `state.error` before you offer
+  the deletion.
+- After `delete-failed` the state is as before, and a press can try again. After `open-failed` the old data is
+  gone, and the state holds the new error.
+
 ### Data of signed-out accounts
 
 The lifecycle lists, deletes and purges the partitions of accounts that are not selected. Give it two
