@@ -96,6 +96,10 @@ cargo run --manifest-path backend/Cargo.toml -p my-product-bin --bin purge
 
 When a user is erased, call `PostgresEntitlementCache::forget_in_transaction(subject, connection)` in the erasure transaction. With `--auth oidc` the generated `PostgresProfileErasure` does it for you. Build the cache with `PostgresEntitlementCache::new(pool, erasures)`, as the generated `platform::compose` does. Without sign-in, `platform::compose` calls `PostgresEntitlementCache::without_accounts(pool)`. A late `entitlements.changed` for an erased subject then creates no row and counts as handled, and a read that ends after the erasure stores nothing. The cache compares the event's suite subject, so return it from `ProductErasure::further_subjects` when it differs from the login subject. The [privacy guide](privacy.md) covers erasure.
 
+## Keep the members of an organization
+
+A product that checks organizations in its own queries, or shows a list of colleagues, keeps a copy of the members. [Member copy](../platform/member-copy.md) shows how to do that with `platform::member_copy`, which reads the hub after each event and stays right when events and pages overtake each other.
+
 ## Verify tickets on the client
 
 A ticket is an Ed25519-signed JWT with the subject, product audience, tier and features. Apps can verify one offline. This snippet is from `docs/platform/platform-receiver.md`:
