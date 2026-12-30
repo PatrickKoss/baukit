@@ -8,6 +8,7 @@ use std::{
 use baukit_archive_s3::{S3ArchiveConfig, S3ArchiveStore, S3Credentials};
 use baukit_audit::{ArchiveError, ArchiveKey, ArchiveStore as _, check_archive_store_conformance};
 use baukit_egress::{AddressPolicy, AllowedEndpoint, EgressOptions, EgressRequest, GuardedClient};
+use baukit_test::StartContainer as _;
 use bytes::Bytes;
 use http::Method;
 use object_store::{
@@ -19,10 +20,7 @@ use object_store::{
     path::Path,
     signer::Signer as _,
 };
-use testcontainers::{
-    ContainerAsync, GenericImage, ImageExt as _, core::IntoContainerPort as _,
-    runners::AsyncRunner as _,
-};
+use testcontainers::{ContainerAsync, GenericImage, ImageExt as _, core::IntoContainerPort as _};
 use url::Url;
 use uuid::Uuid;
 
@@ -57,7 +55,7 @@ impl RustFs {
             .with_env_var("RUSTFS_REGION", REGION)
             .with_env_var("RUSTFS_OBS_LOG_DIRECTORY", "")
             .with_labels(baukit_test::container_labels())
-            .start()
+            .start_container()
             .await?;
         let host = container.get_host().await?;
         let port = container.get_host_port_ipv4(S3_PORT).await?;

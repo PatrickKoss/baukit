@@ -47,13 +47,15 @@ async function buildLine(siteDirectory, startPage) {
   return `${BUILD_LINE_START}${JSON.stringify({ id: hash.slice(0, 16), files })};\n`;
 }
 
-/** Writes the scripts and stylesheets of a finished build into the first line of its `sw.js`. */
+/**
+ * Writes the scripts and stylesheets of a finished build into the first line of its `sw.js`. It reads
+ * only the build, because the image build has no `baukit.toml`.
+ */
 export async function listBuildFiles({ webDirectory, outputDirectory, check }) {
-  const manifest = await readFile(resolve(webDirectory, '..', 'baukit.toml'), 'utf8');
-  if (!pwaEnabled(manifest)) {
-    return 'PWA capability is disabled; no build files are listed.';
-  }
   const siteDirectory = join(webDirectory, outputDirectory);
+  if ((await readIfPresent(join(siteDirectory, WORKER_FILE))) === null) {
+    return `${outputDirectory} has no ${WORKER_FILE}; no build files are listed.`;
+  }
   const workerPath = join(siteDirectory, PRODUCT_WORKER_FILE);
   const worker = await readIfPresent(workerPath);
   if (worker === null) {
