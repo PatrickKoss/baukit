@@ -15,6 +15,7 @@ import {
 } from './browser-session-support.js';
 import {
   LOGOUT_TIMEOUT_MS,
+  logoutTransport,
   removeErasedCookie,
   requestLogout,
   type LogoutTransport,
@@ -100,11 +101,7 @@ export class BrowserSessionClient {
     );
     this.returnPage = new ReturnPage(this.backend, environment, `${prefix}:return-key`);
     this.turns = new SessionTurns(environment.locks, `${prefix}:refresh`);
-    this.logoutTransport = {
-      send: (signal) => this.backend.logout(signal),
-      now: () => environment.now(),
-      takeWithin: (milliseconds, work) => this.turns.takeWithin(milliseconds, work),
-    };
+    this.logoutTransport = logoutTransport(this.backend, environment, this.turns);
     this.subject = this.account()?.subject;
     this.channel = environment.openChannel?.(`${prefix}:session`);
     this.channel?.subscribe((message) => {
@@ -362,18 +359,21 @@ export class BrowserSessionClient {
   private async refresh(): Promise<string | undefined> {
     const { revision } = this;
     const asked = this.doubt.current();
+    const account = this.record.tokenAccount();
     const session = await this.backend.refresh();
     if (this.revision !== revision) {
       return this.token?.accessToken;
     }
-    if (session === undefined) this.record.countEnded();
+    const isEnded = typeof session === 'string';
+    if (isEnded) this.record.countEnded();
     const newest = this.doubt.current();
     if (this.record.isCleared() || (this.account() === undefined && newest === undefined)) {
       return this.followClearing(revision);
     }
-    if (session === undefined) {
-      if (newest === undefined) this.expire('refresh_rejected');
-      else this.endAsTold(newest);
+    if (isEnded) {
+      const told = this.doubt.explanation(session);
+      if (told !== undefined) this.endAsTold(told);
+      else this.expire(session, this.record.erasedProfile(session, account));
       return undefined;
     }
     this.accept(session, { newSignIn: false });
@@ -399,8 +399,7 @@ export class BrowserSessionClient {
   private accept(issued: IssuedSession, options: { readonly newSignIn: boolean }): void {
     const session = localSession(issued, this.environment.now());
     const accountChanged = this.remember(session);
-    if (options.newSignIn) this.record.countSignIn();
-    else this.record.countIssued();
+    this.record.issued(session.accessToken, options);
     this.order.hold();
     const hint = this.account();
     const isHintLost = hint === undefined && this.doubt.current() !== undefined;

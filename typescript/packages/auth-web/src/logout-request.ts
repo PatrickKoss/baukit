@@ -1,7 +1,9 @@
 import { ignoreFailure } from '@baukit/async';
 
 import { OidcError } from '@baukit/api-runtime/oidc-error';
-import { withAbort, type Turn } from './session-turns.js';
+import type { BrowserSessionEnvironment } from './browser-session-support.js';
+import type { SessionBackend } from './session-backend.js';
+import { withAbort, type SessionTurns, type Turn } from './session-turns.js';
 
 const LOGOUT_ATTEMPTS = 3;
 /**
@@ -35,6 +37,18 @@ export interface LogoutTransport {
   readonly now: () => number;
   /** Runs `work` while no other tab uses the session, unless that takes longer than the limit. */
   readonly takeWithin: <T>(milliseconds: number, work: () => Promise<T>) => Promise<Turn<T>>;
+}
+
+export function logoutTransport(
+  backend: SessionBackend,
+  environment: Pick<BrowserSessionEnvironment, 'now'>,
+  turns: SessionTurns,
+): LogoutTransport {
+  return {
+    send: (signal) => backend.logout(signal),
+    now: () => environment.now(),
+    takeWithin: (milliseconds, work) => turns.takeWithin(milliseconds, work),
+  };
 }
 
 export interface LogoutRequest extends LogoutTransport {

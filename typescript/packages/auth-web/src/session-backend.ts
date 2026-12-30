@@ -6,8 +6,10 @@ import { requiredUrl } from './oidc-helpers.js';
 import type { HeldReturnPage } from './return-page.js';
 import {
   readExchangedSession,
+  readSessionEnd,
   readIssuedSession,
   type ExchangedSession,
+  type SessionEnd,
 } from './session-response.js';
 import { withAbort } from './session-turns.js';
 
@@ -49,14 +51,14 @@ export class SessionBackend {
     });
   }
 
-  /** Resolves `undefined` when the backend says that the session ended. */
-  public refresh(): Promise<IssuedSession | undefined> {
-    return withAbort(REFRESH_TIMEOUT_MS, async (signal) => {
+  /** Resolves the reason when the backend says that the session ended. */
+  public refresh(): Promise<IssuedSession | SessionEnd> {
+    return withAbort<IssuedSession | SessionEnd>(REFRESH_TIMEOUT_MS, async (signal) => {
       const failed = () => new OidcError('refresh_failed', { retryable: true });
       const response = await this.post('refresh', signal).catch(() => {
         throw failed();
       });
-      if (response.status === HTTP_UNAUTHORIZED) return undefined;
+      if (response.status === HTTP_UNAUTHORIZED) return readSessionEnd(response);
       if (!response.ok) {
         throw new OidcError('refresh_failed', {
           status: response.status,
