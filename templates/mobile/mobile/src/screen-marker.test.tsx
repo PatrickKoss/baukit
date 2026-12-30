@@ -65,6 +65,13 @@ it('covers the screen, where Maestro on Android finds it', async () => {
   });
 });
 
+it('covers no text in a browser, where axe could not measure its contrast', async () => {
+  jest.replaceProperty(Platform, 'OS', 'web');
+  await renderRouter(routes, { initialUrl: '/' });
+  expect(screen.getByTestId('screen</>')).not.toHaveStyle({ right: 0 });
+  expect(screen.getByTestId('screen</>')).not.toHaveStyle({ bottom: 0 });
+});
+
 it('names the target of a redirect', async () => {
   await renderRouter(routes, { initialUrl: '/moved' });
   expect(await screen.findByTestId('screen</>')).toBeTruthy();
