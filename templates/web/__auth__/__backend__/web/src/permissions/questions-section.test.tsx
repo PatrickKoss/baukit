@@ -4,15 +4,7 @@ import axe from 'axe-core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { untranslated } from '../test-untranslated';
-import {
-  AGENT,
-  ENDED_QUESTION,
-  FakeApi,
-  QUESTION,
-  refusal,
-  TOKEN,
-  type Body,
-} from './test-api';
+import { AGENT, ENDED_QUESTION, FakeApi, QUESTION, refusal, TOKEN, type Body } from './test-api';
 
 const mocks = vi.hoisted(() => ({ api: { fetch: vi.fn() } }));
 vi.mock('../api', () => ({

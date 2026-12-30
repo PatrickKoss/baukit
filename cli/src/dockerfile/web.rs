@@ -66,10 +66,11 @@ fn extra_inputs(manifest: &Manifest) -> Result<Vec<String>> {
     Ok(inputs)
 }
 
-/// The extra inputs and the generated API types, which `tsc` reads when the web build checks its tests.
+/// The extra inputs and, with sign-in, the generated API types, which the tests of the account pages
+/// import and `tsc` therefore reads in the web build.
 fn image_inputs(manifest: &Manifest) -> Result<Vec<String>> {
     let mut inputs = extra_inputs(manifest)?;
-    if !manifest.capabilities.components.backend() {
+    if !manifest.capabilities.components.backend() || manifest.capabilities.auth.is_none() {
         return Ok(inputs);
     }
     for consumer in manifest.openapi.consumers() {

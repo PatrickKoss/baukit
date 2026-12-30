@@ -14030,7 +14030,7 @@ interface ActivityPageOptions {
 
 export const ACTIVITY_PAGE: ActivityPageOptions = { archive: false };
 
-=== 1767 web/src/activity/test-feed.ts
+=== 1758 web/src/activity/test-feed.ts
 import { FakeApi, type Body } from '../permissions/test-api';
 
 type Entry = Body<'GET /me/activity'>['items'][number];
@@ -14038,11 +14038,7 @@ type Entry = Body<'GET /me/activity'>['items'][number];
 export const FEED = 'GET /me/activity';
 
 /** An entry of the signed-in person about an item, at local noon some days ago. */
-export function feedEntry(
-  id: string,
-  daysAgo = 0,
-  entry: Partial<Entry> = {},
-): Entry {
+export function feedEntry(id: string, daysAgo = 0, entry: Partial<Entry> = {}): Entry {
   const occurredAt = new Date();
   occurredAt.setHours(12, 0, 0, 0);
   occurredAt.setDate(occurredAt.getDate() - daysAgo);

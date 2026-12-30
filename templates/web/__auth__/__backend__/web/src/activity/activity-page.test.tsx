@@ -281,7 +281,9 @@ it('offers the sign-in to a signed-out person and loads nothing', async () => {
 });
 
 it('says what the person answered to an agent that asked first', async () => {
-  const answered = (answer: 'approved' | 'rejected') => ({ decision: { answer, pendingActionId: 'action-1' } });
+  const answered = (answer: 'approved' | 'rejected') => ({
+    decision: { answer, pendingActionId: 'action-1' },
+  });
   serve(
     apiWithFeed([
       feedEntry('YES', 0, answered('approved')),

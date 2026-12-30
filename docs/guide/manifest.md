@@ -807,8 +807,8 @@ extra_inputs = ["backend/openapi.json", "generated/"]
 ```
 
 The build always copies `limits.json` and `tests/fixtures/resource-budget-measurements-v1.json`. In a
-product with a backend it also copies each `openapi.consumers` file outside `web/`, because the type
-check of the web tests reads it.
+product with a backend and sign-in it also copies each `openapi.consumers` file outside `web/`, because the type
+check of the account pages' tests reads it.
 Each extra input is copied to the same path in the build stage and re-included in the
 dockerignore, which still drops `node_modules`, `target` and `.git` below it. Entries use the
 backend path rules, with no `..`, no leading `/`, no empty or `.` segments and no repeats. The table

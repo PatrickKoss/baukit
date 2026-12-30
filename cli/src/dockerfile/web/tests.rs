@@ -1,6 +1,7 @@
 use anyhow::Result;
 
 use super::*;
+use crate::AuthProvider;
 
 fn manifest(web: bool, image: &str) -> Result<Manifest> {
     let source = format!(
@@ -82,11 +83,12 @@ fn copies_and_includes_each_extra_input() -> Result<()> {
 }
 
 #[test]
-fn copies_the_generated_api_types_of_a_product_with_a_backend() -> Result<()> {
-    let with_backend = |image: &str| -> Result<Manifest> {
+fn copies_the_generated_api_types_of_a_product_with_sign_in() -> Result<()> {
+    let with_sign_in = |image: &str| -> Result<Manifest> {
         let mut manifest = manifest(true, image)?;
         manifest.capabilities.components =
             toml::from_str("backend = true\nmobile = false\nweb = true")?;
+        manifest.capabilities.auth = Some(AuthProvider::Oidc);
         manifest.openapi.consumers = vec![
             "generated/openapi.d.ts".to_owned(),
             "web/src/schema.d.ts".to_owned(),
@@ -95,14 +97,18 @@ fn copies_the_generated_api_types_of_a_product_with_a_backend() -> Result<()> {
     };
     let types = "COPY [\"generated/openapi.d.ts\", \"generated/openapi.d.ts\"]\n";
 
-    let copied = with_backend("")?;
+    let copied = with_sign_in("")?;
     let dockerfile = rendered(&copied, WEB_DOCKERFILE)?;
     assert!(dockerfile.contains(types));
     assert!(!dockerfile.contains("schema.d.ts"));
     assert!(rendered(&copied, WEB_DOCKERIGNORE)?.contains("\n!generated/openapi.d.ts\n"));
 
-    let listed = with_backend(r#"extra_inputs = ["generated/"]"#)?;
+    let listed = with_sign_in(r#"extra_inputs = ["generated/"]"#)?;
     assert!(!rendered(&listed, WEB_DOCKERFILE)?.contains(types));
+
+    let mut anonymous = with_sign_in("")?;
+    anonymous.capabilities.auth = None;
+    assert!(!rendered(&anonymous, WEB_DOCKERFILE)?.contains(types));
     Ok(())
 }
 

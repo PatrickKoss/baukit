@@ -5,11 +5,7 @@ type Entry = Body<'GET /me/activity'>['items'][number];
 export const FEED = 'GET /me/activity';
 
 /** An entry of the signed-in person about an item, at local noon some days ago. */
-export function feedEntry(
-  id: string,
-  daysAgo = 0,
-  entry: Partial<Entry> = {},
-): Entry {
+export function feedEntry(id: string, daysAgo = 0, entry: Partial<Entry> = {}): Entry {
   const occurredAt = new Date();
   occurredAt.setHours(12, 0, 0, 0);
   occurredAt.setDate(occurredAt.getDate() - daysAgo);
