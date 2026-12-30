@@ -11,6 +11,7 @@ mod access_probes;
 mod credentials;
 pub(super) mod dockerfile;
 mod image_cargo;
+mod policy_owners;
 mod table_grants;
 mod yaml_tree;
 
@@ -43,7 +44,7 @@ const TEST_MODULE: &str = "#[cfg(test)]";
 /// router is rate limited, the ops port stays inside the cluster and CORS origins are strict.
 /// Manifests mount secrets as files, image builds keep Cargo's settings, and a product with
 /// sign-in runs the access probes. A login with rights on every table cannot change the migration
-/// history, audit entries or consent records.
+/// history, audit entries or consent records, and the owner of a TimescaleDB policy may log in.
 pub struct Security;
 
 impl Rule for Security {
@@ -68,6 +69,7 @@ impl Rule for Security {
         findings.extend(credentials.into_findings(&context.config.security));
         findings.extend(access_probes::findings(context.root)?);
         findings.extend(table_grants::findings(context.root)?);
+        findings.extend(policy_owners::findings(context.root)?);
         Ok(findings)
     }
 }

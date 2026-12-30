@@ -171,3 +171,30 @@ fn a_consent_table_after_the_grants_of_the_app_role_needs_its_own_revoke() -> Re
     )?;
     passes(&root)
 }
+
+#[test]
+fn a_hypertable_policy_needs_an_owner_that_may_log_in() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let (_, options) = snapshot_flavors(parent.path())
+        .find(|(name, _)| *name == "backend")
+        .context("no flavor backend")?;
+    let root = generate_new(&options)?;
+    let later = "backend/migrations/9001_readings.sql";
+    let readings = "CREATE ROLE readings_owner NOLOGIN;
+CREATE TABLE readings (time TIMESTAMPTZ NOT NULL, value INT);
+SELECT create_hypertable('readings', by_range('time'));
+SELECT add_retention_policy('readings', INTERVAL '30 days');
+ALTER TABLE readings OWNER TO readings_owner;
+";
+    write(&root, later, readings)?;
+    fails_once(
+        &root,
+        "9001_readings.sql: `readings` belongs to `readings_owner`, a `NOLOGIN` role",
+    )?;
+    write(
+        &root,
+        later,
+        &format!("{readings}SELECT remove_retention_policy('readings');\n"),
+    )?;
+    passes(&root)
+}
