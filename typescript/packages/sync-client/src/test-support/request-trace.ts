@@ -14,8 +14,15 @@ export type TabName = 'a' | 'b';
 
 type OutcomeEvent = 'HearOk' | 'HearRefusal' | 'NeverLeft';
 type TabEvent =
-  'TakeTurn' | 'EndRun' | 'Send' | 'CallSend' | 'HearRefusalOfRepeat' | 'Ask' | 'Withdraw';
-type WorldEvent = 'Commit' | 'Refuse' | 'Lose' | 'Expire' | 'Forget';
+  | 'TakeTurn'
+  | 'EndRun'
+  | 'Send'
+  | 'CallSend'
+  | 'HearRefusalOfRepeat'
+  | 'HearExpired'
+  | 'Ask'
+  | 'Withdraw';
+type WorldEvent = 'Commit' | 'Refuse' | 'SayExpired' | 'Lose' | 'Expire' | 'Forget';
 type RequestEvent = OutcomeEvent | TabEvent | WorldEvent;
 
 interface Send {
@@ -25,7 +32,7 @@ interface Send {
 
 interface Question {
   readonly place: number;
-  readonly isAfterRefusal: boolean;
+  readonly before?: 'HearRefusalOfRepeat' | 'HearExpired' | undefined;
   readonly said: AppliedAnswer;
 }
 
@@ -64,6 +71,7 @@ export class RequestTrace {
   private readonly actors = new AsyncLocalStorage<Actor>();
   private readonly lines: Line[][] = [];
   private readonly keys: string[] = [];
+  private readonly expiredSends = new Set<number>();
   private entry: StoredEntry | undefined;
   private keySentAt: FirstSend | undefined;
   private last = 'missing';
@@ -95,6 +103,9 @@ export class RequestTrace {
   }
 
   log(node: string, event: RequestEvent, args: TraceMap, state: TraceMap = {}): void {
+    if (event === 'SayExpired' && typeof args['send'] === 'number') {
+      this.expiredSends.add(args['send']);
+    }
     this.lines.push([{ node, event, args, state }]);
   }
 
@@ -164,9 +175,15 @@ export class RequestTrace {
   answerQuestion(): (said: AppliedAnswer) => void {
     const { turn } = this.actor();
     const place = this.lines.push([]) - 1;
+    const before = this.beforeQuestion(turn.send);
     return (said) => {
-      turn.question = { place, said, isAfterRefusal: turn.send !== undefined };
+      turn.question = { place, before, said };
     };
+  }
+
+  private beforeQuestion(send: Send | undefined): Question['before'] {
+    if (send === undefined) return undefined;
+    return this.expiredSends.has(send.id) ? 'HearExpired' : 'HearRefusalOfRepeat';
   }
 
   private actor(): Actor {
@@ -209,10 +226,11 @@ export class RequestTrace {
     if (question === undefined) {
       this.log(tab, eventWithoutQuestion(this.entry), { tab }, state);
     } else {
-      const { place, said, isAfterRefusal } = question;
+      const { place, said, before } = question;
       const ask: Line = { node: tab, event: 'Ask', args: { said, tab }, state };
-      const refusal: Line = { node: tab, event: 'HearRefusalOfRepeat', args: { tab }, state: {} };
-      this.lines[place] = isAfterRefusal ? [refusal, ask] : [ask];
+      const heard: Line | undefined =
+        before === undefined ? undefined : { node: tab, event: before, args: { tab }, state: {} };
+      this.lines[place] = heard === undefined ? [ask] : [heard, ask];
     }
     turn.send = undefined;
     turn.question = undefined;

@@ -19,11 +19,13 @@ TraceSchema ==
      HearOk |-> [args |-> {"tab"}, state |-> {"key", "state"}],
      HearRefusal |-> [args |-> {"tab"}, state |-> {"key", "state"}],
      HearRefusalOfRepeat |-> [args |-> {"tab"}, state |-> {}],
+     HearExpired |-> [args |-> {"tab"}, state |-> {}],
      Ask |-> [args |-> {"said", "tab"}, state |-> {"key", "state"}, optional |-> {"cause"}],
      Withdraw |-> [args |-> {}, state |-> {"key", "state"}],
      Expire |-> [args |-> {"key"}, state |-> {}],
      Commit |-> [args |-> {"send"}, state |-> {"effects"}],
      Refuse |-> [args |-> {"send"}, state |-> {}],
+     SayExpired |-> [args |-> {"send"}, state |-> {}],
      Lose |-> [args |-> {"send"}, state |-> {}],
      Forget |-> [args |-> {"key"}, state |-> {}]]
 
@@ -76,6 +78,11 @@ IsHearRefusalOfRepeat ==
     /\ HearRefusal(tab)
     /\ UNCHANGED called
 
+IsHearExpired ==
+    /\ IsEvent("HearExpired")
+    /\ HearExpired(tab)
+    /\ UNCHANGED called
+
 StoredCause == IF cause' = "late" THEN "too-late" ELSE cause'
 
 IsAsk ==
@@ -103,6 +110,8 @@ IsCommit ==
 
 IsRefuse == IsEvent("Refuse") /\ Refuse(logline.args.send) /\ UNCHANGED called
 
+IsSayExpired == IsEvent("SayExpired") /\ SayExpired(logline.args.send) /\ UNCHANGED called
+
 IsLose == IsEvent("Lose") /\ Lose(logline.args.send) /\ UNCHANGED called
 
 IsForget == IsEvent("Forget") /\ Forget(logline.args.key) /\ UNCHANGED called
@@ -116,11 +125,13 @@ TraceNext ==
     \/ IsHearOk
     \/ IsHearRefusal
     \/ IsHearRefusalOfRepeat
+    \/ IsHearExpired
     \/ IsAsk
     \/ IsWithdraw
     \/ IsExpire
     \/ IsCommit
     \/ IsRefuse
+    \/ IsSayExpired
     \/ IsLose
     \/ IsForget
 
