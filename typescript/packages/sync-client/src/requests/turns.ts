@@ -17,14 +17,16 @@ export class QueueTurns {
     if (this.isClosed) throw new StorageError('storage_closed', 'The request queue is closed.');
   }
 
-  /** `signal` ends the wait for the turn and the work. */
+  /** `run` ends the wait for the turn and the work, `wait` only the wait. */
   async take<Result>(
     work: (signal: AbortSignal) => Promise<Result>,
-    signal?: AbortSignal,
+    { run, wait }: { readonly run?: AbortSignal | undefined; readonly wait?: AbortSignal } = {},
   ): Promise<Result> {
     this.requireOpen();
-    const running = withSignals([this.closing.signal, signal], (stopping) =>
-      takeTurn(this.name, stopping, () => work(stopping)),
+    const running = withSignals([this.closing.signal, run], (stopping) =>
+      withSignals([stopping, wait], (waiting) =>
+        takeTurn(this.name, waiting, () => work(stopping)),
+      ),
     );
     this.running.add(running);
     try {

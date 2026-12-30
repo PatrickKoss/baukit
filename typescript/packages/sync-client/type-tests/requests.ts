@@ -2,9 +2,12 @@ import { InMemoryStore } from '@baukit/data-contracts';
 import {
   countUnsentRequests,
   createRequestQueue,
+  type AskedRequestKind,
   type ByIdRequestKind,
   type RequestKind,
+  type RequestOutcome,
   type RequestStorage,
+  type SentRequest,
 } from '@baukit/sync-client/requests';
 
 interface Bodies {
@@ -39,10 +42,30 @@ const queue = createRequestQueue<Bodies>({
   repeatForMs: 1000,
 });
 const id: Promise<string> = queue.add({ kind: 'vote', body: { score: 1 } });
-// @ts-expect-error -- a body belongs to its kind
-const wrongBody = queue.add({ kind: 'vote', body: { text: 'hello' } });
-// @ts-expect-error -- a kind either asks or repeats by ID
-const both: RequestKind<Bodies['note']> = { ...note, repeatable: 'by-id' };
+type Fits<Value, Target> = Value extends Target ? true : false;
+interface VoteWithText {
+  readonly kind: 'vote';
+  readonly body: Bodies['note'];
+}
+const isWrongBodyAccepted: Fits<VoteWithText, Parameters<typeof queue.add>[0]> = false;
+type AsksAndRepeats = Omit<AskedRequestKind<Bodies['note']>, 'repeatable'> & {
+  readonly repeatable: 'by-id';
+};
+const isBothAccepted: Fits<AsksAndRepeats, RequestKind<Bodies['note']>> = false;
+
+const typed = createRequestQueue<Bodies, { note: { readonly revision: number }; vote: unknown }>({
+  storage,
+  partition: 'partition',
+  account: { subject: 'profile', tokenSubject: undefined },
+  currentSubject: () => 'profile',
+  kinds: { note, vote },
+  repeatForMs: 1000,
+});
+const outcome: Promise<RequestOutcome<{ readonly revision: number }>> = typed.addAndSend({
+  kind: 'note',
+  body: { text: 'hello' },
+});
+const isWrongSendAccepted: Fits<VoteWithText, SentRequest<Bodies, 'vote'>> = false;
 
 const snapshot = queue.getSnapshot();
 const texts =
@@ -53,4 +76,4 @@ const texts =
     : [];
 const unsent: Promise<number> = countUnsentRequests(storage);
 
-export { both, id, texts, unsent, wrongBody };
+export { id, isBothAccepted, isWrongBodyAccepted, isWrongSendAccepted, outcome, texts, unsent };

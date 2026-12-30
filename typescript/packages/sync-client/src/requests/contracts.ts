@@ -141,6 +141,13 @@ export type RequestQueueSnapshot<Bodies> =
       readonly cause: unknown;
     };
 
+export interface SentRequest<Bodies, Kind extends keyof Bodies> {
+  readonly kind: Kind;
+  readonly body: Bodies[Kind];
+  readonly lane?: string;
+  readonly signal?: AbortSignal;
+}
+
 export type NewRequest<Bodies> = {
   [Kind in keyof Bodies]: {
     readonly kind: Kind;
@@ -153,7 +160,21 @@ export type NewRequest<Bodies> = {
 /** `request_queue_unreadable`: the stored list is damaged. `request_body_invalid`: `decode` refused the body. */
 export type RequestQueueErrorCode = 'request_queue_unreadable' | 'request_body_invalid';
 
-export interface RequestQueueOptions<Bodies> {
+/** What `addAndSend` knows about its request. */
+export type RequestOutcome<Result = unknown> =
+  /** The server has done it. `result` is missing when `isApplied` or another tab said so. */
+  | { readonly name: 'sent'; readonly id: string; readonly result: Result | undefined }
+  /** The server refused it. `error` is what `send` rejected with. The request holds its lane until `discard`. */
+  | { readonly name: 'refused'; readonly id: string; readonly error: unknown }
+  /** Nobody knows that the server has done it. The snapshot shows the request while it is stored. */
+  | { readonly name: 'kept'; readonly id: string };
+
+type ResultsOf<Bodies> = Readonly<Record<keyof Bodies, unknown>>;
+
+export interface RequestQueueOptions<
+  Bodies,
+  Results extends ResultsOf<Bodies> = ResultsOf<Bodies>,
+> {
   /** The open store of the partition. The queue doesn't close it. */
   readonly storage: RequestStorage;
   /** Names the lock and the channel between tabs. Use the store name of the partition. */
@@ -162,7 +183,7 @@ export interface RequestQueueOptions<Bodies> {
   readonly account: ExpectedAccount;
   /** The function that the API runtime gets as `sessionSubject`. */
   readonly currentSubject: () => string | undefined;
-  readonly kinds: { readonly [Kind in keyof Bodies]: RequestKind<Bodies[Kind]> };
+  readonly kinds: { readonly [Kind in keyof Bodies]: RequestKind<Bodies[Kind], Results[Kind]> };
   /**
    * How long a request goes out again with its key, counted from its first attempt. It must end before the
    * server's `forget_at`, less one minute and the slowest request. The time before the first attempt doesn't count.
@@ -186,12 +207,21 @@ export interface RemoveOptions {
 }
 
 /** Keeps requests on the device and sends each of them once in effect. */
-export interface RequestQueue<Bodies> {
+export interface RequestQueue<Bodies, Results extends ResultsOf<Bodies> = ResultsOf<Bodies>> {
   /**
    * Stores a request and resolves to its ID. Call `requestFollowUp` of the scheduler after it. Rejects with
    * the `StorageError` `storage_quota_exceeded` when the storage is full, and then nothing is stored.
    */
   add(request: NewRequest<Bodies>): Promise<string>;
+  /**
+   * Stores a request as `add` does and tries it once, after those ahead of it in its lane. It rejects only
+   * where `add` does. It waits 10 seconds for another tab that sends, or up to 20 when a run of this queue
+   * ended meanwhile. `signal` ends the wait with `kept`, and a send that already left goes on. After `kept`
+   * wake the scheduler as after `add`.
+   */
+  addAndSend<Kind extends keyof Bodies>(
+    request: SentRequest<Bodies, Kind>,
+  ): Promise<RequestOutcome<Results[Kind]>>;
   /** The list, oldest first. The same object until something changes. */
   getSnapshot(): RequestQueueSnapshot<Bodies>;
   subscribe(listener: () => void): () => void;

@@ -18,6 +18,7 @@ import type {
   ByIdRequestKind,
   QueuedRequest,
   RequestKind,
+  RequestOutcome,
   RequestQueue,
   RequestQueueOptions,
 } from './contracts.js';
@@ -117,6 +118,13 @@ export class ConformanceApp {
     return this.queue.add({ kind: 'note', body: { text }, ...(lane !== undefined && { lane }) });
   }
 
+  addAndSend(
+    text: string,
+    options: { readonly lane?: string; readonly signal?: AbortSignal } = {},
+  ): Promise<RequestOutcome> {
+    return this.queue.addAndSend({ kind: 'note', body: { text }, ...options });
+  }
+
   /** Resolves when the list was read. */
   ready(): Promise<void> {
     return untilRead(this.queue);
@@ -155,13 +163,13 @@ export class ConformanceApp {
   }
 
   private noteKind(options: AppOptions): RequestKind<{ readonly text: string }> {
-    const { fetch } = this.world;
+    const callApi = this.world.fetch;
     const shared: Omit<ByIdRequestKind<NoteKinds['note']>, 'repeatable'> = {
       version: options.version ?? 1,
       decode: (value) =>
         isRecord(value) && isString(value['text']) ? { text: value['text'] } : undefined,
       send: async ({ id, body }, { key, signal, account }) => {
-        const response = await fetch('/notes', {
+        const response = await callApi('/notes', {
           method: 'POST',
           body: JSON.stringify({ id, ...body }),
           headers: { [IDEMPOTENCY_KEY_HEADER]: key, 'content-type': 'application/json' },
@@ -180,7 +188,7 @@ export class ConformanceApp {
       ...shared,
       isApplied: async ({ id }, { signal, account, lastAttemptAgeMs }) => {
         this.ages.push(lastAttemptAgeMs);
-        const response = await fetch(`/notes/${id}`, { signal, expectedAccount: account });
+        const response = await callApi(`/notes/${id}`, { signal, expectedAccount: account });
         const answer: unknown = await response.json();
         return isRecord(answer) ? (answer['answer'] as AppliedAnswer) : 'unknown';
       },
@@ -237,6 +245,22 @@ export class ConformanceWorld {
       await app.stop();
     }
   }
+}
+
+/** Two queues over one open partition, as two screens or two tabs have them. */
+export async function openTwo(world: ConformanceWorld): Promise<[ConformanceApp, ConformanceApp]> {
+  const first = await world.openApp();
+  const second = new ConformanceApp(world, first.store, {});
+  await second.ready();
+  return [first, second];
+}
+
+export function signal(): { readonly reached: Promise<void>; readonly reach: () => void } {
+  let reach: () => void = () => undefined;
+  const reached = new Promise<void>((resolve) => {
+    reach = resolve;
+  });
+  return { reached, reach };
 }
 
 function untilRead(queue: RequestQueue<NoteKinds>): Promise<void> {

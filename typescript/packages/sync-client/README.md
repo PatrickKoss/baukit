@@ -414,8 +414,15 @@ const queue = createRequestQueue<{ note: Note }>({
 });
 const scheduler = new SyncScheduler(() => queue.run(), environment);
 await queue.add({ kind: 'note', body: { text: 'Hello' } });
+void scheduler.trigger();
 void scheduler.requestFollowUp();
 ```
+
+Call both after `add`. `trigger()` starts a run or ends a retry delay, but during a run it only joins it.
+`requestFollowUp()` guarantees one more run after an active one, but does not end a retry delay.
+
+`addAndSend` stores a request like `add`, tries it once and resolves with `sent` and the result, `refused` and
+the error, or `kept`.
 
 When the snapshot is `unreadable` with the reason `damaged`, ask the person and call `queue.startOver()`. It
 deletes the list with all its unsent requests.

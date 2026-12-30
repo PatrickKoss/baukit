@@ -1,27 +1,11 @@
 import {
   assert,
   assertEqual,
-  ConformanceApp,
+  openTwo,
   scenario,
-  type ConformanceWorld,
+  signal,
   type Scenario,
 } from './conformance-world.js';
-
-/** Two queues over one open partition, as two screens or two tabs have them. */
-async function openTwo(world: ConformanceWorld): Promise<[ConformanceApp, ConformanceApp]> {
-  const first = await world.openApp();
-  const second = new ConformanceApp(world, first.store, {});
-  await second.ready();
-  return [first, second];
-}
-
-function signal(): { readonly reached: Promise<void>; readonly reach: () => void } {
-  let reach: () => void = () => undefined;
-  const reached = new Promise<void>((resolve) => {
-    reach = resolve;
-  });
-  return { reached, reach };
-}
 
 export const tabCases: readonly [string, Scenario][] = [
   scenario('sends each request once when two queues run at the same time', async (world) => {

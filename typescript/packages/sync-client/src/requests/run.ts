@@ -8,11 +8,12 @@ import {
   SyncTransportError,
 } from '../error.js';
 import { abortedRun, requireRunning } from './aborted.js';
-import type { SendContext, StoredRequest, UnknownCause } from './contracts.js';
+import type { Refusal, SendContext, StoredRequest, UnknownCause } from './contracts.js';
 import { ACCOUNT, soonest, readFailure, type Failure } from './failure.js';
+import type { Outcomes } from './outcomes.js';
 import { ageOf, type AskStep, type ReadableRequest } from './list.js';
 import type { RequestList, SendStep, Step } from './list.js';
-import type { StoredState } from './stored.js';
+import type { RequestPosition, StoredState } from './stored.js';
 
 export interface SenderOptions {
   readonly list: RequestList;
@@ -22,8 +23,9 @@ export interface SenderOptions {
   readonly keyFactory: () => string;
   readonly now: () => number;
   readonly sendTimeoutMs: number;
-  /** Shows the new list here and in the other tabs. */
-  readonly changed: () => Promise<void>;
+  /** Shows the new list here and in the other tabs. They also learn which request the server has done. */
+  readonly changed: (sentId?: string) => Promise<void>;
+  readonly outcomes: Outcomes;
   readonly reportError: (error: unknown) => void;
 }
 
@@ -38,15 +40,38 @@ type Outcome = 'next' | { readonly ends: 'lane' | 'run'; readonly error?: SyncTr
 
 type Call<Result> =
   | { readonly failure?: undefined; readonly result: Result }
-  | { readonly failure: Failure; readonly sent: number | undefined };
+  | { readonly failure: Failure; readonly error: unknown; readonly sent: number | undefined };
 
 /** Works through the list. Call `run` only while holding the lock of the partition. */
 export class RequestSender {
+  /** Whether this queue has the turn. */
+  isActive = false;
   private lastLane: string | undefined;
 
   constructor(private readonly options: SenderOptions) {}
 
-  async run(signal: AbortSignal): Promise<void> {
+  run(signal: AbortSignal): Promise<void> {
+    return this.whileActive(() => this.runAll(signal));
+  }
+
+  /**
+   * Works through one lane until the outcome of a request is known. The caller hears of failures through
+   * the outcome only, and the next `run` finds them again.
+   */
+  runTo(position: RequestPosition, signal: AbortSignal): Promise<void> {
+    return this.whileActive(() => this.runLaneTo(position, signal));
+  }
+
+  private async whileActive(work: () => Promise<void>): Promise<void> {
+    this.isActive = true;
+    try {
+      await work();
+    } finally {
+      this.isActive = false;
+    }
+  }
+
+  private async runAll(signal: AbortSignal): Promise<void> {
     const endedLanes = new Set<string>();
     const run: Run = { signal, renewed: new Set() };
     let failure: SyncTransportError | undefined;
@@ -74,6 +99,16 @@ export class RequestSender {
     if (failure !== undefined) throw failure;
   }
 
+  private async runLaneTo(position: RequestPosition, signal: AbortSignal): Promise<void> {
+    const run: Run = { signal, renewed: new Set() };
+    while (this.options.outcomes.isExpected(position.id)) {
+      requireRunning(signal);
+      const step = await stored(this.options.list.nextStepTo(position, () => this.reasonToStop()));
+      if (step === undefined || step.action === 'stop') return;
+      if ((await this.perform(step, run)) !== 'next') return;
+    }
+  }
+
   private reasonToStop(): SyncTransportError | undefined {
     if (!this.isOwner()) return new SyncAuthError(ACCOUNT);
     if (this.options.isOffline()) return new SyncNetworkError('The device is offline.');
@@ -85,9 +120,13 @@ export class RequestSender {
   }
 
   private async perform(step: Step, run: Run): Promise<Outcome> {
-    if (step.action === 'ask') return this.ask(step, run);
-    if (!step.isRepeat) await this.options.changed();
-    return this.send(step, run);
+    try {
+      if (step.action === 'ask') return await this.ask(step, run);
+      if (!step.isRepeat) await this.options.changed();
+      return await this.send(step, run);
+    } finally {
+      this.options.outcomes.settle({ name: 'kept', id: step.request.id });
+    }
   }
 
   private async send({ request, attempt, isRepeat }: SendStep, run: Run): Promise<Outcome> {
@@ -105,6 +144,7 @@ export class RequestSender {
       this.ask(
         { action: 'ask', request, attempt, cause, ageMs: ageOf(attempt, this.options.now()) },
         run,
+        call.error,
       );
     if (answer === 'expired') {
       return kind.repeatable === 'by-id'
@@ -119,11 +159,14 @@ export class RequestSender {
     if (!isOnlyAttempt && kind.repeatable !== 'by-id') {
       return settle({ reason: 'refused', ...answer });
     }
-    await this.keep(request, { name: 'refused', refusal: answer });
-    return 'next';
+    return this.refuse(request, answer, call.error);
   }
 
-  private async ask({ request, attempt, cause, ageMs }: AskStep, run: Run): Promise<Outcome> {
+  private async ask(
+    { request, attempt, cause, ageMs }: AskStep,
+    run: Run,
+    sendError?: unknown,
+  ): Promise<Outcome> {
     const { kind } = request;
     const call = await this.call(run.signal, async (context) =>
       kind.isApplied?.(content(request), { ...context, lastAttemptAgeMs: ageMs }),
@@ -139,7 +182,17 @@ export class RequestSender {
     if (cause.reason === 'too-late') return this.renew(request, run, { name: 'waiting' });
     const { status, code } = cause;
     const refusal = code === undefined ? { status } : { status, code };
-    await this.keep(request, { name: 'refused', refusal });
+    return this.refuse(request, refusal, sendError);
+  }
+
+  private async refuse(
+    request: ReadableRequest,
+    refusal: Refusal,
+    error: unknown,
+  ): Promise<Outcome> {
+    const { id } = request;
+    const isKept = await this.keep(request, { name: 'refused', refusal });
+    if (isKept) this.options.outcomes.settle({ name: 'refused', id, error });
     return 'next';
   }
 
@@ -156,7 +209,8 @@ export class RequestSender {
 
   private async finish(request: ReadableRequest, result: unknown): Promise<Outcome> {
     const isRemoved = await stored(this.options.list.settle(request, 'done'));
-    await this.options.changed();
+    await this.options.changed(isRemoved ? request.id : undefined);
+    this.options.outcomes.settle({ name: 'sent', id: request.id, result });
     if (isRemoved) void this.tellApp(request, result);
     return 'next';
   }
@@ -169,9 +223,12 @@ export class RequestSender {
     }
   }
 
-  private async keep(request: ReadableRequest, state: StoredState, key?: string): Promise<void> {
-    await stored(this.options.list.settle(request, key === undefined ? { state } : { state, key }));
+  private async keep(request: ReadableRequest, state: StoredState, key?: string): Promise<boolean> {
+    const isKept = await stored(
+      this.options.list.settle(request, key === undefined ? { state } : { state, key }),
+    );
     await this.options.changed();
+    return isKept;
   }
 
   /** Ends with the time limit or the run, also when the app ignores the signal. */
@@ -200,7 +257,7 @@ export class RequestSender {
       requireRunning(runSignal);
       const isLate = controller.signal.aborted;
       const failure = isLate ? late(error) : readFailure(error);
-      return { failure, sent: isLate ? undefined : requestsSent(error) };
+      return { failure, error, sent: isLate ? undefined : requestsSent(error) };
     } finally {
       runSignal.removeEventListener('abort', stop);
     }

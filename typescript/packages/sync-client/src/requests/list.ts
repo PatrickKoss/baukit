@@ -64,6 +64,8 @@ export interface AskStep extends StepFields {
 
 export type Step = SendStep | AskStep;
 
+type NextStep = Promise<Step | { readonly action: 'stop'; readonly error: Error } | undefined>;
+
 /** What a run knows when it looks for the next step. */
 export interface StepSearch {
   /** Lanes that send nothing more in this run. The search adds the lanes that a request holds. */
@@ -127,10 +129,7 @@ export class RequestList {
    * there is one, and then nothing is marked. Every search stores the time, so that an offline device
    * notices a changed clock too.
    */
-  nextStep(
-    { endedLanes, lastLane }: StepSearch,
-    reasonToStop: () => Error | undefined,
-  ): Promise<Step | { readonly action: 'stop'; readonly error: Error } | undefined> {
+  nextStep({ endedLanes, lastLane }: StepSearch, reasonToStop: () => Error | undefined): NextStep {
     return this.change(async (keyValues, index) => {
       if (index.entries.length === 0) return undefined;
       await writeIndex(keyValues, index);
@@ -148,6 +147,25 @@ export class RequestList {
         return this.claim(keyValues, index, request);
       }
       return undefined;
+    });
+  }
+
+  /**
+   * The next step on the way to one request: the head of its lane. There is none when the head holds the
+   * lane, and none for the request itself unless it certainly never left.
+   */
+  nextStepTo({ id, lane }: RequestPosition, reasonToStop: () => Error | undefined): NextStep {
+    return this.change(async (keyValues, index) => {
+      if (!index.entries.some((entry) => entry.id === id)) return undefined;
+      await writeIndex(keyValues, index);
+      const head = index.entries.find((entry) => entry.lane === lane);
+      const request = head && (await this.read(keyValues, head));
+      const state = request?.entry.state.name;
+      if (request === undefined || state === 'refused') return undefined;
+      if (request.id === id && state !== 'waiting') return undefined;
+      const error = reasonToStop();
+      if (error !== undefined) return { action: 'stop', error };
+      return this.claim(keyValues, index, request);
     });
   }
 

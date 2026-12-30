@@ -8,7 +8,7 @@ const HOUR_MS = 3_600_000;
 export const DAY_MS = 24 * HOUR_MS;
 
 /** While a receipt has its answer, a repeat gets it again. */
-export const RECEIPT_EXPIRES_MS = DAY_MS;
+export const RECEIPT_EXPIRES_MS = 24 * HOUR_MS;
 /** After this the server does the effect of an old key once more. */
 export const RECEIPT_FORGOTTEN_MS = 30 * DAY_MS;
 

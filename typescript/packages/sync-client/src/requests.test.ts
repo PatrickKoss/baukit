@@ -1,56 +1,12 @@
 import { ApiError, HttpError, MockFetch, createApiFetch } from '@baukit/api-runtime';
 import { InMemoryStore } from '@baukit/data-contracts';
-import { isRecord, isString } from '@baukit/type-guards';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SyncNetworkError, SyncRateLimitError, SyncTransportError } from './error.js';
-import {
-  countUnsentRequests,
-  createRequestQueue,
-  type AskedRequestKind,
-  type RequestQueueOptions,
-} from './requests.js';
+import { countUnsentRequests } from './requests.js';
 import { SyncScheduler, type SyncSchedulerEnvironment } from './scheduler.js';
+import { note, open } from './test-support/note-queue.js';
 
-interface Note {
-  readonly text: string;
-}
-interface Bodies {
-  readonly note: Note;
-}
-
-const kind: AskedRequestKind<Note> = {
-  version: 1,
-  decode: (value) =>
-    isRecord(value) && isString(value['text']) && value['text'] !== ''
-      ? { text: value['text'] }
-      : undefined,
-  send: () => Promise.resolve(),
-  isApplied: () => Promise.resolve('unknown'),
-};
-
-function open(
-  overrides: Partial<AskedRequestKind<Note>> = {},
-  options: Partial<RequestQueueOptions<Bodies>> = {},
-) {
-  const storage = new InMemoryStore();
-  const queue = createRequestQueue<Bodies>({
-    storage,
-    partition: crypto.randomUUID(),
-    account: { subject: 'profile-a', tokenSubject: undefined },
-    currentSubject: () => 'profile-a',
-    kinds: { note: { ...kind, ...overrides } },
-    repeatForMs: 1000,
-    ...options,
-  });
-  const states = () => {
-    const snapshot = queue.getSnapshot();
-    return snapshot.status === 'ready' ? snapshot.requests.map(({ state }) => state) : snapshot;
-  };
-  return { queue, storage, states };
-}
-
-const note = { kind: 'note', body: { text: 'hello' } } as const;
 const INDEX_KEY = 'baukit.requests/index';
 const never = () => new Promise<never>(() => undefined);
 const environment: SyncSchedulerEnvironment = {

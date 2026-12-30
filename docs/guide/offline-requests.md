@@ -56,6 +56,7 @@ const queue = createRequestQueue<{ note: Note }>({
 const scheduler = new SyncScheduler(() => queue.run(), environment);
 
 const id = await queue.add({ kind: 'note', body: { text: 'Hello' } });
+void scheduler.trigger();
 void scheduler.requestFollowUp();
 ```
 
@@ -97,6 +98,40 @@ wrong. The reason is in [expiry and cleanup](../platform/replay-safe-mutations.m
 The queue stores the latest time it has seen. When the clock is set back by more than a minute, it stops trusting
 the age of each request and takes the way of its kind. One gap stays. A clock that is set back while the app is
 closed for longer than the setback looks normal, and the age is then too small by the setback.
+
+## Wait for the outcome
+
+`addAndSend` takes the same request as `add`, stores it the same way, and then tries it once. Use it for a form
+that wants to show the answer of the server.
+
+```ts
+const outcome = await queue.addAndSend({ kind: 'note', body: { text: 'Hello' }, signal });
+if (outcome.name === 'refused') showError(outcome.error);
+if (outcome.name === 'kept') {
+  showWaiting();
+  void scheduler.trigger();
+  void scheduler.requestFollowUp();
+}
+```
+
+| Outcome | Meaning |
+|---|---|
+| `sent` | The server has done it. `result` is what `send` returned, or `undefined` when `isApplied` or another tab said so. |
+| `refused` | The server refused it. `error` is what `send` rejected with. The request stays in the list as `refused`. |
+| `kept` | Nobody knows that the server has done it. No connection, a 401, 408, 429 or 5xx, a held lane, an abort, or another tab. |
+
+It rejects only when `add` would, and then nothing is stored. Requests ahead in the same lane go out first. Other
+lanes get no turn. It does not wait for a retry delay of the scheduler. It hides why a request was kept, and the
+scheduler learns that from its next run.
+
+`signal` ends the wait with `kept`. It does not stop a request that already left, so do not read `kept` as "not
+sent". To take the request back, call `withdraw`, which tells you whether that was still possible.
+
+Only one run works on a partition at a time. If a run of the same queue is active, `addAndSend` waits for it and
+tells the true outcome, even when that run sends the request. The run may be busy with another lane, so pass a
+`signal` when the user must not wait. Behind another tab it waits 10 seconds, or up to 20 when a run of its own
+queue ended during the wait. The other tab reports a request that it sent, without the result. A request that
+the other tab refused is `kept` here, and the snapshot shows it as `refused`.
 
 ## Show the list
 
@@ -145,8 +180,17 @@ early.
 Two limits of the scheduler matter here. The default delay waits 60 seconds at most, also when `Retry-After` is
 longer. After five retries it stops until the next trigger. Triggers are the start, the foreground, a new
 connection, the interval and your own calls. If a request must go out at a later time, call `scheduler.trigger()`
-then. `requestFollowUp` does not end a wait that already runs, so a new request in another lane waits with it, for
-60 seconds at most. Call `trigger()` instead when the user must not wait.
+then.
+
+After `add` call both `trigger()` and `requestFollowUp()`. What they do depends on the scheduler:
+
+| Scheduler | `trigger()` | `requestFollowUp()` | Both |
+|---|---|---|---|
+| Idle | Starts a run | Starts a run | One run |
+| During a run | Joins the run | Starts one more run after it | One more run after it |
+| Waits to try again | Ends the wait and runs | Does not end the wait | Ends the wait, one run |
+
+When the active run fails, the next run comes only after the retry delay, whichever you called.
 
 Every run asks `isApplied` again for each `unknown` request at the head of its lane. If you know when the answer
 will be better, reject in `isApplied` with a `SyncRateLimitError` that carries the time. The request keeps its

@@ -3,13 +3,15 @@ import type { JsonValue } from '@baukit/data-contracts';
 import { CodedError } from '@baukit/type-guards';
 
 import type {
-  NewRequest,
+  RequestOutcome,
   RequestQueue,
   RequestQueueErrorCode,
   RequestQueueOptions,
 } from './contracts.js';
-import { decodeBody, RequestList, type AnyKind } from './list.js';
+import { decodeBody, RequestList, type AnyBodies, type AnyKind } from './list.js';
+import { deliver } from './deliver.js';
 import { openChangeNotice } from './notice.js';
+import { Outcomes } from './outcomes.js';
 import { RequestSender } from './run.js';
 import { QueueTurns } from './turns.js';
 import { QueueView } from './view.js';
@@ -17,13 +19,25 @@ import { QueueView } from './view.js';
 const DEFAULT_SEND_TIMEOUT_MS = 60_000;
 const DEFAULT_LANE = '';
 
+type SenderSettings = Pick<
+  RequestQueueOptions<AnyBodies>,
+  'account' | 'currentSubject' | 'isOffline' | 'reportError'
+>;
+
+interface AnyRequest {
+  readonly kind: PropertyKey;
+  readonly body: unknown;
+  readonly lane?: string;
+}
+
 /**
  * Opens the queue of one account partition. Rows that sync with a cursor belong into the outbox of the
  * sync engine, not here.
  */
-export function createRequestQueue<Bodies extends object>(
-  options: RequestQueueOptions<Bodies>,
-): RequestQueue<Bodies> {
+export function createRequestQueue<
+  Bodies extends object,
+  Results extends Readonly<Record<keyof Bodies, unknown>> = Readonly<Record<keyof Bodies, unknown>>,
+>(options: RequestQueueOptions<Bodies, Results>): RequestQueue<Bodies, Results> {
   const kinds = new Map<string, AnyKind>(Object.entries<AnyKind>(options.kinds));
   const {
     now = Date.now,
@@ -36,23 +50,18 @@ export function createRequestQueue<Bodies extends object>(
   const list = new RequestList({ storage: options.storage, kinds, repeatForMs, now, keyFactory });
   const turns = new QueueTurns(name);
   const view = new QueueView<Bodies>(() => list.requests());
-  const notice = openChangeNotice(name, () => {
+  const outcomes = new Outcomes();
+  const notice = openChangeNotice(name, (sentId) => {
+    if (sentId !== undefined) outcomes.settle({ name: 'sent', id: sentId, result: undefined });
     view.refreshInBackground();
   });
-  const changed = () => {
-    if (!turns.isClosed) notice.send();
+  const changed = (sentId?: string) => {
+    if (!turns.isClosed) notice.send(sentId);
     return view.refresh();
   };
   const sender = new RequestSender({
-    list,
-    keyFactory,
-    now,
-    sendTimeoutMs,
-    changed,
-    account: options.account,
-    currentSubject: options.currentSubject,
-    isOffline: options.isOffline ?? (() => false),
-    reportError: options.reportError ?? reportIgnored,
+    ...senderSettings(options),
+    ...{ list, keyFactory, now, sendTimeoutMs, changed, outcomes },
   });
   const removeIf = async (removal: () => Promise<boolean>) => {
     turns.requireOpen();
@@ -61,15 +70,28 @@ export function createRequestQueue<Bodies extends object>(
     return isRemoved;
   };
 
+  const prepare = ({ kind, body, lane = DEFAULT_LANE }: AnyRequest) => {
+    turns.requireOpen();
+    const request = readable(kinds, String(kind), body);
+    const position = { id: keyFactory(), lane };
+    const store = async () => {
+      await list.add(position, { ...request, key: keyFactory() });
+      await changed();
+    };
+    return { position, store };
+  };
+
   view.refreshInBackground();
   return {
-    add: async ({ kind, body, lane = DEFAULT_LANE }: NewRequest<Bodies>) => {
-      turns.requireOpen();
-      const request = readable(kinds, String(kind), body);
-      const id = keyFactory();
-      await list.add({ id, lane }, { ...request, key: keyFactory() });
-      await changed();
-      return id;
+    add: async (request) => {
+      const { position, store } = prepare(request);
+      await store();
+      return position.id;
+    },
+    addAndSend: async ({ signal, ...request }) => {
+      const { position, store } = prepare(request);
+      const outcome = await deliver({ turns, sender, outcomes }, position, store, signal);
+      return outcome as RequestOutcome<Results[typeof request.kind]>;
     },
     getSnapshot: () => view.snapshot,
     subscribe: (listener) => view.subscribe(listener),
@@ -80,7 +102,7 @@ export function createRequestQueue<Bodies extends object>(
       if (hasStartedOver) await changed();
       return hasStartedOver;
     },
-    run: (signal) => turns.take((stopping) => sender.run(stopping), signal),
+    run: (signal) => turns.take((stopping) => sender.run(stopping), { run: signal }),
     close: async () => {
       if (turns.isClosed) return;
       const closed = turns.close();
@@ -90,6 +112,15 @@ export function createRequestQueue<Bodies extends object>(
       await view.refresh();
     },
   };
+}
+
+function senderSettings({
+  account,
+  currentSubject,
+  isOffline = () => false,
+  reportError = reportIgnored,
+}: SenderSettings) {
+  return { account, currentSubject, isOffline, reportError };
 }
 
 /** The new request, if this app can read it again later. */
