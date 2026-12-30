@@ -39,8 +39,8 @@ it.each([
   const { port, create } = openTab(answer);
   const listener = vi.fn();
   const stopped = vi.fn();
-  port.subscribeFailure(listener);
-  port.subscribeFailure(stopped)();
+  port.subscribeFailure?.(listener);
+  port.subscribeFailure?.(stopped)();
   expect(create).not.toHaveBeenCalled();
 
   await expect(port.signIn()).rejects.toMatchObject({ name: 'OidcError' });

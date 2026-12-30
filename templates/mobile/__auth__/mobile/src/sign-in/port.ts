@@ -57,9 +57,10 @@ export interface SignInClient {
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;
   /**
    * Tells once about each distinct failure that the client hides behind its retries and that neither the
-   * network nor a sign-out explains. The error holds no message of the provider.
+   * network nor a sign-out explains. The error holds no message of the provider. A client without it says
+   * `undefined`, so that a wrapper cannot forget to pass it on.
    */
-  readonly subscribeFailure: (listener: (failure: Error) => void) => () => void;
+  readonly subscribeFailure: ((listener: (failure: Error) => void) => () => void) | undefined;
   /**
    * Tells that another tab signed in another account. The session of the one before is over then.
    * `restore` loads the next one and rejects like `initialize`. Only the web build has it.

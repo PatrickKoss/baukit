@@ -36,7 +36,7 @@ const connectivity = trackNetworkConnectivity(Network, () => {
 });
 
 export const telemetry = createAppTelemetry(apiBaseUrl);
-authClient.subscribeFailure((failure) => {
+authClient.subscribeFailure?.((failure) => {
   void telemetry.captureError(failure, { componentName: 'SignIn' });
 });
 

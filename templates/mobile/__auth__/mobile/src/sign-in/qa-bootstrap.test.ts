@@ -205,8 +205,7 @@ describe('QA session bootstrap', () => {
   });
 
   it('passes on the failures that the client hides', () => {
-    const stop = jest.fn();
-    const subscribeFailure = jest.fn(() => stop);
+    const subscribeFailure = () => () => undefined;
     const wrapped = decorateSignInClient(
       { ...stubClient(), subscribeFailure },
       {
@@ -216,12 +215,8 @@ describe('QA session bootstrap', () => {
         enabled: true,
       },
     );
-    const listener = () => undefined;
 
-    wrapped.subscribeFailure(listener)();
-
-    expect(subscribeFailure).toHaveBeenCalledWith(listener);
-    expect(stop).toHaveBeenCalledTimes(1);
+    expect(wrapped.subscribeFailure).toBe(subscribeFailure);
   });
 
   it.each(['signOut', 'clearSession'] as const)(
