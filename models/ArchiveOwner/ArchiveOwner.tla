@@ -5,7 +5,7 @@
 \* Mutant: models/ArchiveOwner/ArchiveOwner.tla: `IF claims[n] = row[d].value THEN "record"` -> `IF TRUE THEN "record"`
 \* Mutant: models/ArchiveOwner/ArchiveOwner.tla: `IF fresh[d] = row[d].value THEN "act"` -> `IF TRUE THEN "act"`
 \* Mutant: models/ArchiveOwner/ArchiveOwner.tla: `/\ <<k, claims[k]>> \notin flying` -> `/\ TRUE`
-\* Synced: 3c5e3021d34bef5299f183ed85dd0e529b783d66
+\* Synced: 20900dfb00f5b156dcb42d55955623210ccbf6e7
 (* Two databases that began as one use one store. Each moves the entries of one
    segment into the store or gives the segment up and deletes its object. See
    README.md. *)

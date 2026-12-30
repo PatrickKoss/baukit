@@ -4,7 +4,7 @@
 \* Guards: rust/crates/baukit-audit/src/archive_job/service.rs
 \* Mutant: models/ArchiveHoldBack/ArchiveHoldBack.tla: `held' = held \cup {c}` -> `held' = held`
 \* Mutant: models/ArchiveHoldBack/ArchiveHoldBack.tla: `inRow + 1 >= Limit` -> `FALSE`
-\* Synced: 3c5e3021d34bef5299f183ed85dd0e529b783d66
+\* Synced: 20900dfb00f5b156dcb42d55955623210ccbf6e7
 (* The runs of the archive job over the chains that are due, the oldest first.
    See README.md. *)
 EXTENDS Naturals, FiniteSets
