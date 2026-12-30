@@ -274,7 +274,7 @@ client.subscribeFailure((failure) => {
 ```
 
 Each distinct failure arrives once. A missing network, an outage of the provider,
-a 401, 408, 425 or 429, a used code, an HTML page or an empty answer in place of
+a 408, 425 or 429, the 401 of a session that ended, a used code, an HTML page or an empty answer in place of
 JSON and a sign-out are never told. The error holds
 names, codes, a status and stack frames, not the message of the provider. Subscribe
 before `initialize()`, because an earlier failure is told only when it happens
