@@ -755,10 +755,11 @@ crates and packages your product uses.
       text of an element, so `assertNotVisible: Something went wrong` passes while the screen shows "Something went wrong.
       Try again.". Write `.*Something went wrong.*`. The dot also matches a line break.
     - A flow that fails after this change has found an error text that the old check missed.
-79. Web and mobile apps: set `node-forge@1: 1.5.0` under `overrides` in `web/pnpm-workspace.yaml` and
-    `mobile/pnpm-workspace.yaml`, then run `corepack pnpm install` in both folders. `osv` reports GHSA-4f24-j528-49r3 for
-    every older version. If your own code calls node-forge, read its changelog first: 1.5.0 rejects malformed PEM text that
-    1.4.4 skipped.
+79. Web and mobile apps: set `node-forge@1: 1.5.0`, `minimatch@10: 11.0.30` and `minimatch@11: 11.0.30` under
+    `overrides` in `web/pnpm-workspace.yaml` and `mobile/pnpm-workspace.yaml`, then run `corepack pnpm install` in
+    both folders. `osv` reports GHSA-4f24-j528-49r3 for every older node-forge and GHSA-p9q2-3w37-w9wr for minimatch
+    11 before 11.0.25. If your own code calls node-forge, read its changelog first: 1.5.0 rejects malformed PEM text
+    that 1.4.4 skipped.
 80. Backend: copy `backend/scripts/mutants.py` and `backend/scripts/mutants.test.py`. The builds of cargo-mutants now keep
     to `CARGO_BUILD_JOBS`.
     - Strict, with `[gate.remote]`: copy `scripts/gate.py`, `scripts/gate_remote.py`, `scripts/gate_remote_host.py`,
