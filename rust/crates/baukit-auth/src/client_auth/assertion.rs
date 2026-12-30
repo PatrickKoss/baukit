@@ -45,6 +45,8 @@ impl Assertion {
 
 /// The kubelet replaces a projected volume by swapping a symlink and then deletes the old
 /// directory. A lookup that followed the old link ends in `NotFound`, so it starts over once.
+/// The second lookup follows the new link, and its directory stays until the next swap:
+/// <https://github.com/kubernetes/kubernetes/blob/v1.34.0/pkg/volume/util/atomic_writer.go>
 async fn read_published(path: &Path) -> io::Result<String> {
     match tokio::fs::read_to_string(path).await {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
