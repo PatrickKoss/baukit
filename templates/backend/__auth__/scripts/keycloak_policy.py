@@ -210,6 +210,19 @@ def realm_password_failures(realm: dict[str, Any], policy: dict[str, Any]) -> li
     return failures
 
 
+def user_profile_failures(realm: dict[str, Any]) -> list[str]:
+    if realm.get("userProfile") is None:
+        return []
+    attributes = realm.get("attributes")
+    enabled = attributes.get("userProfileEnabled") if isinstance(attributes, dict) else None
+    if str(enabled).lower() == "true":
+        return []
+    return [
+        "realm attribute userProfileEnabled must be \"true\", because keycloak-config-cli "
+        "skips userProfile without a message otherwise"
+    ]
+
+
 def public_client_failures(client: dict[str, Any], label: str, policy: dict[str, Any]) -> list[str]:
     failures: list[str] = []
     attributes = client.get("attributes")
@@ -395,6 +408,7 @@ def validate_realm(
     if failures:
         return failures
     failures = realm_password_failures(realm, policy)
+    failures.extend(user_profile_failures(realm))
     clients = realm.get("clients")
     if not isinstance(clients, list):
         failures.append("clients must be an array")
