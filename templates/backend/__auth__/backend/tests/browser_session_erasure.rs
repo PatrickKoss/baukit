@@ -35,5 +35,10 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
             .fetch_all(&pool)
             .await?;
     assert_eq!(subjects, [KEPT]);
+    let told_of_the_erasure: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM baukit_auth_erased_sessions")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(told_of_the_erasure, 2);
     Ok(())
 }

@@ -191,9 +191,9 @@ class BaseSelectionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             _, repo, first_sha = self.init_repo_with_origin(work)
-            for version in (2, 3):
-                write_product_files(repo, schema=f'{{"v": {version}}}\n')
-                commit_all(repo, f"version {version}")
+            for schema in ('{"v": 2}\n', '{"v": 3}\n'):
+                write_product_files(repo, schema=schema)
+                commit_all(repo, "another version")
             oasdiff, log = make_fake_oasdiff(work)
 
             _, output, _ = self.run_contract(repo, oasdiff)

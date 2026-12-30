@@ -14,7 +14,7 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use super::super::{
     idp::{IdpError, TokenSet},
     ring_tests::memory_keys,
-    store::{AnswerShare, Backend, Claim, TimedRow},
+    store::{AnswerShare, Backend, Claim, ErasedSession, TimedRow},
 };
 use super::*;
 
@@ -111,6 +111,10 @@ impl SessionTransaction for StubTx {
         _now: Timestamp,
     ) -> Result<(), sqlx::Error> {
         Ok(())
+    }
+
+    async fn erased_session(&mut self, _: Uuid) -> Result<Option<ErasedSession>, sqlx::Error> {
+        Ok(None)
     }
 
     async fn delete_family(&mut self, _family_id: Uuid) -> Result<(), sqlx::Error> {

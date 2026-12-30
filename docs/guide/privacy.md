@@ -208,6 +208,21 @@ redirect, the PKCE verifier and hashes of the state and the cookie. To remove it
 run `DELETE FROM oauth_states WHERE user_id = $1` in `ProductErasure`. A callback that completes
 after the erasure has to store its tokens in a guarded write, as above.
 
+### What stays after the erasure
+
+`baukit_auth_erased_sessions` is no leftover. When `ProductErasure` calls `erase_profile_browser_sessions`, the
+erasure writes one row there for each session cookie that a browser of the account may still send. The next
+refresh of that browser then answers `profile_erased`, and the app there deletes its local data. A row holds a
+random cookie id, a random id of its sign-in, SHA-256 of the random cookie secret and an expiry. It holds no
+subject, user id, token or address.
+
+The expiry is the earlier one of the idle end and the absolute end of the session. A sign-out in that browser, or
+the next sign-in there, deletes the row at once. Otherwise the purge `baukit_auth_erased_sessions` in
+`baukit_auth::purges` deletes it after the expiry, so run it with the other
+[maintenance purges](../migrations/maintenance-purges.md).
+
+### What `ProductErasure` covers
+
 `ProductErasure` is the product's callback. `ErasureService::erase` calls it in the
 erasure's unit of work to delete the owned rows. On PostgreSQL that is a `PgUnitOfWork`,
 and `work.connection()` is the erasure transaction. The contract's deletion inventory lists

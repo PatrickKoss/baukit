@@ -68,6 +68,7 @@ class Device {
           return this.registry.read();
         },
         write: (serialized) => this.registry.write(serialized),
+        withLock: (operation) => operation(),
       },
       resetUserScopedState: () => pass('reset'),
     });
@@ -197,7 +198,7 @@ describe('a profile erased before its partition is open', () => {
     device.marks.set('account-a', 'confirmed');
     const unreadable = () => Promise.reject(new Error('unreadable'));
     const app = device.start({
-      registry: { read: unreadable, write: unreadable },
+      registry: { read: unreadable, write: unreadable, withLock: (operation) => operation() },
     });
 
     await expect(app.handleProfileErased('account-a')).rejects.toThrow('unreadable');

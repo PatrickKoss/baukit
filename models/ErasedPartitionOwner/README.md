@@ -21,6 +21,7 @@ registry until the partition closes or the app starts again.
 | `Close`, `Judge`, `Due` | `recordClosedRefusals` at every transition, and `recordPartitionUse` for the partition that opens |
 | `Matches` | `isErased`, `isOtherSession` and `isOwnConfirmation` |
 | `Renew` | the identity provider issues another token of a session, with the same `sid` |
+| `RefuseRenewal` | `refresh` of `baukit-auth` after an erasure answers `profile_erased` from `baukit_auth_erased_sessions`, and `SessionRecord.erasedProfile` of `@baukit/auth-web` names the last token of the browser |
 | `IsFenced` | `REJECTED_SESSION_SQL` in `rust/crates/baukit-erasure/src/postgres/mod.rs`: a sign-in that is not newer than the erasure is refused |
 
 A second tab confirms only while no report waits. Its other steps are those of the first.
@@ -54,6 +55,7 @@ accounts are left out, because an entry with another owner digest never matches.
 | `ErasedPartitionOwner_no_time_current.cfg` | violation of `KeepsLiveProfile`: every partition of the account is erased, whatever the token |
 | `ErasedPartitionOwner_memory_report_current.cfg` | violation of `ErasesReportedProfile`: the report is only in memory and the app ends |
 | `ErasedPartitionOwner_queued_report_current.cfg` | violation of `ErasesReportedProfile`: the report waits for the running transition, and the app ends first |
+| `ErasedPartitionOwner_unnamed_erasure_current.cfg` | violation of `ErasesAfterRestart`: the refused renewal says only that the session ended, so the app sees a sign-out |
 | `ErasedPartitionOwner_older_memory_current.cfg` | violation of `ErasesAfterRestart`: the app's memory replaces a confirmation of the same second that another tab stored |
 
 Each config has two sign-ins, four tokens and three seconds.
@@ -90,6 +92,8 @@ Of these only `Restart` and the steps of the test's server run no production cod
 | `report_survives_cut_off_transition.ndjson` | accepted | the app ends while a transition runs, and the next start erases the partition |
 | `report_waits_for_transition_rejected_at_8.ndjson` | rejected at 8 | a report that is stored only after the running transition |
 | `report_erases_newer_confirm_rejected_at_11.ndjson` | rejected at 11 | a waiting report without the comparison of `tokenIssuedAt` |
+
+A refused renewal has no event. The registry sees only the refusal of the last token that follows it.
 
 ## The case that stays open
 

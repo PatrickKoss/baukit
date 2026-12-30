@@ -43,10 +43,22 @@ describe('scoped persistence registry', () => {
     await expect(resolveScopedStore({ ...base, subject: 'account-f' })).resolves.toEqual(accountF);
   });
 
+  it.each(['{truncated', '7', JSON.stringify({ version: 1, namespaces: 'invalid' })])(
+    'tells a damaged registry apart: %s',
+    async (serialized) => {
+      await expect(
+        resolveScopedStore({
+          namespace: 'example',
+          subject: 'account-e',
+          registry: new InMemoryScopedPersistenceRegistryStore(serialized),
+          digest,
+        }),
+      ).rejects.toMatchObject({ code: 'persistence_registry_damaged' });
+    },
+  );
+
   it.each([
-    '{truncated',
     JSON.stringify({ version: 2, namespaces: [] }),
-    JSON.stringify({ version: 1, namespaces: 'invalid' }),
     JSON.stringify({
       version: 1,
       namespaces: [
@@ -81,7 +93,7 @@ describe('scoped persistence registry', () => {
         },
       ],
     }),
-  ])('fails closed for corrupt registry metadata', async (serialized) => {
+  ])('fails closed for conflicting registry metadata', async (serialized) => {
     await expect(
       resolveScopedStore({
         namespace: 'example',
@@ -550,7 +562,7 @@ describe('scoped persistence lifecycle', () => {
         subject: 'account-e',
         registry: new InMemoryScopedPersistenceRegistryStore('{truncated'),
       }),
-    ).rejects.toMatchObject({ code: 'persistence_identity_mismatch' });
+    ).rejects.toMatchObject({ code: 'persistence_registry_damaged' });
   });
 
   it('accepts a product resolver without weakening lifecycle ordering', async () => {

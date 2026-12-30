@@ -34,6 +34,11 @@ export class PartitionErasures {
     return [...this.failures.values()];
   }
 
+  /** The profile whose deletion failed with `cause`. */
+  public subjectOf(cause: unknown): string | undefined {
+    return this.failed.find(({ error }) => error === cause)?.subject;
+  }
+
   public outcomeOf(subject: string): ErasedProfileOutcome | undefined {
     return this.outcomes.get(subject);
   }
