@@ -9,6 +9,8 @@ catalog:
 
 overrides:
   '@react-native/metro-config': 0.86.3
+  'eslint-plugin-jsx-a11y>eslint:peer': '10'
+  'eslint-plugin-react-native-a11y>eslint:peer': '10'
   expo-constants: 'catalog:'
   cross-spawn@7: 7.1.2
   glob@13: 14.0.7
@@ -26,7 +28,3 @@ overrides:
   ws@8: 8.23.1
   react-dom: 19.2.3
 {{ context.baukit_pnpm_overrides }}
-peerDependencyRules:
-  allowedVersions:
-    'eslint-plugin-jsx-a11y>eslint': '10'
-    'eslint-plugin-react-native-a11y>eslint': '10'
