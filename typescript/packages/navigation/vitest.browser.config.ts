@@ -1,6 +1,7 @@
 import { playwright } from '@vitest/browser-playwright';
 import { defineConfig, type Plugin } from 'vitest/config';
 
+import { CHROMIUM_LAUNCH_ARGS } from '../../vitest.browsers.js';
 import { gateReports } from '../../vitest.gate-reports.js';
 
 const WEB_FIRST = [
@@ -66,20 +67,6 @@ const appPages: Plugin = {
     middlewares.stack.unshift(...middlewares.stack.splice(-1));
   },
 };
-
-const CHROMIUM_LAUNCH_ARGS = [
-  '--disable-dev-shm-usage',
-  '--disable-gpu',
-  '--disable-background-networking',
-  '--disable-background-timer-throttling',
-  '--disable-renderer-backgrounding',
-  '--disable-component-update',
-  '--disable-extensions',
-  '--disable-sync',
-  '--metrics-recording-only',
-  '--no-first-run',
-  '--js-flags=--max-old-space-size=512',
-];
 
 export default defineConfig({
   plugins: [appPages],
