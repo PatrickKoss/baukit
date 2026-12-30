@@ -14,7 +14,7 @@ pub struct EgressCall {
     pub name: Option<String>,
 }
 
-/// Every constructor call of [`EGRESS_CLIENTS`] outside `#[cfg(test)]` items.
+/// Every constructor call of a `baukit-egress` client outside `#[cfg(test)]` items.
 ///
 /// # Errors
 ///
