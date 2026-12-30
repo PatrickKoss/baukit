@@ -134,6 +134,61 @@ fn doctor_rejects_module_path_mcp_routers_that_are_unmounted_or_unlimited() -> a
     Ok(())
 }
 
+/// Moves the composition into the API binary, with the MCP router in a module below `src/bin/`.
+fn compose_in_binary(product: &Product, declaration: &str, merge: &str) -> anyhow::Result<()> {
+    let compose = product
+        .compose
+        .replace("use crate::", "use mount_mcp_bin::")
+        .replace("crate::", "mount_mcp_bin::")
+        .replace(MOUNT, "let mcp_app = wiring::router(")
+        .replace(MERGE, merge);
+    fs::write(
+        product.src.join("bin/api.rs"),
+        format!("{compose}\n{declaration}\nmod wiring;\n"),
+    )?;
+    fs::write(product.src.join("compose.rs"), "")?;
+    fs::remove_file(product.src.join("wiring.rs"))?;
+    Ok(())
+}
+
+#[test]
+fn doctor_follows_an_mcp_router_in_a_module_of_a_binary() -> anyhow::Result<()> {
+    let limited = "let api = api.merge(rate_limited(guard(mcp_app), limits.as_ref()));";
+    for (declaration, file) in [
+        ("", "bin/wiring.rs"),
+        ("#[path = \"api/wiring.rs\"]", "bin/api/wiring.rs"),
+    ] {
+        let product = product()?;
+        let place = product.src.join(file);
+        fs::create_dir_all(place.with_file_name(""))?;
+        fs::write(place, WRAPPER)?;
+        compose_in_binary(&product, declaration, limited)?;
+        doctor(root(&product.src)).with_context(|| format!("{file} was not followed"))?;
+    }
+    for (declaration, merge) in [
+        ("", limited),
+        (
+            "#[path = \"api/wiring.rs\"]",
+            "let api = api.merge(guard(mcp_app));",
+        ),
+        ("#[path = \"api/wiring.rs\"]", "let api = api;"),
+    ] {
+        let product = product()?;
+        fs::create_dir_all(product.src.join("bin/api"))?;
+        fs::write(product.src.join("bin/api/wiring.rs"), WRAPPER)?;
+        compose_in_binary(&product, declaration, merge)?;
+        let error = doctor(root(&product.src))
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
+        assert!(
+            error.contains("router merge"),
+            "{declaration} {merge}: {error}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn doctor_follows_use_items_to_the_mcp_router_and_the_rate_limiter() -> anyhow::Result<()> {
     let product = product()?;
