@@ -2,8 +2,10 @@ import json
 import os
 import plistlib
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -11,6 +13,7 @@ from process_runner import run_process, start_process
 from test_android_qa import TEMPLATES, render
 
 MAKE_TIMEOUT_SECONDS = 60
+HANG_SECONDS = 60
 SYSTEM_TOOLS = (
     *("awk", "bash", "cat", "cut", "dirname", "env", "grep", "head", "make", "mkdir", "python3"),
     *("rm", "sh", "sleep", "tail", "touch", "tr"),
@@ -21,6 +24,13 @@ RUNTIMES = """\
 == Runtimes ==
 iOS 27.2 (27.2 - 25B5) - com.apple.CoreSimulator.SimRuntime.iOS-27-2
 """
+
+
+def is_running(pid):
+    try:
+        return "\nState:\tZ" not in Path(f"/proc/{pid}/status").read_text()
+    except FileNotFoundError:
+        return False
 
 
 def device_type(name):
@@ -276,13 +286,14 @@ esac""",
         self.assertEqual(self.created(), [])
 
 
-class IosCrashTests(IosQaTests):
+class IosMaestroTests(IosQaTests):
     def setUp(self):
         super().setUp()
         self.environment["PATH"] = f"{self.tools}:{os.environ['PATH']}"
         for name in (
             "run-maestro.sh",
             "ios-app-crashes.py",
+            "maestro-dead-driver.py",
             "maestro-left-out.py",
             "maestro-tags.py",
             "maestro-waits.py",
@@ -299,6 +310,8 @@ class IosCrashTests(IosQaTests):
         self.environment["BAUKIT_QA_IOS_CRASH_REPORT_SECONDS"] = "0"
         self.environment["BAUKIT_QA_POLL_SECONDS"] = "0"
 
+
+class IosCrashTests(IosMaestroTests):
     def run_flows(self, *, bundle="dev.baukit.test", udid="QA-UDID", maestro_status=0):
         header = json.dumps({"app_name": "test", "bug_type": "309", "bundleID": bundle})
         body = json.dumps({"procPath": f"/CoreSimulator/Devices/{udid}/data/test.app/test"})
@@ -347,6 +360,134 @@ class IosCrashTests(IosQaTests):
 
     def test_the_caller_can_set_the_time_for_the_driver(self):
         self.assertEqual(self.driver_seconds(MAESTRO_DRIVER_STARTUP_TIMEOUT="200000"), 200)
+
+
+class IosDeadDriverTests(IosMaestroTests):
+    """A stand-in for Maestro reads what each run does from $HOME/runs, one directory per run."""
+
+    LAUNCH = 'maestro.cli.runner.MaestroCommandRunner.invoke: Launch app "${APP_ID}"'
+    SETUP = "maestro.cli.runner.MaestroCommandRunner.invoke: Define variables"
+    REFUSED = "Caused by: java.net.ConnectException: Connection refused (connect failed)"
+    TIMED_OUT = "Caused by: java.net.SocketTimeoutException: timeout"
+    DRIVER_ERROR = "<unknown>:0: error: -[driver testHttpServer] : Failed to terminate test:44559"
+    UNCAUGHT = 'Exception in thread "main" ios.IOSDeviceErrors$Unreachable: terminateApp'
+    MAESTRO = """
+case "$*" in *--version*) echo 2.14.0; exit 0 ;; esac
+echo run >> "$EVENTS"
+run="$(wc -l < "$EVENTS" | tr -d ' ')"
+output="$(sed -E 's/.*--debug-output ([^ ]+).*/\\1/' <<< "$*")"
+source "$HOME/runs/$run"
+"""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "runs").mkdir()
+        self.runs = 0
+        self.tool("maestro", self.MAESTRO)
+
+    def add_run(self, *log, status=1, after="", session=True):
+        self.runs += 1
+        script = self.root / "runs" / str(self.runs)
+        logs = self.root / f"logs-{self.runs}"
+        logs.mkdir()
+        (logs / "maestro.log").write_text("\n".join(log) + "\n")
+        (logs / "xctest_runner_1.log").write_text(f"t = 1s Terminate test\n{self.DRIVER_ERROR}\n")
+        target = f"$output/.maestro/tests/2026-12-27_08213{self.runs}"
+        copy = f'mkdir -p "{target}"; cp "{logs}"/* "{target}"\n' if session else ""
+        script.write_text(f"{copy}{after}\nexit {status}\n")
+
+    def death(self, request, *steps, cause=REFUSED):
+        lost = f"[ERROR] Transport unreachable while processing {request}, latching"
+        return (f"{self.SETUP} RUNNING", f"{self.SETUP} COMPLETED", *steps, lost, cause)
+
+    def run_flows(self):
+        result = self.run_script("run-maestro.sh", "ios")
+        return result, len(self.events.read_text().splitlines())
+
+    def test_a_driver_that_died_before_the_app_launched_gets_one_more_run(self):
+        self.add_run(*self.death("terminateApp", f"{self.LAUNCH} RUNNING"))
+        self.add_run(status=0)
+
+        result, runs = self.run_flows()
+
+        self.assertEqual((result.returncode, runs), (0, 2), result.stderr)
+        self.assertIn("iOS driver died during terminateApp", result.stderr)
+        self.assertIn(self.DRIVER_ERROR, result.stderr)
+        self.assertIn("REPEATING it once", result.stderr)
+        kept = list((self.mobile / "maestro-debug-ios").glob("maestro-output*.dead-driver"))
+        self.assertEqual(len(kept), 1)
+
+    def test_a_driver_that_dies_twice_fails_the_flow(self):
+        for _ in range(3):
+            self.add_run(*self.death("setPermissions", f"{self.LAUNCH} RUNNING"))
+
+        result, runs = self.run_flows()
+
+        self.assertEqual((result.returncode, runs), (1, 2), result.stderr)
+        self.assertIn("lost its driver again", result.stderr)
+
+    def test_a_flow_that_may_have_changed_something_is_not_repeated(self):
+        launch = f"{self.LAUNCH} RUNNING"
+        for name, log in (
+            ("a step ended", self.death("terminateApp", launch, f"{self.LAUNCH} COMPLETED")),
+            ("the app may run", self.death("deviceInfo", launch)),
+            ("no proof", self.death("terminateApp", launch, cause=self.TIMED_OUT)),
+        ):
+            with self.subTest(name):
+                self.events.write_text("")
+                self.runs = 0
+                shutil.rmtree(self.mobile / "maestro-debug-ios", ignore_errors=True)
+                shutil.rmtree(self.root / "logs-1", ignore_errors=True)
+                self.add_run(*log)
+                result, runs = self.run_flows()
+                self.assertEqual((result.returncode, runs), (1, 1), result.stderr)
+                self.assertIn("is not repeated", result.stderr)
+
+    def test_the_log_of_an_earlier_run_is_not_read_as_a_dead_driver(self):
+        earlier = self.mobile / "maestro-debug-ios/.maestro/tests/2026-12-27_082100"
+        earlier.mkdir(parents=True)
+        (earlier / "maestro.log").write_text("\n".join(self.death("terminateApp")))
+        self.add_run(status=7, session=False)
+
+        result, runs = self.run_flows()
+
+        self.assertEqual((result.returncode, runs), (7, 1), result.stderr)
+
+    def test_a_crash_of_the_app_fails_the_run_after_a_passed_repeat(self):
+        header = json.dumps({"app_name": "test", "bug_type": "309", "bundleID": "dev.baukit.test"})
+        body = json.dumps({"procPath": "/CoreSimulator/Devices/QA-UDID/data/test.app/test"})
+        (self.root / "crash").write_text(f"{header}\n{body}\n")
+        self.add_run(
+            *self.death("terminateApp", f"{self.LAUNCH} RUNNING"),
+            after=f'cp "$HOME/crash" "{self.reports}/during.ips"',
+        )
+        self.add_run(status=0)
+
+        result, runs = self.run_flows()
+
+        self.assertEqual((result.returncode, runs), (1, 2), result.stderr)
+        self.assertIn("qa: dev.baukit.test crashed during the run", result.stderr)
+
+    def test_a_maestro_that_fails_without_an_exit_is_stopped_and_later_flows_run(self):
+        (self.mobile / ".maestro/later.yaml").write_text("appId: ${APP_ID}\n---\n- launchApp\n")
+        self.add_run(after=f"echo '{self.UNCAUGHT}' >&2; sleep {HANG_SECONDS}")
+        self.add_run(status=0)
+
+        started = time.monotonic()
+        result, runs = self.run_flows()
+
+        self.assertLess(time.monotonic() - started, HANG_SECONDS)
+        self.assertEqual((result.returncode, runs), (1, 2), result.stderr)
+        self.assertIn("did not exit; stopped it", result.stderr)
+
+    def test_a_process_that_a_failed_maestro_leaves_behind_is_stopped(self):
+        self.add_run(after=f'sleep {HANG_SECONDS} > /dev/null 2>&1 & echo $! > "$HOME/leftover"')
+
+        self.run_flows()
+
+        leftover = int((self.root / "leftover").read_text())
+        self.addCleanup(lambda: is_running(leftover) and os.kill(leftover, signal.SIGKILL))
+        self.assertFalse(is_running(leftover))
 
 
 class IosEnvironmentTests(IosQaTests):
