@@ -51,7 +51,9 @@ The local clusters live on and keep the sync.
 debugging and for measuring while a known blocker is open; a run with it is not a passing gate. If the
 platform does not converge, the runner prints every Kustomization and HelmRelease that is not Ready
 with its condition message, and every Pending pod with the scheduler's message. The node has the
-memory of a hosted CI runner, and as there, four suites run at once.
+memory of a hosted CI runner, and as there, four suites run at once. The overlay therefore sets
+`preemptionPolicy: Never` on `platform-standard`: a pod that finds no room waits until another suite ends,
+and evicts no database of a suite that is still running.
 
 `overlay/` holds the GitRepository and one Flux Kustomization per base. It composes every base except
 `hcloud` and `posthog`, plus:
