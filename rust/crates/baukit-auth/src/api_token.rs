@@ -434,8 +434,9 @@ pub trait ApiTokenStore: Send + Sync + 'static {
 
     /// Records that a token authenticated a request at `used_at`.
     ///
-    /// Concurrent requests may call this out of order. An adapter should keep
-    /// the latest instant rather than the last write.
+    /// Concurrent requests may call this out of order. An adapter never replaces
+    /// a later instant with an earlier one. It may skip the update while a
+    /// transaction holds the row.
     fn touch_last_used(
         &self,
         token_id: Uuid,
