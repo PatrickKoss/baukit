@@ -57,7 +57,7 @@ export interface SignInClient {
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;
   /**
    * Tells once about each distinct failure that the client hides behind its retries and that neither the
-   * network nor a sign-out explains. The error holds no message of the provider. The web build has none.
+   * network nor a sign-out explains. The error holds no message of the provider.
    */
   readonly subscribeFailure?: (listener: (failure: Error) => void) => () => void;
   /**
