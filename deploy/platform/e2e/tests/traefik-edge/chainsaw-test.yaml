@@ -382,7 +382,7 @@ spec:
               done
               # Both clients run at once, so Docker cannot hand the second one the address the first released.
               clients="$NAMESPACE-client-a $NAMESPACE-client-b"
-              trap 'docker rm -f $clients >/dev/null 2>&1 || true' EXIT
+              trap 'docker rm --force --volumes $clients >/dev/null 2>&1 || true' EXIT
               for client in $clients; do
                 docker run -d --rm --name "$client" --network "$network" --entrypoint sleep localhost/baukit-e2e/echo:local 170 >/dev/null
               done

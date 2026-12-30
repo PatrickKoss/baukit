@@ -23,14 +23,14 @@ list_containers() {
 stop_containers() {
   local -a ids
   list_containers || return 1
-  ((${#ids[@]} == 0)) || run_docker rm --force "${ids[@]}" >/dev/null || true
+  ((${#ids[@]} == 0)) || run_docker rm --force --volumes "${ids[@]}" >/dev/null || true
   list_containers || return 1
   ((${#ids[@]} == 0)) || { echo "Emulator containers still run: ${ids[*]}" >&2; return 1; }
   rm -f "$containers"
 }
 
 if [[ -n "$containers" && -e "$containers" ]] && ! stop_containers; then
-  echo "Stop them with: docker rm --force \$(docker ps -aq --filter" \
+  echo "Stop them with: docker rm --force --volumes \$(docker ps -aq --filter" \
     "label=baukit.emulator-session=${containers##*/})" >&2
   exit 1
 fi

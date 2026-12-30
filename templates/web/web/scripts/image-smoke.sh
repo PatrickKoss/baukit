@@ -31,7 +31,7 @@ cleanup() {
     trap '' HUP INT TERM
     if [ -f "$work/containers" ]; then
         while read -r container; do
-            in_own_session docker rm -f "$container" >/dev/null 2>&1 || true
+            in_own_session docker rm --force --volumes "$container" >/dev/null 2>&1 || true
         done <"$work/containers"
     fi
     in_own_session docker image rm -f "$tag" >/dev/null 2>&1 || true

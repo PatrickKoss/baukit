@@ -233,7 +233,7 @@ class Collector:
         finally:
             if not self.binary:
                 process_runner.run_process(
-                    ["docker", "rm", "--force", self.name], capture_output=True
+                    ["docker", "rm", "--force", "--volumes", self.name], capture_output=True
                 )
 
     def wait_until_ready(self, process: subprocess.Popen, log: Path) -> None:
