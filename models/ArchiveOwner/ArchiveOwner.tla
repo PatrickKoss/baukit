@@ -102,6 +102,7 @@ Plans(d) ==
 (* One claim. *)
 
 \* The run is over long before the wait is.
+\* trace: not observed (the end of a run writes nothing. Silent, only before the next Start of the original)
 RunEnded ==
     /\ wait = "run"
     /\ Resting
@@ -189,10 +190,11 @@ Record(d) ==
     /\ Goto(d, "mark")
     /\ UNCHANGED <<copied, wait, stopped, store, made, plan, fresh, faults>>
 
-\* The marker is there before the first claim goes.
+\* The marker is there before the first claim goes. A put of it that fails, or whose answer gets lost, keeps
+\* the claims for now.
 Mark(d) ==
     /\ pc[d] = "mark"
-    /\ marker' = TRUE
+    /\ marker' \in {marker, TRUE}
     /\ Goto(d, "forget")
     /\ UNCHANGED <<row, copied, wait, stopped, claims, object, flying, made, plan, fresh, faults>>
 
@@ -201,11 +203,19 @@ Mark(d) ==
 Forget(d) ==
     LET k == row[d].forgotten + 1 IN
     /\ pc[d] = "forget"
+    /\ marker
     /\ k < row[d].number
     /\ <<k, claims[k]>> \notin flying
     /\ claims' = [claims EXCEPT ![k] = None]
-    /\ row' = [row EXCEPT ![d].forgotten = k]
-    /\ UNCHANGED <<copied, wait, stopped, marker, object, flying, made, run, faults>>
+    /\ Goto(d, "forgotten")
+    /\ UNCHANGED <<row, copied, wait, stopped, marker, object, flying, made, plan, fresh, faults>>
+
+\* A transaction of its own. A run that stops before it, or a copy from before it, deletes the claim again.
+Forgotten(d) ==
+    /\ pc[d] = "forgotten"
+    /\ row' = [row EXCEPT ![d].forgotten = @ + 1]
+    /\ Goto(d, "forget")
+    /\ UNCHANGED <<copied, wait, stopped, store, made, plan, fresh, faults>>
 
 Claimed(d) ==
     /\ pc[d] = "forget"
@@ -236,6 +246,7 @@ Delete(d) ==
     /\ row' = [row EXCEPT ![d].segment = "gone"]
     /\ Finish(d)
 
+\* trace: not observed (the claim at the start of a run protects nothing. Silent, before the next step)
 Nothing(d) ==
     /\ pc[d] = "act"
     /\ plan[d] = "nothing"
@@ -250,6 +261,7 @@ Crash(d) ==
     /\ UNCHANGED <<row, copied, wait, stopped, store, made, plan, fresh>>
 
 \* The next daily run tries again.
+\* trace: not observed (the next Start or GiveUp of the database implies it. Silent, only before them)
 Retry(d) ==
     /\ pc[d] = "refused"
     /\ Exists(d)
@@ -273,6 +285,7 @@ Next ==
         \/ Record(d)
         \/ Mark(d)
         \/ Forget(d)
+        \/ Forgotten(d)
         \/ Claimed(d)
         \/ Commit(d)
         \/ Delete(d)
