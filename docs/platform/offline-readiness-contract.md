@@ -136,6 +136,10 @@ Represent required parent/child writes as a dependency group, or stage the paren
 
 Repair and discard are explicit product-owned actions. The product defines edit routes, safe deletion scope, cascade rules, authorization, and copy; Baukit does not invent repair semantics or a universal sync engine.
 
+A write that is one request on its own needs no dependency group. `@baukit/sync-client/requests` owns the
+outbox of such requests. Requests that depend on each other share a lane, and a refused one holds those
+behind it until the user discards it. The outbox of synced rows stays with the product.
+
 ## 6. Shared primitives
 
 Baukit still does not standardize revisions, conflict algorithms, transport payloads, storage
@@ -151,7 +155,9 @@ underneath its own engine:
   `@baukit/sync-client/conformance` entry runs the shared failure and convergence cases against
   product callbacks without choosing the product's protocol. The
   `@baukit/sync-client/browser` entry supplies visibility, online-event, and timer wiring without
-  reading browser globals during module evaluation.
+  reading browser globals during module evaluation. The `@baukit/sync-client/requests` entry is a
+  complete outbox for single requests that are not synced rows. It owns their storage, order, keys and
+  repeats. Routes, bodies and the check whether a request was applied stay with the product.
 - `baukit-sync` on the server: `next_revision`, which bumps a per-owner counter inside the
   caller's transaction so an allocation rolls back with its row write, plus the syncable-table
   column convention (`id`, `owner_id`, `updated_at`, `deleted_at`, `revision`, and an
@@ -205,6 +211,9 @@ the product's stale-cursor error onto `SyncConformanceStaleCursor`, expose curso
 product safety hook and atomic reset, and let the fake server purge named fixture rows or reject one
 cursor-zero request. Products without finite retention omit these callbacks and keep the existing
 case set.
+
+A product that queues single requests also registers every case of `createRequestQueueConformanceTests`
+from `@baukit/sync-client/requests/conformance` against its own storage.
 
 Map the harness fixtures to product entities and payloads at the adapter boundary. Use the same
 wire codecs, outbox operations, transaction code, cursor store, and pending-state derivation as
