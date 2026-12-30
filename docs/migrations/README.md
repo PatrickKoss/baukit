@@ -358,6 +358,11 @@ Without the CLI of your old version, compare the new render with your own files 
 39. Backends: `baukit check` fails on a route that a `-bin` crate adds after the rate limiter inside a `.merge(..)`. Move
     `.route(`, `.nest(` and `.merge(` inside, as in `rate_limited(router.route(..), limits)`. `.layer(`,
     `.route_layer(` and `.with_state(` may stay behind it.
+40. Mobile apps: copy `run-maestro.sh` and the new `maestro-dead-driver.py` from `mobile/scripts/qa/`. They belong
+    together.
+    - Your own iOS flows that launch with `clearState: true` need `stopApp: false`. Step 55 of
+      [Upgrading 0.52.0 to 0.53.0](#upgrading-0520-to-0530) explains why.
+    - With a backend, copy `services.sh` from the same folder too. It finds the backend when `CARGO_TARGET_DIR` is set.
 
 ## Upgrading 0.52.0 to 0.53.0
 
