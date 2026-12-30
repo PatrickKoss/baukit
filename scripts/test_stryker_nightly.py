@@ -122,6 +122,23 @@ class ShardTest(Checkout):
             self.assertEqual(mutants.run_turbo_mutate(["done"], []), 0)
         self.assertFalse(self.summary.exists())
 
+    def test_turbo_continues_remaining_packages_when_one_package_fails(self) -> None:
+        recorded: list[list[str]] = []
+
+        @contextlib.contextmanager
+        def capture(command: list[str], *_: object, **__: object):
+            recorded.append(command)
+            yield object()
+
+        with (
+            mock.patch.object(mutants, "install_stryker"),
+            mock.patch.object(mutants, "running_process", capture),
+            mock.patch.object(mutants, "wait_until", return_value=1),
+        ):
+            self.assertEqual(mutants.run_turbo_mutate(["done", "slow"], []), 1)
+        self.assertEqual(len(recorded), 1)
+        self.assertIn("--continue", recorded[0])
+
 
 class SavedResultsTest(Checkout):
     """A fake Stryker keeps the results it finds and is cut off after one mutant of its own."""

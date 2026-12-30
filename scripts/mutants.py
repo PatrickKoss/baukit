@@ -1749,7 +1749,17 @@ def run_turbo_mutate(
         if again := prepare_saved_results(ROOT, package):
             print(f"ts mutants: {package} tests {again} survivors at module level again")
     filters = [f"--filter=./packages/{package}" for package in packages]
-    command = ["corepack", "pnpm", "exec", "turbo", "run", "mutate", "--concurrency=2", *filters]
+    command = [
+        "corepack",
+        "pnpm",
+        "exec",
+        "turbo",
+        "run",
+        "mutate",
+        "--concurrency=2",
+        "--continue",
+        *filters,
+    ]
     try:
         with running_process(
             [*command, "--", *stryker_args],
