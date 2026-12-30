@@ -102,10 +102,10 @@ file. To merge a changed file of your own, compare two renders as the
 25. Optional: backends that need to know who may use the product in which hub organization can use
     `baukit_suite::platform::member_copy` with the feature `member-copy`, see the
     [guide](../platform/member-copy.md). Copy `014_platform_member_copy.sql` into a forward migration, after those of
-    baukit-jobs and baukit-erasure. Register `MemberJobs` and `member_sweep()` in the worker, call `erase` in `ProductErasure::erase`, and share one rate limit
-    store between all processes. With `only_local_accounts`, call `read_person` after every sign-in that creates an
-    account. `baukit check` reports a product that has the tables but not the sweep. The alert
-    `BaukitMemberCopyBehind` comes with the shared rules.
+    baukit-jobs and baukit-erasure. Register `MemberJobs` and `member_sweep()` in the worker, call `erase` in
+    `ProductErasure::erase`, and share one rate limit store between all processes. With `only_local_accounts`, call
+    `read_person` after every sign-in that creates an account. `baukit check` reports a product that has the tables but
+    not the sweep. The alert `BaukitMemberCopyBehind` comes with the shared rules.
 
 ## Upgrading 0.53.0 to 0.54.0
 
