@@ -13,7 +13,7 @@ FUZZING_FAILED = 1
 RUN_TIMEOUT_SECONDS = 60
 FAKE_DOCKER = f"""#!/bin/sh
 echo "$*" >> "$FAKE_DOCKER_CALLS"
-case "$*" in *" exec "*) exit {FUZZING_FAILED} ;; esac
+case "$*" in *" --inside "*) exit {FUZZING_FAILED} ;; esac
 """
 FAKE_READINESS_AND_LOGIN = """#!/bin/sh
 cat > /dev/null
@@ -49,7 +49,10 @@ class StackCleanupTest(unittest.TestCase):
                     root / "cli" / "target" / "debug" / "baukit": "#!/bin/sh\n",
                 }
             )
-            (root / "scripts").mkdir()
+            (root / "scripts" / "schemathesis").mkdir(parents=True)
+            shutil.copy(
+                SCRIPT.with_name("schemathesis") / "seed.sql", root / "scripts/schemathesis"
+            )
             for helper in ("own-session.sh", "docker-retry.sh"):
                 shutil.copy(SCRIPT.with_name(helper), root / "scripts")
             script = shutil.copy(SCRIPT, root / "scripts")
@@ -60,9 +63,11 @@ class StackCleanupTest(unittest.TestCase):
                 "TMPDIR": directory,
             }
             run = run_process(["sh", str(script)], env=environment, capture_output=True, text=True)
-            started, fuzzed, removed = calls.read_text().splitlines()
+            started, migrated, seeded, fuzzed, removed = calls.read_text().splitlines()
         stack = started.partition(" up ")[0]
         self.assertEqual(run.returncode, FUZZING_FAILED, run.stderr)
+        self.assertTrue(migrated.startswith(f"{stack} exec --no-TTY fuzz "))
+        self.assertTrue(seeded.startswith(f"{stack} exec --no-TTY postgres psql "))
         self.assertTrue(fuzzed.startswith(f"{stack} exec "))
         self.assertEqual(removed, f"{stack} down --volumes --remove-orphans")
 
@@ -87,6 +92,9 @@ class FuzzRunsTest(unittest.TestCase):
                 "FAILING_CONFIG": failing_config,
             }
             root = SCRIPT.parent.parent
+            run_process(
+                ["sh", str(SCRIPT), "--migrate", str(programs)], env=environment, check=True
+            )
             run = run_process(
                 ["sh", str(SCRIPT), "--inside", str(root), directory, str(programs), directory],
                 env=environment,

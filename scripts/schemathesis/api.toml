@@ -1,6 +1,8 @@
 # PostgreSQL text cannot hold NUL, so refuse_nul answers 400 to a string that contains one.
+# JSON Schema counts 2.0 as an integer, but serde_json reads no Rust integer from it.
 [generation]
 allow-x00 = false
+allow-whole-floats = false
 
 [warnings]
 fail-on = true
@@ -13,6 +15,32 @@ pointer = "/purposes/*"
 from-operation = "GET /me/consents"
 pointer = "/policyVersion"
 
+[dictionaries.permission]
+from-operation = "GET /permissions"
+pointer = "/permissions/*/scope"
+
+[dictionaries.object-type]
+from-operation = "GET /permissions"
+pointer = "/permissions/*/within"
+
+[dictionaries.api-token]
+from-operation = "GET /api-tokens"
+pointer = "/*/id"
+
+[dictionaries.agent-grant]
+from-operation = "GET /agent-grants"
+pointer = "/*/id"
+
+[dictionaries.pending-action]
+from-operation = "GET /pending-actions"
+pointer = "/*/id"
+
+[dictionaries.period-start]
+values = ["2026-01-01T00:00:00Z"]
+
+[dictionaries.period-end]
+values = ["2026-02-01T00:00:00Z", "2026-04-03T00:00:00Z"]
+
 [[operations]]
 include-name = ["DELETE /me", "GET /me/erasures/{operationId}"]
 enabled = false
@@ -23,6 +51,43 @@ include-name = "PUT /me/consents/{purpose}"
 [operations.parameters]
 "path.purpose" = { dictionary = "consent-purpose", probability = 0.5 }
 "body.policyVersion" = { dictionary = "consent-policy-version", probability = 0.5 }
+
+[[operations]]
+include-name = "GET /me/activity"
+
+[operations.parameters]
+"query.from" = { dictionary = "period-start", probability = 0.8 }
+"query.to" = { dictionary = "period-end", probability = 0.8 }
+
+[[operations]]
+include-name = "GET /selectable/{type}"
+
+[operations.parameters]
+"path.type" = { dictionary = "object-type", probability = 0.8 }
+
+[[operations]]
+include-name = ["POST /api-tokens", "PATCH /agent-grants/{id}"]
+
+[operations.parameters]
+"body.permissions[*]" = { dictionary = "permission", probability = 0.8 }
+
+[[operations]]
+include-name = "DELETE /api-tokens/{id}"
+
+[operations.parameters]
+"path.id" = { dictionary = "api-token", probability = 0.8 }
+
+[[operations]]
+include-name = ["PATCH /agent-grants/{id}", "DELETE /agent-grants/{id}", "POST /agent-grants/{id}/reconnect"]
+
+[operations.parameters]
+"path.id" = { dictionary = "agent-grant", probability = 0.8 }
+
+[[operations]]
+include-name = ["POST /pending-actions/{id}/approve", "POST /pending-actions/{id}/reject"]
+
+[operations.parameters]
+"path.id" = { dictionary = "pending-action", probability = 0.8 }
 
 # Unreachable: every accepted event carries a signature of the identity hub.
 [[operations]]
