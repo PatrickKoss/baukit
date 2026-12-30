@@ -31,6 +31,9 @@
 {% endif %}{% if context.backend and context.auth_oidc %}- `make keycloak-theme-browser-test` installs Chromium in products without a web app, and its containers start with the administrator in `KEYCLOAK_ADMIN_USERNAME` and `KEYCLOAK_ADMIN_PASSWORD`.
 {% endif %}{% if context.backend and context.mobile %}- `mobile/scripts/qa/services.sh` finds the backend when `CARGO_TARGET_DIR` is set. Before, it stopped with `No such file or directory`.
 {% endif %}{% if context.mobile %}- On iOS, `run-maestro.sh` gives Maestro's driver 270 s to start instead of 120 s, because a slow Mac needs more. `MAESTRO_DRIVER_STARTUP_TIMEOUT` sets another limit.
+- `run-maestro.sh` stops a Maestro whose main thread died, fails the flow with exit code 1 and goes on with the next flow. Before, it waited until the stall limit.
+- When Maestro loses its iOS driver, `run-maestro.sh` prints the lost request, the driver's last lines and the load of the computer. It repeats the flow once, only when the log proves that the driver ended and that the flow had not launched the app. An app crash still fails the run. The new `mobile/scripts/qa/maestro-dead-driver.py` reads the log.
+- After a failed iOS flow, `run-maestro.sh` stops the processes that Maestro left running, such as `xcodebuild`.
 {% endif %}{% if context.quality_strict %}- The gate keeps its stored passes when only a test of the gate changes, such as `scripts/gate.test.py`. Before, such a change reran every step.
 {% endif %}
 
