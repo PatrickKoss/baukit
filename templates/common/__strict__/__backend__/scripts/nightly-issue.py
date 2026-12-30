@@ -17,6 +17,7 @@ from process_runner import run_process
 
 TITLE = "The nightly run is red"
 CRASH_TITLE = "Nightly fuzzing found a crash"
+BOT_AUTHORS = ("app/github-actions", "github-actions[bot]")
 PASSING = ("success", "skipped")
 
 
@@ -27,12 +28,27 @@ def gh(*arguments: str) -> str:
 
 def open_issue(title: str = TITLE) -> str | None:
     listed = gh(
-        *("issue", "list", "--state", "open", "--app", "github-actions"),
-        *("--limit", "100", "--json", "number,title"),
+        "issue",
+        "list",
+        "--state",
+        "open",
+        "--search",
+        f'"{title}" in:title',
+        "--limit",
+        "100",
+        "--json",
+        "number,title,author",
     )
-    return next(
-        (str(issue["number"]) for issue in json.loads(listed) if issue["title"] == title), None
-    )
+    matches = [
+        issue
+        for issue in json.loads(listed)
+        if issue["title"] == title
+        and (issue.get("author") or {}).get("login") in BOT_AUTHORS
+    ]
+    if not matches:
+        return None
+    oldest = min(matches, key=lambda issue: int(issue["number"]))
+    return str(oldest["number"])
 
 
 def crash_artifacts(repo: str, run_id: str, prefix: str) -> list[str]:

@@ -26,11 +26,31 @@ if sys.argv[1] == "api":
 command, arguments = sys.argv[2], sys.argv[3:]
 options = dict(zip(arguments, arguments[1:]))
 if command == "list":
-    found = [i for i in issues if i["state"] == options["--state"] and i["app"] == options["--app"]]
-    print(json.dumps([{"number": i["number"], "title": i["title"]} for i in found]))
+    if "--app" in options:
+        print("[]")
+        sys.exit(0)
+    search = options.get("--search", "")
+    query = search.split('"')[1] if '"' in search else ""
+    found = [
+        i
+        for i in issues
+        if i["state"] == options["--state"] and (not query or query in i["title"])
+    ]
+    print(
+        json.dumps(
+            [
+                {
+                    "number": i["number"],
+                    "title": i["title"],
+                    "author": {"login": i["author"], "is_bot": i["author"] == "app/github-actions"},
+                }
+                for i in found
+            ]
+        )
+    )
 elif command == "create":
     new = {"number": len(issues) + 1, "title": options["--title"], "texts": [options["--body"]]}
-    issues.append({**new, "state": "open", "app": "github-actions"})
+    issues.append({**new, "state": "open", "author": "app/github-actions"})
 else:
     issue = next(i for i in issues if str(i["number"]) == arguments[0])
     issue["texts"].append(options["--body" if command == "comment" else "--comment"])
@@ -116,12 +136,23 @@ class NightlyIssueTest(unittest.TestCase):
         self.assertEqual(self.issues(), [])
 
     def test_an_issue_of_somebody_else_with_the_title_stays_untouched(self) -> None:
-        foreign = {"number": 1, "title": TITLE, "state": "open", "app": "", "texts": []}
+        foreign = {"number": 1, "title": TITLE, "state": "open", "author": "alice", "texts": []}
         self.state.write_text(json.dumps([foreign]))
         self.run_night(proofs="success")
         self.run_night(proofs="failure")
         self.assertEqual(self.issues()[0], foreign)
         self.assertEqual(len(self.issues()), 2)
+
+    def test_updates_oldest_open_bot_issue_without_using_broken_app_filter(self) -> None:
+        existing = [
+            {"number": 122, "title": TITLE, "state": "open", "author": "app/github-actions", "texts": ["second"]},
+            {"number": 119, "title": TITLE, "state": "open", "author": "app/github-actions", "texts": ["first"]},
+        ]
+        self.state.write_text(json.dumps(existing))
+        self.run_night(proofs="failure")
+        self.assertEqual(len(self.issues()), 2)
+        self.assertEqual(len(self.issues()[1]["texts"]), 2)
+        self.assertIn("- `proofs`: failure", self.issues()[1]["texts"][1])
 
     def test_a_job_with_its_own_issue_opens_no_second_one(self) -> None:
         self.run_night(*OWN_ISSUE, fuzz="failure", targets="success", report_crash="success")
