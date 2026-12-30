@@ -8,8 +8,9 @@ All notable changes to `baukit-audit` are documented here.
 
 ### Breaking
 
-- `ActivityEntry` and `NewActivity` have the field `decision: Option<ActivityDecision>`, recording the owner's answer to an agent that had to ask first. Activity events are now version 3, and `0003_baukit_activity_decisions.sql` adds the column.
+- `ActivityEntry` and `NewActivity` have the field `decision: Option<ActivityDecision>`, recording the owner's answer to an agent that had to ask first. `0003_baukit_activity_decisions.sql` adds the column.
 - `AuditAction::ApiTokenCreated` and `ChangedClientGrant` have the field `ask_first`.
+- Breaking: the audit event format is version 3 (`EVENT_VERSION`), because created tokens and changed client grants record `ask_first`. Entries of versions 1 and 2 still verify. A reader of 0.53.0 does not know the field.
 
 ### Added
 
