@@ -169,7 +169,10 @@ echo "ran $suite"
         for suite in packages_with_browser_tests():
             self.assertTrue((self.log_dir / "counts" / f"ts-browser-{suite}.xml").is_file())
             self.assertIn(f"ran {suite}", result.stdout)
-        self.assertEqual(counts_file.read_text(encoding="utf-8").strip(), f"checked {2 * len(packages_with_browser_tests())} tests")
+        self.assertEqual(
+            counts_file.read_text(encoding="utf-8").strip(),
+            f"checked {2 * len(packages_with_browser_tests())} tests",
+        )
         self.assertEqual(list(self.tmp_dir.iterdir()), [])
 
     def test_installs_browsers_when_missing_and_propagates_suite_failure(self) -> None:
