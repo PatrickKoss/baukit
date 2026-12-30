@@ -345,6 +345,24 @@ Without the CLI of your old version, compare the new render with your own files 
     `SessionWait` in place of the `Stack` until the first session restore is over. A direct link then no longer mounts
     the start tab behind the page. A Jest test that renders the root layout on the web needs `initializeI18n` first,
     and a signed-out link reports `/sign-in` as its path.
+37. Phone apps with sign-in: report the failures that the sign-in client hides behind its retries.
+    - Copy `mobile/src/sign-in-failure.test.ts`, add `subscribeFailure` to `SignInClient` in `mobile/src/sign-in/port.ts`
+      and the call of `authClient.subscribeFailure` to `mobile/src/api.ts`. Telemetry then gets each distinct failure
+      once, such as `TypeError` or `OidcError invalid_token_response`, with the component `SignIn`.
+    - If you wrap the client yourself, pass `subscribeFailure` through.
+    - Copy `mobile/scripts/sign-in-config.test.mjs` and `mobile/scripts/variant-environment.test.mjs`, and drop your own
+      placeholders for required addresses from them.
+38. Web apps: copy `web/e2e/tests/svg-text-contrast.ts` and `web/e2e/tests/qa-svg-contrast.spec.ts`. The scan no longer
+    reports text as cut off when a measured point lies on the edge of the SVG, or when the SVG starts at half a pixel
+    in WebKit. Drop a workaround of your own, such as a taller SVG.
+39. Backends: `baukit check` fails on a route that a `-bin` crate adds after the rate limiter inside a `.merge(..)`. Move
+    `.route(`, `.nest(` and `.merge(` inside, as in `rate_limited(router.route(..), limits)`. `.layer(`,
+    `.route_layer(` and `.with_state(` may stay behind it.
+40. Mobile apps: copy `run-maestro.sh` and the new `maestro-dead-driver.py` from `mobile/scripts/qa/`. They belong
+    together.
+    - Your own iOS flows that launch with `clearState: true` need `stopApp: false`. Step 55 of
+      [Upgrading 0.52.0 to 0.53.0](#upgrading-0520-to-0530) explains why.
+    - With a backend, copy `services.sh` from the same folder too. It finds the backend when `CARGO_TARGET_DIR` is set.
 
 ## Upgrading 0.52.0 to 0.53.0
 
@@ -962,7 +980,9 @@ Without the CLI of your old version, compare the new render with your own files 
       for a session that has already expired.
     - With a web build of the mobile app, copy `mobile/src/sign-in/browser-client.ts`.
     - Clerk products with a mobile app: copy `mobile/src/sign-in/production.test.tsx`. The adapter reads
-      `signedInSessions` of Clerk's client now, and the old test double has none.
+      `signedInSessions` of Clerk's client now, and the old test double has none. If you wrote your own stand-in for
+      `@clerk/expo`, add `signedInSessions: []` to the `client` that `getClerkInstance()` returns. Without it, the
+      adapter treats each later load as failed, so a test in which the first load fails never signs in.
     - `expiresAt` of a Clerk or WorkOS session is now a time of the device clock. For the time of the server, read
       `tokenTiming(token).expiresAt`.
     - A test that expects a renewal at once needs an `issuedAt` at least 10 seconds in the past.

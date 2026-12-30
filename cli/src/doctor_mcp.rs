@@ -2,10 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::{
-    Manifest, doctor_layout, identity,
-    rust_paths::{Imports, limiting_wrapper},
-};
+use crate::{Manifest, doctor_layout, identity, rate_limiters::Limiters, rust_paths::Imports};
 
 fn source(
     root: &Path,
@@ -52,43 +49,33 @@ mod merges;
 mod modules;
 
 use merges::{merged, passed_as_argument, passed_to_merging_function};
+use modules::{Caller, Module};
 
 const MERGE: &str = ".merge(";
-/// Rewrites `.merge(w(x, ..))` for each IP-limiting wrapper `w` (see [`limiting_wrapper`]) to
-/// `.merge(x)` so the merge checks see the router, also when `x` is a call.
+/// Rewrites each `.merge(w(x, ..))` that puts routers behind a rate limiter `w` (see
+/// [`Limiters::limited`]) to one `.merge(x)` per router, so the merge checks see the routers, also
+/// when `x` is a call.
 fn unwrap_limited_merges(code: &str, imports: &Imports) -> String {
+    let limiters = Limiters::of_file(code, imports);
     let mut output = String::with_capacity(code.len());
     let mut rest = code;
-    while let Some(start) = rest.find(MERGE) {
-        let (before, merge) = rest.split_at(start);
+    while let Some((before, call)) = rest.split_once(MERGE) {
         output.push_str(before);
-        let call = &merge[MERGE.len()..];
-        let Some(wrapper) = limiting_wrapper(call, imports) else {
+        let merged = block(call, '(', ')').and_then(|argument| {
+            let after = call.get(argument.len() + 1..)?;
+            Some((limiters.limited(argument)?, after))
+        });
+        let Some((routers, after)) = merged else {
             output.push_str(MERGE);
             rest = call;
             continue;
         };
-        let arguments = &call[wrapper..];
-        let wrapped = block(arguments, '(', ')').and_then(|inner| {
-            let first = top_level_parts(inner, ',').next()?;
-            let tail = &arguments[inner.len() + 1..];
-            let tried = usize::from(tail.starts_with('?'));
-            (!first.is_empty() && tail[tried..].starts_with(')'))
-                .then_some((first, inner.len() + tried))
-        });
-        match wrapped {
-            Some((first, inner)) => {
-                output.push_str(".merge(");
-                output.push_str(first);
-                output.push(')');
-                rest = &arguments[inner + 2..];
-            }
-            None => {
-                output.push_str(MERGE);
-                output.push_str(&call[..wrapper]);
-                rest = arguments;
-            }
+        for router in routers {
+            output.push_str(MERGE);
+            output.push_str(router);
+            output.push(')');
         }
+        rest = after;
     }
     output.push_str(rest);
     output
@@ -361,26 +348,23 @@ struct ReturnedRouter {
 /// resolves to it, has its result merged. Glob imports that reach `target` go to `globs`.
 fn module_call_merged(
     krate: &doctor_layout::RustCrate,
-    target: &[String],
+    tree: &[Module],
+    target: &Module,
     name: &str,
     graph: &str,
     globs: &mut Vec<String>,
 ) -> Result<bool> {
     let crate_name = krate.name.replace('-', "_");
-    for path in &krate.sources {
-        let Some(caller) = modules::module_path(krate, path)? else {
-            continue;
-        };
-        let (code, imports) = compact_production_code(path)?;
-        let mut calls = modules::call_paths(&caller, target, name);
-        calls.extend(modules::import_paths(
-            &caller,
-            &crate_name,
-            &imports,
+    for module in tree {
+        let caller = Caller {
+            module,
             target,
-            name,
-        ));
-        if calls
+            library: &krate.library,
+            crate_name: &crate_name,
+        };
+        let (code, imports) = compact_production_code(&module.file)?;
+        if caller
+            .calls(&imports, name)
             .iter()
             .any(|call| called_result_merged(&code, call, graph))
         {
@@ -390,8 +374,8 @@ fn module_call_merged(
             imports
                 .globs
                 .iter()
-                .filter(|glob| modules::glob_reaches(&caller, &crate_name, glob, target))
-                .map(|glob| format!("`use {}::*` in {}", glob.join("::"), path.display())),
+                .filter(|glob| caller.glob_reaches(glob))
+                .map(|glob| format!("`use {}::*` in {}", glob.join("::"), module.file.display())),
         );
     }
     Ok(false)
@@ -404,6 +388,7 @@ fn returned_router_merged(
 ) -> Result<ReturnedRouter> {
     let mut result = ReturnedRouter::default();
     for krate in crates {
+        let tree = modules::modules(krate)?;
         for path in &krate.sources {
             let (code, _) = compact_production_code(path)?;
             for (name, _, body) in functions(&code) {
@@ -413,11 +398,16 @@ fn returned_router_merged(
                 result.merged = called_result_merged(&code, name, graph)
                     || qualified_function(krate, path, name)
                         .is_some_and(|qualified| called_result_merged(graph, &qualified, graph));
-                if !result.merged
-                    && let Some(target) = modules::module_path(krate, path)?
-                {
-                    result.merged =
-                        module_call_merged(krate, &target, name, graph, &mut result.globs)?;
+                for target in tree.iter().filter(|module| module.file == *path) {
+                    result.merged = result.merged
+                        || module_call_merged(
+                            krate,
+                            &tree,
+                            target,
+                            name,
+                            graph,
+                            &mut result.globs,
+                        )?;
                 }
                 if result.merged {
                     return Ok(result);
@@ -612,6 +602,7 @@ pub(super) fn validate_wiring(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rate_limiters::forms::{HELPERS, LIMITED, UNLIMITED};
 
     fn unwrap_rate_limited(code: &str) -> String {
         unwrap_limited_merges(code, &Imports::default())
@@ -785,6 +776,22 @@ fn validate(config: &McpConfig) { config.validate(); }
             ),
             "api.merge(mcp).merge(layers(other,options)).merge(baukit_http::layers(third,options))"
         );
+    }
+
+    #[test]
+    fn the_doctor_accepts_the_merges_that_the_check_accepts() {
+        let mounted = |argument: &str| {
+            let run =
+                format!("{HELPERS}fn run() {{ let mcp = mcp_router(); api.merge({argument}) }}");
+            let code = unwrap_rate_limited(&run.split_whitespace().collect::<String>());
+            called_result_merged(&code, "mcp_router", "")
+        };
+        for argument in LIMITED {
+            assert!(mounted(argument), "{argument}");
+        }
+        for argument in UNLIMITED {
+            assert!(!mounted(argument), "{argument}");
+        }
     }
 
     #[test]

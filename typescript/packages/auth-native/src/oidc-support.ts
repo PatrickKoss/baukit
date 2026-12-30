@@ -69,6 +69,11 @@ export function discoverProvider(
   );
 }
 
+/** Says that an answer is no JSON without quoting it, as the error of the engine does. */
+export function notJson(): SyntaxError {
+  return new SyntaxError('The answer is not JSON.');
+}
+
 async function requestProviderMetadata(
   issuer: string,
   fetchImplementation: FetchPort,
@@ -87,7 +92,7 @@ async function requestProviderMetadata(
   try {
     value = await response.json();
   } catch {
-    throw new OidcError('invalid_discovery_document');
+    throw new OidcError('invalid_discovery_document', { cause: notJson() });
   }
   if (!isProviderMetadata(value)) {
     throw new OidcError('invalid_discovery_document');

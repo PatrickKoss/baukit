@@ -33,7 +33,7 @@ forgets the current load, for example after a sign-out.
 `createCallQueue()` returns a function that runs each call after all earlier ones have settled, and
 resolves or rejects with that call's own result.
 
-`withTimeLimit` rejects when the time passes. It does not cancel the work and drops its late result, so
+`withTimeLimit` rejects with a `TimeLimitError` when the time passes. It does not cancel the work and drops its late result, so
 the work can still take effect. Pass an `AbortSignal` to work that can stop.
 
 `createStuckWorkWatch` is for an SDK that gives one running request to every caller. The watch it returns

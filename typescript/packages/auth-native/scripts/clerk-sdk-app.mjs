@@ -222,12 +222,15 @@ export async function startApp({ network, storage }) {
 
   const { createClerkExpoClient } = await import('@baukit/auth-native/clerk-expo');
   const { client, Provider } = createClerkExpoClient(PUBLISHABLE_KEY, storage);
+  const failures = [];
+  client.subscribeFailure((failure) => failures.push(failure.name));
   root.render(createElement(Provider, {}));
   const { getClerkInstance } = await import('@clerk/expo');
   return {
     client,
     isSdkLoaded: () => getClerkInstance().loaded,
     requests,
+    failures,
     changeNetwork: (next) => {
       answer = NETWORKS[next];
     },

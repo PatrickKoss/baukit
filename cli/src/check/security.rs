@@ -3,7 +3,7 @@ use std::path::{Component, Path};
 use anyhow::Result;
 use serde_yaml_ng::Value as Yaml;
 
-use crate::rust_paths::{Imports, limiting_helpers, limiting_wrapper};
+use crate::{rate_limiters::Limiters, rust_paths::Imports};
 
 use super::{CheckContext, Finding, Rule, relative, walk};
 
@@ -103,11 +103,9 @@ fn rust_findings(path: &Path, shown: &str, text: &str) -> Vec<Finding> {
     let text = text.find(TEST_MODULE).map_or(text, |end| &text[..end]);
     let mut findings = serve_findings(shown, text);
     if is_in_bin_crate(path) {
-        let symbols = crate::doctor_layout::symbols(text, true);
-        let imports = Imports::parse(&symbols);
-        let compact = symbols.split_whitespace().collect::<String>();
-        let helpers = limiting_helpers(&compact, &imports);
-        findings.extend(merge_findings(shown, text, &imports, &helpers));
+        let imports = Imports::parse(&crate::doctor_layout::symbols(text, true));
+        let limiters = Limiters::of_file(&compact_symbols(text), &imports);
+        findings.extend(merge_findings(shown, text, &limiters));
     }
     findings
 }
@@ -129,14 +127,22 @@ fn serve_findings(shown: &str, text: &str) -> Vec<Finding> {
         .collect()
 }
 
-fn merge_findings(shown: &str, text: &str, imports: &Imports, helpers: &[String]) -> Vec<Finding> {
+/// A merge inside the arguments of a limiter lies behind that limiter.
+fn merge_findings(shown: &str, text: &str, limiters: &Limiters<'_>) -> Vec<Finding> {
+    let mut limited_until = 0;
     text.match_indices(MERGE_CALL)
         .filter(|(offset, _)| {
-            let argument: String = call_arguments(text, offset + MERGE_CALL.len())
-                .split_whitespace()
-                .collect();
-            limiting_wrapper(&argument, imports).is_none()
-                && !calls_limiting_helper(&argument, helpers)
+            let start = offset + MERGE_CALL.len();
+            if start < limited_until {
+                return false;
+            }
+            let argument = call_arguments(text, start);
+            let compact = compact_symbols(argument);
+            let limited = limiters.limited(&compact).is_some();
+            if limited {
+                limited_until = start + argument.len();
+            }
+            !limited
         })
         .map(|(offset, _)| {
             Finding::error(NAME, shown, MERGE_MESSAGE).at_line(line_of(text, offset))
@@ -144,12 +150,10 @@ fn merge_findings(shown: &str, text: &str, imports: &Imports, helpers: &[String]
         .collect()
 }
 
-fn calls_limiting_helper(argument: &str, helpers: &[String]) -> bool {
-    helpers.iter().any(|helper| {
-        argument
-            .strip_prefix(helper.as_str())
-            .is_some_and(|rest| rest.starts_with('('))
-    })
+fn compact_symbols(code: &str) -> String {
+    crate::doctor_layout::symbols(code, true)
+        .split_whitespace()
+        .collect()
 }
 
 fn is_in_bin_crate(path: &Path) -> bool {
@@ -369,6 +373,7 @@ fn origin_problem(origin: &str, local: bool, loopback_allowed: bool) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rate_limiters::forms::{HELPERS, LIMITED, UNLIMITED};
 
     fn messages(path: &str, text: &str) -> Vec<String> {
         check_file(Path::new(path), path, text)
@@ -444,6 +449,25 @@ mod tests {
                 "security: crates/shop-bin/src/compose.rs:{line}: {MERGE_MESSAGE}"
             ))
         );
+    }
+
+    #[test]
+    fn bin_crate_merges_accept_what_the_doctor_accepts() {
+        let findings = |argument: &str| {
+            messages(
+                "crates/shop-bin/src/compose.rs",
+                &format!("fn run() {{ api.merge({argument}); }}\n{}", HELPERS),
+            )
+        };
+        for argument in LIMITED {
+            assert!(findings(argument).is_empty(), "{argument}");
+        }
+        for argument in UNLIMITED
+            .into_iter()
+            .chain(["mcp", "rate_limited(other, limits).merge(mcp)"])
+        {
+            assert!(!findings(argument).is_empty(), "{argument}");
+        }
     }
 
     #[test]

@@ -353,7 +353,10 @@ With no rule it runs all of them, in the order below. It prints one line per fin
   path, such as `crate::rate_limits::rate_limited(`, and through the file's `use` items, renames
   included. A `use` that binds `rate_limited` to another function does not count. `x` may also
   be a call to a function defined in the same file whose tail expression is one such call, for
-  example `fn limited(router: Router) -> Router { rate_limited(router, &limits) }`.
+  example `fn limited(router: Router) -> Router { rate_limited(router, &limits) }`. After such a
+  call only `.layer(`, `.route_layer(` and `.with_state(` may follow, because a route added with
+  `.route(`, `.nest(` or `.merge(` would lie outside the limiter. `baukit doctor` accepts the same
+  forms for the MCP router.
 - `opsService.type` in YAML set to anything but `ClusterIP`.
 - A CORS origin that is `null`. A CORS origin is a string under a key such as `allowedOrigins`,
   `cors_allowed_origins` or `publicApiOrigin`. A bare `origin` key does not count, and YAML files
