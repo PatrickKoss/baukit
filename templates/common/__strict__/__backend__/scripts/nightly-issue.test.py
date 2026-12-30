@@ -18,14 +18,39 @@ FAKE_GH = """
 import json, os, pathlib, sys
 state = pathlib.Path(os.environ["FAKE_GH_STATE"])
 issues = json.loads(state.read_text())
+if sys.argv[1] == "api":
+    for name in os.environ.get("FAKE_GH_ARTIFACTS", "").splitlines():
+        if name:
+            print(name)
+    sys.exit(0)
 command, arguments = sys.argv[2], sys.argv[3:]
 options = dict(zip(arguments, arguments[1:]))
 if command == "list":
-    found = [i for i in issues if i["state"] == options["--state"] and i["app"] == options["--app"]]
-    print(json.dumps([{"number": i["number"], "title": i["title"]} for i in found]))
+    if "--app" in options:
+        print("[]")
+        sys.exit(0)
+    search = options.get("--search", "")
+    query = search.split('"')[1] if '"' in search else ""
+    found = [
+        i
+        for i in issues
+        if i["state"] == options["--state"] and (not query or query in i["title"])
+    ]
+    print(
+        json.dumps(
+            [
+                {
+                    "number": i["number"],
+                    "title": i["title"],
+                    "author": {"login": i["author"], "is_bot": i["author"] == "app/github-actions"},
+                }
+                for i in found
+            ]
+        )
+    )
 elif command == "create":
     new = {"number": len(issues) + 1, "title": options["--title"], "texts": [options["--body"]]}
-    issues.append({**new, "state": "open", "app": "github-actions"})
+    issues.append({**new, "state": "open", "author": "app/github-actions"})
 else:
     issue = next(i for i in issues if str(i["number"]) == arguments[0])
     issue["texts"].append(options["--body" if command == "comment" else "--comment"])
@@ -111,12 +136,23 @@ class NightlyIssueTest(unittest.TestCase):
         self.assertEqual(self.issues(), [])
 
     def test_an_issue_of_somebody_else_with_the_title_stays_untouched(self) -> None:
-        foreign = {"number": 1, "title": TITLE, "state": "open", "app": "", "texts": []}
+        foreign = {"number": 1, "title": TITLE, "state": "open", "author": "alice", "texts": []}
         self.state.write_text(json.dumps([foreign]))
         self.run_night(proofs="success")
         self.run_night(proofs="failure")
         self.assertEqual(self.issues()[0], foreign)
         self.assertEqual(len(self.issues()), 2)
+
+    def test_updates_oldest_open_bot_issue_without_using_broken_app_filter(self) -> None:
+        existing = [
+            {"number": 122, "title": TITLE, "state": "open", "author": "app/github-actions", "texts": ["second"]},
+            {"number": 119, "title": TITLE, "state": "open", "author": "app/github-actions", "texts": ["first"]},
+        ]
+        self.state.write_text(json.dumps(existing))
+        self.run_night(proofs="failure")
+        self.assertEqual(len(self.issues()), 2)
+        self.assertEqual(len(self.issues()[1]["texts"]), 2)
+        self.assertIn("- `proofs`: failure", self.issues()[1]["texts"][1])
 
     def test_a_job_with_its_own_issue_opens_no_second_one(self) -> None:
         self.run_night(*OWN_ISSUE, fuzz="failure", targets="success", report_crash="success")
@@ -139,6 +175,65 @@ class NightlyIssueTest(unittest.TestCase):
     def test_a_failing_gh_fails_the_job(self) -> None:
         self.fake_gh("#!/bin/sh\nexit 4\n")
         self.run_night(proofs="failure", code=1)
+
+    def run_crash(self, artifacts: list[str]) -> tuple[subprocess.CompletedProcess[str], str]:
+        output_file = self.state.with_name("github-output.txt")
+        output_file.write_text("")
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--crash-artifact-prefix", "fuzz-crash-shard-"],
+            env={
+                **os.environ,
+                "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+                "FAKE_GH_STATE": str(self.state),
+                "FAKE_GH_ARTIFACTS": "\n".join(artifacts),
+                "GH_REPO": "acme/shop",
+                "RUN_ID": "7",
+                "RUN_URL": RUN_URL,
+                "GITHUB_OUTPUT": str(output_file),
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result, output_file.read_text()
+
+    def test_crash_mode_opens_issue_only_when_crash_artifacts_exist(self) -> None:
+        _, outputs = self.run_crash(["other-artifact", "fuzz-crash-shard-2"])
+        self.assertIn("reported=true", outputs)
+        issue = self.only_issue()
+        self.assertEqual(issue["title"], "Nightly fuzzing found a crash")
+        self.assertIn("fuzz-crash-shard-2", issue["texts"][0])
+
+    def test_crash_mode_without_artifacts_opens_no_issue_and_marks_unreported(self) -> None:
+        _, outputs = self.run_crash(["stryker-incremental-1"])
+        self.assertIn("reported=false", outputs)
+        self.assertEqual(self.issues(), [])
+
+    def test_a_job_whose_reporter_did_not_report_opens_the_nightly_issue(self) -> None:
+        needs = {
+            "targets": {"result": "success", "outputs": {}},
+            "fuzz": {"result": "failure", "outputs": {}},
+            "report-crash": {"result": "success", "outputs": {"reported": "false"}},
+        }
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), *OWN_ISSUE],
+            env={
+                **os.environ,
+                "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+                "FAKE_GH_STATE": str(self.state),
+                "NEEDS": json.dumps(needs),
+                "RUN_URL": RUN_URL,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        issue = self.only_issue()
+        self.assertEqual(issue["title"], TITLE)
+        self.assertIn("- `fuzz`: failure", issue["texts"][0])
+        self.assertNotIn("has its own issue", issue["texts"][0])
 
 
 if __name__ == "__main__":

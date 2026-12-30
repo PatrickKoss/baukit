@@ -1749,7 +1749,17 @@ def run_turbo_mutate(
         if again := prepare_saved_results(ROOT, package):
             print(f"ts mutants: {package} tests {again} survivors at module level again")
     filters = [f"--filter=./packages/{package}" for package in packages]
-    command = ["corepack", "pnpm", "exec", "turbo", "run", "mutate", "--concurrency=2", *filters]
+    command = [
+        "corepack",
+        "pnpm",
+        "exec",
+        "turbo",
+        "run",
+        "mutate",
+        "--concurrency=2",
+        "--continue",
+        *filters,
+    ]
     try:
         with running_process(
             [*command, "--", *stryker_args],
@@ -1930,6 +1940,21 @@ def write_job_summary(title: str, reports: dict[str, dict], untested: dict[str, 
         output.write(job_summary(title, reports, untested, survived))
 
 
+MAX_UNFINISHED_STRYKER_RUNS = 3
+
+
+def load_unfinished_runs(state: Path) -> dict[str, int]:
+    raw = load_timing(state).get("ts_unfinished_runs", {})
+    return {name: int(count) for name, count in raw.items()} if isinstance(raw, dict) else {}
+
+
+def store_unfinished_runs(state: Path, runs: dict[str, int]) -> None:
+    timing = load_timing(state)
+    timing["ts_unfinished_runs"] = runs
+    state.mkdir(parents=True, exist_ok=True)
+    (state / TIMING).write_text(json.dumps(timing, indent=2, sort_keys=True) + "\n")
+
+
 def ts_full(arguments: argparse.Namespace) -> int:
     packages = arguments.package or mutated_packages()
     title = "ts mutants"
@@ -1959,6 +1984,13 @@ def ts_full(arguments: argparse.Namespace) -> int:
     lines = sum(source_lines(package, report) for package, report in reports.items())
     unfinished = [] if status == 0 else [name for name in packages if name not in reports]
     untested = {package: saved_results(ROOT, package) for package in unfinished}
+    tested = {package: tested_mutants(ROOT, package) for package in unfinished}
+    runs = load_unfinished_runs(ROOT / STATE)
+    for package in reports:
+        runs.pop(package, None)
+    for package in unfinished:
+        runs[package] = runs.get(package, 0) + 1
+    store_unfinished_runs(ROOT / STATE, runs)
     timed = status == 0 if arguments.force else status in (0, None) and not had_incremental
     if timed and mutants and lines:
         entry = {
@@ -1973,13 +2005,30 @@ def ts_full(arguments: argparse.Namespace) -> int:
     if status == 0:
         return blocked
     reason = f"was cut off after {elapsed / 60:.0f} minutes" if status is None else "failed"
-    print(f"{title} {reason}. {len(reports)} of {len(packages)} packages are finished")
+    summary_line = f"{title} {reason}. {len(reports)} of {len(packages)} packages are finished"
+    if status is None:
+        print(f"::warning::{summary_line}")
+    else:
+        print(summary_line)
     for package, saved in untested.items():
         print(
-            f"NOT FINISHED {package}: {tested_mutants(ROOT, package)} mutants tested, "
-            f"{saved} results saved, the next run tests the rest"
+            f"NOT FINISHED {package}: {tested[package]} mutants tested, "
+            f"{saved} results saved, run {runs[package]} of {MAX_UNFINISHED_STRYKER_RUNS}, "
+            "the next run tests the rest"
         )
-    return 1
+    if status is not None:
+        return 1
+    made_progress = bool(reports) or any(count > 0 for count in tested.values())
+    saved_any = bool(reports) or any(saved > 0 for saved in untested.values())
+    stalled = [package for package in unfinished if runs[package] > MAX_UNFINISHED_STRYKER_RUNS]
+    if not made_progress or not saved_any or stalled:
+        if stalled:
+            print(
+                f"{title}: unfinished for more than {MAX_UNFINISHED_STRYKER_RUNS} runs: "
+                f"{', '.join(stalled)}"
+            )
+        return 1
+    return blocked
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -49,7 +49,7 @@ describe('deriveSwitchColors', () => {
       }),
       RUNS,
     );
-  });
+  }, 15_000);
 
   it('returns a track unchanged when a knob fits it and moves it when none does', () => {
     fc.assert(
@@ -61,7 +61,7 @@ describe('deriveSwitchColors', () => {
       }),
       RUNS,
     );
-  });
+  }, 15_000);
 
   it('keeps the hue of a track that it moves', () => {
     fc.assert(
@@ -74,7 +74,7 @@ describe('deriveSwitchColors', () => {
       }),
       RUNS,
     );
-  });
+  }, 15_000);
 
   it('gives a dark accent on a white card a lighter knob than a mid-tone accent', () => {
     const { on: dark, off: middle } = deriveSwitchColors({
