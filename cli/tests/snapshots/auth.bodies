@@ -9549,7 +9549,7 @@ function withVariantBadge(config) {
 module.exports = withVariantBadge;
 module.exports.badgedIcon = badgedIcon;
 
-=== 590 mobile/pnpm-workspace.yaml
+=== 556 mobile/pnpm-workspace.yaml
 allowBuilds:
   core-js: false
 
@@ -9560,6 +9560,8 @@ catalog:
 
 overrides:
   '@react-native/metro-config': 0.86.3
+  'eslint-plugin-jsx-a11y>eslint:peer': '10'
+  'eslint-plugin-react-native-a11y>eslint:peer': '10'
   expo-constants: 'catalog:'
   cross-spawn@7: 7.1.2
   glob@13: 14.0.7
@@ -9577,10 +9579,6 @@ overrides:
   ws@8: 8.23.1
   react-dom: 19.2.3
 
-peerDependencyRules:
-  allowedVersions:
-    'eslint-plugin-jsx-a11y>eslint': '10'
-    'eslint-plugin-react-native-a11y>eslint': '10'
 
 === 2051 mobile/privacy-manifest.json
 {
@@ -24336,7 +24334,7 @@ add_header Referrer-Policy "no-referrer" always;
   "packageManager": "pnpm@12.30.1"
 }
 
-=== 452 web/pnpm-workspace.yaml
+=== 418 web/pnpm-workspace.yaml
 packages:
   - .
 
@@ -24345,6 +24343,8 @@ allowBuilds:
   core-js: false
 
 overrides:
+  'eslint-plugin-jsx-a11y>eslint:peer': '10'
+  'eslint-plugin-react-native-a11y>eslint:peer': '10'
   cross-spawn@7: 7.1.2
   glob@13: 14.0.7
   glob@14: 14.0.7
@@ -24358,10 +24358,6 @@ overrides:
   ws@7: 7.5.14
   ws@8: 8.23.1
 
-peerDependencyRules:
-  allowedVersions:
-    'eslint-plugin-jsx-a11y>eslint': '10'
-    'eslint-plugin-react-native-a11y>eslint': '10'
 
 === 530 web/public/.well-known/security.txt
 # RFC 9116 security contact for snapshot-app. `baukit check security-txt` fails 30 days
@@ -27162,11 +27158,12 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
   );
 }
 
-=== 2754 web/src/local-data.ts
+=== 3299 web/src/local-data.ts
 import { useCallback, useMemo } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { ignoreFailure } from '@baukit/async';
 import {
+  accountStores,
   type ScopedPersistenceLifecycleState,
   WebStorageScopedPersistenceRegistryStore,
 } from '@baukit/data-contracts';
@@ -27210,26 +27207,49 @@ export function useAuthenticatedLocalData(
   session: PersistenceSession,
   queryClient: QueryClient,
 ): AuthenticatedLocalData {
-  const lifecycle = useMemo(
-    () =>
-      createProductPersistenceLifecycle<CachePartition>({
-        registry,
-        repairDamagedRegistry: { report: reportDamagedRegistry },
-        erasureMarker: profileErasureMarker,
-        open: () => Promise.resolve({ close: () => Promise.resolve() }),
-        erase: async ({ subject }) => {
-          accountConsent.forget(subject);
+  const lifecycle = useMemo(() => {
+    const stores = accountStores([
+      {
+        name: 'query-cache',
+        signedOut: () => {
           queryClient.clear();
-          await eraseSuiteConnection(subject);
-          await forgetErasureRequest(subject);
         },
-        resetUserScopedState: () => {
+        erased: () => {
           queryClient.clear();
+        },
+      },
+      {
+        name: 'analytics',
+        signedOut: () => {
           analytics.reset();
         },
-      }),
-    [queryClient],
-  );
+        erased: 'nothing-stored',
+      },
+      {
+        name: 'account-consent',
+        signedOut: 'kept',
+        erased: ({ subject }) => {
+          accountConsent.forget(subject);
+        },
+      },
+      {
+        name: 'suite-connection',
+        signedOut: 'kept',
+        erased: ({ subject }) => eraseSuiteConnection(subject),
+      },
+    ]);
+    return createProductPersistenceLifecycle<CachePartition>({
+      registry,
+      repairDamagedRegistry: { report: reportDamagedRegistry },
+      erasureMarker: profileErasureMarker,
+      open: () => Promise.resolve({ close: () => Promise.resolve() }),
+      erase: async (context) => {
+        await stores.erase(context);
+        await forgetErasureRequest(context.subject);
+      },
+      resetUserScopedState: stores.resetUserScopedState,
+    });
+  }, [queryClient]);
   const { profileId, account } = session;
   const retry = useCallback(() => {
     if (profileId === undefined) return;
