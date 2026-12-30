@@ -60,7 +60,7 @@ beforeEach(async () => {
   });
   api = new FakeApi();
   const permissions = PERMISSIONS.map((permission) => ({ ...permission, within: 'item' }));
-  api.set('GET /permissions', { status: 200, body: { permissions } });
+  api.set('GET /permissions', { status: 200, body: { version: 1, permissions } });
   api.set(SELECTABLE, selectable);
   mockFetch.mockImplementation((...request) =>
     api.fetch(...(request as Parameters<FakeApi['fetch']>)),
@@ -106,7 +106,7 @@ async function openToken(): Promise<void> {
 }
 
 it('offers no choice while no permission can be limited', async () => {
-  api.set('GET /permissions', { status: 200, body: { permissions: PERMISSIONS } });
+  api.set('GET /permissions', { status: 200, body: { version: 1, permissions: PERMISSIONS } });
   await openToken();
   expect(dialog().queryByRole('radio', { name: 'All items' })).toBeNull();
   await pressIn('Create token');
@@ -218,7 +218,7 @@ const limitReadOnly = (): void => {
   const permissions = PERMISSIONS.map((permission) =>
     permission.action === 'read' ? { ...permission, within: 'item' } : permission,
   );
-  api.set('GET /permissions', { status: 200, body: { permissions } });
+  api.set('GET /permissions', { status: 200, body: { version: 1, permissions } });
 };
 
 it('marks the permissions that a choice closes, and does not send them', async () => {

@@ -48,7 +48,7 @@ function selectable(query: URLSearchParams): unknown {
 beforeEach(() => {
   api = new FakeApi();
   const permissions = PERMISSIONS.map((permission) => ({ ...permission, within: 'item' }));
-  api.set('GET /permissions', { status: 200, body: { permissions } });
+  api.set('GET /permissions', { status: 200, body: { version: 1, permissions } });
   api.set(SELECTABLE, { status: 200, bodyFor: selectable });
   mocks.api.fetch.mockImplementation(api.fetch);
 });
@@ -85,7 +85,7 @@ async function openToken() {
 }
 
 it('offers no choice while no permission can be limited', async () => {
-  api.set('GET /permissions', { status: 200, body: { permissions: PERMISSIONS } });
+  api.set('GET /permissions', { status: 200, body: { version: 1, permissions: PERMISSIONS } });
   const form = await openToken();
   expect(form.queryByRole('radio')).toBeNull();
   form.press('Create token');
@@ -219,7 +219,7 @@ const limitReadOnly = (): void => {
   const permissions = PERMISSIONS.map((permission) =>
     permission.action === 'read' ? { ...permission, within: 'item' } : permission,
   );
-  api.set('GET /permissions', { status: 200, body: { permissions } });
+  api.set('GET /permissions', { status: 200, body: { version: 1, permissions } });
 };
 
 it('marks the permissions that a choice closes, and does not send them', async () => {

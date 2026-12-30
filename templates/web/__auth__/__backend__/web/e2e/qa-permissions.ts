@@ -1,4 +1,39 @@
+import type { paths } from '../../generated/openapi';
 import type { QaApiStub, QaOverlay, QaProtectedRoute, QaRoute } from './qa.config';
+
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+type PathKey = keyof paths;
+type Operation<M extends Method, P extends PathKey> =
+  Lowercase<M> extends keyof paths[P] ? NonNullable<paths[P][Lowercase<M>]> : never;
+type JsonBody<Response> = Response extends { content: { 'application/json': infer Body } }
+  ? Body
+  : never;
+type SuccessStatus<Responses> = Extract<keyof Responses, 200 | 201 | 202 | 204>;
+type SuccessResponse<Responses, S extends SuccessStatus<Responses>> = S extends keyof Responses
+  ? [JsonBody<Responses[S]>] extends [never]
+    ? { readonly status: S; readonly body?: undefined }
+    : { readonly status: S; readonly body: JsonBody<Responses[S]> }
+  : never;
+type SuccessAnswer<M extends Method, P extends PathKey> =
+  Operation<M, P> extends { responses: infer Responses }
+    ? SuccessStatus<Responses> extends infer S
+      ? S extends SuccessStatus<Responses>
+        ? SuccessResponse<Responses, S>
+        : never
+      : never
+    : never;
+type SuccessBody<M extends Method, P extends PathKey> =
+  SuccessAnswer<M, P> extends { readonly body: infer Body } ? Body : never;
+
+function apiStub<M extends Method, P extends PathKey>(
+  _method: M,
+  _path: P,
+  url: string,
+  answer: SuccessAnswer<M, P>,
+): QaApiStub {
+  const resolved: { readonly status: number; readonly body?: unknown } = answer;
+  return { url, status: resolved.status, body: resolved.body ?? {} };
+}
 
 const DAY_MS = 86_400_000;
 const daysFromNow = (days: number): string => new Date(Date.now() + days * DAY_MS).toISOString();
@@ -14,32 +49,34 @@ export const ACTIVE_AGENT = {
   clientId: 'https://assistant.example/client.json',
   label: 'Owner assistant',
   permissions: ['items:read', 'reports:read'],
-  askFirst: [],
+  askFirst: [] as string[],
   createdAt: daysFromNow(-20),
   expiresAt: daysFromNow(70),
   lastUsedAt: daysFromNow(-1),
   active: true,
-} as const;
+};
 
 const REVOKED_AGENT = {
   id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1a02',
   clientId: 'https://helper.example/client.json',
   permissions: ['items:read'],
+  askFirst: [] as string[],
   createdAt: daysFromNow(-60),
   expiresAt: daysFromNow(30),
   revokedAt: daysFromNow(-10),
   active: false,
-} as const;
+};
 
 export const ACTIVE_TOKEN = {
   id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1b01',
   name: 'Owner script',
   displayPrefix: 'pat_4fQ2',
   permissions: ['items:read', 'items:write'],
+  askFirst: [] as string[],
   createdAt: daysFromNow(-85),
   expiresAt: daysFromNow(5),
   active: true,
-} as const;
+};
 
 export const OPEN_QUESTION = {
   id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1c01',
@@ -47,11 +84,11 @@ export const OPEN_QUESTION = {
   permissions: ['items:delete'],
   via: 'oauth_client',
   viaId: ACTIVE_AGENT.id,
-  state: 'pending',
+  state: 'pending' as const,
   createdAt: daysFromNow(0),
   expiresAt: daysFromNow(1),
   target: { id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1d01', name: 'Old notes' },
-} as const;
+};
 
 const PERMISSION_LIST = {
   version: 1,
@@ -62,25 +99,32 @@ const PERMISSION_LIST = {
   ],
 };
 
-function permissionStubs(agents: readonly unknown[]): readonly QaApiStub[] {
+function permissionStubs(agents: SuccessBody<'GET', '/agent-grants'>): readonly QaApiStub[] {
   return [
-    { url: PERMISSION_LIST_URL, status: 200, body: PERMISSION_LIST },
-    { url: AGENT_GRANTS_URL, status: 200, body: agents },
-    { url: API_TOKENS_URL, status: 200, body: [ACTIVE_TOKEN] },
-    { url: PENDING_ACTIONS_URL, status: 200, body: [OPEN_QUESTION] },
-    {
-      url: `${PENDING_ACTIONS_URL}/*/approve`,
+    apiStub('GET', '/permissions', PERMISSION_LIST_URL, { status: 200, body: PERMISSION_LIST }),
+    apiStub('GET', '/agent-grants', AGENT_GRANTS_URL, { status: 200, body: agents }),
+    apiStub('GET', '/api-tokens', API_TOKENS_URL, { status: 200, body: [ACTIVE_TOKEN] }),
+    apiStub('GET', '/pending-actions', PENDING_ACTIONS_URL, {
+      status: 200,
+      body: [OPEN_QUESTION],
+    }),
+    apiStub('POST', '/pending-actions/{id}/approve', `${PENDING_ACTIONS_URL}/*/approve`, {
       status: 200,
       body: { ...OPEN_QUESTION, state: 'done' },
-    },
-    {
-      url: `${PENDING_ACTIONS_URL}/*/reject`,
+    }),
+    apiStub('POST', '/pending-actions/{id}/reject', `${PENDING_ACTIONS_URL}/*/reject`, {
       status: 200,
       body: { ...OPEN_QUESTION, state: 'rejected' },
-    },
-    { url: `${AGENT_GRANTS_URL}/*`, status: 200, body: ACTIVE_AGENT },
-    { url: `${AGENT_GRANTS_URL}/*/reconnect`, status: 200, body: ACTIVE_AGENT },
-    { url: `${API_TOKENS_URL}/*`, status: 200, body: {} },
+    }),
+    apiStub('PATCH', '/agent-grants/{id}', `${AGENT_GRANTS_URL}/*`, {
+      status: 200,
+      body: ACTIVE_AGENT,
+    }),
+    apiStub('POST', '/agent-grants/{id}/reconnect', `${AGENT_GRANTS_URL}/*/reconnect`, {
+      status: 200,
+      body: ACTIVE_AGENT,
+    }),
+    apiStub('DELETE', '/api-tokens/{id}', `${API_TOKENS_URL}/*`, { status: 204 }),
   ];
 }
 
