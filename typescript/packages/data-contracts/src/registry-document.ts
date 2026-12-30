@@ -26,6 +26,8 @@ interface PersistenceRegistry {
   readonly namespaces: RegistryNamespace[];
   /** The registry replaced a damaged one, so an account without an entry can still have a partition. */
   readonly rebuilt?: unknown;
+  /** Epoch milliseconds of the replacement. Without it the next clean-up deletes the damaged copy. */
+  rebuiltAt?: unknown;
 }
 
 function emptyRegistry(): PersistenceRegistry {
@@ -33,9 +35,14 @@ function emptyRegistry(): PersistenceRegistry {
 }
 
 /** The text of a registry that replaces a damaged one. */
-export function serializeRebuilt(namespace: string, entry: RegistryEntry | undefined): string {
+export function serializeRebuilt(
+  namespace: string,
+  entry: RegistryEntry | undefined,
+  rebuiltAt?: number,
+): string {
   const namespaces = entry === undefined ? [] : [{ namespace, subjects: [entry] }];
-  return JSON.stringify({ ...emptyRegistry(), rebuilt: true, namespaces });
+  const timestamp = rebuiltAt !== undefined && Number.isFinite(rebuiltAt) ? { rebuiltAt } : {};
+  return JSON.stringify({ ...emptyRegistry(), rebuilt: true, ...timestamp, namespaces });
 }
 
 export function conflictingRegistry(): PersistenceIdentityMismatchError {
@@ -226,6 +233,15 @@ export function restoreRegistryEntry(
       return { result: undefined, changed: true };
     }),
   );
+}
+
+/** Lets the next clean-up delete the damaged copy, whatever its age. Call it under the registry lock. */
+export function expireDamagedCopy(store: ScopedPersistenceRegistryStore): Promise<void> {
+  return updateRegistry(store, (document) => {
+    const changed = document.rebuiltAt !== undefined;
+    delete document.rebuiltAt;
+    return { result: undefined, changed };
+  });
 }
 
 /** Rejects a store name that another account already has. */

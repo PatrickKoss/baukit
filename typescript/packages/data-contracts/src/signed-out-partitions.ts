@@ -61,6 +61,7 @@ export interface SignedOutPartitionAccess {
   /** Resolves with the error that kept the registry entry of deleted data. */
   readonly erase: (context: OpenScopedPersistenceContext) => Promise<Error | undefined>;
   readonly recordUse: (subject: string) => Promise<void>;
+  readonly dropExpiredDamagedCopy?: (unusedForMs: number) => Promise<void>;
   readonly now: () => number;
 }
 
@@ -178,5 +179,6 @@ export async function purgeSignedOut(
     if ('kept' in result) kept.push(result.kept);
     else deleted.push(result.deleted);
   }
+  await access.dropExpiredDamagedCopy?.(unusedForMs);
   return { deleted, kept };
 }

@@ -602,8 +602,8 @@ Web Crypto polyfill before calling the default helper, or inject a
 Keep `ScopedPersistenceRegistryStore` outside the domain database (for example,
 SecureStore or localStorage). Give `SecureStoreScopedPersistenceRegistryStore` an object whose
 `setItemAsync` sets `keychainAccessible`, not the SecureStore module itself.
-`KeyValueScopedPersistenceRegistryStore` keeps the registry under one key of any storage with `get` and
-`set`, such as IndexedDB. Every registry store has a `withLock` that keeps two tabs from overwriting each
+`KeyValueScopedPersistenceRegistryStore` keeps the registry under one key of any storage with `get`, `set`
+and `delete`, such as IndexedDB. Every registry store has a `withLock` that keeps two tabs from overwriting each
 other's accounts. The stores of this package bring it. In your own store, return
 `withWebLock(key, operation)`. It takes a Web Lock, or waits in a queue of the process where the platform
 has none. `resolveScopedStore` validates all versioned metadata.
@@ -747,9 +747,14 @@ const lifecycle = new ScopedPersistenceLifecycle({
 ```
 
 - The registry store copies the damaged text to the same key with the suffix `.damaged` and replaces an
-  earlier copy. The copy holds the profile IDs of the old registry, and no deletion of an account removes it.
+  earlier copy. The copy holds the profile IDs of the old registry.
+- The next deletion of an account on this device deletes the copy, whichever account it was. Without one,
+  `purgeSignedOutPartitions` deletes it once the repair is older than `unusedForMs`. When that fails, the
+  deletion of the account still counts, `report` gets the error, and the next purge tries again.
+- In your own registry store with `setAside`, also write `dropAside`, which deletes the copy. Without it the
+  copy stays.
 - The new registry names only the signed-in account, with its derived store name.
-- `report` runs once for each repair. The error names no account.
+- `report` runs once for each repair, and when the copy could not be deleted. The error names no account.
 - The marks of unfinished deletions, the refusals that waited and the owners are lost. A deletion with an
   `erasureMarker` still finishes when its account signs in.
 - The data of the other accounts stays on the device. The lifecycle does not list, purge or delete it. It

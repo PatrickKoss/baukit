@@ -29,6 +29,7 @@ it('keeps the accounts that two tabs add to one IndexedDB registry at the same t
           return typeof value === 'string' ? value : null;
         },
         set: (key, value) => store.keyValues.set(key, value),
+        delete: (key) => store.keyValues.delete(key),
       },
       `${databaseName}:${KEY}`,
     );

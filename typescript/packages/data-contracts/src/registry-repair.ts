@@ -24,6 +24,7 @@ interface RepairOptions extends DamagedRegistryRepair {
   readonly namespace: string;
   /** The entry of the signed-in account. No other account gets one. */
   readonly signedIn: () => Promise<RegistryEntry | undefined>;
+  readonly now?: () => number;
 }
 
 type RepairableStore = ScopedPersistenceRegistryStore &
@@ -63,7 +64,7 @@ function lostWithRegistry(cause: PersistenceRegistryDamagedError): PersistenceRe
  */
 export function repairDamagedRegistry(
   store: ScopedPersistenceRegistryStore,
-  { namespace, signedIn, report }: RepairOptions,
+  { namespace, signedIn, report, now }: RepairOptions,
 ): ScopedPersistenceRegistryStore {
   if (!canSetAside(store)) {
     throw new TypeError('repairDamagedRegistry requires a registry store with setAside.');
@@ -79,7 +80,7 @@ export function repairDamagedRegistry(
       const { damage, text } = stored;
       if (damage === undefined) return text;
       await store.setAside();
-      const next = serializeRebuilt(namespace, await signedIn());
+      const next = serializeRebuilt(namespace, await signedIn(), now?.() ?? Date.now());
       if (await replace(text, next)) {
         void ignoreFailure(
           Promise.resolve().then(() => {
@@ -99,5 +100,8 @@ export function repairDamagedRegistry(
     write: (serialized) => store.write(serialized),
     ...(store.compareAndSet === undefined ? {} : { compareAndSet: replace }),
     withLock: (operation) => withRegistryLock(store, operation),
+    ...(store.dropAside === undefined
+      ? {}
+      : { dropAside: () => store.dropAside?.() ?? Promise.resolve() }),
   };
 }

@@ -1,6 +1,6 @@
 import { ignoreFailure } from '@baukit/async';
 
-import { requiredIdentityPart } from './identity-error.js';
+import { PersistenceRegistryDamagedError, requiredIdentityPart } from './identity-error.js';
 import {
   deriveScopedStoreName,
   listScopedPersistenceRegistryEntries,
@@ -24,8 +24,11 @@ import {
   type RefusedOwner,
 } from './partition-owner.js';
 import {
+  expireDamagedCopy,
   isMissingAfterRepair,
+  parseRegistry,
   restoreRegistryEntry,
+  withRegistryLock,
   type RegistryEntry,
 } from './registry-document.js';
 import { repairDamagedRegistry, type DamagedRegistryRepair } from './registry-repair.js';
@@ -43,6 +46,7 @@ interface PartitionRegistryOptions {
   readonly erasureMarker?: ProfileErasureMarkerStore;
   readonly resolveStore?: ScopedPersistenceResolver;
   readonly repairDamagedRegistry?: DamagedRegistryRepair;
+  readonly now?: () => number;
   /** The account whose partition is open or opens now. */
   readonly signedInSubject: () => string | undefined;
 }
@@ -75,7 +79,12 @@ export class PartitionRegistry {
     const { report } = repair;
     this.options = {
       ...options,
-      registry: repairDamagedRegistry(registry, { namespace, signedIn, report }),
+      registry: repairDamagedRegistry(registry, {
+        namespace,
+        signedIn,
+        report,
+        ...(options.now === undefined ? {} : { now: options.now }),
+      }),
     };
   }
 
@@ -339,9 +348,53 @@ export class PartitionRegistry {
       if (erasureMarker !== undefined) await limited(erasureMarker.clear(subject));
       await limited(removeScopedPersistenceRegistryEntry({ ...this.options, subject }));
       this.confirmed.delete(subject);
-      return undefined;
     } catch (cause) {
       return erasureFailure(cause);
+    }
+    await this.dropDamagedCopy();
+    return undefined;
+  }
+
+  /** Every erasure counts, because the damaged copy can name accounts that the registry no longer knows. */
+  private dropDamagedCopy(): Promise<void> {
+    const { registry } = this.options;
+    return this.tryDropAside(async (dropAside) => {
+      await limited(expireDamagedCopy(registry));
+      await limited(dropAside());
+    });
+  }
+
+  /** Deletes the damaged copy when it is older than `unusedForMs`, or when nobody knows its age. */
+  public dropExpiredDamagedCopy(now: number, unusedForMs: number): Promise<void> {
+    const { registry } = this.options;
+    return this.tryDropAside(async (dropAside) => {
+      const { rebuilt, rebuiltAt } = parseRegistry(await limited(registry.read()));
+      const isRecent = typeof rebuiltAt === 'number' && now - rebuiltAt < unusedForMs;
+      if (rebuilt === true && !isRecent) await limited(dropAside());
+    });
+  }
+
+  private async tryDropAside(
+    drop: (dropAside: () => Promise<void>) => Promise<void>,
+  ): Promise<void> {
+    const { registry } = this.options;
+    if (registry.dropAside === undefined) return;
+    const dropAside = registry.dropAside.bind(registry);
+    try {
+      await withRegistryLock(registry, () => drop(dropAside));
+    } catch (cause) {
+      const report = this.options.repairDamagedRegistry?.report;
+      if (report === undefined) return;
+      const error = new PersistenceRegistryDamagedError(
+        'The damaged copy of the list of accounts could not be deleted.',
+        { cause },
+      );
+      void ignoreFailure(
+        Promise.resolve().then(() => {
+          report(error);
+        }),
+        'the caller succeeds whether or not the report arrives',
+      );
     }
   }
 }

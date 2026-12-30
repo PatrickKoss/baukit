@@ -47,6 +47,8 @@ export interface ScopedPersistenceRegistryStore {
    * copy. `repairDamagedRegistry` of the lifecycle requires it.
    */
   setAside?(): Promise<void>;
+  /** Deletes the copy that `setAside` wrote, if one exists. */
+  dropAside?(): Promise<void>;
 }
 
 const processQueues = new Map<string, Promise<void>>();
@@ -130,6 +132,11 @@ export class InMemoryScopedPersistenceRegistryStore implements ScopedPersistence
 
   public setAside(): Promise<void> {
     this.aside = this.serialized;
+    return Promise.resolve();
+  }
+
+  public dropAside(): Promise<void> {
+    this.aside = null;
     return Promise.resolve();
   }
 }

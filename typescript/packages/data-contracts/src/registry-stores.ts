@@ -13,6 +13,7 @@ function asideKey(key: string): string {
 export interface RegistryItemStorage {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<void>;
+  delete(key: string): Promise<void>;
 }
 
 /**
@@ -44,9 +45,13 @@ export class KeyValueScopedPersistenceRegistryStore implements ScopedPersistence
     const text = await this.read();
     if (text !== null) await this.#storage.set(asideKey(this.#key), text);
   }
+
+  public async dropAside(): Promise<void> {
+    await this.#storage.delete(asideKey(this.#key));
+  }
 }
 
-type WebStorageItems = Pick<WebStorageLike, 'getItem' | 'setItem'>;
+type WebStorageItems = Pick<WebStorageLike, 'getItem' | 'setItem' | 'removeItem'>;
 
 /** Keeps the registry in one Web Storage item and updates it under a Web Lock. */
 export class WebStorageScopedPersistenceRegistryStore extends KeyValueScopedPersistenceRegistryStore {
@@ -60,6 +65,10 @@ export class WebStorageScopedPersistenceRegistryStore extends KeyValueScopedPers
         get: async (item) => Promise.resolve(storage().getItem(item)),
         set: async (item, value) => {
           storage().setItem(item, value);
+          return Promise.resolve();
+        },
+        delete: async (item) => {
+          storage().removeItem(item);
           return Promise.resolve();
         },
       },
@@ -156,6 +165,12 @@ export class SecureStoreScopedPersistenceRegistryStore implements ScopedPersiste
     }
     const aside = new SecureStoreScopedPersistenceRegistryStore(this.#items, asideKey(this.#key));
     await aside.write(JSON.stringify({ pointer, whole, chunks }));
+  }
+
+  public async dropAside(): Promise<void> {
+    const aside = new SecureStoreScopedPersistenceRegistryStore(this.#items, asideKey(this.#key));
+    await this.#items.deleteItemAsync(aside.#pointerKey());
+    await aside.#removeUnused(FIRST_SLOT, 0);
   }
 
   /** Reads past a few missing chunks, because one of them can be the damage. */
