@@ -1,8 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 import type { KeyValueStore } from '@baukit/data-contracts';
-import type { TraceMap, TraceSink } from '@baukit/trace-validation';
 
+import type { SyncConformanceTraceRecord, SyncConformanceTraceSink } from '../conformance-trace.js';
 import type { AppliedAnswer } from '../requests/contracts.js';
 import type { RequestConformanceStore } from '../requests/conformance-storage.js';
 import { readEntry, readIndex, type StoredEntry } from '../requests/stored.js';
@@ -11,6 +11,8 @@ const MODEL = 'RequestQueue';
 const ENTRY_PREFIX = 'baukit.requests/entry/';
 
 export type TabName = 'a' | 'b';
+
+type TraceMap = SyncConformanceTraceRecord['args'];
 
 type OutcomeEvent = 'HearOk' | 'HearRefusal' | 'NeverLeft';
 type TabEvent =
@@ -109,7 +111,7 @@ export class RequestTrace {
     this.lines.push([{ node, event, args, state }]);
   }
 
-  write(sink: TraceSink): void {
+  write(sink: SyncConformanceTraceSink): void {
     for (const line of this.lines.flat()) sink.emit({ model: MODEL, ...line });
     sink.finish();
   }
