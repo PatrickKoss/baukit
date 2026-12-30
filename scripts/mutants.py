@@ -102,7 +102,13 @@ from mutants_progress import InUse, recorded_process
 from process_runner import run_process, running_process, wait_for_end
 from shared_postgres import URL_VARIABLE, SharedPostgres, remove_leftover_containers
 from step_count import environment_without_counts, note
-from stryker_results import job_summary, restore, saved_results
+from stryker_results import (
+    job_summary,
+    prepare_saved_results,
+    restore,
+    saved_results,
+    tested_mutants,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = Path("scripts", "ci-gate.toml")
@@ -163,7 +169,7 @@ STRYKER_SECONDS = {
     "preferences-core": 127,
     "purchases-core": 421,
     "purchases-revenuecat": 13,
-    "pwa-web": 95,
+    "pwa-web": 172,
     "suite-client": 1132,
     "sync-client": 415,
     "telemetry-native": 41,
@@ -457,7 +463,7 @@ class BudgetedRun:
         """Build the tests of the first batch, so the budget is for mutants. The status, or None."""
         started, seconds = time.monotonic(), budget_seconds().get("build", DEFAULT_BUILD_SECONDS)
         print(f"{self.language} mutants: building the tests for up to {seconds:.0f} s")
-        status, finished = self.build(self.next_batch(), started + seconds)
+        status, finished = self.build(self.next_batch(), started + seconds - lost_seconds())
         if status is None and finished:
             self.leave_untested(
                 f"the build of the tests did not finish in {seconds:.0f} s; it got {finished} "
@@ -508,7 +514,7 @@ class BudgetedRun:
         ]
         self.pending = [item for item in self.pending if item.key not in settled] + again
         self.uncompiled += batch.uncompiled
-        if self.settled > self.uncompiled:
+        if self.settled > self.uncompiled or batch.tested:
             self.kept.forget_empty_runs()
         if self.seconds:
             mean = sum(self.seconds) / len(self.seconds)
@@ -535,7 +541,7 @@ class BudgetedRun:
         if self.failed:
             return 1
         waiting = [item.name for item in self.pending if item.missed_by_package]
-        if self.settled == self.uncompiled and len(self.pending) > len(waiting):
+        if not self.tested and self.settled == self.uncompiled and len(self.pending) > len(waiting):
             broken = f"; {self.uncompiled} mutants did not compile" if self.uncompiled else ""
             return self.end_empty_run(
                 f"no mutant got a verdict in {seconds:.0f} s{broken}", "first_run"
@@ -592,11 +598,14 @@ def sync_copy(copy: Path) -> None:
     drop_stale_entries(ROOT, copy, wanted)
     for name in wanted:
         source, target = ROOT / name, copy / name
-        if same_file(source, target):
-            continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.unlink(missing_ok=True)
-        shutil.copy(source, target, follow_symlinks=False)
+        try:
+            if same_file(source, target):
+                continue
+            target.unlink(missing_ok=True)
+            shutil.copy(source, target, follow_symlinks=False)
+        except FileNotFoundError:
+            target.unlink(missing_ok=True)
     link_node_modules(ROOT, copy, wanted)
 
 
@@ -693,6 +702,17 @@ def shared_postgres() -> SharedPostgres:
     return SharedPostgres(command, ROOT)
 
 
+def pull_test_images(package: str | None, deadline: float | None) -> None:
+    """Pull what the tests of the package start, all images without one.
+
+    After a failed pull the tests ask the registry themselves, so only they decide the run.
+    """
+    pull = ["scripts/pull-test-images.sh", *([package] if package else [])]
+    timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        run_process(["sh", *pull], cwd=ROOT, timeout=timeout)
+
+
 def policy_tools() -> dict[str, str]:
     """Install the deploy tools policy_check and keys_sops run (the copy has no .tools)."""
     install = ["scripts/install-deploy-tools.sh", "--only", "helm,kustomize,kyverno,sops"]
@@ -765,9 +785,9 @@ def build_tests(
     log = ROOT / STATE / BUILD_LOG
     log.parent.mkdir(parents=True, exist_ok=True)
     run = CargoRun(workspace, package, "diff", log.parent, [], shared=shared)
-    environment = {"CARGO_BUILD_JOBS": jobserver_tasks(), **cargo_environment(run)}
+    environment = {"CARGO_BUILD_JOBS": str(build_jobs()), **cargo_environment(run)}
     command = ["cargo", "nextest", "run", "--no-run", *selection]
-    since = time.time()
+    since = time.time() - lost_seconds()
     status, output = RunsWithoutMutant(run, environment, log, ends).run(command)
     if status:
         print("\n".join(output.splitlines()[-SHOWN_LOG_LINES:]), file=sys.stderr)
@@ -792,6 +812,7 @@ def run_cargo_mutants(
             print("mutants: the shared PostgreSQL server was not ready in time", file=sys.stderr)
             return None
         environment[URL_VARIABLE] = address
+        pull_test_images(run.package, deadline)
     if workspace == POLICY_WORKSPACE:
         environment.update(policy_tools())
     if run.package is None:
@@ -799,7 +820,7 @@ def run_cargo_mutants(
     else:
         features = test_features(workspace, run.package, run.left_out)
         selection = ["--package", run.package, *features, *run.filters]
-    tasks = ["--jobserver-tasks", jobserver_tasks()]
+    tasks = ["--jobserver-tasks", str(jobserver_tasks())]
     command = [
         "cargo",
         "mutants",
@@ -868,9 +889,24 @@ class RunsWithoutMutant:
         return status, self.log.read_text(errors="replace")
 
 
-def jobserver_tasks() -> str:
-    """The step's grant of the gate's workers, or every online core outside the gate."""
-    return os.environ.get("BAUKIT_GATE_WORKERS") or str(os.cpu_count() or 1)
+def jobserver_tasks() -> int:
+    """Under a jobserver Cargo ignores its own limit and runs one job more than it has, see
+    https://github.com/rust-lang/cargo/blob/0.101.0/src/compiler/build_runner/mod.rs#L101-L117"""
+    return build_jobs() - 1
+
+
+def lost_seconds() -> int:
+    """What an earlier try took, which ended because its build needed too much memory."""
+    return int(os.environ.get("BAUKIT_GATE_LOST_SECONDS") or 0)
+
+
+def build_jobs() -> int:
+    """Cargo's job limit, which follows the memory of a remote step, or the step's grant of the
+    gate's workers, or every online core outside the gate."""
+    limit = os.environ.get("CARGO_BUILD_JOBS", "")
+    if limit.isdecimal() and int(limit):
+        return int(limit)
+    return int(os.environ.get("BAUKIT_GATE_WORKERS") or os.cpu_count() or 1)
 
 
 def cargo_outcomes(output: Path) -> Path:
@@ -1626,6 +1662,9 @@ def run_turbo_mutate(
     packages: list[str], stryker_args: list[str], deadline: float | None = None
 ) -> int | None:
     install_stryker()
+    for package in packages:
+        if again := prepare_saved_results(ROOT, package):
+            print(f"ts mutants: {package} tests {again} survivors at module level again")
     filters = [f"--filter=./packages/{package}" for package in packages]
     command = ["corepack", "pnpm", "exec", "turbo", "run", "mutate", "--concurrency=2", *filters]
     try:
@@ -1685,7 +1724,7 @@ def ts_results(candidate: Candidate, number: int, status: int | None, seconds: f
     package = candidate.group
     report = stryker_report(package)
     if status != 0:
-        return Batch(status)
+        return Batch(status, tested=tested_mutants(ROOT, package))
     if not report.is_file():
         return Batch(status, finished={candidate.key})
     kept = ROOT / STATE / f"budget-ts-{number}.json"
@@ -1853,7 +1892,10 @@ def ts_full(arguments: argparse.Namespace) -> int:
     reason = f"was cut off after {elapsed / 60:.0f} minutes" if status is None else "failed"
     print(f"{title} {reason}. {len(reports)} of {len(packages)} packages are finished")
     for package, saved in untested.items():
-        print(f"NOT FINISHED {package}: {saved} results saved, the next run tests the rest")
+        print(
+            f"NOT FINISHED {package}: {tested_mutants(ROOT, package)} mutants tested, "
+            f"{saved} results saved, the next run tests the rest"
+        )
     return 1
 
 

@@ -13,6 +13,7 @@ export interface RegistryEntry {
   lastUsedAt?: unknown;
   erasing?: unknown;
   owner?: unknown;
+  refused?: unknown;
 }
 
 interface RegistryNamespace {
@@ -183,16 +184,16 @@ interface RegistryEntryKey {
   readonly registry: ScopedPersistenceRegistryStore;
 }
 
-/** Changes the entry of one account. Never adds an account. */
-export function updateRegistryEntry(
+/** Changes the entry of one account. Never adds an account, and returns nothing without one. */
+export function updateRegistryEntry<TResult>(
   { namespace, subject, registry }: RegistryEntryKey,
-  change: (entry: RegistryEntry) => void,
-): Promise<void> {
+  change: (entry: RegistryEntry) => TResult,
+): Promise<TResult | undefined> {
   return withRegistryLock(registry, () =>
     updateRegistry(registry, (document) => {
       const entry = findRegistryEntry(document, namespace, subject);
-      if (entry !== undefined) change(entry);
-      return { result: undefined, changed: entry !== undefined };
+      if (entry === undefined) return { result: undefined, changed: false };
+      return { result: change(entry), changed: true };
     }),
   );
 }

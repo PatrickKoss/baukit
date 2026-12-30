@@ -4,6 +4,22 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
+### Added
+
+- `ApiError::with_cause` keeps the error behind any answer for the log line of the response. `ApiError::unavailable(delay).with_cause(error)` writes one ERROR line with the source location of the caller, the messages of the error and its sources, and the SQLSTATE of a database error.
+- `erased(handler)` returns an `ErasedHandler<S>`, a route handler without the type of the function behind it. The compiler then checks axum's wrapping once per state type and not once per handler, which can shorten the build of a backend with many handlers that are generic over their ports. Extractors, answers and cancellation do not change. Each request pays for one more allocation and one more dynamic call.
+
+### Changed
+
+- `ApiError::new` with the status 503 writes the log line `request answered as unavailable`, like `ApiError::unavailable`. The line has the field `code`.
+- The log line of `ApiError::internal` has the field `code` and shows the SQLSTATE, table and constraint of a database error instead of its message, which can hold values of a row.
+
+### Fixed
+
+- `ApiError::unauthenticated()` and `ApiError::unauthorized()` send `WWW-Authenticate: Bearer`, as HTTP requires for a 401 and the OpenAPI document promises. `with_header` replaces the challenge.
+
 ## [0.52.0] - 2026-12-25
 
 ### Breaking

@@ -6,17 +6,21 @@ use uuid::Uuid;
 
 pub const MAX_PAYLOAD_KEYS: usize = 32;
 
+/// Why a payload does not match the catalog.
+///
+/// The display text names a field of the catalog at most. The event type, an unknown key and the
+/// text of the decoder come from the payload, so only the variants hold them.
 #[derive(Clone, Debug, Error, Eq, PartialEq)]
 pub enum PayloadError {
-    #[error("unsupported event type: {0}")]
+    #[error("unsupported event type")]
     UnsupportedType(String),
     #[error("payload has more than 32 keys")]
     TooManyKeys,
-    #[error("invalid payload key: {0}")]
+    #[error("invalid payload key")]
     InvalidKey(String),
-    #[error("null payload value: {0}")]
+    #[error("null payload value")]
     NullValue(String),
-    #[error("unknown payload field: {0}")]
+    #[error("unknown payload field")]
     UnknownField(String),
     #[error("missing payload field: {0}")]
     MissingField(String),
@@ -26,7 +30,7 @@ pub enum PayloadError {
     OutOfBounds(String),
     #[error("invalid payload value: {0}")]
     InvalidValue(String),
-    #[error("invalid typed payload: {0}")]
+    #[error("invalid typed payload")]
     InvalidPayload(String),
 }
 

@@ -16,7 +16,7 @@ server in RFC 9728 metadata. HTTP is allowed only for loopback development.
 Host and Origin lists use exact values.
 
 Implement `ToolService` in a product adapter. Each `ScopedTool` declares its
-schema and required scopes. The transport checks scopes before execution,
+schema and the permissions a caller needs. The transport checks them before execution,
 returns HTTP 403 with an OAuth challenge, and passes the effective `Principal`
 to the service. `tools/list` lists only permitted tools. The stateless
 transport verifies each request and does not retain an authenticated session.
@@ -62,9 +62,21 @@ already authorized when revocation occurs may finish.
 accepting both kinds must branch on `principal.api_token().is_some()` in its
 policy, convert verified PATs with `Principal::from(principal.clone())`, and
 introspect only OIDC tokens. Run account checks and erasure fences for both
-branches on every request. `ApiTokenVerifier` uses the owner UUID as subject;
-resolve a different product subject in a trusted verifier with
-`baukit_auth::Principal::from_api_token` when needed.
+branches on every request. `ApiTokenVerifier` uses the owner UUID as subject.
+If that is an internal user id, resolve the authentication subject with
+`ApiTokenService::with_audit_account`.
+
+`ClientGrantPolicy` wraps any of these policies and adds the stored grant of an OAuth client, which
+the user changes and revokes in the settings of the product. It runs after the inner policy and reads
+the grant on every request, through a `baukit_auth::client_grant::GrantCheck`. API tokens pass
+without a stored grant.
+
+- A missing, revoked or expired grant is `PolicyDenial::GrantRequired`: HTTP 403 with `error`,
+  `message` and `manageUrl`, and without a challenge.
+- A tool whose permission the grant lacks answers a tool error with the code `grant_required`, never
+  `insufficient_scope`. A permission that only the token lacks keeps the 403 challenge.
+- `Principal::caller()` returns the caller with its grant. Before a tool commits a write, call
+  `Caller::recheck` in the transaction. A `GrantRequired` converts into a `ToolError`.
 
 Products set server identity and instructions on `McpServices`:
 
@@ -86,18 +98,42 @@ The prefix applies only to successful text content. Include a separator in the
 prefix if needed. Structured content and tool errors keep their original values.
 Without these builders, the server still reports `baukit-mcp` and the crate version.
 
-Set `ScopedTool::annotations` to `ToolAnnotations::default()` to keep the existing
-read/write defaults. `readOnlyHint` defaults to `read_only`, `destructiveHint` defaults
-to the inverse of the resolved `readOnlyHint`, and `openWorldHint` defaults to false. `idempotentHint` and `title`
-remain absent unless declared. Each supplied hint overrides its default:
+`ScopedTool::permissions` lists what the caller needs, and each permission is also the OAuth scope of
+the same name. Their actions decide the hints. `readOnlyHint` is true when every action is `read`,
+`destructiveHint` when one is `delete`, and `openWorldHint` when one is `send` or `fetch`. A tool that
+fetches an address is not read-only, because the address can carry private text out of the product.
+
+```rust
+use baukit_mcp::{Permission, ScopedTool};
+use serde_json::json;
+
+const NOTES_READ: Permission = Permission::new("notes:read").on_by_default();
+const NOTES_WRITE: Permission = Permission::new("notes:write");
+
+let tool = ScopedTool {
+    name: "duplicate_note".into(),
+    description: "Copy a note".into(),
+    input_schema: json!({"type": "object"}),
+    output_schema: None,
+    permissions: &[NOTES_READ, NOTES_WRITE],
+    annotations: Default::default(),
+};
+```
+
+A client asks for the permissions marked with `on_by_default` at its first contact. Mark only reads
+that are harmless for every user. The router refuses the mark on any other action. Without a mark
+the server names no scope, and the client chooses what to request.
+
+Set `ScopedTool::annotations` to replace a hint, or to add `idempotentHint` and `title`, which are
+absent otherwise. Set `destructive(true)` on a write that overwrites something the user cannot get
+back. The router refuses `read_only(true)` on a tool that does more than read.
 
 ```rust
 use baukit_mcp::ToolAnnotations;
 
-let annotations = ToolAnnotations::with_title("Duplicate item")
-    .destructive(false)
-    .idempotent(true)
-    .open_world(true);
+let annotations = ToolAnnotations::with_title("Replace note")
+    .destructive(true)
+    .idempotent(true);
 ```
 
 Review annotation changes in `service_schema` exports alongside schemas and scopes.

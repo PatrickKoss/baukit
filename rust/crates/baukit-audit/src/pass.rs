@@ -3,11 +3,28 @@ use std::collections::BTreeSet;
 use jiff::Timestamp;
 
 use crate::{
-    AuditError, AuditLog, ChainVerification, RetentionPolicy, TenantId, VerificationSummary,
-    port::RETENTION_BATCH,
+    AuditError, AuditLog, ChainVerification, RetentionCursor, RetentionPolicy, TenantId,
+    VerificationSummary, port::RETENTION_BATCH,
 };
 
 const ONE: u32 = 1;
+
+/// Why a [`Pass`] failed.
+#[derive(Debug)]
+pub enum PassError {
+    /// A chain could not be read. The verification logged the cause.
+    Unread(AuditError),
+    /// Listing the tenants or applying retention failed. The caller logs the cause.
+    Store(AuditError),
+}
+
+impl From<PassError> for AuditError {
+    fn from(error: PassError) -> Self {
+        match error {
+            PassError::Unread(error) | PassError::Store(error) => error,
+        }
+    }
+}
 
 /// What one step of a [`Pass`] did.
 #[derive(Clone, Copy, Debug, Default)]
@@ -35,16 +52,18 @@ enum Phase {
 
 /// One verify-then-retain pass in steps a caller can stop between.
 ///
-/// A step verifies one tenant or applies retention to one batch of one tenant. Every chain is
-/// verified before the first row goes. A tenant whose chain could not be read keeps its rows, and
-/// the pass ends with the error after the other tenants are done.
+/// A step verifies all chains of one tenant or does one batch of retention for one tenant. Every chain is
+/// verified before the first row goes. A tenant with a chain that could not be read keeps its rows, and
+/// the pass ends with an error after the other tenants are done. That is the first failure of retention,
+/// or else of the verification.
 #[derive(Debug, Default)]
 pub struct Pass {
     phase: Phase,
     after: Option<TenantId>,
     summary: VerificationSummary,
     unread: BTreeSet<TenantId>,
-    failed: Option<AuditError>,
+    from: RetentionCursor,
+    failed: Option<PassError>,
 }
 
 impl Pass {
@@ -53,18 +72,19 @@ impl Pass {
         verification: &ChainVerification<L>,
         policy: &RetentionPolicy,
         now: Timestamp,
-    ) -> Result<Step, AuditError> {
+    ) -> Result<Step, PassError> {
         let log = verification.log();
         let tenant = log
             .tenants(self.after.as_ref(), ONE)
-            .await?
+            .await
+            .map_err(PassError::Store)?
             .into_iter()
             .next();
         match (self.phase, tenant) {
             (Phase::Verify, Some(tenant)) => {
                 if let Err(error) = verification.record(&tenant, &mut self.summary).await {
                     self.unread.insert(tenant.clone());
-                    self.failed.get_or_insert(error);
+                    self.failed.get_or_insert(PassError::Unread(error));
                 }
                 self.after = Some(tenant);
                 Ok(Step::MORE)
@@ -100,21 +120,22 @@ impl Pass {
         policy: &RetentionPolicy,
         now: Timestamp,
     ) -> u64 {
-        match log
-            .retain_batch(&tenant, policy, now, RETENTION_BATCH)
+        let (deleted, next) = match log
+            .retain_batch(&tenant, policy, now, self.from, RETENTION_BATCH)
             .await
         {
-            Ok(outcome) => {
-                if !outcome.more {
-                    self.after = Some(tenant);
-                }
-                outcome.deleted
-            }
+            Ok(batch) => (batch.outcome.deleted, batch.next),
             Err(error) => {
-                self.failed.get_or_insert(error);
-                self.after = Some(tenant);
-                0
+                if !matches!(self.failed, Some(PassError::Store(_))) {
+                    self.failed = Some(PassError::Store(error));
+                }
+                (0, None)
             }
+        };
+        if next.is_none() {
+            self.after = Some(tenant);
         }
+        self.from = next.unwrap_or_default();
+        deleted
     }
 }

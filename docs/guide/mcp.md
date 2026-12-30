@@ -28,7 +28,6 @@ protected resource metadata routes. Its arguments are:
   resource.
 - `services` is a `McpServices<T>` built from any `ToolService`, `Arc<T>` included.
   `with_resources` and `with_prompts` add the optional services and change its type parameters.
-  `with_initial_scopes` sets [what clients ask for first](#scopes-at-first-contact).
   `with_tool_labels` sets [the names a person reads](#name-tools-for-people).
 - `store` is the rate-limit store for the per-principal quota.
 - `policy` is an `AuthenticationPolicy` that turns the verified principal into the effective one,
@@ -36,8 +35,9 @@ protected resource metadata routes. Its arguments are:
 
 Tool logic sits behind a product service trait and takes domain types. The MCP adapter converts
 JSON arguments, maps the `Principal` to the product identity and converts results back. Each
-`ScopedTool` declares its input and output schemas, annotations and required OAuth scopes. The
-server checks the scopes before dispatch, and `tools/list` omits tools the caller cannot call.
+`ScopedTool` declares its input and output schemas and the [permissions](#permissions-of-a-tool) a
+caller needs. The server checks them before dispatch, and `tools/list` omits tools the caller cannot
+call.
 Product authorization, such as ownership of a record, still belongs in the service.
 
 `baukit doctor` checks that the product merges the MCP router into its API. It follows a function
@@ -93,7 +93,7 @@ plain text, without Markdown, HTML or links.
 
 A person decides by these texts, so keep them in the code and do not build them from user data or from
 the output of a model. `mcp-tools.json` holds them, so a changed label shows up in review. The
-generated `tool_drift` test compares that file with `service_schema(&services(..))`, the same
+generated `tool_drift` test compares that file with `exported_services()`, which describes the same
 services that the router gets. `tool_schema` and `capability_schema` take plain tool definitions and
 do not see labels.
 
@@ -170,35 +170,91 @@ For the bundled OIDC realm, set the Keycloak MCP audience mapper to the same pub
 
 This follows [MCP authorization 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization).
 
+### Permissions of a tool
+
+A tool, a resource, a resource template and a prompt each have a list `permissions`, and the caller
+needs all of them. They are the same `Permission` constants that the [access table of the
+routes](auth.md#say-who-may-use-each-route) uses, such as `notes:read`. In a generated product they
+are in `access.rs` of the `-api` crate, which the MCP crate depends on. The name of the permission
+is also the OAuth scope. The router does not start when a list is empty or a name is not
+`<resource>:<action>`.
+
+The actions decide the hints that a client reads before it runs a tool:
+
+| Action | `readOnlyHint` | `destructiveHint` | `openWorldHint` |
+|---|---|---|---|
+| `read` | true | false | false |
+| `write` | false | false | false |
+| `delete` | false | true | false |
+| `send` | false | false | true |
+| `spend` | false | false | false |
+| `fetch` | false | false | true |
+
+With several permissions, `readOnlyHint` is true only when every action is `read`, and each of the
+other two is true when one action sets it. `fetch` is not read-only, because the address it loads can
+carry private text out of the product.
+
+`ScopedTool::annotations` replaces single hints and adds `idempotentHint` and a title. Set
+`destructive(true)` on a `write` tool that overwrites or ends something the user cannot get back. The
+router does not start when a tool with any action but `read` claims `read_only(true)`.
+
 ### Scopes at first contact
 
-Clients request the scopes that the first 401 names, so the server names only what reading needs. The
-401 challenge and `scopes_supported` in the metadata hold the same list, the scopes of:
+Clients request the scopes that the first 401 names. The 401 challenge and `scopes_supported` in the
+metadata hold the same list:
 
-- tools whose resolved `readOnlyHint` is true. The hint in `annotations` wins over
-  `ScopedTool::read_only`, and a tool that sets neither to true counts as a write tool.
-- all resources, resource templates and prompts.
+- every permission of a tool, resource, resource template or prompt that is marked with
+  `Permission::on_by_default`.
 - `mcp.required_scopes`, because the verifier rejects a token without them.
 
-A server with only write tools names all its scopes, since a client could do nothing with a token that
-has none of them. A scope that a read-only tool and a write tool share is in the list, so give writes a
-scope of their own.
-
-`tools/list` omits a tool the token cannot call. A client that signed in with the initial scopes does
-not see the write tools, and it gets the 403 that names their scope only when it calls one by name.
-If clients should be able to write from the start, name the scopes yourself:
-
 ```rust
-let services = baukit_mcp::McpServices::new(product_tools)
-    .with_initial_scopes(["items:read", "items:write"]);
+use baukit_mcp::Permission;
+
+pub const NOTES_READ: Permission = Permission::new("notes:read").on_by_default();
+pub const JOURNAL_READ: Permission = Permission::new("journal:read");
+pub const NOTES_WRITE: Permission = Permission::new("notes:write");
 ```
 
-The list replaces the default, apart from `mcp.required_scopes`. The router fails at startup when a
-scope belongs to no registered tool, resource or prompt. An empty list leaves `scope` and
-`scopes_supported` out, and the client then chooses what to request.
+Mark a read that is harmless for every user. Leave health, finance and journal data unmarked, so that
+the user turns it on. Only a `read` permission can carry the mark, and the router does not start with
+any other.
+
+Mark at least one permission. Without a mark and without `mcp.required_scopes` the server sends
+neither `scope` nor `scopes_supported`, and the client chooses what to request. A client that then
+gets a token without scopes sees an empty tool list.
+
+`tools/list` omits a tool the token cannot call. A client that signed in with the initial scopes does
+not see the other tools, and it gets the 403 that names their scope only when it calls one by name.
 
 A client may request a scope that `scopes_supported` does not list. The authorization server still has
 to offer it: in Keycloak, add each write scope to the MCP client's optional client scopes.
+
+### Let the user decide per client
+
+`ClientGrantPolicy` wraps the product's `AuthenticationPolicy` and adds the stored grant of the client
+to the decision. A client then has only the scopes that the token carries and the user allows:
+
+```rust
+use baukit_auth::client_grant::{ClientGrantStore, GrantCheck, GrantOwner};
+use baukit_mcp::{AuthenticationPolicy, ClientGrantPolicy};
+
+fn policy(
+    selected: impl AuthenticationPolicy,
+    check: GrantCheck<impl ClientGrantStore, impl GrantOwner>,
+) -> impl AuthenticationPolicy {
+    ClientGrantPolicy::new(selected, check)
+}
+```
+
+- A tool that the grant does not allow answers a tool error with the code `grant_required`. Its text
+  names the permission and the settings page, so the model can tell the user. Resources and prompts
+  answer a JSON-RPC error with the same data.
+- A revoked, expired or unnamed client gets HTTP 403 `{"error":"grant_required"}` with `message` and
+  `manageUrl`. Neither answer has a `WWW-Authenticate` header, because a new sign-in does not help.
+- A scope that only the token lacks still answers 403 `insufficient_scope`.
+
+`Principal::caller` returns the caller for `Caller::recheck`, which a tool calls before its write
+commits. See [connected OAuth clients](../../rust/crates/baukit-auth/README.md#connected-oauth-clients).
 
 ### Failures and quotas
 
@@ -217,7 +273,7 @@ subject the `AuthenticationPolicy` resolves, so all of a user's tokens and clien
 `user_requests_per_minute`, or `requests_per_minute` when that is unset. Store keys are
 `mcp:<bucket>:<sha256 hex>`, so no issuer, subject or client id lands in Redis. Over either quota
 the server answers 429 `rate_limited` with `Retry-After`. If the store is down it answers 503
-`rate_limit_unavailable`. Rejected bearer tokens count against one shared bucket per resource, so a
+`rate_limit_unavailable`, also with `Retry-After`. Rejected bearer tokens count against one shared bucket per resource, so a
 flood of bad tokens turns into 429 as well.
 
 The bundled OIDC realm pre-registers its clients. It enables no anonymous dynamic registration and
@@ -312,15 +368,12 @@ let mcp = baukit_mcp::router(config.product.mcp.clone(), verifier, services, sto
 
 This snippet is not compiled by any test. `tokens` is the product's `ApiTokenService`. MCP uses a
 PAT's grants as its effective scopes, so issue grants that match the registered tool, resource and
-prompt scopes. A PAT without grants sees no scoped tools. `baukit_auth::Principal::scopes()` stays
+prompt scopes. A PAT sees no tool whose scope it lacks. `baukit_auth::Principal::scopes()` stays
 empty for API-token identities.
 
 `ApiTokenVerifier` uses the token owner's UUID as the subject and has no issuer or client ID. If the
-product's account checks need another subject, write an `IdentityVerifier` that calls
-`ApiTokenService::verify`, resolves the owner and calls
-`baukit_auth::Principal::from_api_token(resolved_subject, token)`. That constructor does not check
-the token, so the custom verifier must read the current store on each request and reject revoked or
-expired tokens. With `ApiTokenVerifier`, the next request sees a revocation.
+owner is an internal user id, give the service an `ApiTokenAuditAccount` that resolves the
+authentication subject, with `ApiTokenService::with_audit_account`. The next request sees a revocation.
 
 ## Choose an authentication policy
 

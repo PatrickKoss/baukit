@@ -38,8 +38,8 @@ export interface SyncSchedulerRetryOptions {
   readonly maxRetries?: number;
   /**
    * The delay before retry `retryIndex`, or `null` when the failure must not be retried.
-   * Defaults to `retryAt` for `SyncRateLimitError`, no retry for non-retryable transport errors,
-   * and full jitter (1 s doubling to 60 s) otherwise.
+   * Defaults to `retryAt` for `SyncRateLimitError`, at most 60 s away, no retry for non-retryable
+   * transport errors, and full jitter (1 s doubling to 60 s) otherwise.
    */
   readonly delayMs?: (error: unknown, retryIndex: number) => number | null;
   /** Runs before each wait, for example to show when the next attempt starts. */

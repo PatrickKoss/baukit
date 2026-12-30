@@ -29,6 +29,28 @@ PLATFORM_MIGRATION = "004_platform.sql"
 REQUEST_TIMEOUT_SECONDS = 30
 COMPLETERS = 2
 CLOCK_HEADER = "baukit-trace-clock"
+SESSION_ROUTES = (
+    ("GET", "/suite/peers"),
+    ("GET", "/suite/links"),
+    ("POST", "/suite/links"),
+    ("POST", "/suite/links/requests/{id}/complete"),
+    ("GET", "/suite/links/{id}"),
+    ("PATCH", "/suite/links/{id}"),
+    ("DELETE", "/suite/links/{id}"),
+    ("POST", "/suite/links/{id}/test"),
+    ("POST", "/suite/links/{id}/reenable"),
+    ("POST", "/suite/links/{id}/replay"),
+    ("GET", "/suite/links/{id}/deliveries"),
+    ("GET", "/suite/authorizations/preview"),
+    ("POST", "/suite/authorizations"),
+    ("POST", "/suite/authorizations/deny"),
+)
+PEER_ROUTES = (
+    ("GET", "/suite/links/callback"),
+    ("POST", "/suite/links/exchange"),
+    ("POST", "/suite/links/{remoteLinkId}/revoke"),
+    ("POST", "/suite/inbound/{linkId}"),
+)
 
 
 def replace_once(path: Path, old: str, new: str) -> None:
@@ -36,6 +58,13 @@ def replace_once(path: Path, old: str, new: str) -> None:
     if text.count(old) != 1:
         raise SystemExit(f"{path}: expected one {old!r}; the template moved")
     path.write_text(text.replace(old, new))
+
+
+def access_rules() -> str:
+    """The lines of access.rs that let a session and the peer reach the suite routes."""
+    rules = [(*route, "SessionOnly") for route in SESSION_ROUTES]
+    rules += [(*route, "Public") for route in PEER_ROUTES]
+    return "".join(f'    (Method::{method}, "{path}", {who}),\n' for method, path, who in rules)
 
 
 def overlay(product: Path) -> None:
@@ -51,6 +80,12 @@ def overlay(product: Path) -> None:
         source / "compose.rs",
         "        routes(deps.api_state.clone()),\n",
         "        routes(deps.api_state.clone()).merge(crate::suite::router(&deps.pool).await?),\n",
+    )
+    first_rule = "pub const ROUTES: &[Route] = &[\n"
+    replace_once(
+        backend / f"crates/{product.name}-api/src/access.rs",
+        first_rule,
+        first_rule + access_rules(),
     )
     replace_once(
         crate / "Cargo.toml",

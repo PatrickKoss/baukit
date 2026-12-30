@@ -1,6 +1,6 @@
 {
   "name": "@baukit/api-runtime",
-  "version": "0.52.0",
+  "version": "0.53.0",
   "description": "Shared client-side behavior for product APIs: environment selection, auth and request-ID headers, trace propagation, normalized errors, and safe retries.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -52,10 +52,25 @@
       "import": "./dist/oidc-error.js",
       "default": "./dist/oidc-error.js"
     },
+    "./ui-locales": {
+      "types": "./dist/ui-locales.d.ts",
+      "import": "./dist/ui-locales.js",
+      "default": "./dist/ui-locales.js"
+    },
     "./backoff": {
       "types": "./dist/backoff.d.ts",
       "import": "./dist/backoff.js",
       "default": "./dist/backoff.js"
+    },
+    "./permissions": {
+      "types": "./dist/permissions.d.ts",
+      "import": "./dist/permissions.js",
+      "default": "./dist/permissions.js"
+    },
+    "./activity": {
+      "types": "./dist/activity.d.ts",
+      "import": "./dist/activity.js",
+      "default": "./dist/activity.js"
     },
     "./idempotency": {
       "types": "./dist/idempotency.d.ts",
@@ -66,6 +81,11 @@
       "types": "./dist/build-variant.d.ts",
       "import": "./dist/build-variant.js",
       "default": "./dist/build-variant.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js",
+      "default": "./dist/testing.js"
     }
   },
   "files": [
@@ -83,7 +103,7 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
-    "@baukit/trace-validation": "^0.52.0",
+    "@baukit/trace-validation": "^0.53.0",
     "@types/node": "26.6.4",
     "abort-controller": "catalog:",
     "fast-check": "catalog:",
@@ -91,8 +111,9 @@
     "whatwg-fetch": "3.6.20"
   },
   "dependencies": {
-    "@baukit/async": "^0.52.0",
-    "@baukit/type-guards": "^0.52.0",
+    "@baukit/async": "^0.53.0",
+    "@baukit/localization-core": "^0.53.0",
+    "@baukit/type-guards": "^0.53.0",
     "openapi-fetch": "^0.17.0"
   }
 }

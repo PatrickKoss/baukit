@@ -71,6 +71,7 @@ vi.mock('./accessible-dialog', () => ({ AccessibleDialogExample: () => null }));
 import { App } from './App';
 import { apiSessionSubject } from './api-session';
 import { profileErasureMarker } from './erasure-marker';
+import { createAppQueryClient } from './query-client';
 
 let expired: ((event: SessionExpiredEvent) => void) | undefined;
 beforeEach(() => {
@@ -463,6 +464,55 @@ it('keeps the account and offers a retry when the session is temporarily unreach
   expect(mocks.session).toHaveBeenCalledTimes(2);
 });
 
+it('keeps the notice while a retry for the same account runs', async () => {
+  const outage = new OidcError('refresh_failed', { retryable: true });
+  const retried = deferred<undefined>();
+  mocks.session.mockRejectedValueOnce(outage).mockReturnValue(retried.promise);
+  await renderProfile('retry-profile');
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+  await act(flush);
+  expect(mocks.session).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+
+  await act(async () => {
+    retried.resolve(undefined);
+    await flush();
+  });
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+});
+
+it.each(['session', 'currentUser'] as const)(
+  'drops the notice of the account before at once when its %s failed',
+  async (failing) => {
+    mocks.currentUser.mockResolvedValue({ id: 'alice-profile', subject: 'alice' });
+    mocks[failing].mockRejectedValueOnce(new OidcError('refresh_failed', { retryable: true }));
+    renderApp();
+    await screen.findByRole('button', { name: 'Retry' });
+    mocks.session.mockReturnValue(deferred<undefined>().promise);
+    mocks.currentUser.mockReturnValue(deferred<undefined>().promise);
+
+    act(() => {
+      expired?.({ type: 'session-expired', reason: 'account_changed' });
+    });
+
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  },
+);
+
+it('drops the organization of the account before at once', async () => {
+  mocks.session.mockResolvedValueOnce({ organization: { id: 'org-alice' } });
+  await renderProfile('alice-profile');
+  await screen.findByText('Organization org-alice');
+  mocks.session.mockReturnValue(deferred<undefined>().promise);
+
+  act(() => {
+    expired?.({ type: 'session-expired', reason: 'account_changed' });
+  });
+
+  expect(screen.queryByText('Organization org-alice')).toBeNull();
+});
+
 it('offers only a retry when the provider is unreachable at the start of the page', async () => {
   const outage = new OidcError('refresh_failed', { retryable: true });
   mocks.handleCallback.mockRejectedValue(outage);
@@ -496,6 +546,27 @@ it('loads the user again when the first attempt failed', async () => {
 
   await screen.findByText(/Signed in as late-subject/u);
   expect(screen.queryByText('Could not reach sign-in. You are still signed in.')).toBeNull();
+  expect(mocks.currentUser.mock.calls).toEqual([[{}], [{ passNetworkHold: true }]]);
+});
+
+it('asks for the items again past the network hold when a person presses the button', async () => {
+  mocks.currentUser.mockResolvedValue({ id: 'items-profile', subject: 'items-subject' });
+  mocks.listItems.mockClear();
+  mocks.listItems.mockRejectedValueOnce(new Error('offline'));
+  render(
+    <QueryClientProvider client={createAppQueryClient()}>
+      <App />
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+
+  await waitFor(() => {
+    expect(mocks.listItems.mock.calls).toEqual([
+      [{ passNetworkHold: false }],
+      [{ passNetworkHold: true }],
+    ]);
+  });
 });
 
 it('reports a session failure that retrying cannot fix', async () => {

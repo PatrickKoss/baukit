@@ -233,10 +233,11 @@ YAML
 # Chart values for RELEASE against the CNPG cluster DATABASE. The trace build refuses staging and
 # production, so the release runs as local.
 values() {
-  local release=$1 database=$2 db_name=${3:-} login='[]' owner='[]'
+  local release=$1 database=$2 db_name=${3:-} login='[]' owner='[]' database_egress='[]'
   if [[ -n $db_name ]]; then
     login="[{name: $release-db-url}]"
     owner="[{name: $release-db-url-migrate}]"
+    database_egress="[{to: [{podSelector: {matchLabels: {cnpg.io/cluster: $database}}}], ports: [{protocol: TCP, port: 5432}]}]"
   fi
   cat <<YAML
 fullnameOverride: $release
@@ -278,18 +279,6 @@ networkPolicy:
               app.kubernetes.io/name: otel-collector
       ports:
         - {protocol: TCP, port: 4317}
-YAML
-  if [[ -n $db_name ]]; then
-    cat <<YAML
-    - to:
-        - podSelector:
-            matchLabels:
-              cnpg.io/cluster: $database
-      ports:
-        - {protocol: TCP, port: 5432}
-YAML
-  fi
-  cat <<YAML
 api:
   image:
     repository: $image_repository
@@ -305,6 +294,7 @@ api:
   volumeMounts:
     - {name: traces, mountPath: /traces}
   networkPolicy:
+    additionalEgress: $database_egress
     additionalIngress:
       - from:
           - podSelector:
@@ -328,6 +318,8 @@ worker:
         claimName: $release-traces
   volumeMounts:
     - {name: traces, mountPath: /traces}
+  networkPolicy:
+    additionalEgress: $database_egress
 migration:
   enabled: true
   image:
@@ -336,6 +328,8 @@ migration:
     pullPolicy: IfNotPresent
   command: [/app/migrate]
   existingSecretRefs: $owner
+  networkPolicy:
+    additionalEgress: $database_egress
 YAML
 }
 

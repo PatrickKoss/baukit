@@ -1,10 +1,17 @@
-{% if context.auth_enabled %}use std::sync::Arc;
+{% if context.auth_enabled %}use std::{error::Error, sync::Arc};
 
-use baukit_test::FakeIdentityAccountDeleter;
+use baukit_auth::{
+    ApiTokenStoreError, Principal,
+    access::Caller,
+    client_grant::{ClientGrantStoreError, GrantOwner, GrantOwnerError},
+};
+use baukit_test::{FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryClientGrantStore};
 {% endif %}use uuid::Uuid;
 
 use {{ context.app_crate }}_api::ApiPorts;
-{% if context.auth_enabled %}use {{ context.app_crate }}_domain::InternalUser;
+{% if context.auth_enabled %}use {{ context.app_crate }}_api::CredentialApi;
+use {{ context.app_crate }}_bin::credential_api;
+use {{ context.app_crate }}_domain::InternalUser;
 {% endif %}use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemPull;
 use {{ context.app_crate }}_domain::ItemPullPage;
@@ -25,6 +32,10 @@ impl ApiPorts for FailingPorts {
     type ProductErasure = PostgresProfileErasure;
     type AuditEvents = baukit_audit::NoAuditEvents;
     type Consent = FailingConsentStore;
+    type ApiTokens = InMemoryApiTokenStore;
+    type ClientGrants = InMemoryClientGrantStore;
+    type Activity = baukit_audit::MemoryActivityLog;
+    type ActivityLabels = super::ports::NoLabels;
 {% endif %}}
 
 fn outage() -> RepositoryError {
@@ -44,15 +55,20 @@ impl ItemRepository for FailingItemRepository {
         Err(outage())
     }
 
-    async fn create(&self, _item: Item) -> Result<Item, RepositoryError> {
+    async fn create({% if context.auth_enabled %}&self, _caller: &Caller, _item: Item{% else %}&self, _item: Item{% endif %}) -> Result<Item, RepositoryError> {
         Err(outage())
     }
 
-    async fn update(&self, _item: Item) -> Result<Option<Item>, RepositoryError> {
+    async fn update({% if context.auth_enabled %}&self, _caller: &Caller, _item: Item{% else %}&self, _item: Item{% endif %}) -> Result<Option<Item>, RepositoryError> {
         Err(outage())
     }
 
-    async fn delete(&self, _owner_id: &str, _id: Uuid) -> Result<bool, RepositoryError> {
+    async fn delete({% if context.auth_enabled %}
+        &self,
+        _caller: &Caller,
+        _owner_id: &str,
+        _id: Uuid,
+    {% else %}&self, _owner_id: &str, _id: Uuid{% endif %}) -> Result<bool, RepositoryError> {
         Err(outage())
     }
 
@@ -81,6 +97,22 @@ impl UserRepository for FailingUserRepository {
     ) -> Result<InternalUser, RepositoryError> {
         Err(outage())
     }
+}
+
+impl GrantOwner for FailingUserRepository {
+    async fn owner_of(&self, _principal: &Principal) -> Result<Option<Uuid>, GrantOwnerError> {
+        Err(GrantOwnerError::new(outage()))
+    }
+}
+
+/// API tokens and client grants over stores that fail every call.
+pub fn failing_credentials()
+-> Result<CredentialApi<InMemoryApiTokenStore, InMemoryClientGrantStore>, Box<dyn Error>> {
+    let tokens = InMemoryApiTokenStore::new();
+    tokens.fail_with(ApiTokenStoreError::internal("the store is down"));
+    let grants = InMemoryClientGrantStore::new();
+    grants.fail_with(ClientGrantStoreError::new("the store is down"));
+    credential_api(tokens, grants)
 }
 
 /// A consent store that fails every call, so the consent routes answer 5xx.

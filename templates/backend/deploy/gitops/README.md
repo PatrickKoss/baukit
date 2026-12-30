@@ -115,7 +115,13 @@ custom one, and in `config.overrides.AUTH__CLIENT_ID` to the same client ID as `
 {% if context.mcp %}
 Set the `REPLACE_ME` in `mcp.issuer` to the OAuth issuer of the AuthKit domain, such as
 `https://example.authkit.app`.
-{% endif %}{% endif %}{% endif %}{% endif %}
+{% endif %}{% endif %}{% endif %}{% endif %}{% if context.auth_enabled %}
+`AUTH__MANAGE_URL` is the page on which a person changes what a connected OAuth client may do. The API names it to a
+client that lacks a permission, and does not start without it.{% if context.web %} The overlays set the page of the web app.
+{% else %} Set each `REPLACE_ME` to an `https` link that opens the app on that page: a universal link on iOS and an App Link on
+Android. The API refuses a custom scheme such as `myapp://`, because an OAuth client shows the address to a person
+who may be on another device.
+{% endif %}{% endif %}
 {% if context.auth_enabled %}## Root key
 
 Secret `{{ context.app_name }}-data-keys`, the second document of `runtime-secret.enc.yaml`, holds the root key:

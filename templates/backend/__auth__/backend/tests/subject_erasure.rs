@@ -4,6 +4,8 @@
 
 use std::{error::Error, path::PathBuf, sync::Arc};
 
+use baukit_auth::{NewApiToken, Principal};
+use baukit_core::error_text::error_without_values;
 use baukit_data_subject::consent::{
     ConsentChange, ConsentDecision, ConsentSource, ConsentStore as _, PolicyVersion, Purpose,
 };
@@ -13,14 +15,15 @@ use baukit_erasure::PostgresErasureStore;
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use crate::support::{browser_sessions, database, erasure};
+use crate::support::{browser_sessions, database, erasure, sessions};
 
 use {{ context.app_crate }}_bin::{audit_events, consent_store};
+use {{ context.app_crate }}_bin::{product_credentials, profile_erasure};
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_ports::ItemRepository as _;
-use {{ context.app_crate }}_postgres::{
-    PostgresItemRepository, PostgresProfileErasure, PostgresUserRepository, sync_owner_id,
-};
+use {{ context.app_crate }}_postgres::PostgresItemRepository;
+use {{ context.app_crate }}_postgres::PostgresUserRepository;
+use {{ context.app_crate }}_postgres::sync_owner_id;
 use {{ context.app_crate }}_services::UserService;
 
 const SUBJECT: &str = "erased-subject";
@@ -39,7 +42,7 @@ async fn no_column_holds_the_subject_after_the_account_is_erased() -> Result<(),
         .service
         .clone()
         .with_audit_events(audit_events(pool.clone())?);
-    let product = PostgresProfileErasure::default();
+    let product = profile_erasure(pool.clone())?;
 
     let owner = database::owner_pool(&fixture.container).await?;
     let kept = assert_subject_erased(
@@ -64,6 +67,54 @@ async fn no_column_holds_the_subject_after_the_account_is_erased() -> Result<(),
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_failed_erasure_names_its_cause_and_no_value() -> Result<(), Box<dyn Error>> {
+    let fixture = erasure::erasure_fixture().await?;
+    let store = fixture.erasure.service.store().clone();
+    seed(&store).await?;
+    let product = profile_erasure(store.pool().clone())?;
+    let owner = database::owner_pool(&fixture.container).await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_delete() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'refused a private note' USING ERRCODE = '23503'; END $$",
+    )
+    .execute(&owner)
+    .await?;
+
+    for (table, cause) in [
+        (
+            "baukit_activity_feeds",
+            "activity store failed: SQLSTATE 23503",
+        ),
+        ("consent_records", "consent store failed: SQLSTATE 23503"),
+{% if context.platform %}        ("platform_entitlement_cache", "platform_unavailable"),
+{% endif %}    ] {
+        let refuse = format!(
+            "CREATE TRIGGER refuse BEFORE DELETE ON {table} \
+             FOR EACH STATEMENT EXECUTE FUNCTION refuse_delete()"
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(refuse))
+            .execute(&owner)
+            .await?;
+        let refused = fixture
+            .erasure
+            .service
+            .erase(SUBJECT, None, ERASE_KEY, &product)
+            .await;
+        let refused = refused.err().ok_or("the erasure deleted a refused row")?;
+        assert_eq!(
+            error_without_values(&refused),
+            format!("erasure database operation failed: {cause}")
+        );
+        let allow = format!("DROP TRIGGER refuse ON {table}");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(allow))
+            .execute(&owner)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Returns the internal user id.
 async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
     let pool = store.pool();
@@ -72,8 +123,23 @@ async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
         store.clone(),
     )));
     let user = users.resolve_subject(SUBJECT, None).await?;
+    let accounts = PostgresUserRepository::new(pool.clone(), store.clone());
+    let credentials = product_credentials(pool, &accounts)?;
+    let expires_at = Timestamp::now() + SignedDuration::from_hours(24);
+    let token = NewApiToken::new("script", ["items:read"], expires_at);
+    credentials.tokens.issue(user.id, token).await?;
+    let agent = Principal::new(SUBJECT)
+        .with_scopes(["items:read"])
+        .with_client(
+            "https://issuer.example",
+            "https://agent.example/client.json",
+        );
+    credentials.grants.caller(user.id, &agent).await?;
     PostgresItemRepository::new(pool.clone())
-        .create(Item::new(Uuid::now_v7(), SUBJECT, "item")?)
+        .create(
+            &sessions::caller(),
+            Item::new(Uuid::now_v7(), SUBJECT, "item")?,
+        )
         .await?;
     let consent = ConsentChange {
         purpose: Purpose::new("analytics")?,
@@ -85,7 +151,6 @@ async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
         .record(SUBJECT, &[consent], Timestamp::now())
         .await?;
     browser_sessions::insert_data_key(pool).await?;
-    let expires_at = Timestamp::now() + SignedDuration::from_hours(24);
     browser_sessions::insert_session(pool, SUBJECT, expires_at).await?;
 {% if context.platform %}    let entitlement = EntitlementSnapshot {
         subject: SUBJECT.to_owned(),

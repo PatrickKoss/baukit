@@ -11,6 +11,8 @@ mod compose;
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
 mod database_failure;
 #[cfg(feature = "jobs")]
+mod delivery_probe_wait;
+#[cfg(feature = "jobs")]
 mod delivery_withheld;
 #[cfg(feature = "platform")]
 mod entitlement_cache_conformance;
@@ -60,3 +62,5 @@ mod platform_signatures;
 mod platform_storage;
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
 mod protocol;
+#[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
+mod span_text;

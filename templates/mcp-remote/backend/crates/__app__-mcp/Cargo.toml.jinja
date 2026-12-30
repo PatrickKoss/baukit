@@ -9,11 +9,15 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+baukit-auth.workspace = true
+baukit-core.workspace = true
 baukit-mcp.workspace = true
+{{ context.app_crate }}-api.workspace = true
 {{ context.app_crate }}-domain.workspace = true
 {{ context.app_crate }}-ports.workspace = true
 {{ context.app_crate }}-services.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true

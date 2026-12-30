@@ -32,6 +32,8 @@ Is token introspection failing? `unavailable` means the authorization server did
 sum by (outcome) (rate(mcp_authentication_policy_decisions_total{service="<service>", environment="<environment>"}[5m]))
 ```
 
+`grant_required` is no fault of the service. The user revoked the client or its grant expired.
+
 Errors in the logs:
 
 ```logql

@@ -85,6 +85,8 @@ async fn write_admitted_before_an_erase_that_commits_first_is_rejected()
     Ok(())
 }
 
+const HELD_BYTES: usize = 64 * 1024;
+
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
 async fn a_scoped_write_is_fenced_and_an_unscoped_one_is_not() -> Result<(), Box<dyn Error>> {
@@ -109,6 +111,15 @@ async fn a_scoped_write_is_fenced_and_an_unscoped_one_is_not() -> Result<(), Box
     .await?;
     bob.commit().await?;
     begin_fenced_write(&pool).await?.commit().await?;
+
+    let large = async {
+        let held = [1_u8; HELD_BYTES];
+        tokio::task::yield_now().await;
+        held.iter().copied().map(usize::from).sum::<usize>()
+    };
+    let scoped = with_write_fence(WriteFence::new(store, "bob", login), large);
+    assert!(std::mem::size_of_val(&scoped) < 2 * HELD_BYTES);
+    assert_eq!(scoped.await, HELD_BYTES);
     Ok(())
 }
 

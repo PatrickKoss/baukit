@@ -4,6 +4,23 @@ All notable changes to `baukit-ops` are documented here.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
+### Added
+
+- `repair_invalid_indexes` rebuilds the indexes of the current schema that an interrupted `CREATE INDEX CONCURRENTLY` left invalid, and drops what an interrupted `REINDEX CONCURRENTLY` left. It leaves an index alone while another session builds it, and fails with the names of the indexes that stay invalid.
+
+### Changed
+
+- The admin routes for failed jobs and key rotation, and a change that the audit log could not record, write one ERROR line, `request answered as unavailable` with the cause. The lines `failed-job requeue failed`, `key rotation request failed` and `operator change not audited; nothing changed` are gone.
+
+### Fixed
+
+- `audited_rotate_keys_router` and `audited_log_level_router` send `Retry-After: 5` with `503 audit_unavailable`. The header was missing.
+- The log line `purge failed` shows the SQLSTATE, table and constraint of a database error instead of its message, which can hold values of a row.
+- The maintenance job logs why it could not read its payload or enqueue the next slot. Before, only the code was left.
+- The log level, key rotation and job admin routers send `WWW-Authenticate: Bearer` with a 401.
+
 ## [0.52.0] - 2026-12-25
 
 ### Changed

@@ -4,6 +4,12 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
+### Fixed
+
+- The database errors of `next_revision`, `ensure_owner`, `current_revision`, `current_revision_for_update` and `purge_horizon`, and the log lines of their spans, hold no value of a row. The variant, SQLSTATE, table and constraint stay.
+
 ## [0.52.0] - 2026-12-25
 
 ### Breaking

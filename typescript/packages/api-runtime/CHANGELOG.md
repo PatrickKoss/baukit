@@ -2,6 +2,37 @@
 
 ## [Unreleased]
 
+## 0.53.0
+
+### Added
+
+- `@baukit/api-runtime/activity` reads what happened in the account from `GET /me/activity`: a client with a checked answer, a form with period, kind, "done by" and a text that stays on the device, the way through periods longer than 92 days, groups by local day, and the parts of a sentence for each entry. The package now depends on `@baukit/localization-core`.
+- `fakeAccessToken` from `@baukit/api-runtime/testing` builds a sign-in token for tests with `iss`, `iat`, `exp` and a signature as long as a real one. A short token without `iss` and `iat` names no account, so a test with it never reached the code that finds the data of an erased profile.
+- `passNetworkHold: true` as an option of one request sends it although network failures hold the origin, so a press on "Try again" reaches the server. A response ends the hold, a failure does not lengthen it, and a hold from `Retry-After` still rejects. Before, every press failed without a request for up to `maxCooldownMs` after the connection was back.
+- `AccountConsent.refresh({ passNetworkHold: true })` and `poll(id, { passNetworkHold: true })` of the profile erasure client, for a button that a person presses. Only the first read of a `poll` passes the hold. `choose` of `AccountConsent` and `erase` always pass it, because a person decides both.
+- `OriginCooldown.retryAfterUntil(origin, route?)` returns only the hold from `Retry-After`, and `OriginCooldown.reconnected(origin)` drops the network failures of one origin.
+- The type `ApiRequestInit`, the second parameter of `FetchImplementation`. A `fetch` of your own that takes a `RequestInit` still fits. Hand its `init` on, or the option gets lost.
+- `@baukit/api-runtime/ui-locales` with `uiLocales(locale)`, which both sign-in packages use to send the language of the app.
+- `@baukit/api-runtime/permissions`, the form model for a page about API tokens and connected assistants. `createPermissionsClient(fetch)` reads and changes them and checks every answer. The other functions build the forms, name invalid fields, group the permissions, list the risky ones that a change adds, and say whether access is active, expired or revoked. `permissionFailure(error)` returns a code for a translated text. Its code `no_answer` also covers a 502, a 504 and an answer to a change that cannot be read, because the server may have made the change.
+- `ApiError.retryAfterMs` and `HttpError.retryAfterMs`, the whole wait that the `Retry-After` of a `429` or `503` named, also above `maxRetryAfterMs`. It is absent without a usable header. Before, an app had to read the header itself to tell a person when to try again. `normalizeResponseError` takes the time of the answer as an optional second argument.
+
+### Fixed
+
+- `variantCacheVersion` names a Metro cache for every build, not only with `APP_VARIANT`. Metro keeps the `EXPO_PUBLIC_*` values inside its cached modules, so a build after a change of the API or sign-in host could still carry the old host. The function also takes the public app config as an optional second argument, because Expo puts the config into the web bundle and caches it the same way.
+- `new OidcError(...)` works in code that Babel compiles to ES5 classes, as Jest does with `jest-expo`. With `@babel/runtime` 7.29.14 or older it threw `TypeError: Cannot call a class as a function`, so `instanceof OidcError` was false for the caught error. Remove a `transform` with `engine: 'hermes'` from your Jest configuration if you added it for this.
+- A device clock that is set back no longer keeps an origin or a route blocked for the size of the jump. The next call cuts each hold to `maxRetryAfterHoldMs` or `maxCooldownMs` from the new time.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.53.0
+  - @baukit/localization-core@0.53.0
+  - @baukit/type-guards@0.53.0
+
 ## 0.52.0
 
 ### Changed

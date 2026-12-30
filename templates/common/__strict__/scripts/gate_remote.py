@@ -687,6 +687,19 @@ def ended_file(log_directory: Path, step: str) -> Path:
     return log_directory / REMOTE_DIRECTORY / f"{step}.ended.json"
 
 
+def reruns_file(log_directory: Path, step: str) -> Path:
+    """Holds the cargo jobs that the last try had, by host, when a build there went over its
+    memory limit and ran again."""
+    return log_directory / REMOTE_DIRECTORY / f"{step}.reruns.json"
+
+
+def rerun_jobs(log_directory: Path, step: str) -> dict[str, int]:
+    try:
+        return json.loads(reruns_file(log_directory, step).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def host_names(path: Path) -> list[str]:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -706,6 +719,7 @@ class Connection:
         self.events: queue.Queue[dict | None] = queue.Queue()
         self.prefix = b""
         self.end: dict | None = None
+        self.rerun_jobs: int | None = None
         self.process = start_process(
             host_program(host, run, "run"),
             stdin=subprocess.PIPE,
@@ -783,6 +797,13 @@ class Connection:
         while (event := self.next_event()) is not None:
             if event["event"] == "step":
                 self.write(f"==> {event['name']} on {self.host.name}\n".encode())
+            elif event["event"] == "again":
+                self.rerun_jobs = event["jobs"]
+                self.write(
+                    f"gate: the build of {event['step']} went over its memory limit on "
+                    f"{self.host.name} with {event['before']} cargo jobs, it runs again with "
+                    f"{event['jobs']}\n".encode()
+                )
             elif event["event"] == "end":
                 self.end = event
             elif event["event"] == "error":
@@ -943,6 +964,9 @@ def run_request(path: Path, parent: int) -> int:
         for failure in wait_for_ends(connections, ended_file(log_directory, step))
         if failure
     ]
+    reruns = {one.host.name: one.rerun_jobs for one in connections if one.rerun_jobs}
+    if reruns:
+        reruns_file(log_directory, step).write_text(json.dumps(reruns), encoding="utf-8")
     if failures:
         print("\n".join(f"gate: {failure}" for failure in failures), flush=True)
         return 1

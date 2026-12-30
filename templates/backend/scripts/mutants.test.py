@@ -287,6 +287,23 @@ class CopyTest(unittest.TestCase):
             self.assertFalse((tree / "first").exists())
             self.assertTrue(Path(directory, "first/web/node_modules").is_dir())
 
+    def test_a_listed_file_that_another_step_removes_is_left_out(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root, tree = Path(directory, "repo"), Path(directory, "tree")
+            root.mkdir()
+            (root / "kept.rs").write_text("")
+            (root / "temporary.ts").write_text("")
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            with unittest.mock.patch.object(mutants, "ROOT", root):
+                mutants.copy_repository(tree)
+                listed = mutants.repository_files()
+                (root / "temporary.ts").unlink()
+                with unittest.mock.patch.object(mutants, "repository_files", return_value=listed):
+                    mutants.copy_repository(tree)
+                    files = mutants.Inputs.read("tools").files
+            self.assertEqual([path.name for path in tree.iterdir()], ["kept.rs"])
+            self.assertEqual(list(files), ["kept.rs"])
+
 
 class RoomTest(unittest.TestCase):
     """The folders of the products `new`, `middle` and `old`, which last ran in that order."""
@@ -449,6 +466,10 @@ arguments = sys.argv[1:]
 if arguments == ["mutants", "--version"]:
     print("cargo-mutants " + plan.get("cargo_mutants", "1"))
     sys.exit(0)
+if "--list" not in arguments:
+    tasks = "--jobserver-tasks"
+    given = arguments[arguments.index(tasks) + 1] if tasks in arguments else None
+    Path(os.environ["FAKE_CALLS"]).with_name("jobs").write_text(json.dumps(given))
 
 
 def mutant(entry):
@@ -587,6 +608,13 @@ for entry in plan["mutants"]:
             with open(os.environ["FAKE_CALLS"], "a") as calls:
                 calls.write("cut short\\n")
         run_until_stopped()
+    server = Path(os.environ["FAKE_SERVER"])
+    used = "role left behind" in server.read_text().rpartition("started")[2]
+    if entry.get("leaves_a_role"):
+        with server.open("a") as roles:
+            roles.write("role left behind\\n")
+    if entry.get("caught_only_on_a_used_server") and not used:
+        entry = {**entry, "summary": "MissedMutant", "failed_tests": []}
     if entry.get("leaves_the_mutant"):
         Path(entry["file"]).write_text("mutated")
     log = f"{len(outcomes)}.log"
@@ -596,7 +624,10 @@ for entry in plan["mutants"]:
     (output / log).write_text(
         entry.get("build_log", "")
         + "".join(f"        FAIL [   0.010s] (1/9) app {test}\\n" for test in shown)
+        + "  Cancelling due to test failure: immediately terminating 3 tests still running\\n"
         + "     SIGTERM [   0.010s] (2/9) app cut_short\\n"
+        + "     SIGKILL [   0.010s] (3/9) app cut_short_in_its_signal_handler\\n"
+        + "        FAIL [   0.010s] (4/9) app cut_short_without_its_container\\n"
     )
     builds = entry["summary"] != "Unviable"
     ended = entry.get("ended", {"Failure": 100 if failed and builds else 101})
@@ -639,6 +670,8 @@ plan = json.loads(Path(os.environ["FAKE_PLAN"]).read_text())
 if "nextest" in sys.argv:
     chosen = [os.environ.get(name) for name in ("RUSTC_WRAPPER", "CARGO_INCREMENTAL")]
     Path(os.environ["FAKE_BUILDS"]).with_name("compiler").write_text(json.dumps(chosen))
+    flags = os.environ.get("CARGO_ENCODED_RUSTFLAGS", "none")
+    Path(os.environ["FAKE_BUILDS"]).with_name("flags").write_text(flags)
 first_build = "--no-run" in sys.argv and "start" not in Path(os.environ["FAKE_CALLS"]).read_text()
 if first_build:
     with open(os.environ["FAKE_BUILDS"], "a") as builds:
@@ -699,9 +732,10 @@ def step_runs():
     return True
 
 
-if plan.get("unmutated_hangs"):
+named = re.findall(r"test\\(=(\\S+)\\)", command)
+if plan.get("unmutated_hangs") or len(named) > plan.get("unmutated_tests_in_time", len(named)):
     signal.signal(signal.SIGTERM, stopped)
-    if plan["unmutated_hangs"] == "in time":
+    if plan.get("unmutated_hangs") == "in time":
         record("unmutated tests hang")
     else:
         clock.write_text("1000")
@@ -713,8 +747,9 @@ if plan.get("unmutated_hangs"):
 if plan.get("unmutated_build_fails"):
     sys.exit(101)
 unstable = plan.get("fail_on_the_fifth_run" if alone else "fail_next_to_others", [])
+if "role left behind" in Path(os.environ["FAKE_SERVER"]).read_text().rpartition("started")[2]:
+    unstable = [*unstable, *plan.get("fail_on_a_used_server", [])]
 turns = int(sys.argv[sys.argv.index("--stress-count") + 1]) if alone else 1
-named = re.findall(r"test\\(=(\\S+)\\)", command)
 if not alone:
     named = [test for entry in plan["mutants"] for test in entry["failed_tests"]]
 status = 0
@@ -764,9 +799,15 @@ elif arguments[:2] == ["network", "inspect"]:
     print(json.dumps([dict(n, Containers=users(n["Name"])) for n in found]))
 elif arguments[:2] == ["network", "rm"]:
     state["networks"] = [n for n in state["networks"] if n["Id"] != arguments[-1]]
+elif arguments[0] == "ps":
+    for container in state["containers"]:
+        print(json.dumps({"ID": container["Id"], "Ports": container.get("Ports", "")}))
+elif arguments[0] == "exec":
+    with open(os.environ["FAKE_DOCKER_LOG"], "a") as log:
+        log.write("sql " + " ".join(sys.stdin.read().split()) + "\\n")
 json.dump(state, open(path, "w"))
 """
-SERVER_URL = "postgres://server"
+SERVER_URL = "postgres://postgres:postgres@127.0.0.1:55432/postgres"
 FAKE_GATE = f"""#!/bin/sh
 [ "$*" = --test-postgres ] || exit 2
 trap 'echo removed >> "$FAKE_SERVER"' EXIT
@@ -1442,35 +1483,35 @@ class DiffStepTest(unittest.TestCase):
         self.assertIn("no time left to run the failed tests without a mutant", output)
         self.assertIn("1 caught but not confirmed", self.not_tested())
 
-    def test_the_next_run_starts_with_the_confirmation_that_had_no_time(self) -> None:
-        self.plan(planned("a"), planned("b"), unmutated_hangs=True)
-        self.assertEqual(self.step()[0], 0)
-        self.assertIn("2 caught but not confirmed", self.not_tested())
-        self.use_another_checkout()
-        self.plan(planned("a"), planned("b"), planned("fee", KERNEL))
+    def test_a_catch_that_only_the_used_server_caused_never_counts(self) -> None:
+        mutants_of_the_run = (
+            planned("a", leaves_a_role=True),
+            planned("b", failed_tests=["creates_role"], caught_only_on_a_used_server=True),
+        )
+        self.plan(*mutants_of_the_run, unmutated_hangs=True)
+        self.assertEqual((self.step()[0], self.recorded()), (0, ""))
+        self.plan(*mutants_of_the_run, fail_on_a_used_server=["creates_role"])
         status, output = self.step()
-        self.assertEqual((status, self.mutated()), (0, ["fee"]), output)
-        self.assertIsNone(self.not_tested())
-        self.assertIn("mutants: tested 3 in", output)
-        for name in ("replace a", "replace b", "replace fee"):
-            self.assertIn(name, self.recorded())
-        self.assertFalse((self.shared / "unconfirmed").exists())
+        self.assertEqual((status, self.mutated()), (1, ["a"]), output)
+        self.assertIn("fails without a mutant too: app creates_role", output)
+        self.assertNotIn("replace b", self.recorded())
+        self.assertEqual((self.step()[0], self.mutated()), (0, ["b"]))
+        self.assertEqual(self.listed_survivors(), ["b"])
 
-    def test_a_late_confirmation_that_fails_leaves_the_mutant_untested(self) -> None:
-        self.plan(planned("route"), unmutated_hangs=True)
-        self.assertEqual(self.step()[0], 0)
-        self.plan(planned("route"), fail_next_to_others=["reliable"])
-        status, output = self.step()
-        self.assertEqual((status, self.mutated(), self.recorded()), (1, [], ""), output)
-        self.plan(planned("route"))
-        self.assertEqual((self.step()[0], self.mutated()), (0, ["route"]))
-
-    def test_a_catch_on_other_inputs_is_not_confirmed_but_tested_again(self) -> None:
-        self.plan(planned("route"), unmutated_hangs=True)
-        self.assertEqual(self.step()[0], 0)
-        (self.root / "backend" / ROUTES).write_text("\n\npub fn f() { g() }\n")
-        self.plan(planned("route"))
-        self.assertEqual((self.step()[0], self.mutated()), (0, ["route"]))
+    def test_runs_without_time_for_the_check_of_all_mutants_still_get_through(self) -> None:
+        self.plan(
+            *(planned(name, failed_tests=[f"test_{name}"], changed=True) for name in "abcd"),
+            planned("rest", KERNEL, failed_tests=["test_rest"]),
+            unmutated_tests_in_time=1,
+        )
+        for _ in range(8):
+            status, output = self.step()
+            self.assertEqual(status, 0, output)
+            if "; 0 left" in output:
+                break
+        self.assertIn("; 0 left", output)
+        for name in ("a", "b", "c", "d", "rest"):
+            self.assertIn(f"replace {name}", self.recorded())
 
     def test_a_check_that_runs_out_of_time_stops_its_tests_when_interrupts_are_ignored(
         self,
@@ -1544,6 +1585,16 @@ class DiffStepTest(unittest.TestCase):
         self.plan(planned("a"), first_build_cut_short=5)
         self.assertEqual([self.step()[0], self.step()[0]], [0, 1])
         self.assertIn("finished no crate", self.not_tested())
+
+    def test_a_build_that_ran_out_of_memory_leaves_the_next_try_the_rest_of_its_time(self) -> None:
+        self.plan(planned("a"))
+        self.environment["BAUKIT_GATE_LOST_SECONDS"] = str(BUDGET_SECONDS)
+        status, output = self.step()
+        self.assertEqual((status, self.calls()), (0, []), output)
+        self.assertIn(f"in {BUDGET_SECONDS} s", self.not_tested())
+        self.environment["BAUKIT_GATE_LOST_SECONDS"] = "1"
+        status, output = self.step()
+        self.assertEqual((status, self.mutated()), (0, ["a"]), output)
 
     def test_a_build_without_a_limit_ends_the_row_of_empty_runs(self) -> None:
         self.plan(planned("a"), first_build_cut_short=1)
@@ -1654,6 +1705,40 @@ class DiffStepTest(unittest.TestCase):
         self.assertEqual(self.step()[0], 0)
         self.assertFalse(built.exists())
 
+    def test_a_build_without_a_mutant_has_the_compiler_flags_of_cargo_mutants(self) -> None:
+        self.plan(planned("a"))
+        settings = self.root / "backend/.cargo/mutants.toml"
+        settings.parent.mkdir(parents=True)
+        capped = "cap_lints = true\n"
+        for text, given, expected in (
+            ("", {}, "none"),
+            (capped, {}, "--cap-lints=warn"),
+            (capped, {"RUSTFLAGS": "-C  debuginfo=0"}, "-C\x1fdebuginfo=0\x1f--cap-lints=warn"),
+            (
+                capped,
+                {"RUSTFLAGS": "-Dwarnings", "CARGO_ENCODED_RUSTFLAGS": "-C\x1flto=no"},
+                "-C\x1flto=no\x1f--cap-lints=warn",
+            ),
+        ):
+            with self.subTest(settings=text, given=given):
+                settings.write_text(text)
+                for name in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"):
+                    self.environment.pop(name, None)
+                self.environment |= given
+                self.assertEqual(self.step("build")[0], 0)
+                self.assertEqual((self.base / "flags").read_text(), expected)
+
+    def test_the_builds_of_mutants_start_no_more_jobs_than_cargo_may(self) -> None:
+        self.plan(planned("a", changed=True))
+        limits = (({}, None), ({"CARGO_BUILD_JOBS": "3"}, "2"), ({"CARGO_BUILD_JOBS": "1"}, "0"))
+        for given, expected in limits:
+            with self.subTest(given=given):
+                self.environment.pop("CARGO_BUILD_JOBS", None)
+                self.environment |= given
+                status, output = self.step("--no-budget")
+                self.assertEqual(status, 0, output)
+                self.assertEqual(json.loads((self.base / "jobs").read_text()), expected)
+
     def test_a_run_without_a_wrapper_in_the_environment_takes_the_one_of_the_gate(self) -> None:
         self.plan(planned("a"))
         programs = Path(self.environment["PATH"].split(":")[0])
@@ -1687,7 +1772,7 @@ class DiffStepTest(unittest.TestCase):
         self.plan(planned("route"), unmutated_hangs=True)
         self.assertEqual([self.step()[0], self.step()[0]], [0, 0])
         status, output = self.step()
-        self.assertEqual((status, self.mutated()), (1, ["stopped"]), output)
+        self.assertEqual((status, self.mutated()), (1, ["route", "stopped"]), output)
         self.assertIn("`python3 scripts/mutants.py diff --budget 1800` once", output)
         self.assertIn("1 caught but not confirmed", self.not_tested())
         self.assertEqual(self.recorded(), "")
@@ -1870,6 +1955,27 @@ class DiffStepTest(unittest.TestCase):
         state = json.loads((self.base / "docker.json").read_text())
         self.assertEqual([c["Id"] for c in state["containers"]], ["other-checkout"])
         self.assertEqual([n["Id"] for n in state["networks"]], ["dev-net"])
+
+    def test_each_test_run_drops_the_databases_left_on_the_server_of_the_run(self) -> None:
+        def server(identity: str, port: int) -> dict:
+            ports = f"127.0.0.1:{port}->5432/tcp"
+            return {"Id": identity, "Labels": {}, "Networks": [], "Ports": ports}
+
+        servers = [server("other-run", 55433), server("own", 55432), server("longer-port", 15543)]
+        self.docker({"containers": servers, "networks": []})
+        missed = planned("route", summary="MissedMutant", changed=True)
+        self.plan(missed, cargo_tests=True)
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        clients = [
+            " ".join(line.split()[:4]) if line.startswith("docker") else line
+            for line in self.docker_calls()
+            if line.startswith(("cargo", "docker exec"))
+        ]
+        drop = "docker exec --interactive own"
+        self.assertEqual(clients, ["cargo nextest run --no-run", drop, "cargo nextest run", drop])
+        for statement in (line for line in self.docker_calls() if line.startswith("sql")):
+            self.assertIn("starts_with(datname, 'baukit_test_') AND NOT EXISTS", statement)
 
     def test_the_fixtures_of_baukit_toml_are_shared_by_the_test_runs(self) -> None:
         (self.root / "fixture.sh").write_text(

@@ -18,7 +18,7 @@ case $gate_log_dir in
   *) gate_log_dir=$repository_root/$gate_log_dir ;;
 esac
 assertion_output=$gate_log_dir/assertions
-generated_flavors="backend web mobile mobile-pwa mobile-pwa-auth combined mcp auth clerk workos"
+generated_flavors="backend web mobile mobile-pwa mobile-pwa-auth mobile-pwa-clerk mobile-pwa-workos combined mcp auth clerk workos"
 
 list_steps() {
   cat <<'STEPS'
@@ -39,7 +39,7 @@ observability-tests fast - always -
 observability-rules fast - always -
 platform-validate platform-validate - always -
 kyverno-policies kyverno - selected -
-policy-smt kyverno kyverno-policies selected -
+policy-smt kyverno - selected -
 runbook-queries runbooks - selected -
 platform-images images - selected -
 openapi-breaking fast - selected -
@@ -47,36 +47,37 @@ media-grants fast - always -
 scripts-tests fast ts-install always -
 scripts-slow-tests scripts-slow - always -
 rust-clippy rust - always -
-rust-tests rust rust-clippy selected -
-rust-check rust rust-tests selected -
-suite-features rust rust-check selected -
-rust-msrv rust suite-features selected -
-examples-test rust rust-msrv selected -
+rust-tests rust - selected -
+rust-check rust - selected -
+suite-features rust - selected -
+rust-msrv rust - selected -
+examples-test rust - selected -
 fixture-cli cli - selected fixtures
 cli-clippy cli - always -
-cli-tests cli cli-clippy selected -
-cli-policy-tests cli cli-tests selected -
-cli-check cli cli-tests selected -
-baukit-check cli cli-clippy always -
+cli-tests cli - selected -
+cli-policy-tests cli - selected -
+cli-check cli - selected -
+baukit-check cli - always -
 template-duplicates cli ts-install,fixture-cli selected -
 ts-install ts - always -
-fixture-ts-packages ts ts-install selected fixtures,native-android
+fixture-ts-packages ts ts-install selected fixtures,native-android,apk-bundle
 ts-unused ts ts-install selected -
 ts-duplicates ts ts-install selected -
 ts-check ts ts-install selected -
 package-dependencies ts ts-check selected -
-ts-browser ts package-dependencies selected -
+ts-browser ts ts-check selected -
 keycloak-browser keycloak-browser ts-check,fixture-cli selected fixtures
 fixture-1 fixtures-1 fixture-ts-packages,fixture-cli selected fixtures
 fixture-2 fixtures-2 fixture-ts-packages,fixture-cli selected fixtures
 fixture-3 fixtures-3 fixture-ts-packages,fixture-cli selected fixtures
-affected-fixture fixtures-2 fixture-2 selected fixtures
+affected-fixture fixtures-2 fixture-cli selected fixtures
 native-android android fixture-ts-packages selected -
-expo-device android native-android,ts-check selected -
+expo-device android ts-check selected -
+apk-bundle apk-bundle fixture-ts-packages selected -
 fuzz fuzz - selected -
 workflows fast - always -
 models models - selected -
-models-inductive models models selected -
+models-inductive models - selected -
 model-traces model-traces fixture-cli selected -
 kani kani - selected -
 verus verus - selected -
@@ -126,6 +127,10 @@ run_counted_step() {
   counts_file=$gate_log_dir/counts/$1
   mkdir -p "$gate_log_dir/counts"
   rm -f "$counts_file" "$counts_file.json"
+  case $1 in
+    native-android | expo-device | apk-bundle) ;;
+    *) unset DISPLAY WAYLAND_DISPLAY ;;
+  esac
   "step_$(printf %s "$1" | tr - _)"
   count finish "$1" scripts/ci-gate.toml
 }
@@ -468,7 +473,7 @@ step_models_inductive() {
 # TypeScript C-02 test and the sync conformance cases) write traces under BAUKIT_TRACE_DIR/<Model>/.
 # models/trace-check.sh checks them against models/<Model>, then checks the golden traces, with up
 # to 4 TLC worker JVMs capped at -Xmx1g each.
-trace_tests="baukit-jobs:integration/postgres_state_machine:: baukit-jobs:postgres_trace_atomic baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-sync:pull_trace_order baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:integration/protocol::link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sync:trace_lost_events baukit-trace:integration/trace_lost_output baukit-suite:lib/imp::tests baukit-sim:integration/job_lease::job_lease_holds_on_every_seed baukit-sim:integration/erasure_saga::erasure_saga_holds_on_every_seed baukit-sim:integration/key_rotation::key_rotation_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model baukit-push:send_once_trace baukit-suite:entitlement_reconcile_trace baukit-suite:credit_spend_trace baukit-test:lease_trace baukit-integrations:token_renewal/trace"
+trace_tests="baukit-jobs:integration/postgres_state_machine:: baukit-jobs:postgres_trace_atomic baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-sync:pull_trace_order baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:integration/protocol::link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sync:trace_lost_events baukit-trace:integration/trace_lost_output baukit-suite:lib/imp::tests baukit-sim:integration/job_lease::job_lease_holds_on_every_seed baukit-sim:integration/erasure_saga::erasure_saga_holds_on_every_seed baukit-sim:integration/key_rotation::key_rotation_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model baukit-auth:integration/grant_revoke_trace baukit-push:send_once_trace baukit-suite:entitlement_reconcile_trace baukit-suite:credit_spend_trace baukit-test:lease_trace baukit-test:trace_events_table baukit-integrations:token_renewal/trace"
 # One nextest call builds the paired test targets once into their own target dir and runs the
 # paired tests in parallel; `crate:test/filter` and `crate:lib/filter` pairs narrow it with a
 # filterset. The tests mostly wait on their PostgreSQL containers, so the thread count does not
@@ -660,7 +665,7 @@ step_template_duplicates() {
 }
 step_package_dependencies() { counted python3 scripts/check-package-dependencies.py; }
 step_ts_browser() {
-  counted scripts/ts-browser.sh --log-dir "$gate_log_dir" data-contracts-dexie navigation csp
+  counted scripts/ts-browser.sh --log-dir "$gate_log_dir" data-contracts-dexie navigation csp pwa-web
 }
 
 step_keycloak_browser() {
@@ -671,7 +676,7 @@ step_keycloak_browser() {
 
 # The fixture lanes take flavors from one queue per gate run, longest first, so the lanes
 # end close together however the flavor times shift.
-fixture_queue_order="clerk workos auth platform mobile-pwa-auth platform-standalone combined mcp web mobile-pwa mobile backend"
+fixture_queue_order="clerk workos auth platform mobile-pwa-auth platform-standalone combined mcp mobile-pwa-clerk mobile-pwa-workos web mobile-pwa mobile backend"
 
 run_fixture_flavors() {
   typescript_built fixture-ts-packages
@@ -701,6 +706,11 @@ step_native_android() {
   typescript_built fixture-ts-packages
   make native-android-gate
   count uncounted "compiles and boots the generated app"
+}
+step_apk_bundle() {
+  typescript_built fixture-ts-packages
+  BAUKIT_QA_GRADLE_WORKERS=$workers BAUKIT_QA_NATIVE_JOBS=$workers make apk-bundle-gate
+  count uncounted "builds the release APK twice"
 }
 step_expo_device() {
   typescript_built ts-check

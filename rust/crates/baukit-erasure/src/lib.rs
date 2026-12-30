@@ -6,6 +6,8 @@ mod api;
 mod capture;
 #[cfg(any(feature = "api-providers", feature = "keycloak"))]
 mod egress;
+#[cfg(feature = "activity")]
+mod feed;
 mod hash;
 pub mod kernel;
 #[cfg(feature = "keycloak")]
@@ -29,6 +31,8 @@ use std::{future::Future, pin::Pin, sync::Arc};
 #[cfg(feature = "api-providers")]
 pub use api::{ApiDeletionConfig, ClerkAccountDeleter, WorkOsAccountDeleter};
 pub use capture::CassetteErasure;
+#[cfg(feature = "activity")]
+pub use feed::{FeedAuditEvents, FeedScope, with_security_feed};
 pub use hash::{ERASURE_HASH_RING, ErasureHashKeys};
 #[cfg(feature = "keycloak")]
 pub use keycloak::{KeycloakAccountDeleter, KeycloakDeletionConfig};
@@ -36,7 +40,8 @@ pub use keycloak::{KeycloakAccountDeleter, KeycloakDeletionConfig};
 pub use memory::{ErasureSnapshot, MemoryErasureService, MemoryErasureStore, MemoryUnitOfWork};
 pub use metrics::ERASURE_STEPS_TOTAL;
 pub use model::{
-    DynProductErasure, ErasureError, ErasureOutcome, ErasurePreflight, ErasureState, ProductErasure,
+    DynProductErasure, ErasureError, ErasureOutcome, ErasurePreflight, ErasureState,
+    ProductErasure, is_profile_erased,
 };
 pub use port::{ErasureAudit, ErasureStore, KeyReceipt, SagaStep};
 pub use postgres::{

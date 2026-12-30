@@ -247,10 +247,15 @@ check_ios_crashes() {
     "$ios_crash_reports" "$app_id" "${devices[0]}" "$ios_run_started" "$debug_dir"
 }
 
-stop_maestro() {
+# The process that writes the log is in the group too, and it ends after Maestro's last line.
+await_maestro_group() {
   local deadline=$((SECONDS + maestro_stop_seconds))
+  while kill -0 -- "-$1" 2>/dev/null && ((SECONDS < deadline)); do sleep 0.1; done
+}
+
+stop_maestro() {
   kill -TERM -- "-$1" 2>/dev/null || true
-  while kill -0 "$1" 2>/dev/null && ((SECONDS < deadline)); do sleep 0.1; done
+  await_maestro_group "$1"
   kill -KILL -- "-$1" 2>/dev/null || true
   wait "$1" 2>/dev/null || true
 }
@@ -434,8 +439,10 @@ set_maestro_command() {
 }
 
 # Has to outlive the TERM for its group, or Maestro gets a SIGPIPE while it closes its session.
+# So Maestro starts only after this process ignores the signal.
 log_output() {
   trap '' TERM
+  : > "$maestro_log.ready"
   tee -a "$maestro_log" | show_output "$1"
 }
 
@@ -443,6 +450,13 @@ show_output() {
   local line
   (($(count "${devices[@]}") > 1)) || exec cat
   while IFS= read -r line || [[ -n "$line" ]]; do printf '[%s] %s\n' "$1" "$line"; done
+}
+
+start_maestro() {
+  exec > >(log_output "$1") 2>&1
+  until [[ -e "$maestro_log.ready" ]]; do sleep 0.01; done
+  rm -f "$maestro_log.ready"
+  exec "$maestro_bin" "${maestro_command[@]}"
 }
 
 run_maestro_once() {
@@ -453,7 +467,7 @@ run_maestro_once() {
   await_maestro_devices "$label" "${targets[@]}" || return 1
   mark_devices_used "${targets[@]}"
   set -m
-  "$maestro_bin" "${maestro_command[@]}" > >(log_output "$4") 2>&1 &
+  start_maestro "$4" &
   pid=$!
   set +m
   while kill -0 "$pid" 2>/dev/null; do
@@ -478,7 +492,10 @@ run_maestro_once() {
     pause "${BAUKIT_QA_POLL_SECONDS:-5}"
   done
   wait "$pid" || status=$?
-  ((status == 0)) || report_unready_devices "${targets[@]}"
+  ((status == 0)) || {
+    await_maestro_group "$pid"
+    report_unready_devices "${targets[@]}"
+  }
   return "$status"
 }
 

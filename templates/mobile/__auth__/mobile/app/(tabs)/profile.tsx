@@ -21,9 +21,9 @@ export default function ProfileScreen(): ReactElement {
         {t('menu.profile')}
       </Text>
       <Text style={styles.text}>{t('signedInAs', { subject: auth.subject })}</Text>
-      {auth.error === undefined ? null : (
+      {auth.error === undefined || signOutFailed ? null : (
         <Text accessibilityRole="alert" style={styles.error}>
-          {auth.error}
+          {t(auth.error.text)}
         </Text>
       )}
       <Link href="/delete-profile" accessibilityRole="link" style={styles.link}>

@@ -3,7 +3,7 @@ use std::error::Error;
 use baukit_erasure::ProductErasure as _;
 use jiff::{SignedDuration, Timestamp};
 
-use {{ context.app_crate }}_postgres::PostgresProfileErasure;
+use {{ context.app_crate }}_bin::profile_erasure;
 
 use crate::support::{
     browser_sessions::{insert_data_key, insert_session},
@@ -25,7 +25,7 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
     insert_session(&pool, KEPT, expires_at).await?;
 
     let mut work = baukit_erasure::PgUnitOfWork::new(pool.begin().await?);
-    PostgresProfileErasure::default()
+    profile_erasure(pool.clone())?
         .erase(&mut work, ERASED)
         .await?;
     work.into_transaction().commit().await?;

@@ -59,7 +59,7 @@ admit_echo_registry() {
 }
 
 install_echo() {
-  docker build -q -t "$echo_image" "$e2e_dir/echo" >/dev/null
+  bash "$repo_root/scripts/docker-retry.sh" docker build -q -t "$echo_image" "$e2e_dir/echo" >/dev/null
   k3d image import -c "${context#k3d-}" "$echo_image" >/dev/null
   # The tenant component without its Flux objects: the admission cases need the tenant namespace labels.
   kustomize build "$e2e_dir/overlay/components/tenant" |

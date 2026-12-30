@@ -68,18 +68,22 @@ fi
     -u "${LAB_REGISTRY_USER:?LAB_REGISTRY_USER must name the lab registry user}" --password-stdin
 fi
 {% endif %}
+# Asks the registry for the images that the Dockerfile names first, with retries, because BuildKit fails
+# the whole build with the first reset connection there.
+build_and_push() {
+  run bash "$repo_root/scripts/docker-retry.sh" sh "$repo_root/scripts/docker.sh" buildx build \
+    "$@" --call=outline "$repo_root" >/dev/null
+  run sh "$repo_root/scripts/docker.sh" buildx build "$@" --push "$repo_root"
+}
 # Builds and pushes <process> as <image>. Every build uses the repository root as its context.
 build_image() {
   local process=$1 image=$2
 {% if context.web %}  if [[ $process == web ]]; then
-    run sh "$repo_root/scripts/docker.sh" buildx build \
-      --file "$repo_root/web/Dockerfile" --tag "$image" --push "$repo_root"
+    build_and_push --file "$repo_root/web/Dockerfile" --tag "$image"
     return
   fi
-{% endif %}  run sh "$repo_root/scripts/docker.sh" buildx build \
-    --file "$repo_root/backend/Dockerfile" --target "$process" \
-    --build-arg BACKEND_CONTEXT=backend --build-arg "GIT_COMMIT=$commit" \
-    --tag "$image" --push "$repo_root"
+{% endif %}  build_and_push --file "$repo_root/backend/Dockerfile" --target "$process" \
+    --build-arg BACKEND_CONTEXT=backend --build-arg "GIT_COMMIT=$commit" --tag "$image"
 }
 
 pins=()

@@ -7,11 +7,14 @@ mod fixture;
 #[path = "consent/memory.rs"]
 mod memory;
 
+#[cfg(feature = "activity")]
+mod activity;
 #[cfg(feature = "consent")]
 mod adapter_vs_fake;
 #[cfg(feature = "consent")]
 mod consent_domain;
 #[cfg(feature = "consent")]
+mod consent_erasure;
 mod consent_postgres;
 #[cfg(feature = "consent")]
 mod consent_routes;

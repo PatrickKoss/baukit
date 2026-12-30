@@ -14,6 +14,16 @@ spec:
   sourceRef:
     kind: GitRepository
     name: baukit
+  patches:
+    # Four suites share the node. A pod that finds no room waits for a suite to end instead of
+    # evicting another suite's database.
+    - target:
+        kind: PriorityClass
+        name: platform-standard
+      patch: |-
+        - op: add
+          path: /preemptionPolicy
+          value: Never
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

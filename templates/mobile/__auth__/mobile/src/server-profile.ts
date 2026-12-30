@@ -34,8 +34,9 @@ function forgetProfile(): void {
 
 /**
  * Finds out which profile belongs to the signed-in account. Without an answer of the server it opens
- * the profile that this device confirmed earlier for the same account, and keeps asking. `retry` asks
- * at once. `authReady` says that the sign-in was restored, so that no account means signed out.
+ * the profile that this device confirmed earlier for the same account, and keeps asking. `retry` is
+ * for a press and asks at once. `authReady` says that the sign-in was restored, so that no account
+ * means signed out.
  */
 export function useServerProfile(
   accessToken: string | undefined,
@@ -65,6 +66,7 @@ export function useServerProfile(
     account.current = session;
     return () => {
       session.stop();
+      setState({});
     };
   }, [startedAt, subject]);
   const confirm = useCallback(
@@ -74,7 +76,7 @@ export function useServerProfile(
     [accessToken],
   );
   const retry = useCallback(() => {
-    account.current?.ask(confirm);
+    account.current?.ask(confirm, { passNetworkHold: true });
   }, [confirm]);
   useEffect(() => {
     if (accessToken === undefined || subject === undefined) return;

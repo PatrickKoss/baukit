@@ -41,6 +41,7 @@ use {{ context.app_crate }}_services::LoggingPlatformEvents;
 {% if context.auth_enabled %}use crate::support::{
     database,
     erasure::{FixtureErasureApi, erasure_api},
+    ports::test_credentials,
 };
 {% else %}use crate::support::database;
 {% endif %}
@@ -269,7 +270,7 @@ async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Resul
     use {{ context.app_crate }}_bin::platform::product_erasure;
 
     let mut tx = baukit_erasure::PgUnitOfWork::new(pool.begin().await?);
-    {{ context.app_crate }}_postgres::PostgresProfileErasure::default()
+    {{ context.app_crate }}_bin::profile_erasure(pool.clone())?
         .erase(&mut tx, SUBJECT)
         .await?;
     tx.into_transaction().rollback().await?;
@@ -277,7 +278,7 @@ async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Resul
 
     let mut hub = ProductConfig::default();
     hub.platform_hub.identity_domain = Some("suite".into());
-    let product = product_erasure(&hub);
+    let product = product_erasure(pool.clone(), &hub)?;
     let login = SUBJECT.strip_prefix("suite|").ok_or("no suite subject")?;
     erasures
         .service
@@ -440,6 +441,34 @@ async fn signed_erasure_event_forgets_only_that_subject_and_reports_completion()
         .await?;
     assert_eq!(purge_erasure_fences(&erasures).await?, 1);
     assert!(!erasures.is_erased(SUBJECT).await?);
+    pool.close().await;
+    Ok(())
+}
+
+const REJECT_REPORTS: &str = "
+    CREATE FUNCTION reject_report() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+        RAISE EXCEPTION 'rejected %', NEW.erasure_id USING ERRCODE = 'invalid_text_representation';
+    END $$;
+    CREATE TRIGGER reject_report BEFORE UPDATE ON platform_erasures
+        FOR EACH ROW EXECUTE FUNCTION reject_report()";
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_failed_erasure_write_logs_its_cause_once_and_no_value_of_the_row()
+-> Result<(), Box<dyn Error>> {
+    let (fixture, pool) = database::start().await?;
+    begin_erasure(&pool).await?.commit().await?;
+    let owner = database::owner_pool(&fixture).await?;
+    sqlx::raw_sql(REJECT_REPORTS).execute(&owner).await?;
+    let erasures = PostgresPlatformErasures::new(pool.clone());
+    let capture = baukit_test::TraceCapture::install();
+
+    let reported = erasures.mark_reported(ERASURE_ID.parse()?).await;
+
+    assert!(reported.is_err());
+    baukit_test::assert_failure_logged_once(&capture, ERASURE_ID);
+    owner.close().await;
     pool.close().await;
     Ok(())
 }
@@ -879,6 +908,12 @@ async fn platform_routes_sit_inside_the_rate_limiter() -> Result<(), Box<dyn Err
         Router::new(),
         [services.router],
         baukit_auth::AuthState::new(verifier),
+        baukit_auth::client_grant::GrantCheck::new(
+            test_credentials()?.grants,
+            Arc::new({{ context.app_crate }}_bin::InMemoryUserRepository::new()),
+            baukit_auth::client_grant::ManageUrl::new("https://app.example/settings/permissions")?,
+        ),
+        &{{ context.app_crate }}_api::access::access_table()?,
         Some(&limits),
     )?;
 {% else %}    let app = rate_limited(services.router, Some(&limits));

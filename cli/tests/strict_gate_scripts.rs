@@ -6,6 +6,7 @@ use std::{
     thread,
 };
 
+use crate::gate_step_handlers::gate;
 use baukit_cli::{AuthProvider, Component, Components, NewOptions, QualityProfile, generate_new};
 
 const CLIENTS: [Component; 2] = [Component::Web, Component::Mobile];
@@ -221,16 +222,6 @@ fn git(root: &Path, arguments: &[&str]) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn gate_step(root: &Path, arguments: [&str; 2]) -> anyhow::Result<Output> {
-    Ok(Command::new("sh")
-        .arg("scripts/quality-gate.sh")
-        .args(arguments)
-        .env_remove("BAUKIT_GATE_COUNTS")
-        .env_remove("BAUKIT_GATE_LOG_DIR")
-        .current_dir(root)
-        .output()?)
-}
-
 fn text(output: &Output) -> String {
     format!(
         "{}{}",
@@ -256,7 +247,7 @@ fn script_tests_of_a_generated_product_pass_in_its_gate_step() -> anyhow::Result
         root.join("scripts/quality-gate.local.sh"),
         PARALLEL_COUNT_OVERRIDE,
     )?;
-    let output = gate_step(&root, ["--step", "scripts-tests"])?;
+    let output = gate(&root, &["--step", "scripts-tests"])?;
     assert!(output.status.success(), "{}", text(&output));
     Ok(())
 }
@@ -271,7 +262,7 @@ fn every_test_file_of_a_generated_product_runs_in_a_gate_step() -> anyhow::Resul
         ("clients", &CLIENTS, None),
         ("combined", &EVERYTHING, None),
         ("oidc", &EVERYTHING, Some(AuthProvider::Oidc)),
-        ("clerk", &EVERYTHING, Some(AuthProvider::Clerk)),
+        ("clerk-app", &EVERYTHING, Some(AuthProvider::Clerk)),
         ("workos", &EVERYTHING, Some(AuthProvider::Workos)),
         ("web-oidc", &[Component::Web], Some(AuthProvider::Oidc)),
         ("web-clerk", &[Component::Web], Some(AuthProvider::Clerk)),
@@ -283,7 +274,7 @@ fn every_test_file_of_a_generated_product_runs_in_a_gate_step() -> anyhow::Resul
             .map(|(name, components, auth)| {
                 scope.spawn(move || {
                     let root = strict_product(parent_path, name, components, auth)?;
-                    let output = gate_step(&root, ["--step", "test-inventory"])?;
+                    let output = gate(&root, &["--step", "test-inventory"])?;
                     anyhow::ensure!(output.status.success(), "{name}:\n{}", text(&output));
                     Ok(())
                 })
@@ -312,7 +303,7 @@ fn the_template_browser_specs_run_on_every_playwright_project() -> anyhow::Resul
         &EVERYTHING,
         Some(AuthProvider::Oidc),
     )?;
-    let output = gate_step(&root, ["--step", "spec-purposes"])?;
+    let output = gate(&root, &["--step", "spec-purposes"])?;
     assert!(output.status.success(), "{}", text(&output));
     Ok(())
 }
@@ -338,7 +329,7 @@ fn a_test_file_that_no_gate_step_runs_fails_the_product_gate() -> anyhow::Result
         fs::write(file, content)?;
     }
     git(&root, &["add", "--all"])?;
-    let output = gate_step(&root, ["--step", "test-inventory"])?;
+    let output = gate(&root, &["--step", "test-inventory"])?;
     assert!(!output.status.success());
     let report = text(&output);
     for (path, _) in orphans {
@@ -363,7 +354,7 @@ fn a_product_without_a_web_app_counts_the_playwright_tests_of_its_own_step() -> 
 }
 "#,
     )?;
-    let output = gate_step(&root, ["--step", "reader-browsers"])?;
+    let output = gate(&root, &["--step", "reader-browsers"])?;
     assert!(output.status.success(), "{}", text(&output));
     assert!(text(&output).contains("checked 7"), "{}", text(&output));
     Ok(())

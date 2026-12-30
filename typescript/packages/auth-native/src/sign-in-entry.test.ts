@@ -4,12 +4,16 @@ import {
   NativeOidcClient,
   type AuthorizationRequest,
   type AuthorizationResult,
+  type NativeOidcConfig,
   type NativeOidcEnvironment,
 } from './index.js';
+import { createWorkOsNativeClient } from './workos.js';
 
 const issuer = 'https://identity.example.test/tenant';
 
-function makeClient(result: AuthorizationResult) {
+const config = { issuer, clientId: 'product-mobile', redirectUri: 'product://oauth' };
+
+function makeEnvironment(result: AuthorizationResult) {
   const requests: AuthorizationRequest[] = [];
   const values = new Map<string, string>();
   const environment: NativeOidcEnvironment = {
@@ -36,8 +40,13 @@ function makeClient(result: AuthorizationResult) {
     },
     now: () => 1_000,
   };
+  return { environment, requests };
+}
+
+function makeClient(result: AuthorizationResult, locale?: NativeOidcConfig['locale']) {
+  const { environment, requests } = makeEnvironment(result);
   const client = new NativeOidcClient(
-    { issuer, clientId: 'product-mobile', redirectUri: 'product://oauth' },
+    locale === undefined ? config : { ...config, locale },
     environment,
   );
   return { client, requests };
@@ -67,4 +76,37 @@ it.each([
   });
 
   await expect(client.signIn()).rejects.toMatchObject({ code: 'authorization_failed', reason });
+});
+
+it('asks for the sign-in page in the language that the app shows at that moment', async () => {
+  let language = 'en';
+  const { client, requests } = makeClient({ type: 'cancel' }, () => language);
+
+  await client.signIn();
+  language = 'de';
+  await client.signIn({ entry: 'register' });
+
+  expect(requests.map(({ uiLocales, prompt }) => ({ uiLocales, prompt }))).toEqual([
+    { uiLocales: 'en', prompt: undefined },
+    { uiLocales: 'de', prompt: 'create' },
+  ]);
+});
+
+it('signs in without a language when the app cannot tell one', async () => {
+  const { client, requests } = makeClient({ type: 'cancel' }, () => {
+    throw new Error('the catalogs are not loaded');
+  });
+
+  await expect(client.signIn()).resolves.toMatchObject({ status: 'cancelled' });
+
+  expect(requests[0]).not.toHaveProperty('uiLocales');
+});
+
+it('sends no language to WorkOS, whose page follows the device', async () => {
+  const { environment, requests } = makeEnvironment({ type: 'cancel' });
+  const shared = { ...config, locale: () => 'de' };
+
+  await createWorkOsNativeClient(shared, environment).signIn();
+
+  expect(requests[0]).not.toHaveProperty('uiLocales');
 });

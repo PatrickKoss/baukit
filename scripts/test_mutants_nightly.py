@@ -13,8 +13,9 @@ import signal
 import sys
 import unittest
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
-from itertools import product
+from itertools import chain, product
 from pathlib import Path
 from threading import Event
 from unittest import mock
@@ -146,6 +147,9 @@ class NightlyRunTest(MutationRun):
     def nightly(self, day: date = ANY_DAY, *arguments: str, job: int = 1) -> tuple[int, str]:
         return self.step("rust-full", "--nightly-job", str(job), "--date", str(day), *arguments)
 
+    def cycle_of_job(self, job: int) -> list[tuple[int, str]]:
+        return [self.nightly(day, job=job) for day in CYCLE]
+
     def names_tested(self) -> list[str]:
         return (self.state / "tested").read_text().splitlines()
 
@@ -177,10 +181,13 @@ class NightlyRunTest(MutationRun):
         return json.loads(path.read_text())["rust"] if path.exists() else {}
 
     def test_a_cycle_tests_every_mutant_exactly_once(self) -> None:
-        for day, job in product(CYCLE, JOBS):
-            status, output = self.nightly(day, job=job)
+        runs = [self.copy(f"job-{job}") for job in JOBS]
+        with ThreadPoolExecutor(len(runs)) as jobs:
+            nights = list(jobs.map(NightlyRunTest.cycle_of_job, runs, JOBS))
+        for status, output in chain.from_iterable(nights):
             self.assertEqual(status, 0, output)
-        self.assertEqual(Counter(self.names_tested()), Counter(item["name"] for item in self.names))
+        tested = chain.from_iterable(run.names_tested() for run in runs)
+        self.assertEqual(Counter(tested), Counter(item["name"] for item in self.names))
 
     def test_a_run_without_a_shard_tests_every_mutant(self) -> None:
         status, output = self.step("rust-full")

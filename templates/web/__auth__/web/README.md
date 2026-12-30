@@ -51,9 +51,21 @@ For QA files generated before this template version, `field` and `value` still w
 
 {% else %}Vitest covers both sign-in adapters against the port: the local adapter with a mocked discovery and token endpoint, and the production adapter with the provider SDK mocked. The browser gate stubs the API and runs the local adapter, since `pnpm test:e2e` builds with `--mode e2e`.
 
-{% endif %}`qa-api-failure` fails each API call a route sends, with a 500 and with a dropped connection. The page must show a `role="alert"` with a button or a link, and using it must recover. `qa-navigation` checks that internal links keep the document and that a route change closes an open overlay. `qa-sign-in` checks that a sign-in that cannot start shows a message. `qa-signed-out` checks that a detail link offers sign-in to a signed-out visitor. List exceptions with a reason in `silentCalls` and `reloadingLinks` of `e2e/qa.config.ts`. A route that loads nothing from the API says why in `loadsNothing`, and the specs check that it sends no call.
+{% endif %}`qa-api-failure` fails each API call a route sends, with a 500 and with a dropped connection. The page must show a `role="alert"` with a button or a link, and using it must recover. `qa-navigation` checks that internal links keep the document and that a route change closes an open overlay. `qa-sign-in` checks that a sign-in that cannot start shows a message. `qa-signed-out` checks that a detail link offers sign-in to a signed-out visitor. List exceptions with a reason in `silentCalls` and `reloadingLinks` of `e2e/qa.config.ts`, or in `silentCalls` of one route. A route that loads nothing from the API says why in `loadsNothing`, and the specs check that it sends no call.
 
-## Random exploration
+{% if context.backend %}## Permissions page
+
+`/settings/permissions` shows the connected assistants and the API tokens of the account, what each may do, and how to change or revoke it. The settings page links to it, and the API sends people there with `manageUrl` when an assistant lacks a permission. The rules are in `@baukit/api-runtime/permissions`, the texts in `src/permissions/copy.ts`.
+
+When you add a permission to `backend/permissions.json`, give it a text in `src/permissions/permission-labels.ts` in each language. A test compares the two files. The page shows the secret of a new token once and keeps it only in component state. Do not store it, log it or send it to analytics.
+
+## Activity page
+
+`/settings/activity` shows what happened in the account, newest first, from `GET /me/activity`. The settings page links to it. The rules are in `@baukit/api-runtime/activity`, the texts in `src/activity/copy.ts`.
+
+When you add a code to `backend/activity-actions.json`, give it a kind and a text in `src/activity/action-labels.ts` in each language. A test compares the two files. A code without a text shows as "Other action". The typed text is compared in the browser and never sent. The feed is a profile of what a person does, so do not store its entries, put filters into the address or send them to analytics.
+
+{% endif %}## Random exploration
 
 `make -f make/baukit.mk ui-explore` in the product root builds the same e2e app and clicks and types at random in it for 60 seconds. `UI_EXPLORE_TIME=10m` changes the time. It answers the API from the stubs in `e2e/qa.config.ts` and checks every property that `e2e/explore/spec.ts` exports, for example that no page stays blank and no text shows `undefined`. A dialog that stays open on Escape because it needs an answer goes into `dialogsThatStayOpen` of `e2e/qa.config.ts`, with a reason. It has to show a button that works, and a test of the app has to name it. Add your own properties to `e2e/explore/spec.ts`. Baukit owns the other files in `e2e/explore`.
 
@@ -70,6 +82,8 @@ The image tag and `@playwright/test` must have the same version, and the script 
 {% if context.auth_oidc or context.backend %}## Keycloak stack test
 
 `e2e/stack` signs a real user in through the composed Keycloak and reads their subject back from the running API. The helpers come from `@baukit/auth-node/keycloak-testing`, a dev dependency, and `e2e/stack/keycloak.ts` holds only this product's defaults. `createKeycloakTestUser` uses the Keycloak admin API to create a verified user with a random password and returns its subject. `signInWithKeycloak` waits for the Keycloak page, fills `#username` and `#password`, and submits. `revokeKeycloakUserSessions` ends a user's sessions for expiry tests.
+
+After every sign-in, also the one in global setup, `signInNewUser` in `e2e/stack/session.ts` checks with `expectNoStoredToken` from `@baukit/auth-node/session-testing` that Web Storage and IndexedDB hold no token. The error names the places and never shows a token.
 
 The API has to run with the test origin in its CORS allow-list, and its rate limiter needs the composed Redis. From the product root:
 
@@ -88,7 +102,9 @@ E2E_WEB_PORT=5183 corepack pnpm exec playwright test --config e2e/playwright.sta
 `E2E_WEB_PORT` sets the Vite port and defaults to {{ context.web_port }}, the only origin the realm file lists. Before the specs run, global setup adds the chosen origin to the `{{ context.app_name }}-web` client's redirect URIs and web origins through the admin API if the client lacks it. The config reuses a server that already listens on the port, so pick a free port when another process holds {{ context.web_port }}. `E2E_KEYCLOAK_URL`, `E2E_KEYCLOAK_REALM`, `E2E_KEYCLOAK_ADMIN_USERNAME`, `E2E_KEYCLOAK_ADMIN_PASSWORD`, and `E2E_KEYCLOAK_WEB_CLIENT_ID` override the development defaults. Each run leaves its users and any added origin in the realm, so point it only at a disposable development realm. The hermetic browser gate never runs these specs.{% if not context.auth_oidc %} The API needs `{{ context.app_env }}__AUTH__IDENTITY_ADMIN_CLIENT_SECRET` to start; any placeholder works for sign-in. The spec also checks that the page shows the realm's `org_local` organization. The provider refuses a placeholder, so run the specs with `E2E_ERASURE_STATE=pending`: `e2e/stack/sync.spec.ts` then expects the account erasure to stay `pending`, because the backend keeps retrying a refused credential.{% endif %}
 
 `e2e/stack/session.spec.ts` covers the browser session against the real backend: a reload restores the session from the HttpOnly cookie, two tabs reloading together send one refresh, a reload with the API unreachable keeps the account, signing out in one tab signs out the other, Web Storage and IndexedDB never hold a token, a foreign origin gets no token by fetch, form post or forged `Origin`, and `/auth/session/*` answers with `Cache-Control: no-store` and `nosniff`. Baukit's fixture gate runs these specs in a disposable Compose project with no host ports.
-
+{% if context.backend %}
+`e2e/stack/activity.spec.ts` creates an API token on the permission page, creates an item with it and expects both on the activity page, with the name of the token.
+{% endif %}
 ### Write a page test that starts signed in
 
 Import `test` from `e2e/stack/signed-in.ts` instead of `@playwright/test`. Before each test it signs a new user in through `page`, and `user.subject` is their subject:
@@ -104,6 +120,8 @@ test('a reload keeps the user', async ({ page, user }) => {
   await expect(signedIn(page, user)).toBeVisible();
 });
 ```
+
+`savedSessionTest` from the same file is for a test that opens its first page itself, for example a deep link. The sign-in runs in a browser of its own, and `page` starts blank with only the cookies and the account hint.
 
 Every test has its own account, so it starts without data and may sign out or delete the account. The sign-in adds about 0.3 seconds to a test. Don't save the browser state of one test and start others from it. Each page load replaces the session cookie, and the API ends the session when an old cookie comes back. A product with many tests can share an account on its own, for example with one user per worker who signs in for each test.
 

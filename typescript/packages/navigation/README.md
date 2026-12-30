@@ -71,8 +71,14 @@ startScrollHistory();
 ```
 
 `startScrollHistory()` is for an app that calls `history.pushState` itself. It opens a
-new page at the top and restores the window's position on Back and Forward. Both use the
-Navigation API. Without it, Back opens the fallback and the browser handles the scroll position.
+new page at the top and restores the window's position on Back, Forward and reload. While the
+page is too short for that position it waits, also when a shorter screen replaces a restored
+page. It stops when the user acts, the app scrolls or another page opens. A screen that always
+opens at the top or at its heading, such as a first-run wizard, calls `stopScrollRestore()` right
+before its own scroll. Otherwise the restored position wins after a reload.
+
+`backOrReplace` and `startScrollHistory` use the Navigation API. Without it, Back opens the
+fallback and the browser handles the scroll position.
 
 An Expo Router app uses the hook and sets up its tabs like this:
 
@@ -99,6 +105,12 @@ const backToLibrary = useGoUp('/library'); // a "Back to library" button
 
 `useGoUp` also works on a screen of `Tabs` whose folder has no `Stack` layout, and for a destination
 in another tab. `router.dismissTo` does nothing in both cases.
+
+`useOpenLink` opens a link that the app follows itself, such as after a sign-in or from a tapped
+notification. Back then shows what it shows after a start with the link. When pages lie above the tabs
+that the link leads into, they close and the other tabs keep their state. `router.push` and
+`router.replace` add a second tab navigator there. `router.dismissTo` uses the tabs that are there, but
+leaves out the start page of the section.
 
 Expo Router can keep a page such as `items/[id]` open and only swap its parameters, for example when a
 link opens another item. `pageOfOneRecord` as `screenLayout` of a `Stack` or of `Tabs` starts the page
@@ -240,6 +252,8 @@ In the expanded rail, the parent of an active child has accent text and icon
 without a fill. The active icon renderer receives `active: true` for both rows.
 In the bar and collapsed rail, the parent gets the fill. Web rows expose
 `data-active="page"` or `data-active="ancestor"`; inactive rows omit the attribute.
+A link to the open page has `aria-current="page"`. The button of the section or the profile menu
+with the open page has `aria-current="true"`.
 Override `--bk-navigation-active-background`, `--bk-navigation-active-text` and
 `--bk-navigation-ancestor-text` on `.bk-navigation` to match a product palette.
 The default background mixes 14% accent over the navigation background.

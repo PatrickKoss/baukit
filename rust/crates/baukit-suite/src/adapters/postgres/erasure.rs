@@ -1,13 +1,27 @@
-use super::{PostgresSuiteLinkStore, links_for_erasure, lock_owner};
+use super::{PostgresSuiteLinkStore, links_for_erasure};
 use crate::{
     domain::{SUITE_JOB_TYPES, SuiteLink},
     ports::{SuiteErasureLinks, SuiteStoreError},
 };
-use baukit_core::savepoint::{lend_transaction, take_back_transaction};
+use baukit_core::{
+    error_text::sqlx_error_without_values,
+    savepoint::{lend_transaction, take_back_transaction},
+};
 use baukit_erasure::{ErasureError, PgUnitOfWork, ProductErasure};
 use sqlx::PgConnection;
 use std::sync::Arc;
 use uuid::Uuid;
+
+pub(super) async fn take_owner_lock(
+    connection: &mut PgConnection,
+    owner: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(format!("baukit_suite.owner:{owner}"))
+        .execute(connection)
+        .await
+        .map(drop)
+}
 
 /// A fenced transaction that did not open. An erased profile has no suite rows, so its caller gets
 /// the answer for a missing one, and the fence refuses its next request with `profile_erased`.
@@ -70,10 +84,8 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> PostgresSuiteErasure<O, E> {
             product,
         }
     }
-}
-impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresSuiteErasure<O, E> {
-    #[tracing::instrument(skip_all, err(level = "warn"))]
-    async fn erase(&self, work: &mut PgUnitOfWork, subject: &str) -> Result<(), sqlx::Error> {
+
+    async fn erase_rows(&self, work: &mut PgUnitOfWork, subject: &str) -> Result<(), sqlx::Error> {
         let connection = work.connection();
         lend_transaction(connection).await?;
         let owner = self
@@ -81,9 +93,7 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresS
             .owner_in_transaction(connection, subject)
             .await?;
         if let Some(owner) = owner {
-            super::lock_owner(connection, owner)
-                .await
-                .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+            take_owner_lock(connection, owner).await?;
             self.owners
                 .lock_owner_in_transaction(connection, owner)
                 .await?;
@@ -96,6 +106,14 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresS
         }
         self.product.erase(work, subject).await
     }
+}
+impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresSuiteErasure<O, E> {
+    #[tracing::instrument(skip_all, err(level = "warn"))]
+    async fn erase(&self, work: &mut PgUnitOfWork, subject: &str) -> Result<(), sqlx::Error> {
+        self.erase_rows(work, subject)
+            .await
+            .map_err(sqlx_error_without_values)
+    }
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn further_subjects(
@@ -103,7 +121,10 @@ impl<O: SuiteErasureOwnerLookup, E: ProductErasure> ProductErasure for PostgresS
         work: &mut PgUnitOfWork,
         subject: &str,
     ) -> Result<Vec<String>, sqlx::Error> {
-        self.product.further_subjects(work, subject).await
+        self.product
+            .further_subjects(work, subject)
+            .await
+            .map_err(sqlx_error_without_values)
     }
 }
 impl<O: SuiteErasureOwnerLookup, E: ProductErasure> SuiteErasureLinks
@@ -140,16 +161,13 @@ impl PostgresSuiteLinkStore {
     ///
     /// # Errors
     ///
-    /// Returns `sqlx::Error::Protocol` when the owner lock fails and the `sqlx::Error` of any failed
-    /// select or delete.
+    /// Returns the `sqlx::Error` of the lock, select or delete that failed.
     pub async fn erase_owner(
         &self,
         connection: &mut sqlx::PgConnection,
         owner: Uuid,
     ) -> Result<(), sqlx::Error> {
-        lock_owner(connection, owner)
-            .await
-            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+        take_owner_lock(connection, owner).await?;
         sqlx::query_scalar::<_, Uuid>(
             "SELECT id FROM suite_links WHERE user_id=$1 ORDER BY id FOR UPDATE",
         )

@@ -152,7 +152,8 @@ form. The page then carries a random `state` that the client keeps in
   true while a token is in memory or the hint exists.
 - `localStorage[<storageKeyPrefix>:session-generation]` counts the sessions that any tab got or ended, and
   `localStorage[<storageKeyPrefix>:session-ended]` holds the count at which the backend last ended one.
-  `localStorage[<storageKeyPrefix>:session-sign-in]` holds the count at which the last sign-in began. None of them
+  `localStorage[<storageKeyPrefix>:session-sign-in]` holds the count at which the last sign-in began.
+  `localStorage[<storageKeyPrefix>:session-cleared]` marks that this version signed the account out. None of them
   names an account.
 - `sessionStorage[<storageKeyPrefix>:unfinished-sign-in]` is set from the callback until the backend answered it.
   It is a flag without the code or the verifier.
@@ -176,8 +177,11 @@ that was waiting for the lock takes that token instead of refreshing. Sign-out, 
 `onSessionExpired`. Without Web Locks each tab refreshes on its own and the backend's 10-second
 grace window answers the loser. Call `dispose()` to close the channel.
 
-Each message carries the number of the sign-in it belongs to, and a tab ignores messages about an earlier
-sign-in. A refresh never brings back a session that another tab ended meanwhile. When the account hint is gone
+Each message carries the number of the sign-in it belongs to, and a message about an earlier sign-in never
+changes the session of a tab. When it names an erased profile, `onOtherProfileErased` tells it, so the tab can
+delete the data of that profile. A tab of a version before 0.51.4 sends no number. When its message
+would end or replace this session, the client refreshes at once and lets the backend decide: a 401 ends the
+session, any other failure keeps it until the next refresh. A refresh never brings back a session that another tab ended meanwhile. When the account hint is gone
 after the answer, the tab waits up to 2 seconds for the message of the other tab, so it learns about
 `profile_erased`, and otherwise reports `signed_out`. Without Web Locks one case stays open. When a tab clears the
 session and signs in again while another tab still refreshes the old one, the later answer sets the cookie.
@@ -261,6 +265,19 @@ app, pass `erased: { profileId }`. `accessToken()` is an alias of
 `getAccessToken()`, so the client fits the same provider contract as the Clerk and WorkOS
 adapters.
 
+An erasure in another tab can also arrive after the next account signed in. The session of this tab goes on
+then, `onSessionExpired()` emits nothing, and `onOtherProfileErased()` names the profile. Hand it to the reports of
+`@baukit/data-contracts`, which delete its data and leave the open profile alone:
+
+```ts
+const otherErasures = new ErasedProfileReports();
+auth.onOtherProfileErased(otherErasures.report);
+useSessionPersistence(lifecycle, { ...session, client: auth, otherErasures });
+```
+
+To change one part of the browser environment, spread the default one:
+`new BrowserSessionClient(config, { ...browserSessionEnvironment(), fetch: trackedFetch })`.
+
 Display `safeAuthErrorMessage(error)` at the UI boundary. It returns only library-owned
 allowlisted messages and never provider descriptions, response bodies, authorization codes, or
 token content.
@@ -273,6 +290,22 @@ token content.
 issuer is normalized and resolved only through `/.well-known/openid-configuration`. Pass a unique
 `storageKeyPrefix` when more than one client for the same issuer and client ID shares an origin.
 `offlineAccess` (default `false`) adds `offline_access`; `openid` is always included.
+
+### Language of the sign-in page
+
+`locale` is a function that returns the language the app shows, such as `de` or `de-AT`. `BrowserSessionClient` and
+`OidcClient` call it at each sign-in and send the answer as
+[`ui_locales`](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest). Separate several languages with
+spaces, the preferred one first. When the function throws or returns anything but language tags, the sign-in opens
+without the parameter.
+
+```ts
+new BrowserSessionClient({ ...config, locale: () => currentLanguage() });
+```
+
+Keycloak follows it when the realm has `internationalizationEnabled` and lists the language in `supportedLocales`. It
+skips a language it does not have. `ClerkWebClient` and `WorkOsWebClient` have no such option: neither provider
+documents a parameter for the language of its hosted page.
 
 ## Boundaries
 
@@ -291,6 +324,8 @@ JWT template can add a REST audience. The adapter uses Clerk's hosted sign-in,
 refresh and sign-out without exposing its SDK to product components. Errors of Clerk become an
 `OidcError`. Without an answer within 15 seconds, `handleCallback()` and `accessToken()` reject with a
 retryable `refresh_failed` and `login()` with a retryable `authorization_failed`. The account stays.
+The same holds when Clerk's SDK starts without an answer and reports an empty client. The next call asks
+Clerk again and goes on with the session it names, or signs out when it names none.
 When Clerk's own error body says that the session is over, `accessToken()` resolves `undefined` and
 emits `refresh_rejected`. A bare 401 is not enough, because a proxy can send one.
 

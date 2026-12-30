@@ -23,6 +23,9 @@ against the composed router:
   expects 401: missing, expired, other audience, unknown key, `alg: none`, wrong issuer, not yet
   valid, HS256 keyed with the public JWK, random `kid`, a duplicate `Authorization` header and a
   `Basic` header. It also sends one valid token per operation, which must not get 401.
+- `assert_access_table` calls every route as an anonymous caller and as an agent that lacks the
+  permission, and expects 401 and 403 `permission_denied`. The rules are in `access.rs` of the `-api`
+  crate, and a route without one is closed.
 - `assert_permission_table` compares what each caller gets from each operation with
   `backend/tests/support/permissions.rs`: allowed, 401, 403 or 404. The callers are anonymous and the
   owner, plus an organization member in a platform product.
@@ -423,9 +426,9 @@ report it:
 | MembershipCache | a Billing member passes a Member check, a removed member stays cached after the removal event, and a late summary brings back the grant of a suspended organization |
 | KeyRotation | designs that were rejected before the code was written: without the foreign key a row loses its data key, and without a database read on a cache miss an instance cannot open a new row |
 | SendOnce | a worker sends a notification without holding the delivery claim |
-| ClientSync | an answer settles a newer edit of the same row, a page or a late refusal replaces an edit, and a pulled row that the device skips while an edit is pending never shows up |
+| ClientSync | an answer settles a newer edit of the same row, a page or a late refusal replaces an edit, and a pulled row that the device skips while an edit is pending never shows up. A row that the app refuses stops the pull for good, gets lost, replaces a newer edit or comes back after the server deleted it |
 | EntitlementReconcile | an event deletes the cached entitlement, so the row falls behind the event. Free answers raise the revision, so a purchase is refused, or a late paid answer replaces a newer free one. A read that ends after an erasure stores the row again |
-| CreditSpend | a retry under a shared key gets a released hold back, and a worker runs the job although the settle failed |
+| CreditSpend | a retry under a shared key gets a released hold back, and a worker runs the job although the settle failed. For a product that runs first and settles afterwards: a second delivery runs the job again although the settle is open |
 | JwksFlight | a client that hangs up during the first key fetch blocks sign-in for a cooldown, and a new key is called unknown while its fetch runs. Two rejected fixes: a fetch in its own task alone, and a cooldown stamped at the end alone. Two more: a replaced fetch that still stores its older set, and a fetch lost with its runtime that starts a cooldown |
 | ProviderGrant | two renewals ask with the same refresh token, a renewal brings a removed connection back or replaces newer tokens, and a refused refresh token is sent again and again |
 | SuiteLink, SuiteInbox | no `_current` config, only the fixed design |

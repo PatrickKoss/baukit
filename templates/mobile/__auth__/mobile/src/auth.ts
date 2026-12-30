@@ -18,7 +18,6 @@ import * as Crypto from 'expo-crypto';
 import { useAsyncAction } from '@baukit/async/react';
 import {
   appearanceStateDecoration,
-  safeAuthErrorMessage,
   scheduleTokenRenewal,
   subscribeAccountState,
   type AccountState,
@@ -35,7 +34,13 @@ import { createAccountSession } from '@baukit/auth-native/account';
 import { Platform } from 'react-native';
 {% endif %}
 import type { ThemePreference } from './app-preferences';
-import { shouldReportRenewalError, signInFeedback } from './auth-feedback';
+import {
+  authFailure,
+  shouldReportRenewalError,
+  signInFeedback,
+  type AuthAnnouncement,
+  type AuthFailure,
+} from './auth-feedback';
 import { useNextAccount } from './next-account';
 import { startSession, type SessionStart } from './session-start';
 {% if context.auth_oidc and context.pwa and not context.web %}import { apiBaseUrl } from './api-base-url';
@@ -47,6 +52,7 @@ import { startSession, type SessionStart } from './session-start';
 } from './sign-in-refusal';
 {% if context.auth_oidc %}import { appScheme } from './app-scheme';
 import { authStorage } from './auth-storage';
+import { i18n } from './localization/i18n';
 import { decorateSignInClient } from './sign-in/client-hook';
 {% endif %}{% if context.auth_oidc and context.pwa and not context.web %}import { browserSignInClient } from './sign-in/browser-client';
 {% endif %}{% if context.auth_oidc %}import {
@@ -98,6 +104,7 @@ function nativeClient(): SignInClient {
       scopes,
       ...tokenBinding,
       offlineAccess,
+      locale: () => i18n.resolvedLanguage,
       storageKeyPrefix,
     },
     {
@@ -130,6 +137,7 @@ function browserClient(): SignInClient {
           scopes,
           ...tokenBinding,
           offlineAccess,
+          locale: () => i18n.resolvedLanguage,
           storageKeyPrefix: `${PRODUCT_NAME}:oidc`,
         },
         webSessionEnvironment(),
@@ -170,8 +178,10 @@ export interface ProductAuth {
   readonly retrySession?: () => void;
   /** Why the provider refused the last sign-in, until the next one starts. */
   readonly signInRefusal?: SignInRefusal | undefined;
-  readonly error?: string;
-  readonly announcement?: string;
+  /** Show it with `t(error.text)` from the namespace `settings`. */
+  readonly error?: AuthFailure;
+  /** Show it with `t(announcement.text)` from the namespace `settings`. */
+  readonly announcement?: AuthAnnouncement;
   readonly sessionExpired: boolean;
   readonly sessionExpiredReason?: SessionExpiredReason;
   /** What the server said about the profile when the reason is `profile_erased`. */
@@ -215,7 +225,7 @@ type Notice = Pick<ProductAuth, 'announcement' | 'error' | 'signInStopped'> & {
   readonly refusedFor?: AuthorizationFailureReason | undefined;
 };
 
-const EXPIRED_ANNOUNCEMENT = 'Your session expired. Sign in again to continue.';
+const SESSION_EXPIRED: AuthAnnouncement = { text: 'sessionExpired' };
 
 function onlyError({ error }: Notice): Notice {
   return error === undefined ? {} : { error };
@@ -239,7 +249,7 @@ function withError(cause: unknown): (notice: Notice) => Notice {
     return (notice) => ({ ...notice, signInStopped: true, refusedFor });
   }
   if (refusedFor !== undefined) return (notice) => ({ ...notice, refusedFor });
-  const error = safeAuthErrorMessage(cause);
+  const error = authFailure(cause);
   return (notice) => ({ ...notice, error });
 }
 
@@ -313,8 +323,9 @@ function useTokenRenewal(
     if (session === undefined) {
       return;
     }
-    const { expiresAt } = session;
+    const { issuedAt, expiresAt } = session;
     return scheduleTokenRenewal({
+      issuedAt,
       expiresAt,
       renew: () => authClient.accessToken({ forceRefresh: true }),
       onError: (cause) => {
@@ -388,7 +399,7 @@ function useAuthState(): ProductAuth {
   const signOut = useCallback(async (): Promise<SignOutOutcome | undefined> => {
     setNotice({});
     const outcome = await runSignOut();
-    if (outcome.status === 'failed') setNotice(withError(outcome.error));
+    if (outcome.status === 'failed') setNotice({ error: { text: 'signOutFailed' } });
     return outcome.status === 'done' ? outcome.value : undefined;
   }, [runSignOut, setNotice]);
 
@@ -403,7 +414,7 @@ function useAuthState(): ProductAuth {
     ...(ended === undefined
       ? {}
       : {
-          announcement: EXPIRED_ANNOUNCEMENT,
+          announcement: SESSION_EXPIRED,
           sessionExpiredReason: ended.reason,
           erased: ended.erased,
         }),

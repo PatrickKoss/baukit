@@ -23,7 +23,7 @@ describe('listItems', () => {
       { id: '018f0000-0000-7000-8000-000000000001', name: 'First item' },
     ]);
 
-    await expect(listItems(runtimeWith(mock).fetch)).resolves.toEqual([
+    await expect(listItems({}, runtimeWith(mock).fetch)).resolves.toEqual([
       { id: '018f0000-0000-7000-8000-000000000001', name: 'First item' },
     ]);
     mock.assertRequest(0, {
@@ -40,7 +40,7 @@ describe('listItems', () => {
   ])('rejects %s', async (_label, body) => {
     const mock = new MockFetch().enqueueJson(body);
 
-    await expect(listItems(runtimeWith(mock).fetch)).rejects.toThrow(
+    await expect(listItems({}, runtimeWith(mock).fetch)).rejects.toThrow(
       'The API returned an invalid items response.',
     );
   });
@@ -61,7 +61,7 @@ describe('currentUser', () => {
   it('parses the authenticated user', async () => {
     const mock = new MockFetch().enqueueJson({ id: 'user-1', subject: 'subject-1' });
 
-    await expect(currentUser(runtimeWith(mock).fetch)).resolves.toEqual({
+    await expect(currentUser({}, runtimeWith(mock).fetch)).resolves.toEqual({
       id: 'user-1',
       subject: 'subject-1',
     });
@@ -74,7 +74,7 @@ describe('currentUser', () => {
   ])('rejects %s', async (_label, body) => {
     const mock = new MockFetch().enqueueJson(body);
 
-    await expect(currentUser(runtimeWith(mock).fetch)).rejects.toThrow(
+    await expect(currentUser({}, runtimeWith(mock).fetch)).rejects.toThrow(
       'The API returned an invalid current-user response.',
     );
   });

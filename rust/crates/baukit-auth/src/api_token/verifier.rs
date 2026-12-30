@@ -1,6 +1,15 @@
 use std::{fmt, future::Future};
 
-use super::{ApiTokenError, ApiTokenService, ApiTokenStore, ApiTokenStoreError};
+use baukit_audit::{AuditEvents, NoAuditEvents};
+use baukit_core::{
+    clock::{Clock, SystemClock},
+    error_text::database_cause,
+};
+
+use super::{
+    ApiToken, ApiTokenAuditAccount, ApiTokenError, ApiTokenService, ApiTokenStore,
+    ApiTokenStoreError, OwnerIdIsSubject,
+};
 use crate::failure_log::LineLimit;
 use crate::{IdentityVerifier, Principal, VerificationError};
 
@@ -11,15 +20,16 @@ use crate::{IdentityVerifier, Principal, VerificationError};
 /// anything else falls through to the JWT path. A marked credential never
 /// reaches the JWT verifier, so a malformed token cannot be probed twice.
 ///
-/// The produced [`Principal`] carries the token owner as its subject, no
-/// issuer, and the verified token metadata returned by the store.
-pub struct ApiTokenVerifier<S, F> {
-    tokens: ApiTokenService<S>,
+/// The produced [`Principal`] carries the subject that the service's [`ApiTokenAuditAccount`] resolves for
+/// the token owner, no issuer, and the verified token metadata returned by the store. Without
+/// [`ApiTokenService::with_audit_account`] the owner id is the subject.
+pub struct ApiTokenVerifier<S, F, A = NoAuditEvents, K = OwnerIdIsSubject, C = SystemClock> {
+    tokens: ApiTokenService<S, A, K, C>,
     fallback: F,
     store_failures: LineLimit<&'static str>,
 }
 
-impl<S, F: Clone> Clone for ApiTokenVerifier<S, F> {
+impl<S, F: Clone, A: Clone, K: Clone, C: Clone> Clone for ApiTokenVerifier<S, F, A, K, C> {
     fn clone(&self) -> Self {
         Self {
             tokens: self.tokens.clone(),
@@ -29,10 +39,17 @@ impl<S, F: Clone> Clone for ApiTokenVerifier<S, F> {
     }
 }
 
-impl<S: ApiTokenStore, F: IdentityVerifier> ApiTokenVerifier<S, F> {
+impl<S, F, A, K, C> ApiTokenVerifier<S, F, A, K, C>
+where
+    S: ApiTokenStore,
+    F: IdentityVerifier,
+    A: AuditEvents,
+    K: ApiTokenAuditAccount,
+    C: Clock,
+{
     /// Chains the token service in front of an existing identity verifier.
     #[must_use]
-    pub const fn new(tokens: ApiTokenService<S>, fallback: F) -> Self {
+    pub const fn new(tokens: ApiTokenService<S, A, K, C>, fallback: F) -> Self {
         Self {
             tokens,
             fallback,
@@ -44,17 +61,18 @@ impl<S: ApiTokenStore, F: IdentityVerifier> ApiTokenVerifier<S, F> {
         if !self.tokens.format().claims_format(presented) {
             return self.fallback.verify(presented).await;
         }
-        match self.tokens.verify(presented).await {
-            Ok(token) => Ok(Principal::from_api_token(token.owner_id.to_string(), token)),
+        match self.subject_and_token(presented).await {
+            Ok((subject, token)) => Ok(Principal::from_api_token(subject, token)),
             Err(ApiTokenError::Expired) => Err(VerificationError::Expired),
             Err(ApiTokenError::Storage(error)) => {
-                let kind = match error {
+                let kind = match &error {
                     ApiTokenStoreError::Internal(_) => "internal",
                     ApiTokenStoreError::PolicyRejected(_) => "policy_rejected",
                 };
                 if self.store_failures.allows(kind) {
                     tracing::error!(
                         store_error_kind = kind,
+                        cause = database_cause(&error),
                         "API token store verification failed"
                     );
                 }
@@ -63,9 +81,22 @@ impl<S: ApiTokenStore, F: IdentityVerifier> ApiTokenVerifier<S, F> {
             Err(_) => Err(VerificationError::InvalidSignature),
         }
     }
+
+    async fn subject_and_token(
+        &self,
+        presented: &str,
+    ) -> Result<(String, ApiToken), ApiTokenError> {
+        let token = self.tokens.verify(presented).await?;
+        let account = &self.tokens.audit.account;
+        let subject = account
+            .subject_of(token.owner_id)
+            .await
+            .map_err(ApiTokenError::Storage)?;
+        Ok((subject, token))
+    }
 }
 
-impl<S, F> fmt::Debug for ApiTokenVerifier<S, F> {
+impl<S, F, A, K, C> fmt::Debug for ApiTokenVerifier<S, F, A, K, C> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ApiTokenVerifier")
@@ -74,7 +105,14 @@ impl<S, F> fmt::Debug for ApiTokenVerifier<S, F> {
     }
 }
 
-impl<S: ApiTokenStore, F: IdentityVerifier> IdentityVerifier for ApiTokenVerifier<S, F> {
+impl<S, F, A, K, C> IdentityVerifier for ApiTokenVerifier<S, F, A, K, C>
+where
+    S: ApiTokenStore,
+    F: IdentityVerifier,
+    A: AuditEvents + 'static,
+    K: ApiTokenAuditAccount + 'static,
+    C: Clock,
+{
     fn verify(
         &self,
         token: &str,

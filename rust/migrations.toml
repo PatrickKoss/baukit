@@ -17,6 +17,7 @@ after = []
 [[crate]]
 name = "baukit-auth"
 after = ["baukit-credential-vault"]
+separate = ["0007_baukit_auth_client_grants.sql"]
 
 [[crate]]
 name = "baukit-sync"

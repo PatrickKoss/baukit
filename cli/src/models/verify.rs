@@ -7,7 +7,7 @@ use std::{
     fs::{self, OpenOptions},
     io::Write as _,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, ExitStatus},
 };
 
 use anyhow::{Context, Result, bail};
@@ -18,7 +18,7 @@ use super::{
     declaration::{DECLARATION, Declaration, PairedTest, RunUnit},
     merge::find_traces,
     mutants, projection, run_trace_script,
-    scripts::{BaukitSpecs, TRACE_SCRIPT, TlcSource, Workspace, model_names},
+    scripts::{BaukitSpecs, TRACE_SCRIPT, TlcSource, Workspace, golden_names, model_names},
     split, write_part,
 };
 use crate::{
@@ -40,7 +40,7 @@ pub struct VerifyRequest {
 }
 
 /// Runs the event name check, the paired tests, the trace check of what they wrote and the golden
-/// traces. Without a trace spec and a `models/verify.toml` it does nothing.
+/// traces. Without a trace spec, golden traces and a `models/verify.toml` it does nothing.
 ///
 /// # Errors
 ///
@@ -51,10 +51,10 @@ pub fn verify<F: Fetch>(request: &VerifyRequest, tlc: &TlcSource<'_, F>) -> Resu
     let models = request.root.join("models");
     let traced = traced_models(&models)?;
     let declaration = Declaration::read(&models)?;
-    if traced.is_empty() && declaration.paired.is_empty() {
+    if traced.is_empty() && declaration.paired.is_empty() && golden_names(&models)?.is_empty() {
         count("empty no model under models/ has a trace spec")?;
         return Ok(passed(format!(
-            "no trace spec under {}; nothing to check",
+            "no trace spec and no golden traces under {}; nothing to check",
             models.display()
         )));
     }
@@ -109,7 +109,7 @@ fn check_fresh<F: Fetch>(
     let mut seen: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for (index, test) in paired.iter().enumerate() {
         let traces = scratch.path().join(format!("{index}-traces"));
-        if !run_test(root, test, &traces)? {
+        if !run_test(root, test, &traces)?.success() {
             report.fail(format!("{}: `{}` failed", test.model, test.shown()));
         }
         let parts = scratch.path().join(format!("{index}-parts"));
@@ -142,21 +142,20 @@ fn check_fresh<F: Fetch>(
     Ok(report)
 }
 
-/// Runs the paired test with an empty trace directory; true when it passed.
-pub(super) fn run_test(root: &Path, test: &PairedTest, traces: &Path) -> Result<bool> {
+/// Runs the paired test with an empty trace directory.
+pub(super) fn run_test(root: &Path, test: &PairedTest, traces: &Path) -> Result<ExitStatus> {
     fs::create_dir_all(traces).with_context(|| format!("create {}", traces.display()))?;
     let Some((program, arguments)) = test.command.split_first() else {
         bail!("the paired test of {} has no command", test.model);
     };
-    let status = Command::new(program)
+    Command::new(program)
         .args(arguments)
         .current_dir(root)
         .envs(&test.env)
         .env(TRACE_DIR_VARIABLE, traces)
         .env_remove(COUNTS_VARIABLE)
         .status()
-        .with_context(|| format!("could not run `{}`", test.shown()))?;
-    Ok(status.success())
+        .with_context(|| format!("could not run `{}`", test.shown()))
 }
 
 /// What one paired test wrote for its model.

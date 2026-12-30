@@ -1,7 +1,7 @@
 use crate::{postgres_database, profiles_product};
 
 use baukit_audit::{
-    AuditLog, ChainVerification, PostgresAuditEvents, PostgresAuditLog, RecordedAction,
+    AuditChain, AuditLog, ChainVerification, PostgresAuditEvents, PostgresAuditLog, RecordedAction,
     RecordingAuditEvents, TenantId, TenantVerification,
 };
 use baukit_erasure::{ErasureService, ErasureState, IdentityRetention, NoAccountDeleter};
@@ -61,7 +61,7 @@ async fn erasure_appends_to_the_chain_and_forgets_the_pseudonym() -> Result<(), 
         .await?;
 
     let log = PostgresAuditLog::new(pool.clone());
-    let entries = log.entries(&tenant, 0, PAGE).await?;
+    let entries = log.entries(&tenant, AuditChain::Main, 0, PAGE).await?;
     let [entry] = entries.as_slice() else {
         return Err(format!("expected one entry, found {}", entries.len()).into());
     };
@@ -124,14 +124,16 @@ async fn erase_account_after_tokens_and_login(
         .await?;
     let tokens = ApiTokenService::new(Arc::new(InMemoryApiTokenStore::new()))
         .with_audit_events(audit.clone());
+    let expires_at = Timestamp::now() + jiff::SignedDuration::from_hours(1);
+    let request = NewApiToken::new("CI", ["builds:read"], expires_at);
     match account {
         Some(users) => {
             let tokens = tokens.with_audit_account(users);
-            let issued = tokens.issue(owner_id, NewApiToken::new("CI")).await?;
+            let issued = tokens.issue(owner_id, request).await?;
             tokens.revoke(owner_id, issued.token.id).await?;
         }
         None => {
-            let issued = tokens.issue(owner_id, NewApiToken::new("CI")).await?;
+            let issued = tokens.issue(owner_id, request).await?;
             tokens.revoke(owner_id, issued.token.id).await?;
         }
     }

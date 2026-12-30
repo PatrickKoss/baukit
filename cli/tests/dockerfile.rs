@@ -9,6 +9,9 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use baukit_cli::{Component, Components, NewOptions, QualityProfile, generate_new, read_manifest};
 
+#[path = "support/image_shared_cache.rs"]
+mod image_shared_cache;
+
 fn product(parent: &Path) -> Result<PathBuf> {
     product_with(parent, Components::from([Component::Backend]))
 }
@@ -762,23 +765,7 @@ fn dockerignore_line_for(gitignore_directory: &str, entry: &str) -> String {
 #[ignore = "requires Docker"]
 fn buildkit_checks_and_builds_every_binary_with_stage_specific_files() -> Result<()> {
     let parent = tempfile::tempdir()?;
-    let generated = cli(
-        parent.path(),
-        &[
-            "new",
-            "image-product",
-            "--backend",
-            "--worker",
-            "--skip-lockfiles",
-        ],
-    )?;
-    ensure!(
-        generated.status.success(),
-        "{}",
-        String::from_utf8_lossy(&generated.stderr)
-    );
-    let root = parent.path().join("image-product");
-    configure_build_fixture(&root)?;
+    let root = image_product(parent.path())?;
     let suffix = root
         .parent()
         .context("fixture parent")?
@@ -822,6 +809,27 @@ fn buildkit_checks_and_builds_every_binary_with_stage_specific_files() -> Result
     result?;
     cleanup?;
     Ok(())
+}
+
+fn image_product(parent: &Path) -> Result<PathBuf> {
+    let generated = cli(
+        parent,
+        &[
+            "new",
+            "image-product",
+            "--backend",
+            "--worker",
+            "--skip-lockfiles",
+        ],
+    )?;
+    ensure!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let root = parent.join("image-product");
+    configure_build_fixture(&root)?;
+    Ok(root)
 }
 
 fn configure_build_fixture(root: &Path) -> Result<()> {

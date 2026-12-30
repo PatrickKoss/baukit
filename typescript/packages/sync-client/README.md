@@ -105,9 +105,10 @@ A failing run reaches `onError` and does not stop scheduling.
 
 ### Retry and backoff
 
-Retries are on by default: up to 5 retries, with `SyncRateLimitError.retryAt` honoured, no retry
-for a `SyncTransportError` whose `retryable` is false, and full jitter (1 s doubling to 60 s)
-otherwise. `now` (default `Date.now`) is the clock for `retryAt`. The same policy is exported as
+Retries are on by default: up to 5 retries, with `SyncRateLimitError.retryAt` honoured for at most
+60 s, no retry for a `SyncTransportError` whose `retryable` is false, and full jitter (1 s doubling
+to 60 s) otherwise. The limit keeps a wrong date from the server, or a device clock that jumped,
+from stopping the sync. `now` (default `Date.now`) is the clock for `retryAt`. The same policy is exported as
 `defaultSyncRetryDelayMs(error, retryIndex, random, now)`. Pass `retry: false` to wait for the next
 trigger instead.
 
@@ -118,12 +119,14 @@ Override `maxRetries` or `delayMs` when the product knows its error types better
 import { fullJitterBackoffMs } from '@baukit/api-runtime/backoff';
 import { SyncRateLimitError, SyncScheduler, SyncTransportError } from '@baukit/sync-client';
 
+const MAX_WAIT_MS = 60_000;
+
 const scheduler = new SyncScheduler(() => engine.syncOnce(), environment, {
   retry: {
     maxRetries: 4,
     delayMs: (error, retryIndex) => {
       if (error instanceof SyncRateLimitError)
-        return Math.max(0, Date.parse(error.retryAt) - Date.now());
+        return Math.min(MAX_WAIT_MS, Math.max(0, Date.parse(error.retryAt) - Date.now()));
       if (error instanceof SyncTransportError && !error.retryable) return null;
       return fullJitterBackoffMs(retryIndex, { baseDelayMs: 500, maxDelayMs: 30_000 });
     },
@@ -273,7 +276,8 @@ wrong:
   still reads `attention`;
 - unsent work outranks a bare error, so a failed run with pending changes reads `pending`,
   not `error`;
-- the first run is the initial pull; later runs are settled activity;
+- the first run is the initial pull; later runs are settled activity. A failed first run also ends the
+  initial pull, so a retry leaves the cached data on the screen;
 - a failure updates `lastAttemptAt` without changing `lastSuccessAt` or clearing `pendingCount`.
 
 Call `setSyncing(attemptAt)` when an attempt starts. `setIdle(successAt)` records a successful
@@ -293,6 +297,8 @@ changes before it failed. `hydrate` increments it too, and `reset` sets it to 0.
 how a cold start avoids flashing an empty state over data that is still arriving.
 `deriveInitialSyncState` maps a snapshot onto `unknown`, `syncing`, `offline-cached`,
 `sync-error-cached`, or `settled`. Only a first-run `network` failure maps to `offline-cached`.
+Both cached states stay through the retries that follow, until a run succeeds. Read `status` to show that
+a retry runs. When no run has succeeded yet, `resumeAfterAuth` sets the state back to `unknown`.
 
 The store is generic over its attention item and defaults to the existing
 `{ entityType, entityId }` shape. This keeps one store API while allowing a product to retain the
@@ -309,6 +315,32 @@ const status = new SyncStatusStore<ProductAttention>();
 status.setAttention(items, pendingCount);
 ```
 
+### Refused rows in the status
+
+A pull can bring rows that the app refuses, see
+[refused rows](../data-contracts/README.md#refused-rows). They are neither a failure nor unsent work.
+Call `setRefusedRows` after each pull. It changes only `refusedRows` in the snapshot, with a count for
+each type and for two groups. `needsUpdate` counts rows of an unknown type or with an unreadable value, which
+a newer app can read. `waiting` counts rows that miss another row or a free unique value, which an update
+does not help:
+
+```ts
+status.setRefusedRows(await countRefusedRows(store.refusedRows));
+```
+
+`refusedRowTexts(refusedRows)` from `@baukit/sync-client/messages` returns the message keys of the title and
+the body to show, or `undefined` when no row is refused:
+
+```tsx
+const texts = refusedRowTexts(snapshot.refusedRows);
+if (texts !== undefined) return <Notice title={t(texts.title)} body={t(texts.body)} />;
+```
+
+With at least one row in `needsUpdate` that is "Some entries need an update" and a hint to update the app.
+With only waiting rows it is "Some entries can't be shown yet", and that they are safe on the server. Merge
+`syncMessages` into the catalog of `@baukit/localization-core`, or take `enSync`, `deSync` and `esSync`. Only
+this entry needs `@baukit/localization-core`.
+
 ### Cold start
 
 Persist both attempt and success timestamps, then hydrate with an object:
@@ -319,6 +351,7 @@ status.hydrate({
   lastSuccessAt: persisted.lastSuccessAt,
   attention: persisted.attention,
   pendingCount: persisted.pendingCount,
+  refusedRows: await countRefusedRows(store.refusedRows),
 });
 ```
 
@@ -390,11 +423,12 @@ the product's schema and payloads.
 The cases cover replay, transaction rollback, paged cursor progress, stalled and regressing
 cursors, complete push outcomes, late accepted and rejected responses, stale pulls over pending
 writes, pending state after failures, dependency-safe push order, two-client convergence with
-a tombstone, a page pulled before an accepted push, a newer server row after a lost push answer, and
-refused edits of a pulled row. When `fullResync` is present, seven more cases cover monotonic purge horizons, cursor
+a tombstone, a page pulled before an accepted push, a newer server row after a lost push answer,
+refused edits of a pulled row, and two devices that edit a row with the same time. When `fullResync` is present, seven more cases cover monotonic purge horizons, cursor
 zero, parent and child cleanup, pull-only rows, pending edits, rejection records, reset rollback,
 reset deferral, the repeated-stale stop condition, a rebuild with more than one page of rows
-below the horizon, and a resync with an unresolved refused edit. `wire.decodePush` must call
+below the horizon, and a resync with an unresolved refused edit. With `fullResync.swap`, five cases cover a
+resync or a first load in one transaction. `wire.decodePush` must call
 `validatePushOutcomeCoverage` before returning acknowledged rows. It returns decoded
 `rejectedRows` when a rejection contains an authoritative server row.
 
@@ -411,13 +445,26 @@ not bring that row, because the cursor can already be past it. When no other edi
 row also when the client already has its revision: the edit changed the local row, not its revision.
 
 The pull callback must keep a pending local row when an older or equal remote revision arrives,
-while committing the page cursor in the same transaction. Without a pending edit it must keep a newer
+while committing the page cursor in the same transaction. An equal time does not settle the edit, only the
+answer to its push does. The client may move the waiting edit to a later time instead. Without a pending edit it must keep a newer
 local row as well: the page may be older than an edit the server accepted in the meantime. Its injected
 failure must roll back both the staged row and cursor.
 
 A strictly newer remote row under a pending edit needs care, because the cursor moves past it. Apply it, or
 let the server answer the repeated push with a rejection and that row. Otherwise a lost push answer leaves
 the client without the newer row for good.
+
+### Refused rows
+
+`refusedRows` is required. `list` returns the rows that the client keeps aside. `refuse` makes the app of
+that client refuse one version of a row, for example with a `RowRefusedError` in `applyRow`. `updateApp`
+ends that and changes the app version. `unknownType` is an entity type that the app reads only after
+`updateApp`. Set `uniqueValueType` when a synced table has a unique column.
+
+The cases send a refused row, an unknown type, a child before its parent, a parent on a later page than its
+children and, with `uniqueValueType`, two rows that swap their values. They also check that a kept row
+never replaces a newer edit, that a storage failure rolls back the page, and that a full resync clears the
+kept rows.
 
 ### Traces for the ClientSync model
 
@@ -438,7 +485,8 @@ for (const testCase of createSyncConformanceTests(traced)) {
 }
 ```
 
-The wrapper reads the outbox and the rows through the adapter after each step. `outbox.pendingId` must return
+The model has no step for a swap, so the trace of a case ends at a swap that commits. The wrapper reads the
+outbox and the rows through the adapter after each step. `outbox.pendingId` must return
 the `changeId` of the enqueued change.
 
 ### Tombstone-horizon conformance
@@ -453,11 +501,18 @@ horizon field stable. For the HTTP 409 envelope, the source value is
 
 `isResetSafe` is the production policy hook. It must not wait for a recorded refusal: the reset keeps
 rejection records, and a user who never opens the conflict would never get another pull. `setResetSafe` lets the isolated test client enter a
-safe or unsafe state. `reset` clears server-backed rows and writes `zeroCursor` in one transaction,
+safe or unsafe state. `reset` clears server-backed rows and refused rows and writes `zeroCursor` in one transaction,
 while keeping pending mutations, rejection records, and their repairable rows. It must honor
 `failAfterRows` inside that transaction so the rollback case can inspect the unchanged database.
 `readResetCount` lets the suite prove that an immediate second stale response does not start a
 loop.
+
+Set `swap` when the product downloads all rows first and exchanges them in one transaction, see
+[first load and full resync](../data-contracts/README.md#first-load-and-full-resync). It gets the rows of
+all pages and the last cursor. The cases make edits after the download, so the callback must read the outbox
+inside the transaction. They check that unsent changes stay, that a row with a rejection record gives way only to a
+newer row of the server, that rows the server no longer has are gone, also in a first load after a push, and that only the server's refused rows are kept. With `failBeforeCommit` the
+callback throws after its last write, and rows, refused rows, outbox and cursor must be as before.
 
 The fake-server callbacks stay test-only. `purgeTombstones` removes the requested fixture rows and
 returns the owner's current horizon. `rejectNextZeroCursor` injects a protocol violation for the

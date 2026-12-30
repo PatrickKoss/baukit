@@ -18,15 +18,23 @@ function to select another policy, as the guide describes.
 
 ## Add a tool
 
-Set each tool's `annotations` to `ToolAnnotations::default()` to keep the
-read/write defaults. Override hints with `read_only`, `destructive`, `idempotent`
-and `open_world`. Use `ToolAnnotations::with_title` for a display title.
-Without overrides, read-only tools are non-destructive, write tools are
-destructive, and every tool is closed-world. Keep `destructive` on writes that
-overwrite state or make an irreversible transition. Set `idempotent(true)` on a
-write that has no further effect when repeated with the same arguments. Set
-`open_world(true)` only when the tool reaches systems outside the product.
-Review annotation changes in `mcp-tools.json` with schemas and scopes.
+Give each tool the `permissions` a caller needs, as constants in
+`backend/crates/{{ context.app_name }}-api/src/access.rs` such as
+`Permission::new("items:write")`. The name is `<resource>:<action>` with one of
+the actions `read`, `write`, `delete`, `send`, `spend` and `fetch`, and it is also
+the OAuth scope. The actions decide the hints a client reads. A tool that only
+reads is read-only, `delete` is destructive, and `send` and `fetch` reach systems
+outside the product.
+
+Mark a read that is harmless for every user with `.on_by_default()`. A new AI
+assistant asks for the marked permissions first. The server does not start when a
+permission with another action has the mark.
+
+Set `annotations` to `ToolAnnotations::default()`, or replace single hints. Use
+`destructive(true)` on a write that overwrites state or makes an irreversible
+transition. Set `idempotent(true)` on a write that has no further effect when
+repeated with the same arguments. Use `ToolAnnotations::with_title` for a display
+title. Review changes of hints and permissions in `mcp-tools.json`.
 
 Add a service trait and implementation in the product's ports and services,
 or beside the MCP adapter when only MCP consumes it. Tool logic takes domain
@@ -36,9 +44,13 @@ The generated `ItemReadService` demonstrates this boundary. Its sample reads
 the shared item catalog. Products with user-owned records must scope the
 service query to the verified issuer and subject.
 
-Add a `ScopedTool` to `tool_definitions` with its input and output schemas,
-read-only annotation, and required OAuth scopes. Add its dispatch in `call`.
-The HTTP layer requires all declared scopes before execution. `tools/list`
+Add a `ScopedTool` to `tool_definitions` with its input and output schemas and
+its permissions. Add its dispatch in `call`.
+The HTTP layer requires all declared permissions before execution. The user grants them to each client under
+`/agent-grants`, and a call without them answers `grant_required` with the address of the settings page.
+Pass the `Caller` to every write method, which checks the grant again before it commits. Begin the write with
+`baukit_erasure::begin_fenced_write`. `AccountTools` runs each call in the scope of its account, so a write
+during an erasure stores nothing. Work that a tool spawns on another task has no such scope. `tools/list`
 omits tools the principal cannot call. Product authorization still belongs
 in the service. Add the scope to Keycloak and test the service and HTTP call.
 
@@ -65,8 +77,8 @@ existing output schema.
 ## Resources and prompts
 
 The generated `services` function returns tools-only `McpServices` for the
-router's third argument. Add optional resource and prompt services there.
-`tools_schema` and `tool_drift` read the same function, so `mcp-tools.json`
+router's third argument. Add optional resource and prompt services in
+`describe`, which `services` and `exported_services` share, so `mcp-tools.json`
 also records resources, prompts and tool labels, and the empty registries of
 services you did not add. Export it again and review it when you add either service.
 

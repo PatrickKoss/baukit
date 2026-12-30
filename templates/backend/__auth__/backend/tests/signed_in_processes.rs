@@ -14,11 +14,10 @@ use tokio::{
 use crate::support::{
     database,
     service_process::{ServiceProcess, config_env, free_loopback_address},
+    sessions,
 };
 
-const AUDIENCE: &str = "{{ context.app_name }}-backend";
 const SUBJECT: &str = "signed-in-subject";
-const TOKEN_LIFETIME: Duration = Duration::from_secs(300);
 const EXIT_MARGIN: Duration = Duration::from_secs(10);
 {% if context.worker %}const JOBS_TIMEOUT: Duration = Duration::from_secs(60);
 {% endif %}
@@ -66,6 +65,10 @@ async fn an_account_lives_and_ends_without_rights_on_the_tables() -> Result<(), 
         ("DATABASE__URL", database::app_url(&fixture)?.to_owned()),
         ("RATE_LIMIT__REDIS_URL", redis.connection_url().to_owned()),
         ("AUTH__ISSUER", issuer.issuer().to_owned()),
+        (
+            "AUTH__FIRST_PARTY_CLIENTS",
+            serde_json::to_string(&[sessions::OWN_CLIENT])?,
+        ),
         ("AUTH__IDENTITY_ADMIN_BASE_URL", format!("http://{unused}")),
 {% if context.web or context.pwa %}        ("AUTH__BROWSER_SESSION__ENABLED", "false".to_owned()),
 {% endif %}        ("OPS__BIND_ADDRESS", ops.ip().to_string()),
@@ -87,10 +90,9 @@ async fn an_account_lives_and_ends_without_rights_on_the_tables() -> Result<(), 
     )?;
     worker.wait_until_ready(worker_ops).await?;
 {% endif %}
-    let session = issuer.issue_session(SUBJECT, AUDIENCE, TOKEN_LIFETIME)?;
     let client = Client {
         api: http,
-        token: session.access_token().to_owned(),
+        token: sessions::token(&issuer, SUBJECT)?,
     };
     let item = json!({ "name": "first" });
     let (status, body) = client.send("POST", "/items", Some(item)).await?;

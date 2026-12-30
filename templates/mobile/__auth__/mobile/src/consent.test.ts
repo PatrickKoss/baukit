@@ -1,6 +1,6 @@
 import { act, renderHook, type RenderHookResult } from '@testing-library/react-native';
 import { AppState, type AppStateStatus } from 'react-native';
-import { ApiError } from '@baukit/api-runtime';
+import { ApiError, ApiUnavailableError, type ApiRequestInit } from '@baukit/api-runtime';
 import { isRecord, isString, parseJson } from '@baukit/type-guards';
 
 import { apiFetch } from './api';
@@ -44,7 +44,13 @@ function sentDecision(init: RequestInit | undefined): Decision | undefined {
 }
 
 const mockFetch = jest.mocked(apiFetch);
-const mockServer = { offline: false, policyVersion: '1', consents: [] as readonly object[] };
+const mockServer = {
+  offline: false,
+  /** Network failures hold the API, so only a press sends a request. */
+  held: false,
+  policyVersion: '1',
+  consents: [] as readonly object[],
+};
 interface Account {
   readonly id: string | undefined;
 }
@@ -52,10 +58,13 @@ type Hook = RenderHookResult<AccountAnalyticsConsent, Account>;
 const appStateListeners = new Set<(state: AppStateStatus) => void>();
 
 function resetServer(): void {
-  Object.assign(mockServer, { offline: false, policyVersion: '1', consents: [] });
+  Object.assign(mockServer, { offline: false, held: false, policyVersion: '1', consents: [] });
 }
 
-function respond(init?: RequestInit): Promise<Response> {
+function respond(init?: ApiRequestInit): Promise<Response> {
+  if (mockServer.held && init?.passNetworkHold !== true) {
+    return Promise.reject(new ApiUnavailableError('request', 0));
+  }
   if (mockServer.offline) return Promise.reject(new Error('offline'));
   if (init?.method === 'PUT') {
     const sent = sentDecision(init);
@@ -245,6 +254,25 @@ it('reads the choice again after the server could not be reached', async () => {
     result.current.refresh?.();
   });
   await settle();
+  expect(result.current).toMatchObject({ consent: 'granted', notice: undefined });
+});
+
+it('asks past the network hold for a press, not when the app comes back', async () => {
+  mockServer.held = true;
+  serverRecord('granted');
+  const { result } = await renderConsent(ALICE);
+  await act(() => {
+    for (const listener of appStateListeners) listener('active');
+  });
+  await settle();
+  expect(result.current).toMatchObject({ consent: 'unknown', notice: 'not_saved' });
+
+  await act(() => {
+    result.current.refresh?.();
+  });
+  await act(async () => {
+    await (await loadAccountConsent()).follow({ status: 'account', id: ALICE });
+  });
   expect(result.current).toMatchObject({ consent: 'granted', notice: undefined });
 });
 

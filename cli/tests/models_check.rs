@@ -54,6 +54,7 @@ case $FAKE_TLC_VERDICT:$config in
         ;;
     rejected:*)
         echo '<<"trace cursor", 1>>'
+        echo '"trace mismatch 1: status is \"done\" in the trace, the model expects \"running\""'
         echo 'No error has been found.'
         ;;
     *) exit 95 ;;
@@ -282,5 +283,69 @@ fn trace_without_collect_checks_the_golden_traces() -> Result<()> {
     );
     let (code, output) = product.baukit(&["models", "trace"], &product.with_jar("rejected")?)?;
     assert_eq!(code, FINDINGS_EXIT, "{output}");
+    Ok(())
+}
+
+const JOB_LEASE_LINE: &str = r#"{"v":1,"model":"JobLease","seq":1,"clock":1,"node":"w1","event":"Claim","args":{"job":"a"},"state":{}}"#;
+
+fn product_with_traces(model: &str, line: &str) -> Result<Product> {
+    let product = Product::new()?;
+    let traces = product.model(model, &[])?.join("traces");
+    fs::create_dir_all(&traces)?;
+    fs::write(traces.join("claim.ndjson"), format!("{line}\n"))?;
+    Ok(product)
+}
+
+#[test]
+fn golden_traces_of_a_baukit_model_are_checked_against_the_spec_of_baukit() -> Result<()> {
+    let product = product_with_traces("JobLease", JOB_LEASE_LINE)?;
+    for command in ["trace", "verify"] {
+        let (code, output) =
+            product.baukit(&["models", command], &product.with_jar("accepted")?)?;
+        assert_eq!(code, 0, "{command}: {output}");
+        assert!(
+            output.contains("ok    JobLease/traces/claim.ndjson (accepted)"),
+            "{command}: {output}"
+        );
+        let (code, output) =
+            product.baukit(&["models", command], &product.with_jar("rejected")?)?;
+        assert_eq!(code, FINDINGS_EXIT, "{command}: {output}");
+        assert!(
+            output.contains(
+                "JobLease/traces/claim.ndjson: expected accepted, got rejected at line 1: \
+                 status is \"done\" in the trace, the model expects \"running\"\n"
+            ),
+            "{command}: {output}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn golden_traces_without_any_spec_fail_and_the_others_are_still_checked() -> Result<()> {
+    let product = product_with_traces("Refund", TRACE_LINE)?;
+    for command in ["trace", "verify"] {
+        let (code, output) = product.baukit(&["models", command], &[])?;
+        assert_eq!(code, FINDINGS_EXIT, "{command}: {output}");
+        for expected in [
+            "FAIL  Refund/traces: no RefundTrace.tla in ",
+            "models/Refund, and baukit ships none",
+        ] {
+            assert!(output.contains(expected), "{command}: {output}");
+        }
+    }
+    let payment = product.model("Payment", &["PaymentTrace.tla", "PaymentTrace.cfg"])?;
+    fs::create_dir_all(payment.join("traces"))?;
+    fs::write(
+        payment.join("traces/charge.ndjson"),
+        format!("{TRACE_LINE}\n"),
+    )?;
+    let (code, output) = product.baukit(&["models", "trace"], &product.with_jar("accepted")?)?;
+    assert_eq!(code, FINDINGS_EXIT, "{output}");
+    assert!(output.contains("FAIL  Refund/traces"), "{output}");
+    assert!(
+        output.contains("ok    Payment/traces/charge.ndjson (accepted)"),
+        "{output}"
+    );
     Ok(())
 }

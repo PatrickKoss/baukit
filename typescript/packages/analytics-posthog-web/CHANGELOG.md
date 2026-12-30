@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## 0.53.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/analytics-core@0.53.0
+
 ## 0.52.0
 
 - `createPostHogWebTransport` removes the address of the page and of the referrer from each event: `$current_url`, `$pathname`, `$referrer` and the properties for the first page of a session or person. A path can hold the code of an invitation. PostHog insights that use these properties get no new data. `options.before_send` still runs, before this step.

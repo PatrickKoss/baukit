@@ -9,9 +9,13 @@ import {
   type SchemaMeta,
   type SchemaMetadataStore,
   type StoredRecord,
+  decodeRecordCursor,
+  encodeRecordCursor,
   normalizeStorageError,
 } from '@baukit/data-contracts';
 import type { SQLiteDatabase } from 'expo-sqlite';
+
+import { deleteRecords, idRange, insertRecords } from './record-batches.js';
 
 interface StoredRow {
   readonly id: string;
@@ -44,19 +48,20 @@ export interface StatementScope extends StatementRunner {
   assertAvailable(): void;
 }
 
-const CURSOR_PREFIX = 'sqlite1:';
-
 const CREATE_RECORDS_TABLE =
   'CREATE TABLE IF NOT EXISTS baukit_records (namespace TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (namespace, id));';
 const CREATE_KEY_VALUES_TABLE =
   'CREATE TABLE IF NOT EXISTS baukit_key_values (namespace TEXT NOT NULL, key TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (namespace, key));';
 const CREATE_SCHEMA_METADATA_TABLE =
   'CREATE TABLE IF NOT EXISTS baukit_schema_metadata (namespace TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL);';
+export const CREATE_REFUSED_ROWS_TABLE =
+  'CREATE TABLE IF NOT EXISTS baukit_refused_rows (namespace TEXT NOT NULL, type TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (namespace, type, id));';
 
 export const CREATE_ADAPTER_TABLES = [
   CREATE_KEY_VALUES_TABLE,
   CREATE_RECORDS_TABLE,
   CREATE_SCHEMA_METADATA_TABLE,
+  CREATE_REFUSED_ROWS_TABLE,
 ].join(' ');
 
 export async function write<TResult>(operation: () => Promise<TResult>): Promise<TResult> {
@@ -85,10 +90,7 @@ export class RecordStatements<T extends StoredRecord> implements RecordStore<T> 
 
   public async put(record: T): Promise<void> {
     this.scope.assertAvailable();
-    if (record.id.length === 0) {
-      throw new TypeError('Record id must not be empty.');
-    }
-    const payload = serialize(record, 'Record');
+    const payload = serializeRecord(record);
     await write(() =>
       this.scope.run((connection) =>
         connection.runAsync(
@@ -126,16 +128,34 @@ export class RecordStatements<T extends StoredRecord> implements RecordStore<T> 
     );
   }
 
+  public async putMany(records: readonly T[]): Promise<void> {
+    this.scope.assertAvailable();
+    const payloads = new Map(records.map((record) => [record.id, serializeRecord(record)]));
+    if (payloads.size === 0) return;
+    const rows = Array.from(payloads, ([id, payload]) => ({ id, payload }));
+    await write(() =>
+      this.scope.run((connection) => insertRecords(connection, this.namespace, rows)),
+    );
+  }
+
+  public async deleteMany(ids: readonly string[]): Promise<void> {
+    this.scope.assertAvailable();
+    if (ids.length === 0) return;
+    const unique = [...new Set(ids)];
+    await write(() =>
+      this.scope.run((connection) => deleteRecords(connection, this.namespace, unique)),
+    );
+  }
+
   public async list(options: PageOptions = {}): Promise<Page<T>> {
     this.scope.assertAvailable();
     const limit = pageLimit(options.limit);
-    const afterId = decodeCursor(options.cursor);
+    const prefix = options.prefix ?? '';
+    const { condition, params } = idRange(prefix, decodeRecordCursor(options.cursor, prefix));
     const rows = await this.scope.run((connection) =>
       connection.getAllAsync<StoredRow>(
-        'SELECT id, payload FROM baukit_records WHERE namespace = ? AND id > ? ORDER BY id ASC LIMIT ?',
-        this.namespace,
-        afterId,
-        limit + 1,
+        `SELECT id, payload FROM baukit_records WHERE namespace = ? AND ${condition} ORDER BY id ASC LIMIT ?`,
+        [this.namespace, ...params, limit + 1],
       ),
     );
     const hasNext = rows.length > limit;
@@ -143,7 +163,7 @@ export class RecordStatements<T extends StoredRecord> implements RecordStore<T> 
     const last = pageRows.at(-1);
     return {
       items: pageRows.map((row) => parseRecord(row.payload) as T),
-      nextCursor: hasNext && last !== undefined ? encodeCursor(last.id) : null,
+      nextCursor: hasNext && last !== undefined ? encodeRecordCursor(last.id) : null,
     };
   }
 }
@@ -273,22 +293,11 @@ function pageLimit(requested: number | undefined): number {
   return limit;
 }
 
-function encodeCursor(id: string): string {
-  return `${CURSOR_PREFIX}${encodeURIComponent(id)}`;
-}
-
-function decodeCursor(cursor: string | null | undefined): string {
-  if (cursor === undefined || cursor === null) {
-    return '';
+function serializeRecord(record: StoredRecord): string {
+  if (record.id.length === 0) {
+    throw new TypeError('Record id must not be empty.');
   }
-  if (!cursor.startsWith(CURSOR_PREFIX)) {
-    throw new TypeError('Invalid record cursor.');
-  }
-  try {
-    return decodeURIComponent(cursor.slice(CURSOR_PREFIX.length));
-  } catch (cause) {
-    throw new TypeError('Invalid record cursor.', { cause });
-  }
+  return serialize(record, 'Record');
 }
 
 function serialize(value: unknown, kind: string): string {

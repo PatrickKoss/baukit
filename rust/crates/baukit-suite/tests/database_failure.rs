@@ -8,16 +8,24 @@ use axum::{
     extract::ConnectInfo,
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
-use baukit_ratelimit::InMemoryRateLimitStore;
+use baukit_core::error_text::database_error_without_values;
+use baukit_ratelimit::{InMemoryRateLimitStore, RateLimitStore};
 use baukit_suite::{
-    adapters::http::SuiteOpenApi,
-    compose::{PostgresSuite, SuiteSettings},
+    adapters::{
+        http::SuiteOpenApi, peer::ReqwestSuitePeerClient, postgres::PostgresSuiteLinkStore,
+    },
+    compose::{NoSuiteErasure, PostgresSuite, SuiteSettings},
     config::SuiteConfig,
-    domain::{PeerUrls, SuiteEvent},
-    ports::{SuiteIdentity, SuiteIdentitySource, SuiteReplaySource, SuiteStoreError},
-    services::SuiteUser,
+    domain::{PeerUrls, SuiteEvent, SuiteLink},
+    ports::{
+        SuiteErasureLinks, SuiteErasureNotifier, SuiteIdentity, SuiteIdentitySource,
+        SuiteProfileRevoker, SuiteReplaySource, SuiteStoreError,
+    },
+    services::{NoSuiteApplier, SuiteErasureNotificationService, SuiteUser},
 };
-use baukit_test::{RefusingPort, start_postgres};
+use baukit_test::{
+    RefusingPort, TraceCapture, assert_failure_logged_once, rejected_value_error, start_postgres,
+};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, postgres::PgPoolOptions};
 use tower::ServiceExt as _;
@@ -32,7 +40,7 @@ const ANSWERED_WITHOUT_DATABASE: [(&str, &str); 1] = [("POST", "/suite/authoriza
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-struct Unused;
+pub(crate) struct Unused;
 
 impl SuiteIdentitySource for Unused {
     async fn identity(&self, _: Uuid) -> Result<SuiteIdentity, SuiteStoreError> {
@@ -59,7 +67,27 @@ impl SuiteReplaySource for Unused {
     }
 }
 
+pub(crate) type FailingSuite<L> = PostgresSuite<
+    Unused,
+    Unused,
+    NoSuiteApplier,
+    NoSuiteErasure,
+    NoSuiteErasure,
+    ReqwestSuitePeerClient,
+    L,
+>;
+
 pub(crate) fn router(own: &str, peer: &str, pool: PgPool) -> TestResult<Router> {
+    let suite = suite(own, peer, pool, Arc::new(InMemoryRateLimitStore::default()))?;
+    Ok(suite.router(suite.api()))
+}
+
+pub(crate) fn suite<L: RateLimitStore + Clone>(
+    own: &str,
+    peer: &str,
+    pool: PgPool,
+    limiter: L,
+) -> TestResult<FailingSuite<L>> {
     let mut config = SuiteConfig::default();
     config.public_api_url = Some(format!("https://{own}.example/api/v1"));
     config.public_web_url = Some(format!("https://{own}.example"));
@@ -72,12 +100,10 @@ pub(crate) fn router(own: &str, peer: &str, pool: PgPool) -> TestResult<Router> 
     );
     let keys = crate::ring::postgres_keys(&pool)?;
     let settings = SuiteSettings::new(own, PEERS, CATALOG, &config, Some(keys))?;
-    let limiter = Arc::new(InMemoryRateLimitStore::default());
-    let suite = PostgresSuite::builder(pool, settings, limiter)
+    Ok(PostgresSuite::builder(pool, settings, limiter)
         .identity(Arc::new(Unused))
         .replay(Arc::new(Unused))
-        .build()?;
-    Ok(suite.router(suite.api()))
+        .build()?)
 }
 
 fn documented_operations() -> TestResult<BTreeSet<(String, String)>> {
@@ -235,4 +261,68 @@ async fn a_statement_the_database_refuses_is_a_fault_of_the_service() -> TestRes
     });
     assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
+}
+
+#[test]
+fn a_store_error_has_the_sqlstate_and_no_value_of_a_row() {
+    let value = "a private note";
+    let rejected = SuiteStoreError::from(rejected_value_error(value));
+    assert!(matches!(rejected, SuiteStoreError::Storage(_)));
+    assert!(
+        rejected.to_string().contains("SQLSTATE 22P02"),
+        "{rejected}"
+    );
+    let unreadable = SuiteStoreError::from(sqlx::Error::Decode(value.into()));
+    assert!(matches!(unreadable, SuiteStoreError::InvalidData(_)));
+    for error in [rejected, unreadable] {
+        assert!(!format!("{error} {error:?}").contains(value), "{error:?}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_erasure_that_gets_no_owner_lock_returns_the_error_of_postgres() -> TestResult {
+    let database = start_postgres().await?;
+    let pool = PgPool::connect(database.connection_url()).await?;
+    let mut erasure = pool.begin().await?;
+    sqlx::raw_sql("SET LOCAL lock_timeout = '50ms'")
+        .execute(&mut *erasure)
+        .await?;
+    let owner = Uuid::now_v7();
+    let mut holder = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(format!("baukit_suite.owner:{owner}"))
+        .execute(&mut *holder)
+        .await?;
+
+    let refused = PostgresSuiteLinkStore::new(pool.clone())
+        .erase_owner(&mut erasure, owner)
+        .await;
+
+    let refused = refused.err().ok_or("the erasure passed a held lock")?;
+    assert_eq!(database_error_without_values(&refused), "SQLSTATE 55P03");
+    Ok(())
+}
+
+struct RefusedLinks;
+
+impl SuiteErasureLinks for RefusedLinks {
+    async fn links_for_erasure(&self, _: &str) -> Result<Vec<SuiteLink>, SuiteStoreError> {
+        Err(rejected_value_error("a private note").into())
+    }
+}
+
+struct NoRevokes;
+
+impl SuiteProfileRevoker for NoRevokes {
+    async fn revoke_before_erasure(&self, _: &[SuiteLink]) {}
+}
+
+#[tokio::test]
+async fn a_failed_link_lookup_before_an_erasure_logs_its_cause_once() {
+    let notifier =
+        SuiteErasureNotificationService::new(Arc::new(RefusedLinks), Arc::new(NoRevokes));
+    let capture = TraceCapture::install();
+    notifier.notify_before_erasure("alice").await;
+    assert_failure_logged_once(&capture, "a private note");
 }

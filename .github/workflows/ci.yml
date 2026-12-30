@@ -923,7 +923,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.models == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1123,6 +1123,20 @@ jobs:
             mobile: true
             web: false
             mcp: false
+          - flavor: mobile-pwa-clerk
+            product_name: mobile-pwa-clerk-fixture
+            flags: --mobile --pwa --auth clerk
+            backend: false
+            mobile: true
+            web: false
+            mcp: false
+          - flavor: mobile-pwa-workos
+            product_name: mobile-pwa-workos-fixture
+            flags: --mobile --pwa --auth workos
+            backend: false
+            mobile: true
+            web: false
+            mcp: false
           - flavor: platform-standalone
             product_name: platform-standalone-fixture
             flags: --backend --platform --web
@@ -1260,7 +1274,7 @@ jobs:
       - if: startsWith(matrix.flavor, 'platform')
         name: Install the pinned Java
         run: bash scripts/ci-java.sh
-      - if: matrix.flavor == 'mobile-pwa-auth'
+      - if: startsWith(matrix.flavor, 'mobile-pwa-')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: typescript/.playwright-browsers
@@ -1268,10 +1282,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-playwright-
       - name: Restore an empty Ubuntu apt source
-        if: matrix.flavor == 'mobile-pwa-auth'
+        if: startsWith(matrix.flavor, 'mobile-pwa-')
         run: bash scripts/ci-apt-sources.sh
-      - name: Install the browsers of the local data check
-        if: matrix.flavor == 'mobile-pwa-auth'
+      - name: Install the browsers of the web export checks
+        if: startsWith(matrix.flavor, 'mobile-pwa-')
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/typescript/.playwright-browsers
         run: |

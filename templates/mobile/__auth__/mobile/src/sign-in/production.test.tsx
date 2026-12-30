@@ -8,6 +8,7 @@ import { Text } from 'react-native';
   unverifiedSignInSessionFromJwt,
   withoutTokenCredential,
 } from '@baukit/api-runtime';{% else %}import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';{% endif %}
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 
 jest.mock('expo-constants', () => ({
   __esModule: true,
@@ -37,11 +38,6 @@ jest.mock('expo-secure-store', () => ({
   },
 }));{% endif %}
 
-function unsignedJwt(payload: unknown): string {
-  const encoded = btoa(JSON.stringify(payload)).replaceAll('+', '-').replaceAll('/', '_');
-  return `header.${encoded.replace(/=+$/u, '')}.signature-of-the-token`;
-}
-
 {% if context.auth_clerk %}const mockSdk = {
   loaded: true,
   load: jest.fn<Promise<void>, []>(() => Promise.resolve()),
@@ -57,7 +53,7 @@ jest.mock('@clerk/expo', () => ({
     return props.children;
   },
   getClerkInstance: () => ({
-    client: { id: mockSdk.loaded ? 'client_clerk' : undefined },
+    client: { id: mockSdk.loaded ? 'client_clerk' : undefined, signedInSessions: [] },
     load: () => mockSdk.load(),
   }),
   useAuth: () => ({ isLoaded: mockSdk.loaded }),
@@ -79,7 +75,7 @@ import { createAccountSession } from '@baukit/auth-native/account';
 import { createAuthenticatedApiRuntime } from '../authenticated-api';
 import { signInAdapter } from './production';
 
-const clerkToken = unsignedJwt({
+const clerkToken = fakeAccessToken({
   iss: 'https://clerk.example.test',
   iat: Math.floor(Date.now() / 1000),
   sub: 'user_clerk',
@@ -230,7 +226,7 @@ jest.mock('@baukit/auth-native/expo', () => {
 
 import { signInAdapter } from './production';
 
-const workosToken = unsignedJwt({
+const workosToken = fakeAccessToken({
   sub: 'user_workos',
   sid: 'session_workos',
   org_id: 'org_workos',
@@ -298,7 +294,7 @@ let issued = 0;
 
 function accessTokenAt(nowMs: number): string {
   issued += 1;
-  return unsignedJwt({
+  return fakeAccessToken({
     sub: 'user_workos',
     sid: 'session_workos',
     jti: `token_${String(issued)}`,

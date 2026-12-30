@@ -295,6 +295,16 @@ async fn a_bad_query_string_is_answered_with_the_error_envelope() -> TestResult 
 }
 
 #[tokio::test]
+async fn a_route_without_a_signed_in_person_asks_for_a_bearer_token() -> TestResult {
+    let suite = suite()?;
+    let request = Request::get("/suite/links").body(Body::empty())?;
+    let response = suite.router(suite.api()).oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response.headers()[header::WWW_AUTHENTICATE], "Bearer");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_database_outage_asks_the_client_to_retry() -> TestResult {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .acquire_timeout(Duration::from_millis(50))

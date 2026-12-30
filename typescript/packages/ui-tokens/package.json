@@ -1,6 +1,6 @@
 {
   "name": "@baukit/ui-tokens",
-  "version": "0.52.0",
+  "version": "0.53.0",
   "description": "Dependency-free design-token schema, validator, accessibility checker, and deterministic compiler for web and React Native.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -50,6 +50,7 @@
   "devDependencies": {
     "@types/estree": "1.0.9",
     "eslint": "10.12.0",
+    "fast-check": "catalog:",
     "typescript": "6.0.3",
     "vitest": "5.0.5"
   },
@@ -62,6 +63,6 @@
     }
   },
   "dependencies": {
-    "@baukit/type-guards": "^0.52.0"
+    "@baukit/type-guards": "^0.53.0"
   }
 }

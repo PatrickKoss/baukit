@@ -16,7 +16,8 @@ use baukit_config::{Validate{% if context.auth_enabled or context.worker %}, Val
 {% if context.worker %}use baukit_runtime::{DrainBudget, DrainBudgetError};
 {% endif %}use baukit_sync::trace::{SyncTrace, SyncTraceError};
 
-{% if context.auth_enabled %}use {{ context.app_crate }}_domain::InternalUser;
+{% if context.auth_enabled %}use {{ context.app_crate }}_api::ActivityApi;
+use {{ context.app_crate }}_domain::InternalUser;
 {% endif %}{% if not context.auth_enabled and not context.platform %}use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemPull;
 use {{ context.app_crate }}_domain::ItemPullPage;
@@ -25,6 +26,7 @@ use {{ context.app_crate }}_ports::ItemRepository;
 {% if context.auth_enabled or not context.platform %}use {{ context.app_crate }}_ports::RepositoryError;
 {% endif %}use {{ context.app_crate }}_ports::SecretRng;
 {% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
+use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 {% endif %}
 use {{ context.app_crate }}_services::ItemService;
 
@@ -53,15 +55,22 @@ pub use probe::{PROBE_READINESS_FLAG, probe_readiness};
 pub use rate_limits::{RateLimits, {% if context.auth_enabled %}protect_routes, {% endif %}rate_limited};
 pub use security_txt::{SECURITY_TXT_ROUTE, security_txt_router};
 
-{% if context.auth_enabled %}mod browser_session;
+{% if context.auth_enabled %}mod activity;
+mod browser_session;
 mod consent;
+mod credentials;
 mod data_keys;
 mod identity;
 mod identity_readiness;
+mod permissions;
+pub use activity::{activity_action_list, activity_actions};
 pub use browser_session::{
     BrowserSessionDependencies, BrowserSessionSettings, browser_session_router, end_background_work,
 };
 pub use consent::ConsentConfig;
+pub use credentials::{
+    ProductApiTokenStore, ProductClientGrantStore, credential_api, manage_url, product_credentials,
+};
 pub use data_keys::{
     BROWSER_SESSION_RING, BrowserSessionKeys, DataKeySettings, DataKeys,
     ROTATE_KEYS_REQUESTS_PER_PERIOD, browser_session_keys, erasure_hash_keys,
@@ -74,8 +83,11 @@ pub use data_keys::{
     register_identity_provider_readiness,
 };
 
-const PRODUCT: &str = "{{ context.app_name }}";
+pub use permissions::permission_list;
 
+const PRODUCT: &str = "{{ context.app_name }}";
+{% if context.auth_oidc and context.mobile %}const MOBILE_CLIENT: &str = "{{ context.mobile_client_id }}";
+{% endif %}
 {% endif %}#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ProductConfig {
@@ -157,6 +169,10 @@ pub struct AuthConfig {
     pub client_id: String,
     pub publishable_key: String,
     pub authorized_parties: Vec<String>,
+    /// OIDC only: the client IDs of this product's own apps, whose tokens are the user's session. A
+    /// token of any other client is an agent and needs a permission for each route. The client of
+    /// an enabled browser session always counts.
+    pub first_party_clients: Vec<String>,
     /// Clerk only: accept tokens without `azp`, which native apps send. A present `azp` must still be allowed.
     pub allow_missing_azp: bool,
     pub jwks_uri: Option<String>,
@@ -171,6 +187,12 @@ pub struct AuthConfig {
     #[serde(skip_serializing)]
     pub identity_admin_client_auth: Option<baukit_auth::client_auth::ClientAuth>,
     pub browser_session: BrowserSessionSettings,
+    /// The absolute `https` address of the page on which a person changes what an OAuth client may do.
+    /// A refused client passes it on. Required outside the local environment. A product without a web
+    /// app sets the link that opens its phone app on that page, for example
+    /// `https://app.example/settings/permissions`, with a universal link on iOS and an app link on
+    /// Android for that host. A custom scheme such as `app://` is refused.
+    pub manage_url: Option<String>,
 }
 
 impl Default for AuthConfig {
@@ -180,6 +202,7 @@ impl Default for AuthConfig {
             client_id: String::new(),
             publishable_key: String::new(),
             authorized_parties: {% if context.auth_clerk %}vec![{% for port in context.web_origin_ports %}"http://localhost:{{ port }}".into(){{ ", " if not loop.last }}{% endfor %}]{% else %}Vec::new(){% endif %},
+            first_party_clients: {% if context.auth_oidc and (context.web or context.pwa or context.mobile) %}vec![{% if context.web or context.pwa %}format!("{PRODUCT}-web"){{ ", " if context.mobile }}{% endif %}{% if context.mobile %}MOBILE_CLIENT.into(){% endif %}]{% else %}Vec::new(){% endif %},
             allow_missing_azp: {{ "true" if context.mobile else "false" }},
             jwks_uri: None,
             issuer: {% if context.auth_oidc %}format!("http://localhost:{{ context.keycloak_host_port }}/realms/{PRODUCT}"),{% elif context.auth_workos %}"https://api.workos.com/".into(),{% else %}String::new(),{% endif %}
@@ -189,6 +212,7 @@ impl Default for AuthConfig {
             identity_admin_client_secret: None,
             identity_admin_client_auth: None,
             browser_session: BrowserSessionSettings::default(),
+            manage_url: None,
         }
     }
 }
@@ -339,6 +363,32 @@ impl UserRepository for InMemoryUserRepository {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let id = *users.entry(subject.clone()).or_insert_with(Uuid::now_v7);
         Ok(InternalUser { id, subject })
+    }
+}
+
+impl baukit_auth::client_grant::GrantOwner for InMemoryUserRepository {
+    async fn owner_of(
+        &self,
+        principal: &baukit_auth::Principal,
+    ) -> Result<Option<Uuid>, baukit_auth::client_grant::GrantOwnerError> {
+        self.resolve_subject(principal.subject().to_owned(), None)
+            .await
+            .map(|user| Some(user.id))
+            .map_err(baukit_auth::client_grant::GrantOwnerError::new)
+    }
+}
+
+impl baukit_auth::ApiTokenAuditAccount for InMemoryUserRepository {
+    async fn subject_of(&self, owner_id: Uuid) -> Result<String, baukit_auth::ApiTokenStoreError> {
+        let users = self
+            .users
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        users
+            .iter()
+            .find(|(_, id)| **id == owner_id)
+            .map(|(subject, _)| subject.clone())
+            .ok_or_else(|| baukit_auth::ApiTokenStoreError::internal("the account is unknown"))
     }
 }
 
@@ -668,15 +718,44 @@ impl IdentityAccountDeleter for IdentityDeleter {
 
 /// The audit chain this deployment appends to. One product deployment is one tenant.
 pub const AUDIT_TENANT: &str = "{{ context.app_name }}";
-pub type ProductAuditEvents = baukit_audit::PostgresAuditEvents;
+/// The audit log, with a copy of what a user may see in the activity feed of the account. It copies
+/// only inside a feed scope, which `account_layers` opens for each request.
+pub type ProductAuditEvents = baukit_erasure::FeedAuditEvents<
+    baukit_audit::PostgresAuditEvents,
+    baukit_audit::PostgresActivityLog,
+>;
 
 /// Records erasures, sign-ins, data key changes and the calls of operator routes in the
 /// hash-chained audit log.
 pub fn audit_events(pool: sqlx::PgPool) -> Result<ProductAuditEvents, baukit_audit::AuditError> {
-    Ok(baukit_audit::PostgresAuditEvents::new(
-        pool,
-        baukit_audit::TenantId::new(AUDIT_TENANT)?,
-    ))
+    let feed = baukit_audit::PostgresActivityLog::new(pool.clone());
+    audit_log(pool).map(|audit| baukit_erasure::FeedAuditEvents::new(audit, feed))
+}
+
+fn audit_log(
+    pool: sqlx::PgPool,
+) -> Result<baukit_audit::PostgresAuditEvents, baukit_audit::AuditError> {
+    let tenant = baukit_audit::TenantId::new(AUDIT_TENANT)?;
+    Ok(baukit_audit::PostgresAuditEvents::new(pool, tenant))
+}
+
+/// The activity feed that the product reads, with the names of credentials and items.
+pub type ProductActivity = ActivityApi<baukit_audit::PostgresActivityLog, ProductActivityLabels>;
+
+pub type ProductActivityLabels = (
+    baukit_data_subject::activity::PostgresCredentialLabels,
+    {{ context.app_crate }}_postgres::ItemLabels,
+);
+
+/// The feed in PostgreSQL. Add the labels of a new kind of target here.
+pub fn product_activity(pool: &sqlx::PgPool) -> ProductActivity {
+    ActivityApi {
+        log: baukit_audit::PostgresActivityLog::new(pool.clone()),
+        labels: (
+            baukit_data_subject::activity::PostgresCredentialLabels::new(pool.clone()),
+            {{ context.app_crate }}_postgres::ItemLabels::new(pool.clone()),
+        ),
+    }
 }
 
 /// The consent store the API runs on; every change lands in the audit chain.
@@ -689,6 +768,14 @@ pub fn consent_store(pool: sqlx::PgPool) -> Result<ProductConsentStore, baukit_a
         baukit_data_subject::consent::PostgresConsentStore::new(pool.clone())
             .with_audit_events(audit_events(pool)?),
     )
+}
+
+/// Deletes the product rows and the activity feed of an account and records each withdrawn consent in the audit chain.
+pub fn profile_erasure(
+    pool: sqlx::PgPool,
+) -> Result<PostgresProfileErasure, baukit_audit::AuditError> {
+    let feed = baukit_audit::PostgresActivityLog::new(pool.clone());
+    audit_log(pool).map(|audit| PostgresProfileErasure::new(audit, feed))
 }
 
 pub type IdentityErasureService =

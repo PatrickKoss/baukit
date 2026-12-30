@@ -12,6 +12,7 @@
   --app-color-secondary: var(--bk-color-background-accent);
   --app-color-on-secondary: var(--bk-color-text-on-accent);
   --app-color-secondary-control: var(--bk-color-background-accent);
+  color-scheme: light;
   color: var(--bk-color-text-primary);
   background: var(--bk-color-background-primary);
   font-family: var(--bk-typography-family-body);
@@ -25,6 +26,7 @@
   --app-color-field-border: #8b96a2;
   --app-color-error: #ff9c90;
   --app-color-success: #62d29b;
+  color-scheme: dark;
 }
 
 * {
@@ -255,6 +257,10 @@ h1 {
   min-block-size: 44px;
   min-inline-size: 44px;
   color: var(--app-color-accent-text);
+}
+
+.text-link + .muted {
+  margin-top: 32px;
 }
 
 .error {

@@ -1,7 +1,11 @@
 //! `baukit models verify --mutants`: plant each declared bug in a copy of the repository and
 //! require that the model rejects the traces the paired test then writes.
 
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, ExitStatus},
+};
 
 use anyhow::{Context, Result, bail};
 
@@ -47,34 +51,92 @@ pub(super) fn run<F: Fetch>(
         BaukitSpecs::Include,
         tlc,
     )?;
+    let mut unchanged: Vec<(PairedTest, bool)> = Vec::new();
+    let mut judged = 0;
     for (test, mutant) in &mutated {
-        let mut test = (*test).clone();
+        let mut test = PairedTest {
+            mutant: None,
+            ..(*test).clone()
+        };
         test.env
             .entry(TARGET_VARIABLE.to_owned())
             .or_insert_with(|| work.join("target").display().to_string());
-        let verdict = judge(&workspace, &tree, &test, mutant)?;
+        let known = unchanged.iter().find(|(checked, _)| *checked == test);
+        let accepted = if let Some((_, accepted)) = known {
+            *accepted
+        } else {
+            let refusal = refusal_without_mutant(&workspace, &tree, &test)?;
+            let accepted = refusal.is_none();
+            if let Some(refusal) = refusal {
+                report.fail(refusal);
+            }
+            unchanged.push((test.clone(), accepted));
+            accepted
+        };
+        if !accepted {
+            continue;
+        }
+        judged += 1;
         let shown = format!(
             "{}: {}: `{}` -> `{}`",
             test.model, mutant.file, mutant.old, mutant.new
         );
-        match verdict {
-            Verdict::Rejected => report.lines.push(format!("ok    {shown} (rejected)")),
+        match judge(&workspace, &tree, &test, mutant)? {
+            Verdict::Rejected(_) => report.lines.push(format!("ok    {shown} (rejected)")),
             Verdict::Accepted => {
                 report.fail(format!("SURVIVED  {shown}: the model accepts the traces"));
             }
+            Verdict::Invalid(lines) => report.fail(format!(
+                "ERROR  {shown}: the mutant damaged the recording, which proves nothing about the model; plant a bug that leaves every logged line complete\n{}",
+                lines.join("\n")
+            )),
             Verdict::NoTrace => report.fail(format!(
                 "ERROR  {shown}: the paired test wrote no trace; a mutant has to compile and reach the protocol"
             )),
         }
     }
-    count(&format!("checked {} model mutants", mutated.len()))?;
+    count(&format!("checked {judged} model mutants"))?;
     fs::remove_dir_all(&tree).with_context(|| format!("remove {}", tree.display()))?;
     Ok(report)
 }
 
+/// Why the paired test cannot judge a mutant, or `None` when it passes on the unchanged code and
+/// the model accepts its traces.
+fn refusal_without_mutant(
+    workspace: &Workspace,
+    tree: &Path,
+    test: &PairedTest,
+) -> Result<Option<String>> {
+    let (status, verdict) = check_traces(workspace, tree, test)?;
+    let refused = |verdict: &str, lines: &[String]| {
+        format!(
+            "ERROR  {}: the traces of `{}` are {verdict} without a mutant, so its mutants were not judged\n{}",
+            test.model,
+            test.shown(),
+            lines.join("\n")
+        )
+    };
+    Ok(match verdict {
+        Verdict::Accepted if status.success() => None,
+        Verdict::Accepted => Some(format!(
+            "ERROR  {}: `{}` fails without a mutant and ended with {status}, so its mutants were not judged. Its output above has the reason",
+            test.model,
+            test.shown()
+        )),
+        Verdict::Rejected(lines) => Some(refused("rejected", &lines)),
+        Verdict::Invalid(lines) => Some(refused("invalid", &lines)),
+        Verdict::NoTrace => Some(format!(
+            "ERROR  {}: `{}` writes no trace without a mutant and ended with {status}, so its mutants were not judged. Its output above has the reason, for example packages that are not installed",
+            test.model,
+            test.shown()
+        )),
+    })
+}
+
 enum Verdict {
-    Rejected,
     Accepted,
+    Rejected(Vec<String>),
+    Invalid(Vec<String>),
     NoTrace,
 }
 
@@ -95,32 +157,52 @@ fn judge(
             mutant.old
         );
     }
+    fs::write(&file, original.replacen(&mutant.old, &mutant.new, 1))
+        .with_context(|| format!("write {}", file.display()))?;
+    let (_, verdict) = check_traces(workspace, tree, test)?;
+    fs::write(&file, original).with_context(|| format!("restore {}", file.display()))?;
+    Ok(verdict)
+}
+
+fn check_traces(
+    workspace: &Workspace,
+    tree: &Path,
+    test: &PairedTest,
+) -> Result<(ExitStatus, Verdict)> {
     let scratch = tempfile::tempdir().context("create a trace directory")?;
     let traces = scratch.path().join("traces");
     let parts = scratch.path().join("parts");
-    fs::write(&file, original.replacen(&mutant.old, &mutant.new, 1))
-        .with_context(|| format!("write {}", file.display()))?;
-    run_test(tree, test, &traces)?;
-    fs::write(&file, original).with_context(|| format!("restore {}", file.display()))?;
+    let status = run_test(tree, test, &traces)?;
     if split_runs(workspace, test, &traces, &parts)?.lines == 0 {
-        return Ok(Verdict::NoTrace);
+        return Ok((status, Verdict::NoTrace));
     }
     let check = run_trace_script(workspace, &[parts.join(&test.model)])?;
-    if !check.failed {
-        return Ok(Verdict::Accepted);
+    let verdict = if check.failed {
+        refusal(&test.model, check.lines)?
+    } else {
+        Verdict::Accepted
+    };
+    Ok((status, verdict))
+}
+
+/// The verdict of a check that failed. One invalid part outweighs the rejected ones: a damaged
+/// line can be missing from another part, which the model then rejects without a fault in the code.
+fn refusal(model: &str, lines: Vec<String>) -> Result<Verdict> {
+    let verdicts: Vec<&str> = lines
+        .iter()
+        .filter(|line| line.starts_with("FAIL"))
+        .map(|line| line.split_once(": expected accepted, got "))
+        .map(|split| split.map_or("", |(_, verdict)| verdict))
+        .collect();
+    let invalid = |verdict: &&str| verdict.starts_with("invalid at line ");
+    let rejected = |verdict: &&str| verdict.starts_with("rejected at line ");
+    if verdicts.is_empty() || !verdicts.iter().all(|got| invalid(got) || rejected(got)) {
+        bail!("{model}: no verdict on the traces: {}", lines.join("\n"));
     }
-    let rejected = check
-        .lines
-        .first()
-        .is_some_and(|line| line.contains("got rejected at") || line.contains("got invalid at"));
-    if !rejected {
-        bail!(
-            "{}: no verdict on the mutant's traces: {}",
-            test.model,
-            check.lines.join("\n")
-        );
+    if verdicts.iter().any(invalid) {
+        return Ok(Verdict::Invalid(lines));
     }
-    Ok(Verdict::Rejected)
+    Ok(Verdict::Rejected(lines))
 }
 
 /// Copies the files git knows, tracked or not yet, and links the installed `node_modules`.

@@ -1,6 +1,7 @@
 import type { PropsWithChildren } from 'react';
 import type { ClearSessionOptions, OidcSession, SessionExpiredEvent } from '@baukit/auth-native';
 import type { ApiRuntime } from '@baukit/api-runtime';
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 import { eraseProductProfile } from '@baukit/data-contracts';
 import { act, render, waitFor } from '@testing-library/react-native';
 
@@ -167,6 +168,7 @@ jest.mock('./theme', () => {
   return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
 });
 jest.mock('./profile-failure', () => ({ ProfileFailure: () => null }));
+jest.mock('./below-notice', () => ({ BelowNotice: ({ children }: PropsWithChildren) => children }));
 jest.mock('./sign-in-return', () => ({
   useLinkForOneAccount: jest.fn(),
   useSignInReturn: jest.fn(),
@@ -214,9 +216,12 @@ const STARTED_CONNECTION = {
 function signedIn(subject: string, iat: number): OidcSession {
   const issuedAt = Date.now();
   const expiresAt = issuedAt + TOKEN_LIFETIME_MS;
-  const account = { iss: 'https://id.example.test', sub: subject, sid: `session-of-${subject}` };
-  const claims = { ...account, iat, exp: Math.floor(expiresAt / 1_000) };
-  const accessToken = `header.${btoa(JSON.stringify(claims)).replace(/=+$/u, '')}.signature-of-${subject}-${String(iat)}`;
+  const accessToken = fakeAccessToken({
+    sub: subject,
+    sid: `session-of-${subject}`,
+    iat,
+    exp: Math.floor(expiresAt / 1_000),
+  });
   return { subject, accessToken, issuedAt, expiresAt };
 }
 

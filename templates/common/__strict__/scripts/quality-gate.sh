@@ -50,6 +50,28 @@ remove_temporary_paths() {
     rm -rf "$temporary_path"
   done
 }
+checkout_staging_dir=
+remove_checkout_staging_dir() {
+  [ -z "$checkout_staging_dir" ] || rm -rf "$checkout_staging_dir"
+  checkout_staging_dir=
+}
+# A shell runs a trap only after its foreground command has ended, but `wait` returns at a signal, see
+# https://pubs.opengroup.org/onlinepubs/9699919799/utilities/V3_chap02.html#tag_18_11
+waited_pid=
+run_until_signal() {
+  "$@" &
+  waited_pid=$!
+  waited_status=0
+  wait "$waited_pid" || waited_status=$?
+  waited_pid=
+  return "$waited_status"
+}
+stop_waited_command() {
+  [ -n "$waited_pid" ] || return 0
+  kill "$waited_pid" 2>/dev/null || true
+  wait "$waited_pid" 2>/dev/null || true
+  waited_pid=
+}
 test_postgres_container=
 # A session of its own keeps the next Ctrl-C at the terminal away from the docker client, which stops
 # at a signal even when its parent ignores it, see
@@ -87,7 +109,9 @@ remove_test_redis() {
 clean_up() {
   trap '' HUP INT TERM
 {% if context.backend %}  stop_fuzz
-{% endif %}  remove_temporary_paths
+{% endif %}  stop_waited_command
+  remove_checkout_staging_dir
+  remove_temporary_paths
   remove_test_postgres
   remove_test_redis
 }
@@ -102,13 +126,40 @@ trap 'clean_up_and_exit 130' INT
 trap 'clean_up_and_exit 143' TERM
 
 baukit_remote=https://github.com/PatrickKoss/baukit.git
-baukit_clone_retry_seconds=5
+baukit_clone_waits='4 8 16 32'
+
+try_baukit_clone() {
+  run_until_signal git clone --quiet --branch "$1" --depth 1 "$baukit_remote" "$2" >&2 && return 0
+  rm -rf "$2"
+  return 1
+}
+
+# A clone exits 128 for a missing tag and for an outage, see
+# https://git-scm.com/docs/git-ls-remote#Documentation/git-ls-remote.txt---exit-code for the status 2
+baukit_tag_is_missing() {
+  tag_status=0
+  run_until_signal git ls-remote --exit-code --tags "$baukit_remote" "refs/tags/$1" >/dev/null || tag_status=$?
+  [ "$tag_status" -eq 2 ]
+}
+
+stop_at_missing_tag() {
+  if baukit_tag_is_missing "$1"; then
+    echo "quality gate: the baukit remote $baukit_remote has no tag $1. Set template_version in baukit.toml to a released version and copy scripts/quality-gate.sh of that version." >&2
+    return 1
+  fi
+}
 
 clone_baukit_tag() {
-  git clone --quiet --branch "$1" --depth 1 "$baukit_remote" "$2" >&2 && return 0
-  rm -rf "$2"
-  sleep "$baukit_clone_retry_seconds"
-  git clone --quiet --branch "$1" --depth 1 "$baukit_remote" "$2" >&2
+  for wait_seconds in $baukit_clone_waits; do
+    try_baukit_clone "$1" "$2" && return 0
+    stop_at_missing_tag "$1" || return
+    echo "quality gate: could not clone baukit $1, trying again in $wait_seconds s" >&2
+    run_until_signal sleep "$wait_seconds"
+  done
+  try_baukit_clone "$1" "$2" && return 0
+  stop_at_missing_tag "$1" || return
+  echo "quality gate: the baukit remote $baukit_remote was unreachable; could not cache $1 at $checkout_dir. This is a network failure, not a gate failure; rerun the gate." >&2
+  return 1
 }
 
 move_into_place() {
@@ -117,24 +168,21 @@ move_into_place() {
 
 cached_baukit_checkout() {
   checkout_dir=${XDG_CACHE_HOME:-$HOME/.cache}/baukit/checkouts/$1
-  if [ -d "$checkout_dir" ]; then
-    printf '%s\n' "$checkout_dir"
-    return 0
-  fi
-  mkdir -p "${checkout_dir%/*}"
-  staging_dir=$(mktemp -d "$checkout_dir.tmp.XXXXXX")
-  if ! clone_baukit_tag "$1" "$staging_dir/checkout"; then
-    rm -rf "$staging_dir"
-    echo "quality gate: the baukit remote $baukit_remote was unreachable; could not cache $1 at $checkout_dir. This is a network failure, not a gate failure; rerun the gate." >&2
-    return 1
-  fi
-  move_into_place "$staging_dir/checkout" "$checkout_dir" 2>/dev/null || true
-  rm -rf "$staging_dir"
   if [ ! -d "$checkout_dir" ]; then
-    echo "quality gate: could not move the baukit $1 checkout to $checkout_dir" >&2
-    return 1
+    mkdir -p "${checkout_dir%/*}"
+    checkout_staging_dir=$(mktemp -d "$checkout_dir.tmp.XXXXXX") || return
+    if ! clone_baukit_tag "$1" "$checkout_staging_dir/checkout"; then
+      remove_checkout_staging_dir
+      return 1
+    fi
+    move_into_place "$checkout_staging_dir/checkout" "$checkout_dir" 2>/dev/null || true
+    remove_checkout_staging_dir
+    if [ ! -d "$checkout_dir" ]; then
+      echo "quality gate: could not move the baukit $1 checkout to $checkout_dir" >&2
+      return 1
+    fi
   fi
-  printf '%s\n' "$checkout_dir"
+  baukit_root=$checkout_dir
 }
 
 baukit_root=
@@ -145,7 +193,7 @@ use_baukit_root() {
   if [ "$(manifest_value dependencies.baukit.source)" = "path" ]; then
     baukit_root=$(CDPATH='' cd -- "$(manifest_value dependencies.baukit.path)/.." && pwd)
   else
-    baukit_root=$(cached_baukit_checkout v{{ context.template_version }}) || exit 2
+    cached_baukit_checkout v{{ context.template_version }} || exit 2
   fi
   MISE_TRUSTED_CONFIG_PATHS="$baukit_root${MISE_TRUSTED_CONFIG_PATHS:+:$MISE_TRUSTED_CONFIG_PATHS}"
   export MISE_TRUSTED_CONFIG_PATHS
@@ -193,6 +241,10 @@ run_counted_step() {
   counts_file=$gate_log_dir/counts/$1
   mkdir -p "$gate_log_dir/counts"
   rm -f "$counts_file" "$counts_file.json"
+  case $1 in
+    android-*) ;;
+    *) unset DISPLAY WAYLAND_DISPLAY ;;
+  esac
   "step_$(printf %s "$1" | tr - _)"
   count finish "$1" baukit.toml
 }
@@ -240,7 +292,7 @@ deleted_since_base() {
 }
 
 list_steps() {
-  cat <<'STEPS'
+  cat <<STEPS
 {% if context.backend %}openapi fast - always -
 rust-fmt fast - always -
 migrations fast - always -
@@ -264,33 +316,33 @@ shell-lint fast - always -
 metric-names fast - always -
 {% if context.web %}spec-purposes fast - always -
 {% endif %}{% if context.backend %}rust-clippy backend - always -
-rust-msrv backend rust-clippy selected -
-rust-tests backend rust-msrv selected -
-rust-doctests backend rust-tests selected -
-deploy-config backend rust-doctests selected -
-model-traces backend deploy-config{% if context.web %},web-install{% endif %}{% if context.mobile %},mobile-install{% endif %} selected models
+rust-msrv backend - selected -
+rust-tests backend - selected -
+rust-doctests backend - selected -
+deploy-config backend - selected -
+model-traces backend {% if context.web and context.mobile %}web-install,mobile-install${model_traces_after:+,$model_traces_after}{% elif context.web %}web-install${model_traces_after:+,$model_traces_after}{% elif context.mobile %}mobile-install${model_traces_after:+,$model_traces_after}{% else %}${model_traces_after:--}{% endif %} selected models
 fuzz fuzz - selected -
 images images - always -
 {% endif %}{% if context.web %}web-install web - always -
 web-build web web-install{% if context.backend %},openapi{% endif %} selected web-e2e,playwright
-web-lint web web-build always -
-web-unit web web-lint selected web-e2e
-{% if not context.backend %}model-traces web web-unit{% if context.mobile %},mobile-install{% endif %} selected models
+web-lint web web-install always -
+web-unit web web-install selected web-e2e
+{% if not context.backend %}model-traces web web-install{% if context.mobile %},mobile-install{% endif %}${model_traces_after:+,$model_traces_after} selected models
 {% endif %}web-service-worker web web-build selected -
 {% if context.auth_enabled and not context.auth_oidc %}web-bundle web web-build selected -
 {% endif %}playwright web web-build selected web-e2e,playwright
 webkit-repeats web playwright selected web-e2e,playwright
 {% endif %}{% if context.mobile %}mobile-install mobile - always -
 mobile-typecheck mobile mobile-install{% if context.backend %},openapi{% endif %} always -
-mobile-lint mobile mobile-typecheck always -
+mobile-lint mobile mobile-install always -
 maestro-lint mobile mobile-install selected -
-native-lint mobile mobile-lint selected -
-expo-doctor mobile mobile-lint selected -
-mobile-unit mobile expo-doctor selected -
-{% if not context.backend and not context.web %}model-traces mobile mobile-unit selected models
-{% endif %}{% if not context.web %}mobile-service-worker mobile mobile-unit selected -
-{% endif %}{% if context.auth_enabled and not context.auth_oidc %}mobile-bundle mobile mobile-unit selected -
-{% endif %}ios-check mobile mobile-unit selected -
+native-lint mobile mobile-install selected -
+expo-doctor mobile mobile-install selected -
+mobile-unit mobile mobile-install selected -
+{% if not context.backend and not context.web %}model-traces mobile mobile-install${model_traces_after:+,$model_traces_after} selected models
+{% endif %}{% if not context.web %}mobile-service-worker mobile mobile-install selected -
+{% endif %}{% if context.auth_enabled and not context.auth_oidc %}mobile-bundle mobile mobile-install selected -
+{% endif %}ios-check mobile mobile-install selected -
 android-build mobile mobile-install{% if context.backend %},openapi{% endif %} selected -
 android-boot mobile android-build selected android-e2e
 android-e2e mobile android-boot selected -
@@ -300,7 +352,7 @@ android-e2e mobile android-boot selected -
   echo "ts-duplicates lint-audit {{ "web-install" if context.web else "mobile-install" }} always -"
   echo "lint-audit lint-audit {{ "web-install,mobile-install" if context.web and context.mobile else ("web-install" if context.web else "mobile-install") }}${lint_audit_after:+,$lint_audit_after} always -"
 {% endif %}  if [ "$(manifest_value quality.full_stack_e2e)" = "true" ]; then
-    echo "full-stack-e2e stack - selected -"
+    echo "full-stack-e2e stack {{ "web-install" if context.web else "-" }} selected -"
   fi
 {% if context.backend %}  if [ -n "$(kani_crates)" ]; then
     echo "kani kani - always -"
@@ -333,6 +385,7 @@ step_scripts_tests() {
     scripts/gate_remote.test.py \
     scripts/gate_timing.test.py \
     scripts/gate_counts.test.py \
+    scripts/stack_ports.test.py \
     scripts/step_count.test.py \
     scripts/test-inventory.test.py
 {% if context.backend %}  set -- "$@" scripts/mutants.test.py \
@@ -403,7 +456,8 @@ step_models() {
 }
 
 has_traced_model() {
-  [ -f models/verify.toml ] || [ -n "$(find models -mindepth 2 -maxdepth 2 -name '*Trace.tla' 2>/dev/null)" ]
+  [ -f models/verify.toml ] \
+    || [ -n "$(find models -mindepth 2 -maxdepth 2 \( -name '*Trace.tla' -o -type d -name traces \) 2>/dev/null)" ]
 }
 
 verify_models() {
@@ -422,8 +476,30 @@ verify_models() {
 step_model_traces() { verify_models; }
 
 # model-mutants is not in --list-steps: the nightly workflow runs it.
-step_model_mutants() { verify_models --mutants; }
-
+step_model_mutants() {
+{% if context.web %}  if model_tests_need web; then
+    BAUKIT_PLAYWRIGHT_IMAGE=1 sh scripts/quality-gate.sh --step web-install
+  fi
+{% endif %}{% if context.mobile %}  if model_tests_need mobile; then
+    sh scripts/quality-gate.sh --step mobile-install
+  fi
+{% endif %}  if has_traced_model; then
+    for earlier in $(printf %s "${model_traces_after:-}" | tr , ' '); do
+      sh scripts/quality-gate.sh --step "$earlier"
+    done
+  fi
+  verify_models --mutants
+}
+{% if context.web or context.mobile %}
+model_tests_need() {
+  if [ -n "${model_traces_after:-}" ]; then
+    has_traced_model
+    return
+  fi
+  [ -f models/verify.toml ] \
+    && grep -Eq "^[^#]*[^#[:alnum:]_-]$1([^[:alnum:]_-]|\$)" models/verify.toml
+}
+{% endif %}
 step_models_inductive() {
   counted sh scripts/models-inductive.sh
 }
@@ -499,7 +575,11 @@ step_full_stack_e2e() {
     echo "quality gate: full_stack_e2e requires scripts/full-stack-e2e.sh" >&2
     exit 2
   }
+  use_playwright_report full-stack-e2e
   counted sh scripts/full-stack-e2e.sh
+  if [ -f "$playwright_report" ] && [ ! -s "$counts_file" ]; then
+    count playwright "$playwright_report"
+  fi
 }
 {% if context.backend %}
 step_rust_fmt() {
@@ -551,7 +631,7 @@ start_test_redis() {
   test_redis_image=$(compose_redis_image)
   [ -n "$test_redis_image" ] || return 0
   test_redis_container="{{ context.app_name }}-test-redis-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
-  docker run --detach --name "$test_redis_container" \
+  bash scripts/docker-retry.sh docker run --detach --name "$test_redis_container" \
     --label dev.baukit.test=true \
     --label "dev.baukit.test.pid=$$" \
     --label "dev.baukit.test.started-at=$(date +%s)" \
@@ -586,7 +666,7 @@ start_test_postgres() {
     exit 1
   fi
   test_postgres_container="{{ context.app_name }}-test-postgres-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
-  docker run --detach --name "$test_postgres_container" \
+  bash scripts/docker-retry.sh docker run --detach --name "$test_postgres_container" \
     --label dev.baukit.test=true \
     --label "dev.baukit.test.pid=$$" \
     --label "dev.baukit.test.started-at=$(date +%s)" \
@@ -932,6 +1012,8 @@ step_openapi() {
       cp "$consumer" "$consumer_snapshot/$consumer"
     done
   fi
+  echo "quality gate: this step checks the clients against $(manifest_value openapi.schema)," \
+    "and the backend test openapi_drift checks that file against the Rust code"
   sh scripts/openapi-client.sh
   manifest_value openapi.consumers | while IFS= read -r consumer; do
     if [ "$has_git_history" = true ]; then

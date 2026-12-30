@@ -1,15 +1,22 @@
 import { act, render, screen, waitFor } from '@testing-library/react-native';
 
 import TodayScreen from '../app/(tabs)/index';
+import type { AuthFailure } from './auth-feedback';
 import { initializeI18n } from './localization/i18n';
 
 let mockToken: string;
+let mockAuthError: AuthFailure | undefined;
 const mockBlock = jest.fn(() => Promise.resolve());
 const mockIdentify = jest.fn();
 const mockPartition = { subject: 'profile-a' };
 jest.mock('./auth', () => ({
   authClient: { session: () => ({ accessToken: mockToken }) },
-  useAuth: () => ({ accessToken: mockToken, subject: 'account-a', sessionExpired: false }),
+  useAuth: () => ({
+    accessToken: mockToken,
+    subject: 'account-a',
+    sessionExpired: false,
+    error: mockAuthError,
+  }),
 }));
 jest.mock('./api', () => ({ currentUser: jest.fn(), listItems: jest.fn() }));
 jest.mock('./analytics', () => ({
@@ -34,6 +41,7 @@ import { confirmApiSession } from './api-session';
 
 beforeEach(async () => {
   mockToken = 'token';
+  mockAuthError = undefined;
   await initializeI18n('en');
   jest.mocked(currentUser).mockReset().mockResolvedValue({ id: 'profile-a', subject: 'account-a' });
   jest
@@ -81,4 +89,14 @@ it('closes local data when the server names another profile', async () => {
   await waitFor(() => {
     expect(mockBlock).toHaveBeenCalledWith('profile-a', expect.anything());
   });
+});
+
+it.each([
+  ['en', 'Your session could not be renewed. Check your connection, or sign in again.'],
+  ['de', 'Deine Sitzung wurde nicht verlängert. Prüfe deine Verbindung oder melde dich erneut an.'],
+] as const)('says in %s that the session was not renewed', async (language, text) => {
+  await initializeI18n(language);
+  mockAuthError = { text: 'sessionNotRenewed' };
+  await render(<TodayScreen />);
+  expect(screen.getByText(text)).toBeOnTheScreen();
 });

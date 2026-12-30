@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { isolateVariantEnvironment, variantCacheVersion } from '@baukit/api-runtime/build-variant';
+import { getConfig } from 'expo/config/index.js';
 import metroConfig from 'expo/metro-config.js';
 
 import { assertQaBuildFlagFromShell } from './scripts/qa-build-flag.mjs';
@@ -11,7 +12,11 @@ assertQaBuildFlagFromShell(import.meta.dirname);
 isolateVariantEnvironment(process.env, { publicInputs: VARIANT_PUBLIC_INPUTS });
 const repositoryRoot = path.resolve(import.meta.dirname, '..');
 const config = getDefaultConfig(import.meta.dirname);
-config.cacheVersion = variantCacheVersion(process.env) ?? config.cacheVersion;
+const { exp: appConfig } = getConfig(import.meta.dirname, {
+  isPublicConfig: true,
+  skipPlugins: true,
+});
+config.cacheVersion = variantCacheVersion(process.env, appConfig);
 const existingBlockList = config.resolver.blockList;
 const ignoredSiblings = new RegExp(
   `^${repositoryRoot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(?!mobile/)[^/]+/`,

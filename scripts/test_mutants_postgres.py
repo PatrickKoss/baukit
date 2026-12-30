@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import os
 import shutil
@@ -14,6 +15,7 @@ import time
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Self
 
 from process_runner import run_process, start_process
 
@@ -25,6 +27,9 @@ COPIED = (
     "process_runner.py",
     "shared-postgres.sh",
     "nextest-postgres.sh",
+    "nextest-redis.sh",
+    "nextest-keycloak.sh",
+    "pull-test-images.sh",
     "own-session.sh",
     "docker-retry.sh",
     "step_count.py",
@@ -105,6 +110,15 @@ case $1 in
       exit 1
     fi ;;
   port) echo 127.0.0.1:{PORT} ;;
+  image) [ ! -f missing-images ] ;;
+  pull)
+    echo "pull $3" >> docker-calls
+    if [ -f bad-gateway ]; then
+      rm bad-gateway
+      echo "unexpected status from GET request to https://auth.docker.io/token: 502 Bad Gateway" >&2
+      exit 1
+    fi
+    rm missing-images ;;
   ps) if [ -f leftovers.json ]; then echo ids; fi ;;
   inspect) cat leftovers.json ;;
   rm)
@@ -357,6 +371,20 @@ class MutationRun(unittest.TestCase):
         for command in (["init", "-q"], ["add", "-A"], [*identity, "commit", "-qm", "a"]):
             run_process(["git", *command], cwd=self.root, check=True)
 
+    def copy(self, name: str) -> Self:
+        """The same run on a copy of the repository, with a state and a cache of its own."""
+        directory = self.root.parent / name
+        run = copy.copy(self)
+        run.root, run.state = directory / "repository", directory / "state"
+        shutil.copytree(self.root, run.root)
+        shutil.copytree(self.state, run.state)
+        run.environment = {
+            **self.environment,
+            "FAKE_STATE": str(run.state),
+            "XDG_CACHE_HOME": str(directory / "cache"),
+        }
+        return run
+
     def write(self, name: str, text: str) -> None:
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -471,6 +499,21 @@ class SharedServerTest(MutationRun):
         self.assertEqual(self.docker_calls().count("run"), 1)
         self.assertEqual(self.servers(), [])
 
+    def test_an_image_the_tests_start_is_pulled_before_them_also_after_a_bad_gateway(self) -> None:
+        settings = self.root / "scripts/nextest-redis.sh"
+        text = settings.read_text()
+        settings.write_text(text.replace("baukit-ratelimit", "store"))
+        (self.state / "missing-images").touch()
+        (self.state / "bad-gateway").touch()
+        self.environment["DOCKER_RETRY_DELAY_SECONDS"] = "0"
+        status, output = self.step()
+        self.assertEqual((status, len(self.runs())), (0, 2), output)
+        pulls = [call for call in self.docker_calls() if call.startswith("pull ")]
+        self.assertEqual(len(pulls), 2, output)
+        self.assertRegex(pulls[0], r"^pull redis:\S+@sha256:")
+        self.assertEqual(pulls[1], pulls[0])
+        self.assertFalse((self.state / "missing-images").exists())
+
     def test_the_budgeted_diff_shares_one_server_and_removes_it(self) -> None:
         status, output = self.step()
         self.assertEqual(status, 0, output)
@@ -496,10 +539,23 @@ class SharedServerTest(MutationRun):
         self.assert_one_server_for_every_package()
 
     def test_cargo_mutants_shares_the_gate_workers_grant_through_its_jobserver(self) -> None:
+        self.environment.pop("CARGO_BUILD_JOBS", None)
         self.environment["BAUKIT_GATE_WORKERS"] = "3"
         status, output = self.step()
         self.assertEqual(status, 0, output)
+        self.assertEqual((self.state / "jobserver-tasks").read_text(), "2")
+
+    def test_the_job_limit_of_cargo_wins_over_the_gate_workers_grant(self) -> None:
+        self.environment |= {"BAUKIT_GATE_WORKERS": "12", "CARGO_BUILD_JOBS": "4"}
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
         self.assertEqual((self.state / "jobserver-tasks").read_text(), "3")
+
+    def test_one_cargo_job_leaves_the_jobserver_none(self) -> None:
+        self.environment["CARGO_BUILD_JOBS"] = "1"
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertEqual((self.state / "jobserver-tasks").read_text(), "0")
 
     def test_the_timing_of_one_package_does_not_count_as_a_full_run(self) -> None:
         estimated = "no timing from a full run yet"

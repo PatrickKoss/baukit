@@ -1,6 +1,7 @@
-import type { PropsWithChildren } from 'react';
+import type { PropsWithChildren, ReactElement } from 'react';
 import type { PersistenceSession } from '@baukit/data-contracts/react';
 import { NetworkError } from '@baukit/api-runtime';
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { ProductAuth } from './auth';
 
@@ -13,6 +14,12 @@ const mockAppShell = jest.fn(
     readonly preferenceSubjectId?: string | null;
   }>) => children,
 );
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual<typeof import('react-native-safe-area-context')>(
+    'react-native-safe-area-context',
+  ),
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
 jest.mock('./auth', () => ({
   AuthProvider: ({ children }: PropsWithChildren) => children,
   useAuth: () => mockAuth,
@@ -52,11 +59,18 @@ jest.mock('./sign-in-return', () => ({
   ),
   useWebHistorySnapshot: jest.fn(),
 }));
+jest.mock('./page-of-one-account', () => ({
+  pageOfOneAccount: ({ children }: PropsWithChildren) => children,
+}));
 jest.mock('expo-router', () => ({
-  Stack: Object.assign(({ children }: PropsWithChildren) => children, {
-    Protected: ({ children }: PropsWithChildren) => children,
-    Screen: () => null,
-  }),
+  Stack: Object.assign(
+    (props: { readonly screenLayout: (page: object) => ReactElement }) =>
+      props.screenLayout({ options: { headerShown: false }, children: null }),
+    {
+      Protected: ({ children }: PropsWithChildren) => children,
+      Screen: () => null,
+    },
+  ),
 }));
 
 import RootLayout from '../app/_layout';
@@ -143,6 +157,7 @@ it('says that the account did not load and loads it again on request', async () 
     expect(mockProvider).toHaveBeenLastCalledWith(expect.objectContaining({ profileId: 'late' }));
   });
   expect(screen.queryByText('Could not load your account. You are still signed in.')).toBeNull();
+  expect(currentUser).toHaveBeenLastCalledWith({ passNetworkHold: true });
 });
 
 it('selects a new profile after re-onboarding with the same auth subject', async () => {
@@ -165,10 +180,11 @@ it('selects a new profile after re-onboarding with the same auth subject', async
 });
 
 it('names the account of the token next to the confirmed profile', async () => {
-  const claims = btoa(
-    JSON.stringify({ iss: 'https://id.example.test', sub: 'same-subject', iat: 1_000 }),
-  );
-  const accessToken = `header.${claims.replace(/=+$/u, '')}.signature-of-the-token`;
+  const accessToken = fakeAccessToken({
+    iss: 'https://id.example.test',
+    sub: 'same-subject',
+    iat: 1_000,
+  });
   mockAuth = { ...mockAuth, accessToken };
   jest.mocked(currentUser).mockResolvedValueOnce({ id: 'profile', subject: 'same-subject' });
   await render(<RootLayout />);

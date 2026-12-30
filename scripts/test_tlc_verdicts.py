@@ -39,7 +39,9 @@ done
 
 NO_ERROR = "Model checking completed. No error has been found.\n"
 CURSOR = '<<"trace cursor", 2>>\n'
-SCHEMA_ERROR = '<<"trace schema error", 1, "unknown state keys">>\n'
+SCHEMA_ERROR = '"trace schema error 1: unknown state keys"\n'
+EARLIER_MISMATCH = '"trace mismatch 1: x is 5 in the trace, the model expects 1"\n'
+MISMATCH = '"trace mismatch 2: x is \\"b\\" in the trace, the model expects 2"\n'
 INCOMPLETE = "Error: Invariant TraceIncomplete is violated.\n"
 UNSAFE = "Error: Invariant Safe is violated.\n"
 UNLIVE = "Error: Temporal property Live was violated.\n"
@@ -131,7 +133,14 @@ class TlcVerdictTests(unittest.TestCase):
     def test_trace_verdict_needs_the_matching_status(self) -> None:
         cases = (
             (INCOMPLETE, SAFETY_VIOLATION, "(accepted)"),
-            (NO_ERROR + CURSOR, SUCCESS, "got rejected at line 2"),
+            (NO_ERROR + CURSOR, SUCCESS, "got rejected at line 2\n"),
+            (EARLIER_MISMATCH + CURSOR + NO_ERROR, SUCCESS, "got rejected at line 2\n"),
+            (
+                EARLIER_MISMATCH + CURSOR + MISMATCH + NO_ERROR,
+                SUCCESS,
+                'got rejected at line 2: x is "b" in the trace, the model expects 2\n',
+            ),
+            (CURSOR + MISMATCH + INCOMPLETE, SAFETY_VIOLATION, "(accepted)"),
             (SCHEMA_ERROR, ASSUMPTION_FALSE, "got invalid at line 1"),
             (INCOMPLETE + OUT_OF_MEMORY, CRASH, "got error"),
             (INCOMPLETE, JAVA_FAILURE, "got error"),

@@ -2,6 +2,8 @@ use std::future::Future;
 
 use baukit_core::clock::{Clock, SystemClock};
 use jiff::Timestamp;
+#[cfg(feature = "activity")]
+use sqlx::PgConnection;
 use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::{ErasureError, PostgresErasureStore, postgres::ScopedWrites};
@@ -29,6 +31,32 @@ impl WriteFence {
         }
     }
 
+    #[cfg(feature = "activity")]
+    pub(crate) fn subject(&self) -> &str {
+        &self.subject
+    }
+
+    #[cfg(feature = "activity")]
+    pub(crate) async fn begin(&self) -> Result<Transaction<'static, Postgres>, ErasureError> {
+        self.store
+            .begin_guarded_write(&self.subject, self.authenticated_at)
+            .await
+    }
+
+    #[cfg(feature = "activity")]
+    pub(crate) async fn begin_unguarded(
+        &self,
+    ) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+        self.store.begin_unguarded().await
+    }
+
+    #[cfg(feature = "activity")]
+    pub(crate) async fn admits(&self, connection: &mut PgConnection) -> Result<bool, ErasureError> {
+        self.store
+            .lock_and_admit(connection, &self.subject, self.authenticated_at)
+            .await
+    }
+
     async fn try_begin(&self) -> Result<Option<Transaction<'static, Postgres>>, ErasureError> {
         self.store
             .try_begin_guarded_write(&self.subject, self.authenticated_at)
@@ -50,12 +78,15 @@ tokio::task_local! {
 ///
 /// The scope belongs to the task. A future that the request spawns on another task writes without
 /// the fence, so give it a scope of its own.
-pub async fn with_write_fence<F: Future>(fence: WriteFence, future: F) -> F::Output {
+pub fn with_write_fence<F: Future>(
+    fence: WriteFence,
+    future: F,
+) -> impl Future<Output = F::Output> {
     let scope = Scope {
         fence,
         writes: ScopedWrites::default(),
     };
-    CURRENT_SCOPE.scope(scope, future).await
+    CURRENT_SCOPE.scope(scope, future)
 }
 
 /// Records a transaction that holds the subject lock for the current request.

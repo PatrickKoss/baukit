@@ -6,6 +6,7 @@ import {
   listScopedPersistenceRegistryEntries,
   recordScopedPersistenceErasure,
   removeScopedPersistenceRegistryEntry,
+  resolveScopedStore,
   type ScopedPersistenceDigest,
   type ScopedPersistenceRegistryStore,
   type ScopedPersistenceResolver,
@@ -14,9 +15,13 @@ import type { ProfileErasureMarkerStore } from './erasure.js';
 import { erasureFailure } from './erasure-errors.js';
 import {
   ownerOfAccount,
+  recordClosedRefusals,
   recordOwnerErasure,
+  recordOwnerReport,
   recordPartitionUse,
   type OwnerErasure,
+  type PartitionOwner,
+  type RefusedOwner,
 } from './partition-owner.js';
 import { limited } from './storage-limit.js';
 import type {
@@ -42,6 +47,8 @@ interface FoundPartition {
 export class PartitionRegistry {
   /** Reports with a profile ID whose partition was selected or could not be marked. */
   private readonly unmarked = new Set<ErasedProfile>();
+  private readonly confirmed = new Map<string, PartitionOwner>();
+  private confirming: Promise<unknown> = Promise.resolve();
 
   public constructor(private readonly options: PartitionRegistryOptions) {}
 
@@ -103,16 +110,93 @@ export class PartitionRegistry {
     return unfinished;
   }
 
+  /**
+   * Records the use that starts now. Returns whether an earlier report said that the profile is erased.
+   * The partition is marked then, and nobody may open it.
+   */
+  public async recordOpening(
+    subject: string,
+    usedAt: number,
+    account?: TokenAccount,
+  ): Promise<boolean> {
+    const use = { subject, usedAt, account, isOpening: true };
+    const found = await this.record(use);
+    if (found !== 'missing' || this.options.resolveStore !== undefined) return found === 'erased';
+    await resolveScopedStore({ ...this.options, subject });
+    return (await this.record(use)) === 'erased';
+  }
+
   public async recordUse(subject: string, usedAt: number, account?: TokenAccount): Promise<void> {
-    const owner = await ownerOfAccount(account, this.options);
-    await ignoreFailure(
-      limited(recordPartitionUse({ ...this.options, subject, usedAt, owner })),
+    await this.record({ subject, usedAt, account, isOpening: false });
+  }
+
+  private async record({
+    account,
+    ...use
+  }: {
+    readonly subject: string;
+    readonly usedAt: number;
+    readonly account: TokenAccount | undefined;
+    readonly isOpening: boolean;
+  }): ReturnType<typeof recordPartitionUse> {
+    const owner = await this.confirm(use.subject, account);
+    const reports = await this.reportsOf(use.subject);
+    const { confirmed } = this;
+    const found = await ignoreFailure(
+      limited(recordPartitionUse({ ...this.options, ...use, owner, confirmed, reports })),
       'an old or missing time only delays the purge, and a missing owner only keeps a partition',
     );
+    return found ?? 'recorded';
+  }
+
+  /** Remembers a token at the call that names it, so that a report after it knows the token. */
+  public remember(subject: string, account: TokenAccount): void {
+    this.confirming = Promise.all([this.confirming, this.confirm(subject, account)]);
+  }
+
+  /** Remembers a token that confirmed the open partition, and stores it when a report waits. */
+  public async confirmOpen(subject: string, usedAt: number, account: TokenAccount): Promise<void> {
+    await this.confirm(subject, account);
+    if ((await this.reportsOf(subject)).length > 0) await this.recordUse(subject, usedAt, account);
+  }
+
+  private async confirm(
+    subject: string,
+    account: TokenAccount | undefined,
+  ): Promise<PartitionOwner | undefined> {
+    const owner = await ownerOfAccount(account, this.options);
+    const known = this.confirmed.get(subject);
+    const isOlder =
+      known?.id === owner?.id && (known?.tokenIssuedAt ?? 0) > (owner?.tokenIssuedAt ?? 0);
+    if (owner !== undefined && !isOlder) this.confirmed.set(subject, owner);
+    return owner;
+  }
+
+  private async reportsOf(subject: string): Promise<readonly RefusedOwner[]> {
+    const reports: RefusedOwner[] = [];
+    for (const { account, profileId } of this.unmarked) {
+      if (profileId !== subject) continue;
+      const owner = await ownerOfAccount(account, this.options);
+      if (owner !== undefined) reports.push({ owner, profileId });
+    }
+    return reports;
   }
 
   public markErased(subject: string): Promise<void> {
     return limited(recordScopedPersistenceErasure({ ...this.options, subject }));
+  }
+
+  /** Stores a report at its call. Returns the subjects that it proves erased. */
+  public async reportAccountErased(
+    { account, profileId }: ErasedProfile,
+    isSelected: (subject: string) => boolean,
+  ): Promise<readonly string[]> {
+    const { confirming, confirmed } = this;
+    const owner = await ownerOfAccount(account, this.options);
+    await confirming;
+    if (owner === undefined) return [];
+    const refused = { owner, profileId };
+    return limited(recordOwnerReport({ ...this.options, refused, confirmed, isSelected }));
   }
 
   /** Marks and returns the partitions of the account that are not selected. */
@@ -125,7 +209,10 @@ export class PartitionRegistry {
     if (owner === undefined) return { outcome: 'not-found', erased: [] };
     if (profileId !== undefined) this.unmarked.add(erased);
     const refused = { owner, profileId };
-    const marked = await limited(recordOwnerErasure({ ...this.options, refused, isSelected }));
+    const { confirmed } = this;
+    const marked = await limited(
+      recordOwnerErasure({ ...this.options, refused, confirmed, isSelected }),
+    );
     if (profileId === undefined) return marked;
     if (!(marked.isSelected ?? isSelected(profileId))) this.unmarked.delete(erased);
     else if (marked.isSelected === undefined) return { ...marked, outcome: 'waits-for-close' };
@@ -133,8 +220,8 @@ export class PartitionRegistry {
   }
 
   /**
-   * Marks and returns the partitions that `markAccountErased` had to leave and that are closed now. One
-   * that cannot be marked stays for the next call.
+   * Marks and returns the partitions that `markAccountErased` had to leave and that are closed now, also
+   * those of an earlier process. One that cannot be marked stays for the next call.
    */
   public async markClosed(
     isSelected: (subject: string) => boolean,
@@ -145,7 +232,13 @@ export class PartitionRegistry {
     const marked = closed.map((erased) =>
       ignoreFailure(this.markAccountErased(erased, isSelected), 'the next transition tries again'),
     );
-    return (await Promise.all(marked)).flatMap((result) => result?.erased ?? []);
+    const reported = (await Promise.all(marked)).flatMap((result) => result?.erased ?? []);
+    const { confirmed } = this;
+    const recorded = await ignoreFailure(
+      limited(recordClosedRefusals({ ...this.options, confirmed, isSelected })),
+      'the entry keeps the report, and the next transition tries again',
+    );
+    return [...reported, ...(recorded ?? [])];
   }
 
   /** Forgets a partition whose data is deleted. Returns the error that kept the marker or the entry. */
@@ -154,6 +247,7 @@ export class PartitionRegistry {
       const { erasureMarker } = this.options;
       if (erasureMarker !== undefined) await limited(erasureMarker.clear(subject));
       await limited(removeScopedPersistenceRegistryEntry({ ...this.options, subject }));
+      this.confirmed.delete(subject);
       return undefined;
     } catch (cause) {
       return erasureFailure(cause);

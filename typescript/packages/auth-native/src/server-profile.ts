@@ -3,6 +3,7 @@ import {
   isApiUnavailableError,
   isHttpError,
   isNetworkError,
+  type ApiRequestInit,
 } from '@baukit/api-runtime';
 import { fullJitterBackoffMs } from '@baukit/api-runtime/backoff';
 import { ignoreFailure } from '@baukit/async';
@@ -88,10 +89,13 @@ export interface ServerProfileState<TProfile extends ConfirmedProfile> {
   readonly error?: Error;
 }
 
+/** Hand it to the `fetch` of `@baukit/api-runtime`. */
+export type ProfileRequest = Pick<ApiRequestInit, 'passNetworkHold'>;
+
 export interface ServerProfileSessionOptions<TProfile extends ConfirmedProfile> {
   readonly subject: string;
   /** Reads the profile of the signed-in account from the server. */
-  readonly read: () => Promise<TProfile>;
+  readonly read: (request: ProfileRequest) => Promise<TProfile>;
   readonly confirmation: ServerProfileConfirmation;
   /** The error for an answer that names another subject. */
   readonly subjectMismatch: () => Error;
@@ -125,7 +129,9 @@ function retryDelayMs(cause: unknown, failures: number): number {
  *
  * It opens the profile that this device confirmed earlier for the same subject when the server fails
  * for a while, or does not answer in time. It keeps asking, and the answer of the server decides: 401,
- * 403 and another subject close the profile and erase the saved confirmation.
+ * 403 and another subject close the profile and erase the saved confirmation. After any other lasting
+ * error, such as an answer that cannot be read, it stops asking until the next `ask`. An open profile
+ * stays open then, and the state has the error beside it.
  */
 export class ServerProfileSession<TProfile extends ConfirmedProfile> {
   private state: ServerProfileState<TProfile> = {};
@@ -140,11 +146,15 @@ export class ServerProfileSession<TProfile extends ConfirmedProfile> {
     }, options.savedProfileWaitMs ?? SAVED_PROFILE_WAIT_MS);
   }
 
-  /** Asks the server until it answers. A later call replaces an earlier one, an open profile stays open. */
-  public ask(onConfirmed: (profile: TProfile) => void): void {
+  /**
+   * Asks the server until it answers. A later call replaces an earlier one, an open profile stays
+   * open. `read` gets `request` for the first read only, so with `passNetworkHold: true` for a press on
+   * "Try again" the later reads still respect the hold after network failures.
+   */
+  public ask(onConfirmed: (profile: TProfile) => void, request: ProfileRequest = {}): void {
     this.round += 1;
     clearTimeout(this.retryTimer);
-    this.readProfile(this.round, 0, onConfirmed);
+    this.readProfile(this.round, 0, onConfirmed, request);
   }
 
   public dropError(): void {
@@ -161,8 +171,9 @@ export class ServerProfileSession<TProfile extends ConfirmedProfile> {
     round: number,
     failures: number,
     onConfirmed: (profile: TProfile) => void,
+    request: ProfileRequest = {},
   ): void {
-    this.options.read().then(
+    this.options.read(request).then(
       (profile) => {
         if (round === this.round) this.accept(profile, onConfirmed);
       },
@@ -171,7 +182,8 @@ export class ServerProfileSession<TProfile extends ConfirmedProfile> {
         const error =
           cause instanceof Error ? cause : new Error('Could not confirm the server profile.');
         if (!isTemporary(cause)) {
-          this.close(error, isRefusal(cause));
+          if (isRefusal(cause)) this.close(error);
+          else this.giveUp(error);
           return;
         }
         this.retryTimer = setTimeout(
@@ -188,7 +200,7 @@ export class ServerProfileSession<TProfile extends ConfirmedProfile> {
   private accept(profile: TProfile, onConfirmed: (profile: TProfile) => void): void {
     const { confirmation, subject, subjectMismatch } = this.options;
     if (profile.subject !== subject) {
-      this.close(subjectMismatch(), true);
+      this.close(subjectMismatch());
       return;
     }
     this.settle();
@@ -200,10 +212,15 @@ export class ServerProfileSession<TProfile extends ConfirmedProfile> {
     );
   }
 
-  private close(error: Error, erase: boolean): void {
+  private close(error: Error): void {
     this.settle();
-    if (erase) forgetConfirmation(this.options.confirmation);
+    forgetConfirmation(this.options.confirmation);
     this.publish({ error });
+  }
+
+  private giveUp(error: Error): void {
+    this.settle();
+    this.publish({ ...this.state, error });
   }
 
   private settle(): void {

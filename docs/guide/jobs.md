@@ -136,6 +136,7 @@ impl JobHandler for DemoJobHandler {
         }
         let payload: ItemCreatedJob = serde_json::from_value(job.payload.clone())
             .map_err(|_| JobError::permanent("invalid_item_created_payload"))?;
+        self.check_requester(job, &payload).await?;
         tracing::info!(
             message = "demo item-created job handled",
             job_id = %job.id,
@@ -145,6 +146,9 @@ impl JobHandler for DemoJobHandler {
     }
 }
 ```
+
+With `--auth`, the payload names the user and the credential that asked for the job. `check_requester`
+calls `recheck_credential`, and a job whose token or client grant ended is not done.
 
 The error you return decides what happens next:
 
@@ -239,6 +243,15 @@ or give the result a unique key. To rule the case out, move the completion into 
 transaction as in the steps above. The
 [crate README](../../rust/crates/baukit-jobs/README.md#lease-checks-before-intermediate-writes)
 has the code.
+
+### Jobs that an agent started
+
+A job can run hours after an AI assistant or an API token asked for it. Store `Caller::via` in the
+payload, and call `baukit_auth::client_grant::recheck_credential` in the transaction that writes the
+result, after the product's own statements and before an audit entry. It reads the grant or the token
+again and holds its row. When it fails with anything but `RecheckError::Database`, roll back and end the
+job as cancelled, not as failed with retries. For a mail or a call to another service, make the check in
+the transaction that claims the send.
 
 ## Run the worker process
 
@@ -407,6 +420,8 @@ api_tokens = "Support looks up revoked tokens for as long as the account exists.
 ```
 
 Erasure operations and fences have no purge. A fence keeps an erased account from returning.
+`client_grants` has none either. A revoked or expired grant keeps its client out until the account is
+erased or the user reconnects the client.
 
 ## Identity deletion jobs
 

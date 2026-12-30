@@ -87,7 +87,7 @@ export function sessionToken() {
   return `${encode({ alg: 'RS256' })}.${encode(claims)}.abcdefghijklmnopqrstuvwxyz`;
 }
 
-function clientResource() {
+function clientResource(status = 'active') {
   const at = Date.now();
   const user = {
     object: 'user',
@@ -107,7 +107,7 @@ function clientResource() {
   const session = {
     object: 'session',
     id: 'sess_1',
-    status: 'active',
+    status,
     expire_at: at + 600_000,
     abandon_at: at + 600_000,
     last_active_at: at,
@@ -145,21 +145,35 @@ function onlyEnvironment(client) {
   return (path) => (path.endsWith('/environment') ? json(environment) : client());
 }
 
+/** Clerk knows the device and its session. `activation` answers when the SDK activates the session. */
+function signedIn({ status, activation } = {}) {
+  return (path) => {
+    if (path.endsWith('/environment')) return json(environment);
+    if (path.includes('/tokens')) return json({ object: 'token', jwt: sessionToken() });
+    const client = clientResource(status);
+    if (!path.endsWith('/touch')) return json({ response: client });
+    return activation?.() ?? json({ response: client.sessions[0], client });
+  };
+}
+
 /** The answers of Clerk, or of what stands in front of it. */
 const NETWORKS = {
   offline: () => {
     throw new TypeError('Network request failed');
   },
+  /** The system also says that the device is offline, so the SDK loads with an empty client. */
+  deviceOffline: () => NETWORKS.offline(),
   loginPage: () =>
     new Response('<html>Sign in</html>', { headers: { 'content-type': 'text/html' } }),
   blocked: () => new Response('<html>Blocked</html>', { status: 403 }),
   emptyAnswer: () => json({}),
   signedOut: () => json({ errors: [{ code: 'authentication_invalid', message: 'x' }] }, 401),
-  clerk: (path) => {
-    if (path.endsWith('/environment')) return json(environment);
-    if (path.includes('/tokens')) return json({ object: 'token', jwt: sessionToken() });
-    return json({ response: clientResource() });
-  },
+  clerk: signedIn(),
+  pendingSession: signedIn({ status: 'pending' }),
+  activationFails: signedIn({ activation: () => json({ errors: [] }, 503) }),
+  activationRefused: signedIn({
+    activation: () => json({ errors: [{ code: 'authentication_invalid', message: 'x' }] }, 401),
+  }),
   clientNoContent: onlyEnvironment(() => new Response(null, { status: 204 })),
   clientHangs: onlyEnvironment(() => new Promise(() => undefined)),
   clientOffline: onlyEnvironment(() => NETWORKS.offline()),
@@ -175,6 +189,7 @@ const NETWORKS = {
 /** Starts an app with the built package and the real Clerk SDK. */
 export async function startApp({ network, storage }) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' });
+  const requests = [];
   let answer = NETWORKS[network];
   Object.assign(globalThis, {
     window: globalThis,
@@ -185,9 +200,19 @@ export async function startApp({ network, storage }) {
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
     dispatchEvent: () => true,
-    fetch: async (input) => answer(new URL(input.url ?? input).pathname),
+    fetch: async (input) => {
+      const path = new URL(input.url ?? input).pathname;
+      requests.push(path);
+      return answer(path);
+    },
   });
-  const device = { product: 'ReactNative', userAgent: 'node' };
+  const device = {
+    product: 'ReactNative',
+    userAgent: 'node',
+    get onLine() {
+      return answer !== NETWORKS.deviceOffline;
+    },
+  };
   Object.defineProperty(globalThis, 'navigator', { value: device, configurable: true });
   const { createElement } = await import('react');
   const { createRoot } = await import('react-dom/client');
@@ -198,19 +223,25 @@ export async function startApp({ network, storage }) {
   const { createClerkExpoClient } = await import('@baukit/auth-native/clerk-expo');
   const { client, Provider } = createClerkExpoClient(PUBLISHABLE_KEY, storage);
   root.render(createElement(Provider, {}));
+  const { getClerkInstance } = await import('@clerk/expo');
   return {
     client,
+    isSdkLoaded: () => getClerkInstance().loaded,
+    requests,
     changeNetwork: (next) => {
       answer = NETWORKS[next];
     },
   };
 }
 
+const POLL_MS = 50;
+
+/** Counts its own waits and not the clock, so a machine without a free CPU gets more time. */
 export async function until(condition, milliseconds) {
-  const end = Date.now() + milliseconds;
-  while (!condition()) {
-    if (Date.now() > end) throw new Error(`Not reached after ${milliseconds} ms: ${condition}`);
-    await delay(50);
+  for (let waited = 0; !condition(); waited += POLL_MS) {
+    if (waited >= milliseconds)
+      throw new Error(`Not reached after ${milliseconds} ms: ${condition}`);
+    await delay(POLL_MS);
   }
 }
 

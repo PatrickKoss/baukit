@@ -8,6 +8,7 @@ import {
   type FetchLikeRequest,
   type FetchListenerOptions,
 } from './fetch-handler.js';
+import { dispatch } from './test-support/fetch-event.js';
 
 const APP_ORIGIN = 'https://app.example.com';
 const CDN_ORIGIN = 'https://cdn.example.com';
@@ -69,16 +70,8 @@ function worker(options: Options = {}, stored: Readonly<Record<string, string>> 
       cloneResponse: (response) => ({ ...response }),
     },
   });
-  const open = (request: FetchLikeRequest): Promise<string> | undefined => {
-    let body: Promise<string> | undefined;
-    listener({
-      request,
-      respondWith: (response) => {
-        body = response.then((value) => value.body);
-      },
-    });
-    return body;
-  };
+  const open = (request: FetchLikeRequest): Promise<string> | undefined =>
+    dispatch(listener, request)?.then((value) => value.body);
   return { cache, isCacheable, network, open, keys: () => [...cache.keys()] };
 }
 

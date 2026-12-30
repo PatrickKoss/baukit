@@ -113,13 +113,14 @@ class AdmissionTests(unittest.TestCase):
     def tearDown(self):
         self.directory.cleanup()
 
-    def gate(self, limits=None, pacing=None):
+    def gate(self, limits=None, pacing=None, quiet=None):
         probe = host.HostProbe(self.proc.root, cores=CORES, clock=self.time, ticks_per_second=100)
         return admission.Admission(
             probe,
             limits or self.limits,
             admission.SettleStamp(self.stamp, wall=self.time),
             pacing or admission.Pacing(self.time, self.time.sleep, lambda limit: limit / 2),
+            quiet,
         )
 
     def test_an_idle_host_admits_at_once(self):
@@ -189,6 +190,21 @@ class AdmissionTests(unittest.TestCase):
         self.assertLessEqual(sum(self.time.sleeps), 120.0)
         self.assertEqual(self.stamp.read_text().strip(), "1120.0")
 
+    def test_a_quiet_step_waits_for_its_own_load_while_others_start(self):
+        self.proc.load(3.0)
+        self.time.schedule = [(1_030.0, 1.4)]
+        seen = []
+        gate = self.gate(quiet={"timing": 0.5})
+        self.assertEqual(gate.admit(step="build"), admission.Admitted(0.0))
+        result = gate.admit(seen.append, step="timing")
+        self.assertEqual(seen, [["load 0.75 per core"]])
+        self.assertEqual(result, admission.Admitted(35.0))
+
+    def test_a_quiet_step_starts_after_the_maximum_wait(self):
+        self.proc.load(3.0)
+        result = self.gate(quiet={"timing": 0.5}).admit(step="timing")
+        self.assertEqual(result, admission.Admitted(120.0, "load 0.75 per core"))
+
     def test_steps_that_reach_the_maximum_wait_together_start_one_per_settle_window(self):
         self.proc.load(40.0)
         waiting = 4
@@ -256,6 +272,21 @@ class SettingsTests(unittest.TestCase):
         self.assertIn("below 1", self.error({"band": 1}))
         self.assertIn("above 0", self.error({"poll_seconds": 0}))
         self.assertIn("must be a table", admission.admission_error({"quality": {"admission": 3}}))
+
+    def test_quiet_steps_name_heavy_steps_with_a_lower_load(self):
+        def error(quiet, **table):
+            settings = {"quality": {"admission": {"quiet_steps": quiet, **table}}}
+            self.assertIsNone(admission.admission_error(settings))
+            return admission.quiet_steps_error(settings, {"timing", "docs"}, {"docs"})
+
+        self.assertIsNone(error({"timing": 0.5}))
+        self.assertIsNone(error({"timing": 2}, max_load_per_core=3))
+        self.assertIn("names unknown step nope", error({"nope": 0.5}))
+        self.assertIn("docs is a light step", error({"docs": 0.5}))
+        self.assertIn("must be a table", error(["timing"]))
+        for load in (0, 1.5, True, "low"):
+            with self.subTest(load=load):
+                self.assertIn("must be above 0 and below 1.5", error({"timing": load}))
 
 
 if __name__ == "__main__":

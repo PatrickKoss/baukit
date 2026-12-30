@@ -1,7 +1,8 @@
-use baukit_auth::IdentityVerifier;
 {% if context.mcp %}use baukit_auth::client_auth::ClientAuth;
+use baukit_auth::{IdentityVerifier, access::Caller};
 use baukit_config::{BaukitConfig, ConfigLoader, Environment, LiveSecret, Secret};
-{% else %}use baukit_config::{BaukitConfig, ConfigLoader, Environment};
+{% else %}use baukit_auth::{IdentityVerifier, access::Caller};
+use baukit_config::{BaukitConfig, ConfigLoader, Environment};
 {% endif %}
 use std::{error::Error, time::Duration};
 
@@ -77,7 +78,8 @@ fn provider_claims(
 ) -> Result<baukit_test::JwtClaims, Box<dyn Error>> {
     let mut claims = server
         .claims("user_123", "api", Duration::from_secs(300))?
-        .claim("azp", "https://app.example");
+        .claim("azp", "https://app.example")
+        .claim("sid", "session_123");
     if provider != "oidc" {
         claims.aud = None;
     }
@@ -176,6 +178,33 @@ async fn oidc_authorized_parties_restrict_rest_sessions_only_when_configured()
 {% if not context.auth_clerk %}    assert!(defaults.authorized_parties.is_empty());
 {% else %}    assert!(!defaults.authorized_parties.is_empty());
 {% endif %}    Ok(())
+}
+
+#[tokio::test]
+async fn oidc_sessions_come_from_the_products_own_clients() -> Result<(), Box<dyn Error>> {
+    let server = baukit_test::MockOidcServer::start().await?;
+    let mut config = {{ context.app_crate }}_bin::AuthConfig {
+        provider: AuthProvider::Oidc,
+        issuer: server.issuer().to_owned(),
+        audience: "api".to_owned(),
+        first_party_clients: vec!["product-mobile".to_owned()],
+        authorized_parties: Vec::new(),
+        ..Default::default()
+    };
+    config.browser_session.enabled = true;
+    "product-web".clone_into(&mut config.browser_session.client_id);
+    let verifier = auth_verifier(&config, STARTUP_BUDGET).await?;
+    for (azp, session) in [
+        ("product-mobile", true),
+        ("product-web", true),
+        ("foreign-client", false),
+    ] {
+        let claims = server.claims("user_123", "api", Duration::from_secs(300))?;
+        let token = server.mint(&claims.claim("azp", azp))?;
+        let caller = Caller::from_principal(&verifier.verify(&token).await?);
+        assert_eq!(caller.is_session(), session, "azp {azp}");
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -446,6 +475,7 @@ async fn configured_provider_authenticates_the_product_route_with_the_same_ident
     use crate::support::{erasure, ports};
 
     use {{ context.app_crate }}_api::ApiState;
+    use {{ context.app_crate }}_api::access::access_table;
     use {{ context.app_crate }}_api::router;
     use {{ context.app_crate }}_bin::InMemoryItemRepository;
     use {{ context.app_crate }}_bin::InMemoryUserRepository;
@@ -458,7 +488,7 @@ async fn configured_provider_authenticates_the_product_route_with_the_same_ident
     let mut user_id = None;
     for provider in ["oidc", "clerk", "workos"] {
         let config = load_auth_config(&format!(
-            "[auth]\nprovider = {provider:?}\nissuer = {issuer:?}\naudience = \"api\"\nclient_id = \"client_app\"\nauthorized_parties = [\"https://app.example\"]\njwks_uri = {:?}\n",
+            "[auth]\nprovider = {provider:?}\nissuer = {issuer:?}\naudience = \"api\"\nclient_id = \"client_app\"\nauthorized_parties = [\"https://app.example\"]\nfirst_party_clients = [\"https://app.example\"]\njwks_uri = {:?}\n",
             server.jwks_url(),
         ))?;
         let verifier = auth_verifier(&config.product.auth, STARTUP_BUDGET).await?;
@@ -469,7 +499,10 @@ async fn configured_provider_authenticates_the_product_route_with_the_same_ident
                 auth: AuthState::from_shared(verifier),
                 erasure: fixture.erasure.clone(),
                 consent: ports::test_consent()?,
+                credentials: ports::test_credentials()?,
+                activity: crate::support::ports::test_activity(),
             },
+            access_table()?,
             &baukit_config::HttpConfig::default(),
             baukit_config::Environment::Local,
         )?;

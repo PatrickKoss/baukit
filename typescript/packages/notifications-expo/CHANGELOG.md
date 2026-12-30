@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.53.0
+
+### Minor Changes
+
+- Add `removeExpoNotifications`. It cancels planned notifications and dismisses shown ones, selected
+  by namespace or by a function of the app.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/notifications-core@0.53.0
+
 ## 0.52.0
 
 ### Minor Changes

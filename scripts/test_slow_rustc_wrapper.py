@@ -4,6 +4,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from process_runner import run_process
 from test_ci_gate import GATE_SCRIPT
@@ -19,7 +20,12 @@ GATE_HELPERS = (
     "templates/common/scripts/process_runner.py",
     "templates/common/scripts/step_count.py",
 )
-GATE_VARIABLES = ("RUSTC_WRAPPER", "CARGO_TARGET_DIR", "CARGO_BUILD_RUSTC_WRAPPER")
+GATE_VARIABLES = (
+    "RUSTC_WRAPPER",
+    "CARGO_TARGET_DIR",
+    "CARGO_BUILD_RUSTC_WRAPPER",
+    "BAUKIT_GATE_LOG_DIR",
+)
 
 
 class RustcWrapperTests(unittest.TestCase):
@@ -78,6 +84,15 @@ class RustcWrapperTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.bin / "sccache.used").exists())
         self.assertFalse((self.bin / "kache.used").exists())
+
+    def test_the_step_leaves_the_log_directory_of_a_surrounding_gate_alone(self):
+        outer = self.root / "outer"
+        outer.mkdir()
+        with mock.patch.dict(os.environ, BAUKIT_GATE_LOG_DIR=str(outer)):
+            result = self.run_step("rust-check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(list(outer.iterdir()), [])
+        self.assertTrue((self.root / ".ci-gate/counts/rust-check").exists())
 
     def test_read_only_target_files_fail_the_step_before_cargo_runs(self):
         stale = self.root / "rust/target/debug/deps/libprobe.rmeta"

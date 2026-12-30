@@ -69,6 +69,8 @@ The generated `.maestro/smoke.yaml` signs in with the local test account{% if no
 qa_maestro_left_out=(.maestro/navigation-back.yaml)
 ```
 
+`run-maestro.sh` gets one session token when it starts a flow file, and the realm gives that token 300 seconds. The app cannot renew it. Flows that this file opens with `runFlow` share the token, so a wrapper flow that opens long flows first, or that runs longer than 300 seconds in all, ends on the sign-in screen with the message that the session expired. Let `run-maestro.sh` start each long flow as a file of its own instead of nesting it. Generated flows such as `screens.yaml` and `navigation-back.yaml` already sign in at their start. When one long flow is needed, set `BAUKIT_QA_SESSION_BOOTSTRAP=0`. The flows then sign in through the login page, and the app renews its session.
+
 To run one flow by hand, let `qa_maestro_flows` in `local.sh` print only that flow and set `BAUKIT_QA_MAESTRO_PARTIAL=1` for `make e2e-android-live`. Gate steps ignore the variable.
 
 The Baukit packages come from {{ context.baukit_typescript_dependency_description }} and the generated lockfile makes the first install reproducible. Native compilation is outside the portable CI gates; run `corepack pnpm typecheck`, `corepack pnpm lint`, and `corepack pnpm test`.
@@ -94,7 +96,23 @@ A variant takes its settings from the shell only. It ignores `.env` files, as if
 
 `AppShell` in `app/_layout.tsx` takes an optional `syncRevision`. It is the `refreshRevision` from the snapshot of the `SyncStatusStore` in `@baukit/sync-client`, a number that changes whenever a sync run ends. Pass it when a sync of your product writes the language or appearance to the record store of `src/record-store.ts`. The app then reads the preferences again after each run and shows them without a restart. The template has no such sync, so it leaves the prop out. The analytics choice does not come from that record, because `src/consent.ts` reads it from the account.
 
-## Delete profile
+{% if context.backend %}## Permissions page
+
+`app/settings/permissions.tsx` opens `/settings/permissions`. It shows the connected assistants and the API tokens of the account, what each may do, and how to change or revoke it. The settings link to it. The rules are in `@baukit/api-runtime/permissions`, the texts in `src/permissions/copy.ts`. When you add a permission to `backend/permissions.json`, give it a text in `src/permissions/permission-labels.ts` in each language. A test compares the two files.
+
+The page shows the secret of a new token once and keeps it only in component state. It is gone when the person hides it, another page opens or the app ends. On Android the page draws the secret only after the app's picture in the list of recent apps is hidden, and gives the picture back about a second after the secret is gone. The small native module in `modules/recent-apps-picture` does this, because React Native draws nothing after Android pauses the app. When it fails, or an app build from before the module runs this page, the secret stays covered and "Copy token" still works. An app that always sets `FLAG_SECURE` or hides its picture must drop the module, because the module takes the mark back. On iOS the page covers the secret when the system reports that the app is no longer active. That should happen before iOS takes the picture for the app switcher, but no test on a device has shown it. Do not store it, log it, put it into a route or send it to analytics. "Copy token" is the only use of `expo-clipboard`, and the app never reads the clipboard. The module cannot mark a text as sensitive, so Android 13 and later show the token in the copy preview. On iOS it cannot keep the text on the device or let it expire, so Universal Clipboard can share it with other devices of the same Apple account. The page does not block screenshots, except on Android 12 and older, where the mark that hides the picture also blocks them while the secret is on the screen.
+
+`{{ context.app_name }}://settings/permissions` opens the page, after the sign-in if nobody is signed in. The API sends people to the page with `manageUrl`. That is `auth.manage_url` of the backend, which takes only http and https addresses. {% if context.web or context.pwa %}It names the page of the web build, so a phone opens it in the browser. {% endif %}To open the app from an https address, host `apple-app-site-association` and `assetlinks.json` on that domain and add `ios.associatedDomains` and `android.intentFilters` with `autoVerify` to `app.config.ts`.{% if not context.web and not context.pwa %} Without a web app you can also host one page on the domain that links to the address of the app.{% endif %}
+
+## Activity page
+
+`app/settings/activity.tsx` opens `/settings/activity`. It shows what happened in the account, newest first and by day, and by whom: the person, an assistant, an API token or Support. The settings link to it. The page reads `GET /me/activity` and loads older entries on demand. The rules are in `@baukit/api-runtime/activity`, the texts in `src/activity/copy.ts`.
+
+The search field works on the device. It compares the text with the names of the actions and with the names of assistants and API tokens, and the request holds only the matching codes or the ID. It does not search titles.
+
+When you add an action to the backend, `backend/activity-actions.json` lists its code. Give it a text in each language and a kind in `src/activity/action-labels.ts`. A test compares the two files. An action without a text shows as "Other action". A kind can hold at most 32 actions, because one request can ask for no more.
+
+{% endif %}## Delete profile
 
 The profile links to `/delete-profile`.
 `src/account-deletion-path.test.tsx` checks the way there from the start page through the menu. A

@@ -236,6 +236,11 @@ evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/protoco
 
 [[run]]
 step = "model-traces"
+files = ["rust/crates/baukit-auth/tests/grant_revoke_trace.rs"]
+evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/{stem}" }]
+
+[[run]]
+step = "model-traces"
 files = ["rust/crates/baukit-integrations/tests/token_renewal/trace.rs"]
 evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:token_renewal/{stem}" }]
 
@@ -306,7 +311,10 @@ evidence = [
 
 [[run]]
 step = "fixture-1"
-files = ["templates/web/__auth__/web/e2e/stack/*.spec.ts"]
+files = [
+  "templates/web/__auth__/web/e2e/stack/*.spec.ts",
+  "templates/web/__auth__/__backend__/web/e2e/stack/*.spec.ts",
+]
 evidence = [
   "./scripts/generated-fixture-gate.sh",
   { file = "scripts/generated-fixture-gate.sh", text = "python3 scripts/web-session-stack.py" },
@@ -353,6 +361,14 @@ files = ["templates/backend/__auth__/scripts/keycloak-theme.browser.mjs"]
 evidence = [
   "scripts/keycloak-browser.sh",
   { file = "templates/backend/__auth__/scripts/test-keycloak-theme-patches.sh", text = "node scripts/{name}" },
+]
+
+[[run]]
+step = "keycloak-browser"
+files = ["templates/backend/__auth__/scripts/keycloak-theme-focus.browser.mjs"]
+evidence = [
+  "scripts/keycloak-browser.sh",
+  { file = "templates/backend/__auth__/scripts/keycloak-theme.browser.mjs", text = "from './{name}'" },
 ]
 
 [[run]]

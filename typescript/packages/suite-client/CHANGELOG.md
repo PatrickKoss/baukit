@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## 0.53.0
+
+### Added
+
+- `retryAfterMs` on the errors of `SuiteConnectedAppsStore` and on every `failed` state: how long the server
+  asked to wait, as in the `retryAfterMs` of `ApiError` and `HttpError` of `@baukit/api-runtime`. It is
+  absent when the answer named no wait, and with a transport of your own whose errors have no `retryAfterMs`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.53.0
+  - @baukit/integrations-client@0.53.0
+  - @baukit/localization-core@0.53.0
+  - @baukit/type-guards@0.53.0
+
 ## 0.52.0
 
 ### Breaking

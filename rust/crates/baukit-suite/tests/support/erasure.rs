@@ -347,3 +347,30 @@ async fn a_linked_login_of_the_product_cannot_bring_the_profile_back() -> TestRe
     assert!(matches!(guarded, Err(ErasureError::ProfileErased)));
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_revoke_that_fails_before_the_erasure_logs_its_cause_once() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.onboard(SUBJECT, None).await?;
+    sqlx::query("UPDATE suite_links SET secret_ciphertext = 'broken'")
+        .execute(&fixture.db.pool)
+        .await?;
+    let capture = baukit_test::TraceCapture::install();
+
+    let receipt = fixture.erase(SUBJECT, None, FIRST_KEY).await?;
+
+    assert_eq!(receipt.status, ErasureState::Completed);
+    let lines = capture.log_lines();
+    let failures: Vec<_> = lines
+        .iter()
+        .map(ToString::to_string)
+        .filter(|line| line.contains("Suite erasure revoke failed"))
+        .collect();
+    assert_eq!(failures.len(), 1, "{lines:#?}");
+    assert!(
+        failures[0].contains("suite credentials could not be processed"),
+        "{failures:#?}"
+    );
+    Ok(())
+}

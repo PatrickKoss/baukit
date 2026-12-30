@@ -67,6 +67,7 @@ tags:
 ---
 - launchApp:
     clearState: true
+    stopApp: false
 - runFlow: shared/sign-in.yaml
 - runFlow:
     when:

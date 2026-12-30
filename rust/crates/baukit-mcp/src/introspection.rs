@@ -557,7 +557,11 @@ mod tests {
         let issued = tokens
             .issue(
                 "00000000-0000-4000-8000-000000000001".parse()?,
-                NewApiToken::new("MCP").with_grants(["read"]),
+                NewApiToken::new(
+                    "MCP",
+                    ["records:read"],
+                    jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1),
+                ),
             )
             .await?;
         let identity = VerifiedPrincipal::from_api_token("alice", issued.token);

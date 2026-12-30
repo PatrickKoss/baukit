@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type { PropsWithChildren } from 'react';
+import { fakeAccessToken } from '@baukit/api-runtime/testing';
 {% if context.auth_oidc %}import { createExpoOidcClient as createClient } from '@baukit/auth-native/expo';
 {% endif %}import {
   appearanceStateDecoration,
@@ -63,6 +64,8 @@ const client = jest.mocked(authClient);
 {% if context.auth_oidc %}const clientEnvironment = jest.mocked(createClient).mock.calls[0]?.[1];
 const clientConfiguration = jest.mocked(createClient).mock.calls[0]?.[0];
 {% endif %}const REFRESH_LEAD_MS = 30_000;
+
+const RECEIVED_EARLIER = 0;
 
 function session(overrides: Partial<OidcSession> = {}): OidcSession {
   return {
@@ -149,18 +152,14 @@ describe('useAuth', () => {
   });
 
   it('reads the user and organization from the access token', async () => {
-    const claims = btoa(
-      JSON.stringify({
-        sub: 'subject-123',
-        sid: 'sess_1',
-        org_id: 'org_local',
-        role: 'admin',
-        permissions: ['items:read'],
-      }),
-    );
-    client.initialize.mockResolvedValue(
-      session({ accessToken: `header.${claims.replace(/=+$/u, '')}.signature` }),
-    );
+    const accessToken = fakeAccessToken({
+      sub: 'subject-123',
+      sid: 'sess_1',
+      org_id: 'org_local',
+      role: 'admin',
+      permissions: ['items:read'],
+    });
+    client.initialize.mockResolvedValue(session({ accessToken }));
 
     const { result } = await renderAuth();
 
@@ -171,12 +170,12 @@ describe('useAuth', () => {
     });
   });
 
-  it('reports a safe message when initialization fails', async () => {
+  it('reports that the sign-in service did not answer when initialization fails', async () => {
     client.initialize.mockRejectedValue(new OidcError('discovery_failed'));
 
     const { result } = await renderAuth();
 
-    expect(result.current.error).toBe('OIDC provider discovery failed.');
+    expect(result.current.error).toEqual({ text: 'signInUnreachable' });
     expect(result.current.subject).toBeUndefined();
   });
 
@@ -205,7 +204,7 @@ describe('useAuth', () => {
 
       expect(result.current.sessionExpired).toBe(true);
       expect(result.current.sessionExpiredReason).toBe(reason);
-      expect(result.current.announcement).toBe('Your session expired. Sign in again to continue.');
+      expect(result.current.announcement).toEqual({ text: 'sessionExpired' });
     },
   );
 
@@ -237,13 +236,28 @@ describe('useAuth', () => {
       sessionExpired: true,
       sessionExpiredReason: 'refresh_rejected',
     });
-    expect(result.current.announcement).toMatch(/expired/u);
+    expect(result.current.announcement).toEqual({ text: 'sessionExpired' });
+  });
+
+  it('does not renew a token again right after the device received it', async () => {
+    jest.useFakeTimers();
+    const receivedAt = Date.now();
+    client.initialize.mockResolvedValue(session({ issuedAt: receivedAt, expiresAt: receivedAt }));
+    client.accessToken.mockResolvedValue('access-token');
+    await renderAuth();
+
+    await act(() => jest.advanceTimersByTimeAsync(9_000));
+    expect(client.accessToken.mock.calls).toHaveLength(0);
+    await act(() => jest.advanceTimersByTimeAsync(1_000));
+    expect(client.accessToken.mock.calls).toHaveLength(1);
   });
 
   it('keeps a transient renewal failure silent while the token is still valid', async () => {
     jest.useFakeTimers();
     const expiresInMs = REFRESH_LEAD_MS + 10_000;
-    client.initialize.mockResolvedValue(session({ expiresAt: Date.now() + expiresInMs }));
+    client.initialize.mockResolvedValue(
+      session({ issuedAt: RECEIVED_EARLIER, expiresAt: Date.now() + expiresInMs }),
+    );
     client.accessToken.mockRejectedValue(new OidcError('refresh_failed', { retryable: true }));
     const { result } = await renderAuth();
 
@@ -257,25 +271,29 @@ describe('useAuth', () => {
 
   it('reports a transient renewal failure once the token has expired', async () => {
     jest.useFakeTimers();
-    client.initialize.mockResolvedValue(session({ expiresAt: Date.now() - 1 }));
+    client.initialize.mockResolvedValue(
+      session({ issuedAt: RECEIVED_EARLIER, expiresAt: Date.now() - 1 }),
+    );
     client.accessToken.mockRejectedValue(new OidcError('refresh_failed', { retryable: true }));
     const { result } = await renderAuth();
 
     await act(() => jest.advanceTimersByTimeAsync(0));
 
     expect(client.accessToken.mock.calls).toHaveLength(1);
-    expect(result.current.error).toBe('OIDC token refresh failed.');
+    expect(result.current.error).toEqual({ text: 'sessionNotRenewed' });
   });
 
   it('reports a terminal renewal failure before expiry and stops renewing', async () => {
     jest.useFakeTimers();
     const expiresInMs = REFRESH_LEAD_MS + 10_000;
-    client.initialize.mockResolvedValue(session({ expiresAt: Date.now() + expiresInMs }));
+    client.initialize.mockResolvedValue(
+      session({ issuedAt: RECEIVED_EARLIER, expiresAt: Date.now() + expiresInMs }),
+    );
     client.accessToken.mockRejectedValue(new OidcError('refresh_failed', { retryable: false }));
     const { result } = await renderAuth();
 
     await act(() => jest.advanceTimersByTimeAsync(expiresInMs - REFRESH_LEAD_MS));
-    expect(result.current.error).toBe('OIDC token refresh failed.');
+    expect(result.current.error).toEqual({ text: 'sessionNotRenewed' });
 
     await act(() => jest.advanceTimersByTimeAsync(10 * 60_000));
     expect(client.accessToken.mock.calls).toHaveLength(1);
@@ -306,7 +324,7 @@ describe('useAuth', () => {
     await act(() => result.current.signIn());
 
     expect(client.signIn.mock.calls).toEqual([[{}]]);
-    expect(result.current.announcement).toBe('Sign in cancelled. You can try again.');
+    expect(result.current.announcement).toEqual({ text: 'signInCancelled' });
   });
 
   it('reports a failed sign-in', async () => {
@@ -316,7 +334,7 @@ describe('useAuth', () => {
     const outcome = await act(() => result.current.signIn());
 
     expect(outcome).toBeUndefined();
-    expect(result.current.error).toBe('OIDC login failed.');
+    expect(result.current.error).toEqual({ text: 'signInFailed' });
   });
 
   it('returns the sign-out result and reports a failed sign-out', async () => {
@@ -329,7 +347,7 @@ describe('useAuth', () => {
 
     expect(completed).toEqual({ providerLogout: 'completed' });
     expect(failed).toBeUndefined();
-    expect(result.current.error).toBe('OIDC login failed.');
+    expect(result.current.error).toEqual({ text: 'signOutFailed' });
   });
 
   it('tells a failed provider logout apart from an account that is still signed in', async () => {

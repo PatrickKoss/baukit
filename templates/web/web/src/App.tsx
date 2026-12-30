@@ -8,14 +8,14 @@ import { listItems } from './api';
 import { useItemsViewedEvent, useLocationSearch } from './app-hooks';
 import { ConsentPanel, ItemDetail, ItemList, ItemsFailure } from './app-panels';
 import { useConsent } from './consent';
+import { useCatalog } from './localization/catalog';
 import { useLanguage } from './localization/language';
+import { usePressedLoad } from './pressed-load';
 import { settingsCopy } from './settings/copy';
 import { isSettingsAddress, SETTINGS_HREF, SETTINGS_PAGE } from './settings/page';
 import { SettingsPage } from './settings/settings-page';
 
 import { PRODUCT_NAME } from './product';
-
-const itemsQuery = queryOptions({ queryKey: ['items'], queryFn: () => listItems() });
 
 export function App(): ReactElement {
   useAriaHiddenInert();
@@ -23,9 +23,11 @@ export function App(): ReactElement {
   const [search, refreshSearch] = useLocationSearch();
   const searchParams = new URLSearchParams(search);
   const settingsOpen = searchParams.get('page') === SETTINGS_PAGE;
-  const items = useQuery({ ...itemsQuery, enabled: !settingsOpen });
+  const { queryFn, press } = usePressedLoad(listItems);
+  const items = useQuery(queryOptions({ queryKey: ['items'], queryFn, enabled: !settingsOpen }));
   useItemsViewedEvent(items.data, consent);
   const { menu } = settingsCopy[useLanguage()];
+  const copy = useCatalog();
   const navigation = (
     <NavigationShell
       onLocationChange={refreshSearch}
@@ -64,23 +66,23 @@ export function App(): ReactElement {
       <main className="shell">
         <p className="eyebrow">BAUKIT WEB</p>
         <h1>{PRODUCT_NAME}</h1>
-        <p className="lede">A small Vite app reading the shared backend through TanStack Query.</p>
+        <p className="lede">{copy.home.intro}</p>
 
         <ItemDetail detailId={searchParams.get('item')} items={items} />
 
         <section className="panel" aria-labelledby="items-title">
-          <h2 id="items-title">Items</h2>
-          {items.isPending ? <p className="muted">Loading items…</p> : null}
-          <ItemsFailure error={items.error} onRetry={items.refetch} />
-          {items.data?.length === 0 ? <p className="muted">No items yet.</p> : null}
+          <h2 id="items-title">{copy.home.itemsTitle}</h2>
+          {items.isPending ? <p className="muted">{copy.home.loadingItems}</p> : null}
+          <ItemsFailure error={items.error} onRetry={() => press(items.refetch)} />
+          {items.data?.length === 0 ? <p className="muted">{copy.home.emptyItems}</p> : null}
           <ItemList items={items.data} />
         </section>
 
         <AccessibleDialogExample />
 
         <ConsentPanel onChoose={choose}>
-          Consent is <strong>{consent}</strong>. Events are dropped unless you explicitly allow
-          analytics, and the generated app uses a no-op transport by default.
+          {copy.consent.current} <strong>{copy.consent.state[consent]}</strong>.{' '}
+          {copy.consent.eventsDropped}
         </ConsentPanel>
       </main>
     </>

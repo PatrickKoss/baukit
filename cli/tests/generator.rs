@@ -5,6 +5,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+use anyhow::Context;
+
 use crate::{snapshot_flavors, snapshot_tree};
 use baukit_cli::{
     AuthProvider, Component, Components, NewOptions, OpenApiCompatibility, QualityProfile, doctor,
@@ -1342,13 +1344,29 @@ fn assert_oidc_manifest_and_packages(first: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn routes_without_sign_in(product: &Path) -> anyhow::Result<Vec<String>> {
+    let openapi = fs::read_to_string(product.join("backend/openapi.json"))?;
+    let openapi: serde_json::Value = serde_json::from_str(&openapi)?;
+    let paths = openapi["paths"].as_object().context("paths")?;
+    let mut open = Vec::new();
+    for (path, operations) in paths {
+        for (method, operation) in operations.as_object().context("operations")? {
+            if operation["security"][0]["bearerAuth"].is_null() {
+                open.push(format!("{method} {path}"));
+            }
+        }
+    }
+    Ok(open)
+}
+
 fn assert_oidc_api_and_realm(first: &Path) -> anyhow::Result<()> {
     let api = fs::read_to_string(first.join("backend/crates/snapshot-app-api/src/lib.rs"))?;
-    assert_eq!(api.matches("security((\"bearerAuth\" = []))").count(), 9);
-    assert_eq!(api.matches("principal: Principal").count(), 10);
+    assert_eq!(
+        api.matches("principal: Principal").count(),
+        api.matches("security((\"bearerAuth\" = []))").count()
+    );
     assert!(!api.contains("_principal: Principal"));
-    let openapi = fs::read_to_string(first.join("backend/openapi.json"))?;
-    assert_eq!(openapi.matches("\"bearerAuth\": []").count(), 13);
+    assert_eq!(routes_without_sign_in(first)?, Vec::<String>::new());
     let realm = fs::read_to_string(first.join("keycloak/realm.json"))?;
     assert!(realm.contains("\"realmRoles\": [\"offline_access\"]"));
     assert!(realm.contains("snapshot-app-mobile"));
@@ -1374,6 +1392,15 @@ fn assert_keycloak_theme_files(first: &Path, first_tree: &Tree) -> anyhow::Resul
             .join("keycloak/themes/baukit-accessible/login/resources/js/theme-preferences.js")
             .is_file()
     );
+    for language in ["de", "en"] {
+        assert!(
+            first
+                .join(format!(
+                    "keycloak/themes/baukit-accessible/login/messages/messages_{language}.properties"
+                ))
+                .is_file()
+        );
+    }
     assert!(
         first
             .join("keycloak/themes/baukit-accessible-test/login/theme.properties")
@@ -5214,15 +5241,14 @@ fn remote_mcp_generation_matches_the_golden_tree() -> anyhow::Result<()> {
     assert!(!root.join("mcp").exists());
     let api = fs::read_to_string(root.join("backend/crates/snapshot-app-bin/src/compose.rs"))?;
     assert!(api.contains("mcp_policy("));
-    assert!(api.contains("let mcp_services = snapshot_app_mcp::services(item_reads);"));
+    assert!(api.contains("snapshot_app_mcp::services(item_reads, accounts),"));
     let tools = fs::read_to_string(root.join("backend/crates/snapshot-app-mcp/src/lib.rs"))?;
     assert!(
         tools.contains("pub fn authentication_policy() -> JwtOnlyPolicy {\n    JwtOnlyPolicy\n}")
     );
     assert!(tools.contains(
-        "pub fn services<S: ItemReadService>(items: Arc<S>) -> McpServices<ItemTools<S>>"
+        ") -> McpServices<AccountItemTools<S, U>> {\n    describe(AccountTools::new(ItemTools::new(items), accounts))"
     ));
-    assert!(tools.contains("McpServices::new(ItemTools::new(items))"));
     assert_eq!(manifest.openapi.consumers(), ["generated/openapi.d.ts"]);
     doctor(&root)?;
     Ok(())
@@ -5357,7 +5383,7 @@ fn doctor_reports_each_missing_remote_mcp_connection() -> anyhow::Result<()> {
         ),
         (
             "backend/crates/remote-bin/src/compose.rs",
-            "api.merge(rate_limited(mcp, limits.as_ref()))",
+            "late.push(mcp);",
             "router mount and auth layer",
         ),
         (
@@ -5426,8 +5452,8 @@ fn doctor_accepts_product_named_remote_tool_adapters() -> anyhow::Result<()> {
         ),
         (
             "backend/tests/tool_drift.rs",
-            "services(Arc",
-            "product_services(Arc",
+            "exported_services",
+            "exported_product_services",
         ),
         (
             "backend/crates/product-tools-mcp/src/bin/mcp-tools.rs",
@@ -5436,8 +5462,8 @@ fn doctor_accepts_product_named_remote_tool_adapters() -> anyhow::Result<()> {
         ),
         (
             "backend/crates/product-tools-mcp/src/lib.rs",
-            "&services(",
-            "&product_services(",
+            "exported_services",
+            "exported_product_services",
         ),
     ] {
         let path = root.join(relative);
@@ -5806,7 +5832,7 @@ fn assert_each_missing_mcp_wiring_is_reported(root: &Path) -> anyhow::Result<()>
         ),
         (
             "backend/crates/redemut-shaped-bin/src/application.rs",
-            "api.merge(rate_limited(mcp, limits.as_ref()))",
+            "late.push(mcp);",
             "router merge",
         ),
         (
@@ -5816,7 +5842,7 @@ fn assert_each_missing_mcp_wiring_is_reported(root: &Path) -> anyhow::Result<()>
         ),
         (
             "backend/crates/redemut-shaped-mcp/src/definitions.rs",
-            "required_scopes:",
+            "permissions:",
             "scope enforcement",
         ),
         (
@@ -5859,12 +5885,12 @@ fn doctor_accepts_mcp_composition_and_validation_across_backend_crates() -> anyh
     let root = generate_new(&local)?;
     let entry = root.join("backend/crates/graph-mcp-bin/src/compose.rs");
     let source = fs::read_to_string(&entry)?;
-    assert!(source.contains("api.merge(rate_limited(mcp, limits.as_ref()))"));
+    assert!(source.contains("late.push(mcp);"));
     fs::write(
         &entry,
         source.replace(
-            "api.merge(rate_limited(mcp, limits.as_ref()))",
-            "graph_mcp_api::router_with_routes(api, mcp)",
+            "late.push(mcp);",
+            "let api = graph_mcp_api::router_with_routes(api, mcp);",
         ),
     )?;
     let api = root.join("backend/crates/graph-mcp-api/src/lib.rs");
@@ -5967,11 +5993,8 @@ fn doctor_requires_conditional_mcp_router_results_to_be_merged() -> anyhow::Resu
         fs::write(&entry, &wired)?;
         doctor(&root)?;
         for missing in [
-            wired.replace("api.merge(rate_limited(mcp, limits.as_ref()))", "api"),
-            wired.replace(
-                "api.merge(rate_limited(mcp, limits.as_ref()))",
-                "api.merge(other)",
-            ),
+            wired.replace("late.push(mcp);", ""),
+            wired.replace("late.push(mcp);", "late.push(other);"),
             wired.replace(&expression, &discarded),
             wired.replace(&expression, &discarded.replace("let unused", "let mcp")),
         ] {
@@ -6049,7 +6072,7 @@ fn doctor_follows_a_returned_mcp_router_and_requires_its_result_to_be_merged() -
             "let mcp = baukit_mcp::router(",
             "let mcp_app = returned_mcp_bin::wiring::mcp::router(",
         )
-        .replace("rate_limited(mcp,", "rate_limited(mcp_app,");
+        .replace("late.push(mcp);", "late.push(mcp_app);");
     assert!(api.contains("let mcp_app = returned_mcp_bin::wiring::mcp::router("));
     fs::write(&entry, &api)?;
     let library = bin.join("lib.rs");
@@ -6080,7 +6103,7 @@ pub async fn router(
     fs::write(&wrapper, &compose)?;
     doctor(&root)?;
     for missing in [
-        api.replace("api.merge(rate_limited(mcp_app, limits.as_ref()))", "api"),
+        api.replace("late.push(mcp_app);", ""),
         api.replace(
             "returned_mcp_bin::wiring::mcp::router(",
             "returned_mcp_api::router(",
@@ -6154,7 +6177,7 @@ fn doctor_follows_mcp_definitions_and_configuration_from_library_entry_points() 
     doctor(&root)?;
     for (file, symbol, finding) in [
         ("lib.rs", "mod definitions;", "scope enforcement"),
-        ("definitions.rs", "required_scopes:", "scope enforcement"),
+        ("definitions.rs", "permissions:", "scope enforcement"),
         ("lib.rs", "mod config;", "resource configuration"),
         (
             "config.rs",
@@ -6473,10 +6496,16 @@ fn assert_platform_receiver_wiring(
     assert!(docs.contains("never lower it below 30 days"));
     assert_eq!(docs.contains("WorkerJobHandler"), worker);
     let api = fs::read_to_string(root.join(format!("backend/crates/{name}-bin/src/compose.rs")))?;
-    assert!(api.contains(".merge(rate_limited(platform.router, limits.as_ref()))"));
+    let mount = if auth.is_some() {
+        "late.push(platform.router);"
+    } else {
+        ".merge(rate_limited(platform.router, limits.as_ref()))"
+    };
+    assert!(api.contains(mount));
     if auth.is_some() {
-        let erasure =
-            fs::read_to_string(root.join(format!("backend/crates/{name}-postgres/src/lib.rs")))?;
+        let erasure = fs::read_to_string(
+            root.join(format!("backend/crates/{name}-postgres/src/erasure.rs")),
+        )?;
         assert!(erasure.contains("forget_in_transaction"));
     }
     doctor(root)?;
@@ -6504,7 +6533,7 @@ fn platform_generation_matches_golden_trees() -> anyhow::Result<()> {
 #[test]
 fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
-    for highest in [32_u64, 33, 9999] {
+    for highest in [36_u64, 37, 9999] {
         let root = parent.path().join(format!("existing-{highest}"));
         fs::create_dir_all(root.join("backend/migrations"))?;
         let existing = root.join(format!("backend/migrations/{highest:04}_product.sql"));
@@ -6526,7 +6555,7 @@ fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Re
             path
         );
         assert!(root.join(path).is_file());
-        assert!(!root.join("backend/migrations/0032_platform.sql").exists());
+        assert!(!root.join("backend/migrations/0036_platform.sql").exists());
     }
     Ok(())
 }
@@ -6557,8 +6586,8 @@ fn platform_existing_manifest_uses_its_migration_directory_without_platform_meta
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(root.join("baukit.toml"))?, source);
-    assert!(root.join("backend/schema/0032_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0032_platform.sql").exists());
+    assert!(root.join("backend/schema/0036_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0036_platform.sql").exists());
     Ok(())
 }
 
@@ -6569,7 +6598,7 @@ fn doctor_rejects_missing_platform_migration_and_capability_mismatch() -> anyhow
     generated.components.insert(Component::Platform);
     generated.baukit_path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rust"));
     let root = generate_new(&generated)?;
-    fs::remove_file(root.join("backend/migrations/0032_platform.sql"))?;
+    fs::remove_file(root.join("backend/migrations/0036_platform.sql"))?;
     let error = doctor(&root)
         .expect_err("missing platform migration")
         .to_string();
@@ -6599,7 +6628,7 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     let root = generate_new(&generated)?;
     let manifest_path = root.join("baukit.toml");
     let source =
-        fs::read_to_string(&manifest_path)?.replace("0032_platform.sql", "0033_platform.sql");
+        fs::read_to_string(&manifest_path)?.replace("0036_platform.sql", "0037_platform.sql");
     fs::remove_dir_all(&root)?;
     fs::create_dir(&root)?;
     fs::write(&manifest_path, &source)?;
@@ -6607,8 +6636,8 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(&manifest_path)?, source);
-    assert!(root.join("backend/migrations/0033_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0032_platform.sql").exists());
+    assert!(root.join("backend/migrations/0037_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0036_platform.sql").exists());
     Ok(())
 }
 

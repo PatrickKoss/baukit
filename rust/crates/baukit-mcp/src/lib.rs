@@ -2,6 +2,7 @@
 
 mod cancellation;
 mod capabilities;
+mod client_grant;
 mod config;
 mod introspection;
 mod policy;
@@ -14,12 +15,14 @@ mod tool_metrics;
 #[cfg(feature = "suite")]
 pub use suite::{SuiteLinksTool, SuiteOwnerResolver, WithSuiteLinks, suite_links_definition};
 
+pub use baukit_auth::access::{Action, Permission};
 pub use capabilities::{
     CapabilityError, McpServices, NoPrompts, NoResources, Prompt, PromptArgument, PromptMessage,
     PromptResult, PromptService, Resource, ResourceContents, ResourceService, ResourceTemplate,
     Role, ScopedPrompt, ScopedResource, ScopedResourceTemplate, capability_schema, prompt_schema,
     resource_schema, service_schema,
 };
+pub use client_grant::ClientGrantPolicy;
 pub use rmcp::model::{Implementation, ToolAnnotations};
 pub use tokio_util::sync::CancellationToken;
 

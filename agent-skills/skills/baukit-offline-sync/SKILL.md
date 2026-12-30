@@ -42,6 +42,13 @@ moves backwards. Reject `hasMore` when the cursor did not advance. Apply a decod
 next cursor in one local transaction. Inject a failure after at least one staged row and prove the
 transaction leaves both data and cursor unchanged.
 
+One row that the app refuses must not stop the pull. Apply every page, also an empty last one, with
+`applyPulledRows` from `@baukit/data-contracts` and store the cursor in the same transaction. Throw
+`RowRefusedError` for an unknown type or an unreadable value, and pass `sqliteRowRefusal` or
+`dexieRowRefusal` for constraints. Let every other error roll the page back. Report the returned counts,
+never the rows, and pass `countRefusedRows` to `setRefusedRows` on the status store. Start a full resync when
+`hasExpiredRefusedRows` is true.
+
 ## Serve the pull from one window
 
 The server decides whether a client can miss a row. In the pull handler:
@@ -78,9 +85,13 @@ table names, or deleted row data in that error.
 
 Ask a product hook whether reset is safe before changing local state. A deferred reset changes
 nothing and does not count as sync success. When safe, use one local transaction to clear
-server-backed rows and store cursor zero. Preserve pending mutations, explicit rejection records,
+server-backed rows and refused rows and store cursor zero. Preserve pending mutations, explicit rejection records,
 and the local rows needed to send or repair them. Clear child rows before parents when the schema
 requires it, and include pull-only rows in the reset.
+
+When all rows fit in memory and the device already shows rows, prefer a swap: download all pages, then
+exchange the rows in one transaction with `list({ prefix })`, `deleteMany` and `putMany`. Read the outbox
+inside that transaction. Write the pages of a first load into an empty store as they arrive.
 
 After reset, reconcile pending work and pull from cursor zero. Keep a newer pending local edit over
 the rebuilt snapshot. If that cursor-zero request also returns `resync_required`, stop with a
@@ -96,10 +107,13 @@ with the product's real outbox operations, transaction and cursor code, pending-
 wire codecs. Supply a deterministic fake server with paged pulls and the requested fault controls.
 Create two fresh clients in the same identity partition for every case.
 
+Implement `refusedRows` with the product's real store. Set `uniqueValueType` when a synced table has a
+unique column, so the suite swaps two values.
+
 For finite tombstone retention, also implement the optional `fullResync` callbacks. Map the wire
 error with `decodeStaleCursor`, route `isResetSafe` through the product policy, and make `reset`
-exercise the production transaction. The fake server must support `purgeTombstones` and one
-`rejectNextZeroCursor` fault. Omit `fullResync` for products that retain tombstones indefinitely.
+exercise the production transaction. Implement `swap` too when the product swaps the rows. The fake server
+must support `purgeTombstones` and one `rejectNextZeroCursor` fault. Omit `fullResync` for products that retain tombstones indefinitely.
 
 Return authoritative rejected rows from `wire.decodePush`. The atomic submitted-batch callback
 must handle accepted and rejected late responses. The pull callback must skip an older or equal

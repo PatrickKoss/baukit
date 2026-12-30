@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
+### Added
+
+- The feature `activity` adds `FeedAuditEvents` and `with_security_feed`. They copy sign-ins, tokens, client grants and reads by support into the activity feed of the account, in the transaction of the audit entry. A copy after an erasure is not written, so the feed does not come back.
+- `FeedAuditEvents` implements `TransactionalAuditEvents::begin`, a new method with a default. It takes the subject lock before the first row of a change. Begin a transaction that calls `record_in` with it or with `begin_fenced_write`. After a plain `pool.begin()` the write and an erasure can deadlock.
+
+### Changed
+
+- `with_write_fence` holds its future once. It held it twice, so a request with a large future used more stack in a debug build. It is a plain function that returns a future now, and calls to it stay the same.
+
+### Fixed
+
+- The log line `a hook left a transaction that cannot commit` shows the SQLSTATE of a database error instead of its message, which can hold values of a row.
+- `is_profile_erased` finds `ErasureError::ProfileErased` behind the error of a store.
+- The identity worker logs the cause when it cannot reach the database, read its payload, or write the job, the receipt or the commit. Before, only the code was left.
+- The warnings of a failed inline identity deletion name the cause, without values of a row.
+
 ## [0.52.0] - 2026-12-25
 
 ### Breaking

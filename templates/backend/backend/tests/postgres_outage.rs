@@ -7,7 +7,7 @@ use axum::{
     http::{Request, StatusCode{% if context.auth_enabled %}, header{% endif %}},
 {% if context.auth_enabled %}    response::Response,
 {% endif %}};
-{% if context.auth_enabled %}use baukit_auth::{AuthState, OidcConfig, OidcVerifier};
+{% if context.auth_enabled %}use baukit_auth::AuthState;
 use baukit_config::{DatabaseConfig, HttpConfig, LiveSecret, Secret};
 {% else %}use baukit_config::{DatabaseConfig, LiveSecret, Secret};
 {% endif %}use baukit_ops::TrafficGate;
@@ -19,6 +19,7 @@ use tower::ServiceExt as _;
     database,
     erasure::erasure_api,
     ports::{self, InMemoryPorts},
+    sessions,
     telemetry::{prometheus_handle, service_info},
 };
 {% else %}use crate::support::{
@@ -27,6 +28,7 @@ use tower::ServiceExt as _;
 };
 {% endif %}
 {% if context.auth_enabled %}use {{ context.app_crate }}_api::ApiState;
+use {{ context.app_crate }}_api::access::access_table;
 use {{ context.app_crate }}_api::router;
 use {{ context.app_crate }}_bin::InMemoryItemRepository;
 use {{ context.app_crate }}_bin::InMemoryUserRepository;
@@ -37,9 +39,7 @@ use {{ context.app_crate }}_services::ItemService;
 {% if context.auth_enabled %}use {{ context.app_crate }}_services::UserService;
 {% endif %}
 const OWNER: &str = "outage-owner";
-{% if context.auth_enabled %}const AUDIENCE: &str = "{{ context.app_name }}-backend";
-const SESSION_LIFETIME: Duration = Duration::from_secs(300);
-{% endif %}const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The API answers within the pool queue timeout plus this slack while PostgreSQL is down.
 const ANSWER_SLACK: Duration = Duration::from_secs(3);
 const RECOVERY_BUDGET: Duration = Duration::from_secs(30);
@@ -102,7 +102,7 @@ async fn status(router: &Router, path: &str) -> Result<StatusCode, Box<dyn Error
 {% if context.auth_enabled %}/// Calls a signed-in route of the API. Its profile check reads `pool` before the handler runs.
 async fn signed_in_call(pool: &PgPool) -> Result<Response, Box<dyn Error>> {
     let issuer = baukit_test::MockOidcServer::start().await?;
-    let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
+    let verifier = sessions::verifier(&issuer).await?;
     let api = router(
         ApiState::<InMemoryPorts> {
             items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
@@ -110,15 +110,18 @@ async fn signed_in_call(pool: &PgPool) -> Result<Response, Box<dyn Error>> {
             auth: AuthState::new(verifier.into()),
             erasure: erasure_api(pool.clone())?,
             consent: ports::test_consent()?,
+            credentials: ports::test_credentials()?,
+            activity: crate::support::ports::test_activity(),
         },
+        access_table()?,
         &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
-    let session = issuer.issue_session(OWNER, AUDIENCE, SESSION_LIFETIME)?;
+    let token = sessions::token(&issuer, OWNER)?;
     let request = Request::get("/items")
         .header(
             header::AUTHORIZATION,
-            baukit_test::authorization_header(session.access_token())?,
+            baukit_test::authorization_header(&token)?,
         )
         .body(Body::empty())?;
     Ok(api.oneshot(request).await?)

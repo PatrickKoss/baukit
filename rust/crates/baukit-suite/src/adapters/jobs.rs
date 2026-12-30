@@ -37,9 +37,8 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
                 SUITE_EVENTS_DELIVER_JOB_TYPE => {
                     self.service
                         .deliver(
-                            serde_json::from_value(job.payload.clone()).map_err(|_| {
-                                JobError::permanent(SuiteErrorCode::SuitePayloadInvalid.as_str())
-                            })?,
+                            serde_json::from_value(job.payload.clone())
+                                .map_err(|error| payload_invalid(&error))?,
                             Timestamp::now(),
                             &lease,
                         )
@@ -48,9 +47,8 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
                 SUITE_LINKS_REVOKE_JOB_TYPE => {
                     self.service
                         .revoke(
-                            serde_json::from_value(job.payload.clone()).map_err(|_| {
-                                JobError::permanent(SuiteErrorCode::SuitePayloadInvalid.as_str())
-                            })?,
+                            serde_json::from_value(job.payload.clone())
+                                .map_err(|error| payload_invalid(&error))?,
                             Timestamp::now(),
                         )
                         .await
@@ -96,8 +94,16 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
     }
 }
 
+fn payload_invalid(error: &serde_json::Error) -> JobError {
+    JobError::permanent(SuiteErrorCode::SuitePayloadInvalid.as_str()).log_cause(error)
+}
+
 fn service_job_error(error: &SuiteServiceError) -> JobError {
-    tracing::warn!(code = error.code(), "Suite job service failed");
+    tracing::warn!(
+        code = error.code(),
+        error = error.cause_without_values(),
+        "Suite job service failed"
+    );
     match error {
         SuiteServiceError::Protocol(
             LinkProtocolError::Disabled | LinkProtocolError::PeerUnknown,
@@ -153,7 +159,7 @@ async fn run_hourly_cleanup_with_clock<D: SuiteDeliveryRunner>(
             () = tokio::time::sleep(wait) => {
                 match catch_panic(pin!(service.cleanup(now()))).await {
                     Ok(Ok(_)) => continue,
-                    Ok(Err(error)) => tracing::warn!(code = error.code(), error = %error, "Suite cleanup failed; retrying next hour"),
+                    Ok(Err(error)) => tracing::warn!(code = error.code(), error = error.cause_without_values(), "Suite cleanup failed; retrying next hour"),
                     Err(Panicked) => tracing::error!("Suite cleanup panicked; retrying next hour"),
                 }
                 metrics::counter!("suite_cleanup_failures_total").increment(1);
@@ -295,6 +301,58 @@ mod tests {
         task.await.expect("task").expect("shutdown after failures");
         assert_eq!(failures.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
+    struct UnreadableCleanup;
+    impl SuiteDeliveryRunner for UnreadableCleanup {
+        async fn deliver(
+            &self,
+            _: SuiteDeliverJobV1,
+            _: jiff::Timestamp,
+            _: &DeliveryLease,
+        ) -> Result<DeliveryAction, SuiteServiceError> {
+            Err(SuiteServiceError::Unavailable)
+        }
+        async fn revoke(
+            &self,
+            _: SuiteRevokeJobV1,
+            _: jiff::Timestamp,
+        ) -> Result<DeliveryAction, SuiteServiceError> {
+            Err(SuiteServiceError::Unavailable)
+        }
+        async fn withhold(
+            &self,
+            _: &DeliveryLease,
+            _: jiff::Timestamp,
+        ) -> Result<(), SuiteServiceError> {
+            Err(SuiteServiceError::Unavailable)
+        }
+        async fn cleanup(
+            &self,
+            _: jiff::Timestamp,
+        ) -> Result<SuiteCleanupOutcome, SuiteServiceError> {
+            Err(SuiteStoreError::InvalidData(VALUE.into()).into())
+        }
+    }
+    #[tokio::test(start_paused = true)]
+    async fn a_cleanup_that_cannot_read_a_row_is_logged_without_its_text() {
+        let (sender, receiver) = tokio::sync::watch::channel(false);
+        let anchor: jiff::Timestamp = "2026-10-08T12:30:00Z".parse().expect("time");
+        let capture = baukit_test::TraceCapture::install();
+        let task = tokio::spawn(run_hourly_cleanup_with_clock(
+            Arc::new(UnreadableCleanup),
+            receiver,
+            move || anchor,
+        ));
+        tokio::task::yield_now().await;
+        tokio::time::advance(std::time::Duration::from_secs(1800)).await;
+        tokio::task::yield_now().await;
+        sender.send(true).expect("shutdown");
+        task.await.expect("task").expect("shutdown after a failure");
+        let lines = capture.log_lines();
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        let line = lines[0].to_string();
+        assert!(line.contains("invalid suite persistence data"), "{line}");
+        assert!(!line.contains(VALUE), "{line}");
+    }
     #[tokio::test(start_paused = true)]
     async fn cleanup_stops_on_shutdown_or_channel_close_without_accessing_storage() {
         let service = Arc::new(CleanupRunner(std::sync::atomic::AtomicUsize::new(0)));
@@ -336,5 +394,40 @@ mod tests {
         let disabled = service_job_error(&LinkProtocolError::Disabled.into());
         assert!(!disabled.is_retryable());
         assert_eq!(disabled.to_string(), "suite_link_disabled");
+    }
+
+    const VALUE: &str = "a private note";
+
+    #[test]
+    fn a_failed_store_call_logs_its_cause_once_and_no_value_of_a_row() {
+        let rejected = SuiteStoreError::from(baukit_test::rejected_value_error(VALUE));
+        let capture = baukit_test::TraceCapture::install();
+        assert!(service_job_error(&rejected.into()).is_retryable());
+        baukit_test::assert_failure_logged_once(&capture, VALUE);
+    }
+
+    #[test]
+    fn stored_data_and_payloads_are_logged_without_their_text() {
+        let unreadable = serde_json::from_value::<SuiteDeliverJobV1>(VALUE.into())
+            .expect_err("a string is no delivery");
+        assert!(unreadable.to_string().contains(VALUE));
+        let capture = baukit_test::TraceCapture::install();
+        for error in [
+            SuiteStoreError::InvalidData(VALUE.into()),
+            SuiteStoreError::PayloadInvalid(PayloadError::InvalidPayload(VALUE.into())),
+        ] {
+            assert!(!service_job_error(&error.into()).is_retryable());
+        }
+        assert!(!payload_invalid(&unreadable).is_retryable());
+        let lines = capture.log_lines();
+        assert_eq!(lines.len(), 3, "{lines:#?}");
+        for (line, cause) in lines.iter().map(ToString::to_string).zip([
+            "invalid suite persistence data",
+            "invalid_payload",
+            "does not match the expected type",
+        ]) {
+            assert!(line.contains(cause), "{line}");
+            assert!(!line.contains(VALUE), "{line}");
+        }
     }
 }

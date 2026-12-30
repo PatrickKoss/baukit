@@ -9,9 +9,9 @@ overrides:
   cross-spawn@7: 7.1.2
   glob@13: 14.0.7
   glob@14: 14.0.7
-  minimatch@10: 11.0.10
-  minimatch@11: 11.0.10
-  node-forge@1: 1.4.4
+  minimatch@10: 11.0.30
+  minimatch@11: 11.0.30
+  node-forge@1: 1.5.0
   parse5@8: 8.1.1
   semver@6: 6.3.2
   semver@7: 7.8.6

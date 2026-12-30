@@ -3,11 +3,12 @@
 Data subject v1 wire types, identifier normalization and Ed25519 DSSE receipts.
 The core has no HTTP or database dependencies. The default `server` feature adds
 public discovery, authenticated erasure and opt-in export routes, a PostgreSQL
-operation store and a durable worker.
+operation store and a durable worker. The default features `consent` and `activity`
+add [consent records](#consent-records) and the [activity feed](#activity) of a user.
 
 ```toml
 [dependencies]
-baukit-data-subject = { version = "0.52", default-features = false }
+baukit-data-subject = { version = "0.53", default-features = false }
 serde_json = "1"
 ```
 
@@ -326,7 +327,12 @@ and a grant for a covered purpose in the same request gets `409 consent_global_p
 Layer `record_global_privacy_control` on the other authenticated routes so the signal counts wherever
 it arrives. When the store cannot record the opt-out, the middleware answers 503 instead of running the
 handler. Mount the routes inside the authentication and rate-limit layers and merge `ConsentOpenApi`
-into the product's OpenAPI document. Call `erase_consents` from the product's erasure transaction.
+into the product's OpenAPI document.
+
+Call `withdraw_and_erase_consents` in the product's erasure transaction, before the erasure itself is recorded.
+It writes a withdrawal with the date of the consent to the audit log for each active consent, and then deletes
+the records. The log can so prove the consent after the account is gone. `erase_consents` only deletes, for a
+product without an audit log.
 
 Code that processes personal data checks the consent in its own transaction. `consent_permits` takes the
 connection, the policy, the purpose and every account name of one person, and the latest decision among
@@ -336,6 +342,107 @@ commits after the check does not stop the transaction that already passed it.
 The routes and the middleware record decisions at the system time. To run them on another clock, such as
 `baukit_test::SimClock` in a test, build the service with `ConsentService::with_clock` and mount
 `consent_routes_with_clock` and `record_global_privacy_control_with_clock`.
+
+## Activity
+
+`GET /me/activity` shows a signed-in user what happened in the own account: own changes, changes of an API token
+or a connected agent, and what support did. It reads the feed that `baukit-audit` writes with its feature
+`activity`. The feature `activity` of this crate is on by default.
+
+```rust
+use std::sync::Arc;
+
+use axum::{Router, extract::FromRef, http::Method};
+use baukit_audit::{ActivityError, PostgresActivityLog};
+use baukit_auth::{HasAuthState, access::{Access, Route}, client_grant::GrantOwner};
+use baukit_data_subject::activity::{
+    ActivityLabels, ActivityService, LabelSet, PostgresCredentialLabels, WantedLabels, activity_routes,
+};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+const ROUTES: &[Route] = &[(Method::GET, "/me/activity", Access::SessionOnly)];
+
+#[derive(Clone)]
+struct NoteTitles(PgPool);
+
+impl ActivityLabels for NoteTitles {
+    async fn labels(&self, owner: Uuid, wanted: &WantedLabels) -> Result<LabelSet, ActivityError> {
+        let ids: Vec<Uuid> = wanted.targets("note").collect();
+        let titles: Vec<(Uuid, String)> =
+            sqlx::query_as("SELECT id, title FROM notes WHERE owner_id = $1 AND id = ANY($2)")
+                .bind(owner)
+                .bind(ids)
+                .fetch_all(&self.0)
+                .await?;
+        let mut labels = LabelSet::default();
+        for (id, title) in titles {
+            labels.name_target("note", id, title);
+        }
+        Ok(labels)
+    }
+}
+
+type Labels = (PostgresCredentialLabels, NoteTitles);
+type Activity<O> = ActivityService<PostgresActivityLog, Labels, O>;
+
+fn service<O: GrantOwner>(pool: PgPool, accounts: Arc<O>) -> Activity<O> {
+    let labels = (PostgresCredentialLabels::new(pool.clone()), NoteTitles(pool.clone()));
+    ActivityService::new(PostgresActivityLog::new(pool), labels, accounts)
+}
+
+fn routes<St, O>() -> Router<St>
+where
+    St: HasAuthState + Clone + Send + Sync + 'static,
+    O: GrantOwner,
+    Activity<O>: FromRef<St>,
+{
+    activity_routes::<St, PostgresActivityLog, Labels, O>()
+}
+```
+
+Mount the route inside the authentication and rate-limit layers, add the line of `ROUTES` to the access table and
+merge `ActivityOpenApi` into the OpenAPI document. The handler itself answers 403 to an API token and an agent too.
+Do not offer the feed as an MCP tool, because it is a profile of behaviour.
+
+`GrantOwner` maps the principal to the account id. Pass the implementation that `GrantCheck` uses. Its id must be the
+`owner_id` in `api_tokens` and `client_grants` and the id in `FeedOwner::Account`. The request never names an owner.
+
+| Parameter | Meaning |
+|---|---|
+| `from`, `to` | required, RFC 3339, `to` is excluded, at most 92 days apart |
+| `action` | an action code, repeated for more than one, at most 32 |
+| `via` | only `session`: what the user did in the own session, without a token or an agent. Not together with `viaId` |
+| `viaId`, `targetId` | the id of a token or client grant, and the id of an object |
+| `limit`, `cursor` | 1 to 200 entries, 50 by default, and `nextCursor` of the page before |
+
+A cursor belongs to one user, one period and one set of filters, so a client keeps `from` and `to` while it pages.
+A period that begins before the oldest entry returns the entries there are.
+
+```json
+{
+  "items": [
+    {
+      "id": "019b3f0e-6a10-7c55-9c5b-0d6b0a3b7c11",
+      "occurredAt": "2026-12-20T18:04:11Z",
+      "action": "note.deleted",
+      "outcome": "succeeded",
+      "actor": {"kind": "self"},
+      "via": {"kind": "api_token", "id": "0192f0c4-7d1e-7a55-9c5b-0d6b0a3b7c11", "label": "laptop", "active": true},
+      "target": {"kind": "note"},
+      "count": 3
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+A field without a value is left out, except `nextCursor`. `actor.kind` is `self`, `member`, `former_member`,
+`support` or `system`. Only an entry of the caller has a `via`, so the credential of another person never shows. The
+answer has no id of a member or of support staff.
+
+A bad parameter gives `400 validation_failed` with the parameter in `details`. A missing, unknown or unreadable one
+is under `query`. A feed or a name that cannot be read gives `503 unavailable`.
 
 ## Metrics
 

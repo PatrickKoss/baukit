@@ -58,7 +58,7 @@ export class WorkOsWebClient extends VendorClient {
         this.local.follow(user.id);
       },
       onRefreshFailure: () => {
-        this.local.expire('refresh_rejected');
+        this.local.refuse();
       },
     });
     this.local.followOtherTabs();
@@ -147,7 +147,7 @@ export class WorkOsWebClient extends VendorClient {
     } catch (cause) {
       if (this.local.user !== user) return undefined;
       if (!isRefusal(cause)) throw refreshFailed();
-      this.local.expire('refresh_rejected');
+      this.local.refuse();
       return undefined;
     }
   }

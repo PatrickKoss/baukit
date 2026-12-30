@@ -159,7 +159,10 @@ The runner logs WARN `job failed` when a job fails for good, and INFO
 `retry_in_ms`. Use a code such as `provider_unavailable` as the message of a
 `JobError`: `error_code` is the message when it is lower-case snake case of at
 most 48 characters, and `unclassified` otherwise. The text of an unclassified
-error is only in `last_error`, because it can hold personal data. A job whose
+error is only in `last_error`, because it can hold personal data. The cause
+behind a code is in no line of the runner. Log it where the code replaces it,
+with `JobError::retryable("provider_unavailable").log_cause(&error)`: one WARN
+line without the values of a database row or of the payload. A job whose
 last lease expired gets the same WARN from the next claim, with `lease_expired`.
 [The jobs guide](https://github.com/PatrickKoss/baukit/blob/main/docs/guide/jobs.md#write-the-handler)
 lists the runner's own codes.
@@ -567,8 +570,8 @@ counts a lease expiry. `job_timeout`
 no longer has to be shorter than the lease.
 
 On shutdown the runner stops claiming and cancels every attempt's
-`JobCancellation`. It waits for attempts until `release_reserve` (default 5 s)
-before the `ShutdownToken` deadline. Then it drops the handlers still running
+`JobCancellation`. It waits for attempts until `release_reserve` (default 5 s, at most
+half of the drain timeout) before the `ShutdownToken` deadline. Then it drops the handlers still running
 and calls `JobStore::release(.., ReleaseReason::Shutdown, ..)` for each, so another
 worker claims them at once with the same attempt count. An attempt that ends in
 a retryable error after shutdown began is released the same way, so a job on

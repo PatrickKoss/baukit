@@ -9,6 +9,8 @@ use crate::postgres::PostgresTestError;
 
 mod owner;
 mod template;
+#[cfg(feature = "trace-validation")]
+mod trace_events;
 
 pub use owner::PostgresMigrationOwner;
 pub use template::PostgresDatabaseName;
@@ -258,6 +260,10 @@ impl PostgresTestDatabases {
             .await?
             .run(&mut migrator)
             .await?;
+        #[cfg(feature = "trace-validation")]
+        if let Some(role) = &self.app_role {
+            trace_events::create(&mut migrator, role).await?;
+        }
         close(migrator).await;
         Ok(())
     }

@@ -4,6 +4,8 @@ All notable changes to `baukit-config` are documented here.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
 ## [0.52.0] - 2026-12-25
 
 - Breaking: `ConfigLoader::allow_outside_local` for `database.url`, `database.listen_url` or

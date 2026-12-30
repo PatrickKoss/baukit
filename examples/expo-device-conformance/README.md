@@ -5,8 +5,8 @@ This Expo SDK 57 app combines the SQLite contract suite, Hermes vector suite, an
 emulator or Simulator session. On Android the same build also shows the keyboard probe screens.
 
 - **Real Expo SQLite conformance (`@baukit/data-contracts-expo-sqlite`).** Mirrors every case
-  registered by `@baukit/data-contracts/vitest` (key/value, record CRUD, transactions, per-file
-  operation queues, `ExpoSqliteConnection` savepoints and foreign keys, storage redaction and
+  registered by `@baukit/data-contracts/vitest` (key/value, record CRUD, record batches and prefixes, transactions, per-file
+  operation queues, `ExpoSqliteConnection` savepoints and foreign keys, rows that a constraint refuses, storage redaction and
   schema metadata, account-identity partition isolation with `expo-crypto` SHA-256, differential
   checks, and database reopening).
 - **Shared Hermes vectors (`@baukit/localization-core/vectors`, `@baukit/notifications-core/vectors`).**
@@ -34,6 +34,11 @@ The Android run boots one ephemeral emulator, builds and installs one debug APK,
 grants `POST_NOTIFICATIONS` for the first launch (Hermes vectors + SQLite + notifications granted),
 and revokes it with `user-fixed` for the second launch (Hermes vectors + notifications denied).
 Then it runs the keyboard probe. Diagnostics are kept in `artifacts/`. Set `METRO_PORT` to move Metro off 8081.
+
+`EXPO_PUBLIC_BAUKIT_SQLITE_BENCH=1 make expo-device-conformance` also times first loads, `applyPulledRows` and
+full resync swaps with 5,000 and 38,000 rows, each once in a new database without encryption. The
+`BAUKIT_SQLITE_BENCH` lines are in `artifacts/result-granted.txt`. The app is a debug build, so compare the
+lines with each other and not with a release build. The bench shares the 240 seconds of the first launch.
 
 On a Mac with Xcode 26.6 or newer, CocoaPods, stock `/bin/bash`, and the pinned Maestro installed by
 `templates/mobile/mobile/scripts/qa/install-maestro.sh`:

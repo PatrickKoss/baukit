@@ -38,6 +38,9 @@ pub(super) struct LinkRow {
     pub(super) updated_at: SqlTimestamp,
     pub(super) revoked_at: Option<SqlTimestamp>,
 }
+fn unreadable<E>(column: &'static str, link: Uuid) -> impl FnOnce(E) -> SuiteStoreError {
+    move |_| invalid(format_args!("column {column} of suite link {link}"))
+}
 impl TryFrom<LinkRow> for SuiteLink {
     type Error = SuiteStoreError;
     fn try_from(r: LinkRow) -> Result<Self, Self::Error> {
@@ -45,12 +48,12 @@ impl TryFrom<LinkRow> for SuiteLink {
             id: r.id,
             user_id: r.user_id,
             peer_app: r.peer_app,
-            role: r.role.parse().map_err(invalid)?,
+            role: r.role.parse().map_err(unreadable("role", r.id))?,
             remote_link_id: r.remote_link_id,
             remote_subject: r.remote_subject,
             remote_display_name: r.remote_display_name,
             suite_subject: r.suite_subject,
-            status: r.status.parse().map_err(invalid)?,
+            status: r.status.parse().map_err(unreadable("status", r.id))?,
             secret: EncryptedPayload {
                 ciphertext: r.secret_ciphertext,
                 nonce: r.secret_nonce,
@@ -61,11 +64,23 @@ impl TryFrom<LinkRow> for SuiteLink {
             sends: r.sends,
             receives: r.receives,
             share_xp: r.share_xp,
-            reward_mode: r.reward_mode.parse().map_err(invalid)?,
-            delivery_health: r.delivery_health.parse().map_err(invalid)?,
-            consecutive_failures: r.consecutive_failures.try_into().map_err(invalid)?,
+            reward_mode: r
+                .reward_mode
+                .parse()
+                .map_err(unreadable("reward_mode", r.id))?,
+            delivery_health: r
+                .delivery_health
+                .parse()
+                .map_err(unreadable("delivery_health", r.id))?,
+            consecutive_failures: r
+                .consecutive_failures
+                .try_into()
+                .map_err(unreadable("consecutive_failures", r.id))?,
             next_probe_at: r.next_probe_at.map(SqlTimestamp::to_jiff),
-            failed_probes: r.failed_probes.try_into().map_err(invalid)?,
+            failed_probes: r
+                .failed_probes
+                .try_into()
+                .map_err(unreadable("failed_probes", r.id))?,
             last_delivery_at: r.last_delivery_at.map(SqlTimestamp::to_jiff),
             last_failure_at: r.last_failure_at.map(SqlTimestamp::to_jiff),
             last_failure_code: r.last_failure_code,
@@ -75,6 +90,22 @@ impl TryFrom<LinkRow> for SuiteLink {
             revoked_at: r.revoked_at.map(SqlTimestamp::to_jiff),
         })
     }
+}
+pub(super) fn readable_links(rows: Vec<LinkRow>) -> Vec<SuiteLink> {
+    let mut links = Vec::with_capacity(rows.len());
+    for row in rows {
+        let link_id = row.id;
+        match SuiteLink::try_from(row) {
+            Ok(link) => links.push(link),
+            Err(error) => tracing::warn!(
+                %link_id,
+                code = "internal_error",
+                error = error.cause_without_values(),
+                "Skipping corrupt suite erasure revoke"
+            ),
+        }
+    }
+    links
 }
 #[derive(FromRow)]
 pub(super) struct RequestRow {
@@ -206,4 +237,61 @@ pub(super) struct DeliveryRow {
     pub(super) last_error: Option<String>,
     pub(super) created_at: jiff_sqlx::Timestamp,
     pub(super) updated_at: jiff_sqlx::Timestamp,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VALUE: &str = "a private note";
+
+    fn row(role: &str) -> LinkRow {
+        let now = jiff::Timestamp::UNIX_EPOCH;
+        LinkRow {
+            id: Uuid::now_v7(),
+            user_id: Uuid::now_v7(),
+            peer_app: "beta".to_owned(),
+            role: role.to_owned(),
+            remote_link_id: Uuid::now_v7(),
+            remote_subject: "peer-subject".to_owned(),
+            remote_display_name: None,
+            suite_subject: None,
+            status: "active".to_owned(),
+            secret_ciphertext: Vec::new(),
+            secret_nonce: Vec::new(),
+            secret_ring: "suite".to_owned(),
+            secret_key_version: 1,
+            secret_record_id: Uuid::now_v7(),
+            sends: Vec::new(),
+            receives: Vec::new(),
+            share_xp: false,
+            reward_mode: "native".to_owned(),
+            delivery_health: "healthy".to_owned(),
+            consecutive_failures: 0,
+            next_probe_at: None,
+            failed_probes: 0,
+            last_delivery_at: None,
+            last_failure_at: None,
+            last_failure_code: None,
+            last_received_at: None,
+            created_at: now.into(),
+            updated_at: now.into(),
+            revoked_at: None,
+        }
+    }
+
+    #[test]
+    fn a_corrupt_link_is_skipped_and_logged_without_its_stored_text() {
+        let corrupt = row(VALUE);
+        let id = corrupt.id.to_string();
+        let capture = baukit_test::TraceCapture::install();
+        let links = readable_links(vec![corrupt, row("initiator")]);
+        assert_eq!(links.len(), 1);
+        let lines = capture.log_lines();
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        let line = lines[0].to_string();
+        assert!(line.contains(&id), "{line}");
+        assert!(line.contains("invalid suite persistence data"), "{line}");
+        assert!(!line.contains(VALUE), "{line}");
+    }
 }

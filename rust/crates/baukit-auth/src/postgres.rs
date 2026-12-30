@@ -1,17 +1,20 @@
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use std::{collections::BTreeSet, io, num::NonZeroU32, time::Duration};
 
+use baukit_audit::{AuditAction, NoAuditEvents, TransactionalAuditEvents};
 use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{
-    PgConnection, PgExecutor, PgPool, Postgres, Row as _, pool::PoolConnection, postgres::PgRow,
+    PgConnection, PgExecutor, PgPool, Postgres, Row as _, Transaction, pool::PoolConnection,
+    postgres::PgRow,
 };
 use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::{
-    ApiToken, ApiTokenPolicyRejection, ApiTokenRecord, ApiTokenStore, ApiTokenStoreError,
-    PreparedApiToken, StoredApiToken,
+    ApiToken, ApiTokenAuditAccount, ApiTokenPolicyRejection, ApiTokenRecord, ApiTokenStore,
+    ApiTokenStoreError, MAX_LISTED_API_TOKENS, OwnerIdIsSubject, PreparedApiToken, StoredApiToken,
+    api_token::permission_codes, store_audit::StoreAudit,
 };
 
 macro_rules! token_columns {
@@ -33,10 +36,16 @@ const OWNER_LOCK_NAMESPACE: &str = "baukit_auth.api_tokens:";
 ///
 /// Grants are written in the same `INSERT` as the digest, so a token and its
 /// grants commit together or not at all. `touch_last_used` only moves
-/// `last_used_at` forward, so concurrent requests keep the latest use.
+/// `last_used_at` forward. It skips a row that another transaction holds, so a
+/// request never waits for the write of another request with the same token. Of
+/// several requests at the same moment, the stored use can be an earlier one.
+///
+/// `A` records each created and revoked token in the transaction of the change, naming the account `K`
+/// resolves; see [`Self::with_audit_events`].
 #[derive(Clone, Debug)]
-pub struct PostgresApiTokenStore {
+pub struct PostgresApiTokenStore<A = NoAuditEvents, K = OwnerIdIsSubject> {
     pool: PgPool,
+    audit: StoreAudit<A, K>,
     active_limit: Option<ActiveTokenLimit>,
 }
 
@@ -52,7 +61,34 @@ impl PostgresApiTokenStore {
     pub const fn new(pool: PgPool) -> Self {
         Self {
             pool,
+            audit: StoreAudit::NONE,
             active_limit: None,
+        }
+    }
+}
+
+impl<A, K> PostgresApiTokenStore<A, K> {
+    /// Records each created and revoked token through `audit`. A failed audit write rolls the change
+    /// back. Give the audit events to the store or to
+    /// [`ApiTokenService::with_audit_events`](crate::ApiTokenService::with_audit_events), not to both,
+    /// or each change gets two entries.
+    #[must_use]
+    pub fn with_audit_events<B>(self, audit: B) -> PostgresApiTokenStore<B, K> {
+        PostgresApiTokenStore {
+            pool: self.pool,
+            audit: self.audit.with_events(audit),
+            active_limit: self.active_limit,
+        }
+    }
+
+    /// Names the entries by the subject `account` resolves. Set it when owner ids are internal user
+    /// ids, so that an erasure unlinks the entries.
+    #[must_use]
+    pub fn with_audit_account<J>(self, account: J) -> PostgresApiTokenStore<A, J> {
+        PostgresApiTokenStore {
+            pool: self.pool,
+            audit: self.audit.with_account(account),
+            active_limit: self.active_limit,
         }
     }
 
@@ -72,36 +108,46 @@ impl PostgresApiTokenStore {
         self.active_limit = Some(ActiveTokenLimit { maximum, rejection });
         self
     }
+}
 
+impl<A: TransactionalAuditEvents, K: ApiTokenAuditAccount> PostgresApiTokenStore<A, K> {
     async fn create_token(
         &self,
         prepared: PreparedApiToken,
     ) -> Result<ApiToken, ApiTokenStoreError> {
         let record = prepared.record();
-        let Some(limit) = &self.active_limit else {
-            return insert_api_token(&self.pool, &prepared)
-                .await
-                .map_err(ApiTokenStoreError::internal);
-        };
-        let mut transaction = self
-            .pool
-            .begin()
-            .await
-            .map_err(ApiTokenStoreError::internal)?;
-        let active = lock_and_count_active(&mut transaction, record.owner_id, record.created_at)
-            .await
-            .map_err(ApiTokenStoreError::internal)?;
-        if active >= i64::from(limit.maximum.get()) {
-            return Err(ApiTokenStoreError::PolicyRejected(limit.rejection.clone()));
+        let account = self.audit.account_of(record.owner_id).await?;
+        let mut transaction = self.begin().await?;
+        if let Some(limit) = &self.active_limit {
+            let active =
+                lock_and_count_active(&mut transaction, record.owner_id, record.created_at)
+                    .await
+                    .map_err(ApiTokenStoreError::internal)?;
+            if active >= i64::from(limit.maximum.get()) {
+                return Err(ApiTokenStoreError::PolicyRejected(limit.rejection.clone()));
+            }
         }
         let token = insert_api_token(&mut *transaction, &prepared)
             .await
             .map_err(ApiTokenStoreError::internal)?;
-        transaction
-            .commit()
+        let permissions = permission_codes(&token.grants).map_err(ApiTokenStoreError::internal)?;
+        let created = AuditAction::ApiTokenCreated {
+            account: &account,
+            token_id: token.id,
+            permissions: &permissions,
+        };
+        self.audit
+            .commit_recorded(transaction, created, token.created_at)
             .await
             .map_err(ApiTokenStoreError::internal)?;
         Ok(token)
+    }
+
+    async fn begin(&self) -> Result<Transaction<'static, Postgres>, ApiTokenStoreError> {
+        self.audit
+            .begin(&self.pool)
+            .await
+            .map_err(ApiTokenStoreError::internal)
     }
 
     async fn find_token(
@@ -124,8 +170,12 @@ impl PostgresApiTokenStore {
 
     async fn touch(&self, token_id: Uuid, used_at: Timestamp) -> Result<(), ApiTokenStoreError> {
         sqlx::query(
-            "UPDATE api_tokens SET last_used_at = $2
-             WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < $2)",
+            "WITH free AS MATERIALIZED (
+                 SELECT id FROM api_tokens
+                 WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < $2)
+                 FOR NO KEY UPDATE SKIP LOCKED
+             )
+             UPDATE api_tokens SET last_used_at = $2 WHERE id IN (SELECT id FROM free)",
         )
         .bind(token_id)
         .bind(used_at.to_sqlx())
@@ -141,6 +191,8 @@ impl PostgresApiTokenStore {
         token_id: Uuid,
         revoked_at: Timestamp,
     ) -> Result<bool, ApiTokenStoreError> {
+        let account = self.audit.account_of(owner_id).await?;
+        let mut transaction = self.begin().await?;
         let revoked = sqlx::query(
             "UPDATE api_tokens SET revoked_at = $3
              WHERE owner_id = $1 AND id = $2 AND revoked_at IS NULL",
@@ -148,20 +200,41 @@ impl PostgresApiTokenStore {
         .bind(owner_id)
         .bind(token_id)
         .bind(revoked_at.to_sqlx())
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await
         .map_err(ApiTokenStoreError::internal)?
         .rows_affected();
-        Ok(revoked == 1)
+        if revoked == 0 {
+            return Ok(false);
+        }
+        let revoked = AuditAction::ApiTokenRevoked {
+            account: &account,
+            token_id,
+        };
+        self.audit
+            .commit_recorded(transaction, revoked, revoked_at)
+            .await
+            .map_err(ApiTokenStoreError::internal)?;
+        Ok(true)
     }
 
-    async fn list_tokens(&self, owner_id: Uuid) -> Result<Vec<ApiToken>, ApiTokenStoreError> {
+    async fn list_tokens(
+        &self,
+        owner_id: Uuid,
+        now: Timestamp,
+    ) -> Result<Vec<ApiToken>, ApiTokenStoreError> {
+        let limit = i64::try_from(MAX_LISTED_API_TOKENS).map_err(ApiTokenStoreError::internal)?;
         let rows = sqlx::query(concat!(
             "SELECT ",
             token_columns!(),
-            " FROM api_tokens WHERE owner_id = $1 ORDER BY created_at DESC, id DESC"
+            " FROM api_tokens WHERE owner_id = $1
+             ORDER BY (revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)) DESC,
+                      created_at DESC, id DESC
+             LIMIT $3"
         ))
         .bind(owner_id)
+        .bind(now.to_sqlx())
+        .bind(limit)
         .fetch_all(&self.pool)
         .await
         .map_err(ApiTokenStoreError::internal)?;
@@ -172,7 +245,11 @@ impl PostgresApiTokenStore {
     }
 }
 
-impl ApiTokenStore for PostgresApiTokenStore {
+impl<A, K> ApiTokenStore for PostgresApiTokenStore<A, K>
+where
+    A: TransactionalAuditEvents + 'static,
+    K: ApiTokenAuditAccount + 'static,
+{
     async fn create(&self, record: ApiTokenRecord) -> Result<ApiToken, ApiTokenStoreError> {
         let prepared =
             PreparedApiToken::from_record(record).map_err(ApiTokenStoreError::internal)?;
@@ -206,8 +283,9 @@ impl ApiTokenStore for PostgresApiTokenStore {
     fn list_for_owner(
         &self,
         owner_id: Uuid,
+        now: Timestamp,
     ) -> impl Future<Output = Result<Vec<ApiToken>, ApiTokenStoreError>> + Send {
-        self.list_tokens(owner_id)
+        self.list_tokens(owner_id, now)
     }
 }
 
@@ -216,6 +294,12 @@ impl ApiTokenStore for PostgresApiTokenStore {
 /// Products whose owner foreign key uses `ON DELETE CASCADE` get this for free.
 /// Call it inside the product's erasure transaction when the owner row is kept
 /// or no foreign key exists.
+///
+/// Lock in the order of a write that calls [`Caller::recheck`](crate::access::Caller::recheck), or the
+/// two can deadlock: first the product's own rows, then the grants and tokens, then the owner row, and the
+/// audit entries last. Do not lock an owner row first that these rows reference: a new grant holds its
+/// row and then waits for the owner. A cascade from the owner row does not keep that order, so delete
+/// the product's rows before the owner.
 ///
 /// # Errors
 ///
@@ -363,7 +447,7 @@ where
     .bind(&record.display_prefix)
     .bind(record.grants.iter().map(String::as_str).collect::<Vec<_>>())
     .bind(record.created_at.to_sqlx())
-    .bind(record.expires_at.map(ToSqlx::to_sqlx))
+    .bind(record.expires_at.to_sqlx())
     .fetch_one(executor)
     .await?;
     api_token(&row)

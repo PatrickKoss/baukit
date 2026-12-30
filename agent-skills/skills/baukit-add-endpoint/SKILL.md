@@ -62,7 +62,11 @@ describe it:
    operation of the document. Give them what the route needs: `.path_value(...)` for a new path parameter and
    `.body(...)` for a new request body. Use `.exclude(...)` only for a parameter that is not an owned id, and
    name the test that covers the route instead.
-4. Merge the route inside the rate limiter. `baukit check security` fails on a `.merge(...)` past it.
+4. Give the route a rule in `ROUTES` of `backend/crates/<product>-api/src/access.rs`: `Granted` with a
+   permission named `<resource>:<action>`, `SessionOnly` for what an agent must never do, such as account and
+   consent changes, or `Public` when the handler checks its caller itself. Without a rule the API does not start,
+   or answers 403 for a route outside the OpenAPI document. Review the change of `backend/permissions.json`.
+5. Merge the route inside the rate limiter. `baukit check security` fails on a `.merge(...)` past it.
 
 ## Prove ingress parity and replay behavior
 
@@ -147,7 +151,7 @@ From the product root, format, export the schema, run the drift test, and regene
 
 ```sh
 cargo fmt --manifest-path backend/Cargo.toml --all
-(cd backend && cargo run --bin openapi -- openapi.json)
+(cd backend && cargo run --bin openapi -- openapi.json) # also writes permissions.json with sign-in
 (cd backend && cargo test --test integration openapi_drift)
 baukit generate openapi-client
 cargo test --manifest-path backend/Cargo.toml

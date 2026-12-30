@@ -1,6 +1,7 @@
 //! The integration tests of this crate, linked into one program.
 
-mod adapter_vs_fake;
+{% if context.auth_enabled %}mod activity;
+{% endif %}mod adapter_vs_fake;
 {% if not context.auth_enabled %}mod api_process;
 {% endif %}mod app_role;
 {% if context.auth_enabled %}mod auth_conformance;
@@ -9,6 +10,7 @@ mod browser_session_erasure;
 mod config_loader;
 mod conformance;
 {% if context.auth_enabled %}mod consent_conformance;
+mod credentials;
 mod data_keys;
 {% endif %}mod database_credentials;
 {% if context.platform and context.auth_enabled %}mod hub_erasure;
@@ -16,7 +18,8 @@ mod data_keys;
 mod identity_readiness;
 mod local_realm;
 {% endif %}mod log_level_mount;
-mod openapi_drift;
+{% if context.mcp %}mod mcp_account_scope;
+{% endif %}mod openapi_drift;
 {% if context.platform and context.auth_enabled %}mod organization_membership;
 {% endif %}{% if context.platform %}mod platform_integration;
 {% endif %}mod postgres_integration;

@@ -44,7 +44,8 @@ After a change that is not an erasure, use
 `EntitlementCache::require_revision(subject, product_id, revision)`. It keeps an
 expired row at that revision, so an older answer that arrives late is not stored.
 Keep receipts for at least 30 days, then prune with
-`PostgresPlatformInbox::purge_received_before(cutoff, batch)`. The purge locks the rows it
+`PostgresPlatformInbox::purge_received_before(cutoff, batch)`. A call ends after 5 minutes, also when
+the database never answers, and the next call deletes what is left. The purge locks the rows it
 deletes, and PostgreSQL asks for the UPDATE right for that. A runtime role without it needs
 `GRANT UPDATE (received_at) ON platform_inbound_receipts`. The cache reads the system column `xmin`
 of `platform_entitlement_cache`, which needs `SELECT` on the whole table, so do not grant that
@@ -86,9 +87,9 @@ Use `runtime` with a product-owned `SuitePeerClient` to omit the supplied delive
 
 ```toml
 # Domain and ports crates:
-baukit-suite = { version = "0.52", default-features = false }
+baukit-suite = { version = "0.53", default-features = false }
 # Product adapter crate:
-baukit-suite = { version = "0.52", features = ["http", "jobs", "delivery"] }
+baukit-suite = { version = "0.53", features = ["http", "jobs", "delivery"] }
 ```
 
 ## Product composition

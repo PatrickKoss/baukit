@@ -1,4 +1,4 @@
-.PHONY: toolchain fmt lint test check ci platform-validate policies policies-test platform-e2e platform-e2e-nodes observe-forward platform-up platform-down platform-nuke platform-recreate platform-status ts-install ts-build ts-fmt ts-lint ts-test ts-browser-deps ts-browser-test ts-check cli-fmt cli-lint cli-test cli-check cli-ci scripts-test example-lockfiles-check examples-test mcp-fixture-gate affected-fixture-gate ci-gate generated-fixture-gate platform-fixture-gate install-skills android-sdk-setup native-android-gate expo-device-conformance expo-device-conformance-prepare media-grants-test media-grants-njs-test load-smoke sbom
+.PHONY: toolchain fmt lint test check ci platform-validate policies policies-test platform-e2e platform-e2e-nodes observe-forward platform-up platform-down platform-nuke platform-recreate platform-status ts-install ts-build ts-fmt ts-lint ts-test ts-browser-deps ts-browser-test ts-check cli-fmt cli-lint cli-test cli-check cli-ci scripts-test example-lockfiles-check examples-test mcp-fixture-gate affected-fixture-gate ci-gate generated-fixture-gate platform-fixture-gate install-skills android-sdk-setup native-android-gate apk-bundle-gate expo-device-conformance expo-device-conformance-prepare media-grants-test media-grants-njs-test load-smoke sbom
 
 RUST_MANIFEST := rust/Cargo.toml
 TS_DIR := typescript
@@ -36,6 +36,7 @@ media-grants-test:
 	node --test $(MEDIA_GRANTS_NJS)/media-grant.test.mjs
 
 media-grants-njs-test:
+	docker image inspect $(NJS_IMAGE) >/dev/null 2>&1 || bash scripts/docker-retry.sh docker pull --quiet $(NJS_IMAGE)
 	for engine in njs QuickJS; do \
 		docker run --rm -v "$(CURDIR):/repo:ro" $(NJS_IMAGE) njs -n $$engine -m -p /repo/$(MEDIA_GRANTS_NJS) /repo/$(MEDIA_GRANTS_NJS)/run-njs-vectors.js /repo/fixtures/media-grants/vectors-v1.json || exit 1; \
 	done
@@ -93,7 +94,7 @@ example-lockfiles-check:
 examples-test:
 	cargo test --locked --manifest-path examples/minimal-api/Cargo.toml
 
-# backend, web, mobile, mobile-pwa, mobile-pwa-auth, combined, mcp, auth, clerk, workos, platform-standalone, platform
+# backend, web, mobile, mobile-pwa, mobile-pwa-auth, mobile-pwa-clerk, mobile-pwa-workos, combined, mcp, auth, clerk, workos, platform-standalone, platform
 # Override with FIXTURE_FLAVORS="backend platform" for a targeted check.
 generated-fixture-gate:
 	./scripts/generated-fixture-gate.sh $(FIXTURE_FLAVORS)
@@ -145,6 +146,20 @@ native-android-gate: android-sdk-setup
 		BAUKIT_QA_SKIP_BUILD=1 BAUKIT_QA_ANDROID_AVD=baukit-native-qa BAUKIT_QA_ANDROID_PORT=$(NATIVE_EMULATOR_PORT) BAUKIT_QA_ANDROID_EMULATORS=$(NATIVE_EMULATORS) BAUKIT_QA_HEADLESS=1 \
 		make --no-print-directory -C "$$fixture_parent/fixture/mobile" qa-android-setup e2e-android
 
+apk-bundle-gate: android-sdk-setup
+	@set -e; \
+	rm -rf "$(CURDIR)/.generated-fixture/apk-bundle"; \
+	mkdir -p "$(CURDIR)/.generated-fixture/apk-bundle"; \
+	if [ "$${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]; then \
+		corepack pnpm@12.30.1 --dir $(TS_DIR) install --frozen-lockfile --ignore-scripts; \
+		./scripts/build-fixture-ts-packages.sh; \
+	fi; \
+	cargo build --manifest-path $(CLI_MANIFEST) --bin baukit; \
+	cli/target/debug/baukit new fixture --mobile --dir .generated-fixture/apk-bundle --baukit-path rust; \
+	corepack pnpm@12.30.1 --dir .generated-fixture/apk-bundle/fixture/mobile install --frozen-lockfile; \
+	ANDROID_HOME="$${ANDROID_HOME:-$$HOME/Android/Sdk}" ANDROID_SDK_ROOT="$${ANDROID_SDK_ROOT:-$${ANDROID_HOME:-$$HOME/Android/Sdk}}" \
+		BAUKIT_ANDROID_ARCH=x86_64 python3 scripts/check-apk-bundle.py .generated-fixture/apk-bundle/fixture/mobile
+
 expo-device-conformance:
 	./examples/expo-device-conformance/scripts/run-android.sh
 
@@ -172,7 +187,7 @@ ts-browser-deps: ts-install
 
 ts-browser-test: ts-install
 	PLAYWRIGHT_BROWSERS_PATH="$(PLAYWRIGHT_BROWSERS_PATH)" corepack pnpm --dir $(TS_DIR) --filter @baukit/data-contracts-dexie exec playwright install chromium webkit
-	PLAYWRIGHT_BROWSERS_PATH="$(PLAYWRIGHT_BROWSERS_PATH)" scripts/ts-browser.sh data-contracts-dexie navigation csp
+	PLAYWRIGHT_BROWSERS_PATH="$(PLAYWRIGHT_BROWSERS_PATH)" scripts/ts-browser.sh data-contracts-dexie navigation csp pwa-web
 
 ts-check: ts-install
 	corepack pnpm --dir $(TS_DIR) run check

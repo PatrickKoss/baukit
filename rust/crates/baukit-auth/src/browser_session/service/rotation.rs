@@ -30,7 +30,7 @@ use crate::{
         store::{Backend, TimedRow},
     },
 };
-use baukit_resilience::startup::ErrorChain;
+use baukit_core::error_text::error_without_values;
 
 mod owned;
 mod retry;
@@ -388,7 +388,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         if let Err(error) = &outcome
             && may_store_later(error)
         {
-            tracing::warn!(error = %ErrorChain(error), "storing a rotated refresh token failed; retrying");
+            tracing::warn!(error = %error_without_values(error), "storing a rotated refresh token failed; retrying");
             self.trace.store_failed(&turn, head.family_id).await;
         }
         for attempt in 1..STORE_ATTEMPTS {
@@ -447,10 +447,10 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
                     return;
                 }
                 Err(error) if may_store_later(&error) => {
-                    tracing::debug!(family_id = %family, error = %ErrorChain(&error), "a rotated refresh token is still not stored");
+                    tracing::debug!(family_id = %family, error = %error_without_values(&error), "a rotated refresh token is still not stored");
                 }
                 Err(error) => {
-                    tracing::info!(family_id = %family, error = %ErrorChain(&error), "dropped a rotated refresh token");
+                    tracing::info!(family_id = %family, error = %error_without_values(&error), "dropped a rotated refresh token");
                     return;
                 }
             }
@@ -672,7 +672,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         if let Err(error) = released.await {
             tracing::warn!(
                 family_id = %head.family_id,
-                error = %ErrorChain(&error),
+                error = %error_without_values(&error),
                 "the database did not take the end of a reservation"
             );
             return false;
@@ -879,7 +879,7 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             ) => {
                 tracing::warn!(
                     family_id = %row.family_id,
-                    error = %ErrorChain(&error),
+                    error = %error_without_values(&error),
                     "the refreshed ID token cannot be verified yet; keeping the previous one"
                 );
                 Ok(None)

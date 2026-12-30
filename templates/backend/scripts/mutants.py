@@ -18,9 +18,10 @@ The next run goes on with a build that took longer. The command `build` finishes
 
 A run that tests no mutant is no pass. It tells the gate why with an `untested` count and exit 0.
 The second run in a row fails when the build finished no crate in its time, or when it was done and
-no mutant got a verdict. A mutant that does not compile is no verdict. A caught mutant whose failed
-tests had no time to run without it is not such a run: the next run with the same files starts with
-that check. The third run without the time for it fails.
+no mutant got a verdict. A mutant that does not compile is no verdict. A run that caught mutants and
+had no time to run their failed tests without them is not such a run. These mutants get no verdict
+and are tested again. The next run starts with a single mutant, which leaves the rest of the budget
+to that check. The third such run without a tested mutant in between fails.
 
 `diff` builds in a folder that all checkouts of the product on this host share, see
 scripts/mutants_build.py. While another run uses it, or without room on the disk, a budgeted `diff`
@@ -81,7 +82,8 @@ empty line, and removes its server when its stdin closes. The tests get those va
 A mutant stops its test run at the first failing test (`--max-fail=1:immediate` in
 backend/.cargo/mutants.toml), so cargo-mutants calls cargo through scripts/mutants_cargo.py, which
 removes the containers and networks the stopped tests left before and after each test run. It finds
-them by the `dev.baukit.test.manifest-dir` label that baukit-test puts on its containers.
+them by the `dev.baukit.test.manifest-dir` label that baukit-test puts on its containers. It also
+drops the databases they left on the shared PostgreSQL server.
 
 A failing test catches a mutant only when it passes without the mutant. After each cargo-mutants
 call the tests that failed run on the unmutated code, against the servers the mutants used, for at
@@ -114,7 +116,7 @@ import time
 import tomllib
 from collections import defaultdict
 from collections.abc import Callable, Collection, Container, Iterable, Iterator
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import IntEnum
 from pathlib import Path, PurePosixPath
@@ -124,16 +126,17 @@ from caught_mutants import (
     REPORT_ENVIRONMENT,
     UNMUTATED_LOG,
     Test,
+    caught_mutants,
     confirm_caught,
     drop_unproven,
     have_results,
     unproven_builds,
-    without_verdict,
 )
 from mutants_build import (
     TARGET,
     Build,
     DiskShort,
+    capped_lints,
     compiler_environment,
     compiler_identity,
     drop_stale_entries,
@@ -144,6 +147,7 @@ from mutants_build import (
 from mutants_cargo import (
     CARGO_VARIABLE,
     OUTCOMES_VARIABLE,
+    POSTGRES_VARIABLE,
     STARTED_VARIABLE,
     TREE_VARIABLE,
     saved_outcomes,
@@ -185,11 +189,8 @@ DEFAULT_TIMEOUT_MULTIPLIER = 5.0
 MINIMUM_TEST_TIMEOUT_SECONDS = 20
 RUNS_WITHOUT_A_MUTANT = 2
 RUNS_WITHOUT_A_CONFIRMATION = 3
-# The output of cargo-mutants with the caught mutants that the next run confirms, and their batch.
-UNCONFIRMED = "unconfirmed"
-UNCONFIRMED_BATCH = "batch.json"
-UNCONFIRMED_OUTCOMES = "unconfirmed.json"
-UNPROVEN_BUILDS = "unproven-builds.json"
+# The mutants that got no verdict from the check without them.
+UNPROVEN = "unproven.json"
 SETTINGS = "baukit.toml"
 BRANCH_PATCH = "branch.diff"
 BUILD_LOG = "build.log"
@@ -274,8 +275,9 @@ class Inputs:
     def read(cls, tools: str | None = None) -> Inputs:
         tools = tools or tool_versions()
         files = {
-            name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+            name: hashlib.sha256(content).hexdigest()
             for name in repository_files()
+            if (content := content_if_present(ROOT / name)) is not None
         }
         return cls(tools, files, hashlib.sha256(json.dumps([tools, files]).encode()).hexdigest())
 
@@ -496,17 +498,29 @@ def repository_files() -> list[str]:
     return sorted({name for name in listed if name and (ROOT / name).is_file()})
 
 
+def content_if_present(path: Path) -> bytes | None:
+    """The bytes of a listed file, or None when another gate step has removed it since."""
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
 def copy_repository(tree: Path) -> None:
     """Make `tree` hold the tracked and unignored files, writing only what changed."""
     wanted = set(repository_files())
     drop_stale_entries(ROOT, tree, wanted)
     for name in wanted:
         source, target = ROOT / name, tree / name
-        content = source.read_bytes()
+        content = content_if_present(source)
+        if content is None:
+            target.unlink(missing_ok=True)
+            continue
         if not target.is_file() or target.read_bytes() != content:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
-        shutil.copymode(source, target)
+        with contextlib.suppress(FileNotFoundError):
+            shutil.copymode(source, target)
     link_node_modules(ROOT, tree, wanted)
 
 
@@ -562,7 +576,7 @@ class SharedServers:
                     "mutants: the shared PostgreSQL server was not ready in time", file=sys.stderr
                 )
                 return None
-            variables[URL_VARIABLE] = address
+            variables |= {URL_VARIABLE: address, POSTGRES_VARIABLE: address}
         for fixture in self.fixtures:
             found = fixture.environment(deadline)
             if found is None:
@@ -676,7 +690,11 @@ class RunsWithoutMutant:
                 command,
                 terminate_group,
                 cwd=self.build.tree / WORKSPACE,
-                env={**self.environment, **INSTA_ENVIRONMENT},
+                env={
+                    **self.environment,
+                    **capped_lints(cargo_mutants_settings(), self.environment),
+                    **INSTA_ENVIRONMENT,
+                },
                 stdout=output,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
@@ -757,6 +775,7 @@ def cargo_mutants(
         "cargo-mutants",
         "mutants",
         "--in-place",
+        *jobserver_tasks(),
         *KANI_PROOFS_EXCLUDE,
         "--output",
         str(output),
@@ -779,6 +798,16 @@ def cargo_mutants(
     return status if without_mutants == 0 else without_mutants
 
 
+def jobserver_tasks() -> list[str]:
+    """Cargo's own job limit for the jobserver of cargo-mutants, which has a job per CPU by default.
+
+    Under a jobserver Cargo ignores CARGO_BUILD_JOBS and runs one job more than it has, see
+    https://github.com/rust-lang/cargo/blob/0.101.0/src/compiler/build_runner/mod.rs#L101-L117
+    """
+    jobs = os.environ.get("CARGO_BUILD_JOBS", "")
+    return ["--jobserver-tasks", str(int(jobs) - 1)] if jobs.isdecimal() and int(jobs) else []
+
+
 def test_environment(
     servers: SharedServers, build: Build, outcomes: Path, limits: Limits
 ) -> dict[str, str] | None:
@@ -788,36 +817,22 @@ def test_environment(
 
 
 def confirm(build: Build, output: Path, environment: dict[str, str], limits: Limits) -> int | None:
-    """Confirm the verdicts in `output`, and note there those that the time was too short for."""
+    """Confirm the verdicts in `output`, and note there the mutants that lose theirs."""
     outcomes = outcomes_path(output)
-    unproven, before = unproven_builds(outcomes), read_outcomes(output)
+    unproven = {
+        "uncompiled": list(unproven_builds(outcomes)),
+        "unconfirmed": list(caught_mutants(outcomes)),
+    }
     status = confirm_caught(
         outcomes,
         RunsWithoutMutant(build, environment, output / UNMUTATED_LOG, limits.unmutated).run,
         limits.seconds_left,
     )
     kept = {mutant["name"] for mutant in mutants_in(read_outcomes(output))}
-    if dropped := [name for name in unproven if name not in kept]:
-        write_json(output / UNPROVEN_BUILDS, dropped)
-    unconfirmed = without_verdict(outcomes, before)
-    if status is None and unconfirmed["outcomes"]:
-        write_json(output / UNCONFIRMED_OUTCOMES, unconfirmed)
+    dropped = {why: [name for name in names if name not in kept] for why, names in unproven.items()}
+    if any(dropped.values()):
+        write_json(output / UNPROVEN, dropped)
     return status
-
-
-def confirm_again(
-    servers: SharedServers, build: Build, stored: Path, output: Path, limits: Limits
-) -> int | None:
-    """Confirm the caught mutants in `stored`, a copy of an earlier `output`."""
-    shutil.rmtree(output, ignore_errors=True)
-    environment = test_environment(servers, build, outcomes_path(output), limits)
-    if environment is None:
-        return None
-    shutil.copytree(stored, output)
-    try:
-        return confirm(build, output, environment, limits)
-    finally:
-        remove_leftover_containers(build.tree, servers.started)
 
 
 def outcomes_path(output: Path) -> Path:
@@ -901,8 +916,10 @@ def pending_mutants(order: list[Candidate], progress: Progress, inputs: Inputs) 
     return sorted(pending, key=place)
 
 
-def next_batch(pending: list[Candidate], tested: Container[str]) -> list[Candidate]:
-    """The leading mutants of one rank and package that all are in `tested` or all are not.
+def next_batch(
+    pending: list[Candidate], tested: Container[str], most: int = BATCH_MUTANTS
+) -> list[Candidate]:
+    """The leading mutants, `most` or fewer, of one rank and package, all in `tested` or none.
 
     cargo-mutants tests a batch in the order of the source files, so only the batches keep an order.
     """
@@ -912,7 +929,7 @@ def next_batch(pending: list[Candidate], tested: Container[str]) -> list[Candida
 
     first = group(pending[0])
     batch = []
-    for candidate in pending[:BATCH_MUTANTS]:
+    for candidate in pending[:most]:
         if group(candidate) != first:
             break
         batch.append(candidate)
@@ -1012,7 +1029,8 @@ class BudgetedRun:
     def run(self) -> None:
         output = self.output
         while self.pending and not self.failed and self.in_time():
-            batch = next_batch(self.pending, self.progress.verdicts)
+            most = 1 if self.build.unconfirmed_runs else BATCH_MUTANTS
+            batch = next_batch(self.pending, self.progress.verdicts, most)
             patterns = [part for item in batch for part in ("--re", name_pattern(item.name))]
             patch = self.state / "batch.diff"
             patch.write_text(selection_patch(batch, ROOT / WORKSPACE))
@@ -1030,10 +1048,8 @@ class BudgetedRun:
                 self.recover()
                 raise
             proven = status is None or status in CARGO_FINISHED
-            unproven = self.unproven_builds(batch) if status is None else []
+            unproven = self.unproven(batch) if status is None else []
             settled = self.record(read_outcomes(output), unproven, keep_baseline=proven)
-            if status is None:
-                self.keep_unconfirmed(Batch(self.inputs.digest, files))
             self.failed = status is not None and (status not in CARGO_FINISHED or not settled)
             if status in CARGO_FINISHED and not settled:
                 print(
@@ -1041,54 +1057,13 @@ class BudgetedRun:
                     f"is {batch[0].name}; the run fails. Log: {output / 'mutants.out/debug.log'}"
                 )
 
-    def confirm_earlier(self) -> None:
-        """Start with the mutants that an earlier run caught and had no time to confirm."""
-        stored = self.build.folder / UNCONFIRMED
-        batch = read_json(stored / UNCONFIRMED_BATCH)
-        if batch.get("inputs") != self.inputs.digest:
-            return
-        print("mutants: first confirming what an earlier run caught")
-        self.progress.batch = Batch(**batch)
-        self.unconfirmed = len(read_outcomes(stored)["outcomes"])
-        status = confirm_again(self.servers, self.build, stored, self.output, self.limits())
-        self.record(read_outcomes(self.output), keep_baseline=False)
-        if status is None:
-            self.keep_unconfirmed(Batch(**batch))
-            return
-        self.unconfirmed = 0
-        self.failed = status != 0
-        self.forget_unconfirmed()
-
-    def forget_unconfirmed(self) -> None:
-        stored = self.build.folder / UNCONFIRMED
-        (stored / UNCONFIRMED_BATCH).unlink(missing_ok=True)
-        shutil.rmtree(stored, ignore_errors=True)
-
-    def keep_unconfirmed(self, batch: Batch) -> None:
-        """Keep the caught mutants of the last output that still need a run without them.
-
-        They lie beside the build, where another checkout with the same files finds them too. The
-        batch comes last, so a copy that a kill cut short does not count.
-        """
-        left = self.output / UNCONFIRMED_OUTCOMES
-        if not left.is_file():
-            return
-        left.replace(outcomes_path(self.output))
-        self.unconfirmed = len(read_outcomes(self.output)["outcomes"])
-        self.forget_unconfirmed()
-        if not self.inputs.unchanged():
-            return
-        stored = self.build.folder / UNCONFIRMED
-        shutil.copytree(self.output, stored)
-        write_json(stored / UNCONFIRMED_BATCH, asdict(batch))
-        print(f"mutants: {self.unconfirmed} caught, still to confirm; the next run starts there")
-
-    def unproven_builds(self, batch: list[Candidate]) -> list[str]:
-        """The keys of the mutants that did not compile before the time for their check ended."""
-        path = self.output / UNPROVEN_BUILDS
-        names = json.loads(path.read_text()) if path.is_file() else []
-        self.uncompiled += len(names)
-        return [item.key for item in batch if item.name in names]
+    def unproven(self, batch: list[Candidate]) -> list[str]:
+        """The keys of the mutants whose verdict needed a check that the time was too short for."""
+        dropped = read_json(self.output / UNPROVEN)
+        uncompiled, unconfirmed = dropped.get("uncompiled", []), dropped.get("unconfirmed", [])
+        self.uncompiled += len(uncompiled)
+        self.unconfirmed += len(unconfirmed)
+        return [item.key for item in batch if item.name in {*uncompiled, *unconfirmed}]
 
     def recover(self) -> None:
         """Keep what the batch in the progress file found before its run was cut short."""
@@ -1174,7 +1149,7 @@ def defer(reason: str, pending: int) -> int:
 
 
 def end_unconfirmed_run(build: Build, mutants: int, pending: int) -> int:
-    """Leaves the confirmation to the next run, until RUNS_WITHOUT_A_CONFIRMATION had no time."""
+    """The run number RUNS_WITHOUT_A_CONFIRMATION without a mutant tested in between fails."""
     runs = build.count_unconfirmed_run()
     not_tested(
         f"{mutants} caught but not confirmed: the time ended before their failed tests had passed "
@@ -1224,11 +1199,17 @@ class Budget:
     mutants: float
 
 
+def lost_seconds() -> int:
+    """What an earlier try took, which ended because its build needed too much memory."""
+    return int(os.environ.get("BAUKIT_GATE_LOST_SECONDS") or 0)
+
+
 def build_in_time(build: Build, budget: Budget, pending: int) -> int | None:
     """Build the tests, so the budget of the mutants is theirs alone. The exit status, or None."""
     print(f"mutants: building the tests for up to {budget.build:.0f} s")
-    started, since = time.monotonic(), time.time()
-    status = build_tests(build, started + budget.build)
+    lost = lost_seconds()
+    started, since = time.monotonic(), time.time() - lost
+    status = build_tests(build, started + budget.build - lost)
     if status is None:
         if finished := finished_units(build.target, since):
             return not_tested(
@@ -1276,7 +1257,6 @@ def budgeted_diff(build: Build, order: list[Candidate], budget: Budget, baseline
             progress.start_round()
             pending = pending_mutants(order, progress, inputs)
         run.pending = pending
-        run.confirm_earlier()
         run.run()
     seconds = time.monotonic() - started
     if run.failed:
@@ -1285,7 +1265,7 @@ def budgeted_diff(build: Build, order: list[Candidate], budget: Budget, baseline
             store_progress(state, progress)
         report(run.results(), ROOT)
         return 1
-    if run.tested == 0 and (run.unconfirmed or run.pending):
+    if run.tested == 0 and run.pending:
         return end_without_verdict(build, run, seconds)
     status = report(run.results(), ROOT)
     left = sum(candidate.rank < Rank.LISTED for candidate in run.pending)

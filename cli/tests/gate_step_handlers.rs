@@ -23,12 +23,41 @@ fn strict_options(
     }
 }
 
-fn gate(root: &Path, args: &[&str]) -> anyhow::Result<std::process::Output> {
-    Ok(Command::new("sh")
+/// A shell in the product at `root` that writes its gate reports there, also when a gate runs this test.
+pub(crate) fn product_shell(root: &Path) -> Command {
+    let mut shell = Command::new("sh");
+    shell
+        .current_dir(root)
+        .env_remove("BAUKIT_GATE_COUNTS")
+        .env_remove("BAUKIT_GATE_LOG_DIR");
+    shell
+}
+
+pub(crate) fn gate(root: &Path, args: &[&str]) -> anyhow::Result<std::process::Output> {
+    Ok(product_shell(root)
         .arg("scripts/quality-gate.sh")
         .args(args)
-        .current_dir(root)
         .output()?)
+}
+
+/// The steps whose installed packages, builds, reports or running emulators a later step uses.
+const STEPS_WITH_OUTPUT: [&str; 7] = [
+    "openapi",
+    "web-install",
+    "web-build",
+    "playwright",
+    "mobile-install",
+    "android-build",
+    "android-boot",
+];
+
+fn steps_after(steps: &str) -> impl Iterator<Item = (&str, &str)> {
+    steps
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .filter_map(|fields| Some((*fields.first()?, *fields.get(2)?)))
+        .flat_map(|(name, after)| after.split(',').map(move |earlier| (name, earlier)))
+        .filter(|(_, earlier)| *earlier != "-")
 }
 
 fn runs_after(steps: &str, name: &str, earlier: &str) -> bool {
@@ -81,6 +110,12 @@ fn every_listed_gate_step_has_a_handler_and_mobile_steps_follow_the_install() ->
             );
         }
         assert!(steps.lines().any(|line| line.starts_with("android-boot ")));
+        for (name, earlier) in steps_after(&steps) {
+            assert!(
+                STEPS_WITH_OUTPUT.contains(&earlier),
+                "{components:?} {auth:?}: {name} brings back {earlier}, which leaves nothing for it"
+            );
+        }
         for line in steps.lines().filter(|line| line.contains(" mobile ")) {
             let name = line.split_whitespace().next().unwrap_or_default();
             assert!(
@@ -88,6 +123,23 @@ fn every_listed_gate_step_has_a_handler_and_mobile_steps_follow_the_install() ->
                 "{components:?} {auth:?}: {name} can run before mobile-install"
             );
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_full_stack_step_starts_after_the_packages_of_the_web_app() -> anyhow::Result<()> {
+    for (component, after) in [(Component::Web, "web-install"), (Component::Backend, "-")] {
+        let parent = tempfile::tempdir()?;
+        let root = generate_new(&strict_options(parent.path(), &[component], None))?;
+        let manifest = std::fs::read_to_string(root.join("baukit.toml"))?;
+        std::fs::write(
+            root.join("baukit.toml"),
+            manifest.replace("full_stack_e2e = false", "full_stack_e2e = true"),
+        )?;
+        let listing = String::from_utf8(gate(&root, &["--list-steps"])?.stdout)?;
+        let row = format!("full-stack-e2e stack {after} selected -");
+        assert!(listing.lines().any(|line| line == row), "{listing}");
     }
     Ok(())
 }
@@ -188,6 +240,16 @@ fn the_model_traces_step_costs_nothing_without_a_model_and_fails_on_an_unpaired_
             env!("CARGO_BIN_EXE_baukit")
         ),
     )?;
+    let golden = root.join("models/Unknown/traces");
+    std::fs::create_dir_all(&golden)?;
+    let golden_only = gate(&root, &STEP)?;
+    assert_eq!(golden_only.status.code(), Some(1), "{golden_only:?}");
+    assert!(
+        String::from_utf8(golden_only.stdout)?.contains("Unknown/traces: no UnknownTrace.tla"),
+        "the step skipped the golden traces"
+    );
+    std::fs::remove_dir_all(root.join("models/Unknown"))?;
+
     let model = root.join("models/Lease");
     std::fs::create_dir_all(&model)?;
     std::fs::write(
@@ -201,6 +263,98 @@ fn the_model_traces_step_costs_nothing_without_a_model_and_fails_on_an_unpaired_
         String::from_utf8(unpaired.stdout)?
             .contains("Lease: models/verify.toml declares no paired test")
     );
+    Ok(())
+}
+
+#[test]
+fn the_model_mutants_step_installs_the_packages_its_paired_tests_name() -> anyhow::Result<()> {
+    let components = [Component::Backend, Component::Web, Component::Mobile];
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&strict_options(parent.path(), &components, None))?;
+    std::fs::write(
+        root.join("scripts/quality-gate.local.sh"),
+        "use_baukit_root() { :; }\nstart_test_postgres() { :; }\n\
+         step_web_install() { echo web >>calls; count checked 1 install; }\n\
+         step_mobile_install() { echo mobile >>calls; count checked 1 install; }\n\
+         run_baukit_cli() { echo \"$*\" >>calls; echo 'checked 1 mutant' >>\"$BAUKIT_GATE_COUNTS\"; }\n",
+    )?;
+    for (declaration, installs) in [
+        ("command = [\"cargo\", \"test\"] # not mobile\n", ""),
+        (
+            "command = [\"corepack\", \"pnpm\", \"--dir\", \"mobile\", \"exec\", \"jest\"]\n",
+            "mobile\n",
+        ),
+        (
+            "command = [\"sh\", \"-c\", \"cd web && corepack pnpm test\"]\n",
+            "web\n",
+        ),
+        (
+            "command = [\"sh\", \"paired.sh\"]\nmutant = { file = \"mobile/src/sync.ts\" }\n",
+            "mobile\n",
+        ),
+    ] {
+        std::fs::write(root.join("calls"), "")?;
+        std::fs::write(root.join("models/verify.toml"), declaration)?;
+        let run = gate(&root, &["--step", "model-mutants"])?;
+        assert!(run.status.success(), "{declaration}: {run:?}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("calls"))?,
+            format!("{installs}models verify --mutants\n"),
+            "{declaration}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_model_steps_build_the_packages_a_product_names_for_them() -> anyhow::Result<()> {
+    let flavors: [(&[Component], &str, &str); 3] = [
+        (
+            &[Component::Backend, Component::Web, Component::Mobile],
+            "model-traces backend web-install,mobile-install,shared-build selected models",
+            "web\nmobile\nbuild\n",
+        ),
+        (
+            &[Component::Mobile],
+            "model-traces mobile mobile-install,shared-build selected models",
+            "mobile\nbuild\n",
+        ),
+        (
+            &[Component::Backend],
+            "model-traces backend shared-build selected models",
+            "build\n",
+        ),
+    ];
+    for (components, row, prepared) in flavors {
+        let parent = tempfile::tempdir()?;
+        let root = generate_new(&strict_options(parent.path(), components, None))?;
+        std::fs::write(
+            root.join("scripts/quality-gate.local.sh"),
+            "model_traces_after=shared-build\n\
+             use_baukit_root() { :; }\nstart_test_postgres() { :; }\n\
+             step_web_install() { echo web >>calls; count checked 1 install; }\n\
+             step_mobile_install() { echo mobile >>calls; count checked 1 install; }\n\
+             step_shared_build() { echo build >>calls; count checked 1 build; }\n\
+             run_baukit_cli() { echo \"$*\" >>calls; echo 'checked 1 mutant' >>\"$BAUKIT_GATE_COUNTS\"; }\n",
+        )?;
+        let listing = String::from_utf8(gate(&root, &["--list-steps"])?.stdout)?;
+        assert!(listing.lines().any(|line| line == row), "{row}: {listing}");
+
+        for (declaration, before) in [(None, ""), (Some("command = [\"true\"]\n"), prepared)] {
+            std::fs::write(root.join("calls"), "")?;
+            if let Some(declaration) = declaration {
+                std::fs::write(root.join("models/verify.toml"), declaration)?;
+            }
+            let run = gate(&root, &["--step", "model-mutants"])?;
+            assert!(run.status.success(), "{components:?}: {run:?}");
+            let verified = declaration.map_or("", |_| "models verify --mutants\n");
+            assert_eq!(
+                std::fs::read_to_string(root.join("calls"))?,
+                format!("{before}{verified}"),
+                "{components:?}"
+            );
+        }
+    }
     Ok(())
 }
 
@@ -243,9 +397,8 @@ fn the_strict_mutation_run_shares_one_postgres_server_and_removes_it() -> anyhow
         std::fs::set_permissions(tools.join(name), std::fs::Permissions::from_mode(0o755))?;
     }
     let calls = parent.path().join("calls");
-    let run = Command::new("sh")
+    let run = product_shell(&root)
         .args(["scripts/quality-gate.sh", "--step", "mutants-full"])
-        .current_dir(&root)
         .env(
             "PATH",
             format!("{}:{}", tools.display(), std::env::var("PATH")?),
@@ -285,9 +438,8 @@ fn a_signal_at_any_command_leaves_no_test_server() -> anyhow::Result<()> {
         let run = tempfile::tempdir()?;
         let (calls, commands) = (run.path().join("calls"), run.path().join("commands"));
         std::fs::write(&calls, "")?;
-        Command::new("sh")
+        product_shell(&root)
             .args(["-x", "scripts/quality-gate.sh", "--test-postgres"])
-            .current_dir(&root)
             .stdin(std::process::Stdio::null())
             .env("PATH", &path)
             .env("PS4", "$(signal_at)")

@@ -58,7 +58,8 @@ async function recordCalls(page: Page, route: QaRoute): Promise<readonly ApiCall
       { intervals: [QUIET_MS], message: `${route.name} keeps sending new calls` },
     )
     .toBe(true);
-  const silent = new Set(qaConfig.silentCalls?.map((exception) => exception.path));
+  const exceptions = [...(qaConfig.silentCalls ?? []), ...(route.silentCalls ?? [])];
+  const silent = new Set(exceptions.map((exception) => exception.path));
   return [...calls.values()].filter((call) => !silent.has(call.path));
 }
 

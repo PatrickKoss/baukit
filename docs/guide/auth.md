@@ -304,6 +304,16 @@ the old account's data and loads the new account. The
 [auth-web README](../../typescript/packages/auth-web/README.md) documents tabs, storage keys and
 failure handling.
 
+The option `locale` sends the language of the app to the sign-in page as `ui_locales`. The generated web and mobile
+apps set it. Keycloak follows it only when the realm allows it:
+
+```json
+{ "internationalizationEnabled": true, "supportedLocales": ["en", "de"], "defaultLocale": "en" }
+```
+
+The generated development realm does not set these fields, so its page stays English until you add them. A language
+that the person picks on the page itself wins. Clerk and WorkOS document no such parameter, so their clients send none.
+
 Clerk and WorkOS web apps use the provider SDK in production builds. Their development builds sign
 in against the local Keycloak realm through the same `/auth/session` routes, which is why
 `config/local.toml` enables the browser session for every provider. Hosted-session providers are
@@ -429,7 +439,7 @@ The Keycloak side is in "ServiceAccount tokens as client assertions" in the
 Mobile apps use `@baukit/auth-native`. `createExpoOidcClient` runs authorization code with PKCE
 through `expo-auth-session`, keeps the session in `expo-secure-store`, rotates refresh tokens and
 takes the subject from UserInfo, never from an unverified ID token. Clerk and WorkOS have their own
-adapters in the same package. See the
+adapters in the same package. `locale` works as in [the web client](#the-web-client). See the
 [auth-native README](../../typescript/packages/auth-native/README.md).
 
 A signed-in person can start the generated app without network. It opens the local data of the profile that
@@ -451,6 +461,62 @@ Command-line tools and local agents use the device flow in `@baukit/auth-node`.
 caches tokens per namespace and can take a token from the environment instead. See the
 [auth-node README](../../typescript/packages/auth-node/README.md#device-flow-client).
 
+## Say who may use each route
+
+A session has the full rights of its user. An API token, a connected AI assistant and every other
+caller has only its permissions. `baukit_auth::access` holds the table that names each route once as
+public, for sessions only, or with the permissions it needs. A documented operation without a rule
+stops the start, and any other route without a rule answers 403.
+
+A generated backend has its rules in `access.rs` of its `-api` crate. `protect_routes` puts the
+router and every router that is merged late behind them. `backend/permissions.json` lists the
+permissions, `make openapi` writes it, and `backend/tests/composed/access.rs` fails when a route has no
+rule or the file is stale. A backend without sign-in has no principal, so it has no rules.
+
+With `OidcVerifier`, name your own apps with `OidcConfig::with_first_party_clients`. Without the
+list every token counts as an agent's. In a generated backend that is `auth.first_party_clients`, or
+`<PREFIX>__AUTH__FIRST_PARTY_CLIENTS` as a JSON array. It defaults to the web and mobile clients of
+the generated realm, and the client of an enabled browser session always counts. When your own app
+gets 403 `permission_denied` on `/me` or 403 `grant_required` on other routes, compare the `azp` of
+its token with this list. Clerk and WorkOS session tokens carry a `sid` claim and need no list.
+
+In a test, `baukit_test::assert_access_table(&router, &table, &document)` calls every route of the
+table without the right it needs. It names each handler that sits outside the layer. The
+[permissions section](../../rust/crates/baukit-auth/README.md#permissions) of the README has
+the table, the layer order and the rules for each provider.
+
+## Let users limit and revoke AI assistants
+
+`ClientGrantService` keeps one grant for each OAuth client that an account connected. A new client
+gets the read permissions that the product names as defaults, for 90 days. The user can change,
+revoke and reconnect it, and the service reads the row on every request.
+
+Three places use the grant:
+
+1. `check_client_grant` in front of `enforce_access` for REST.
+2. `baukit_mcp::ClientGrantPolicy` around the authentication policy of `/mcp`.
+3. `Caller::recheck` in each write transaction, after its own statements and before it records an audit
+   entry. Without it, a request that waited can still write after the revoke. It also covers a revoked
+   API token. With a token table of your own, use `Caller::recheck_own_token`.
+
+A client without the needed grant gets `grant_required` with the address of the settings page, and does
+not sign in again.
+
+A generated backend has the table, the three places and the routes: `GET /agent-grants`, `PATCH` and
+`DELETE /agent-grants/{id}` and `POST /agent-grants/{id}/reconnect`, for sessions only.
+`GET /permissions` lists what a grant can name. Every write method takes the `Caller` first and
+calls `credentials::recheck` in its transaction. `backend/tests/credentials.rs` shows the rules on
+PostgreSQL.
+
+`auth.manage_url` is the address of the settings page, `https://<web app>/settings/permissions`. Outside
+`local` the API does not start without it. A product with only a phone app sets an `https` link that
+opens the app on that page, a universal link on iOS and an App Link on Android. A custom scheme is
+refused.
+
+For a table of your own, see the
+[README section](../../rust/crates/baukit-auth/README.md#connected-oauth-clients), which has the rules
+and the SQL.
+
 ## Accept personal access tokens
 
 A cron job or a script cannot run an interactive login. `ApiTokenService` issues personal access
@@ -464,17 +530,21 @@ From the README doctest:
 let tokens = ApiTokenService::with_format(store, ApiTokenFormat::new("acme_")?);
 
 // Return the secret in the creation response; it cannot be recovered later.
-let issued = tokens.issue(owner_id, NewApiToken::new("CI deploy")).await?;
+let expires_at = Timestamp::now() + SignedDuration::from_hours(90 * 24);
+let request = NewApiToken::new("CI deploy", ["builds:write"], expires_at);
+let issued = tokens.issue(owner_id, request).await?;
 assert!(issued.secret.starts_with("acme_"));
 
 let _auth = AuthState::new(ApiTokenVerifier::new(tokens, oidc));
 ```
 
-No template generates token routes. Add the table from
-`rust/crates/baukit-auth/migrations/0001_baukit_auth_api_tokens.sql`, use `PostgresApiTokenStore`
-behind the `sqlx-postgres` feature, and write the issue and revoke routes in the product. Every such
-route needs a test that a second principal cannot list or revoke the first one's tokens. For tokens
-at `/mcp`, see [personal access tokens in the MCP guide](mcp.md#personal-access-tokens).
+Every token needs at least one permission such as `builds:write` and an expiry at most 365 days away.
+
+A generated backend accepts these tokens on every REST route whose permission they have, whichever
+identity provider signs people in. `GET` and `POST /api-tokens` and `DELETE /api-tokens/{id}` are for
+sessions only. An account has at most 20 active tokens. The marker of the tokens and the limit are
+constants in `credentials.rs` of the `-bin` crate. `/mcp` takes OAuth tokens only. To accept API tokens
+there, see [personal access tokens in the MCP guide](mcp.md#personal-access-tokens).
 
 ## Run a local Keycloak
 

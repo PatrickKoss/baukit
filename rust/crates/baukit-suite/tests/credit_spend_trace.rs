@@ -207,16 +207,34 @@ enum Phase {
     Over,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Order {
+    SettleFirst,
+    RunFirst,
+}
+
+impl Order {
+    fn name(self) -> &'static str {
+        match self {
+            Self::SettleFirst => "settle_first",
+            Self::RunFirst => "run_first",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Job {
     attempt: usize,
     reservation: Uuid,
     paid: bool,
+    /// The number of the run that stored its result on the job row.
+    result: Option<u32>,
 }
 
 /// A product that follows the credit protocol: a fresh key per attempt, the reservation on the
-/// job row, and a worker that settles it before it runs the job.
+/// job row, and a worker that settles it before or after it runs the job, as `order` says.
 struct Product {
+    order: Order,
     run: String,
     hub: Hub,
     phases: [Phase; 4],
@@ -226,8 +244,9 @@ struct Product {
 }
 
 impl Product {
-    async fn new(test: &str, seed: u64) -> Result<Self, TestError> {
+    async fn new(order: Order, test: &str, seed: u64) -> Result<Self, TestError> {
         Ok(Self {
+            order,
             run: format!("{test}-{seed}"),
             hub: Hub::start().await?,
             phases: [Phase::Start; 4],
@@ -249,11 +268,15 @@ impl Product {
                 self.phases[attempt] = Phase::Held(hold.id);
                 "held"
             }
-            Err(CreditsError::AlreadySettled | CreditsError::ReservationExpired) => {
+            Err(
+                CreditsError::AlreadySettled { .. }
+                | CreditsError::AlreadyReleased
+                | CreditsError::ReservationExpired,
+            ) => {
                 self.phases[attempt] = Phase::Over;
                 "refused"
             }
-            Err(CreditsError::Unavailable) => unanswered(fault),
+            Err(CreditsError::Unavailable | CreditsError::CoolingDown { .. }) => unanswered(fault),
             other => return Err(format!("{}: reserve answered {other:?}", self.run).into()),
         };
         trace_event!(self.sink, model: MODEL, node: ATTEMPTS[attempt], event: "Reserve",
@@ -264,20 +287,21 @@ impl Product {
 
     /// The transaction that writes the job row, or finds one, or fails.
     async fn enqueue(&mut self, attempt: usize, reservation: Uuid, fails: bool) {
-        let event = if fails || self.job.is_some() {
+        if fails || self.job.is_some() {
             self.phases[attempt] = Phase::Rejected(reservation);
-            "RejectJob"
-        } else {
-            self.phases[attempt] = Phase::Over;
-            self.job = Some(Job {
-                attempt,
-                reservation,
-                paid: false,
-            });
-            "CreateJob"
-        };
-        trace_event!(self.sink, model: MODEL, node: ATTEMPTS[attempt], event: event,
-            args: { attempt: ATTEMPTS[attempt] }, state: {});
+            trace_event!(self.sink, model: MODEL, node: ATTEMPTS[attempt], event: "RejectJob",
+                args: { attempt: ATTEMPTS[attempt] }, state: {});
+            return;
+        }
+        self.phases[attempt] = Phase::Over;
+        self.job = Some(Job {
+            attempt,
+            reservation,
+            paid: false,
+            result: None,
+        });
+        trace_event!(self.sink, model: MODEL, node: ATTEMPTS[attempt], event: "CreateJob",
+            args: { attempt: ATTEMPTS[attempt], order: self.order.name() }, state: {});
     }
 
     async fn release(
@@ -291,7 +315,7 @@ impl Product {
         let answer = match self.hub.credits.release(reservation).await {
             Ok(hold) if hold.status == ReservationStatus::Expired => "expired",
             Ok(_) => "released",
-            Err(CreditsError::Unavailable) => unanswered(fault),
+            Err(CreditsError::Unavailable | CreditsError::CoolingDown { .. }) => unanswered(fault),
             other => return Err(format!("{}: release answered {other:?}", self.run).into()),
         };
         if matches!(answer, "released" | "expired") {
@@ -313,13 +337,14 @@ impl Product {
                 job.paid = true;
                 "settled"
             }
-            Err(CreditsError::Unavailable) => unanswered(fault),
+            Err(CreditsError::Unavailable | CreditsError::CoolingDown { .. }) => unanswered(fault),
             Err(CreditsError::ReservationExpired) => "expired",
             other => return Err(format!("{}: settle answered {other:?}", self.run).into()),
         };
         trace_event!(self.sink, model: MODEL, node: "worker", event: "Settle",
-            args: { answer: answer }, state: { hold: self.hub.hold(Self::key(job.attempt)) });
-        if answer == "expired" {
+            args: { attempt: ATTEMPTS[job.attempt], answer: answer },
+            state: { hold: self.hub.hold(Self::key(job.attempt)) });
+        if answer == "expired" && job.result.is_none() {
             self.job = None;
             trace_event!(self.sink, model: MODEL, node: "worker", event: "DropJob",
                 args: {}, state: {});
@@ -329,12 +354,15 @@ impl Product {
 
     async fn run_job(&mut self) {
         self.runs += 1;
+        if let Some(job) = &mut self.job {
+            job.result.get_or_insert(self.runs);
+        }
         trace_event!(self.sink, model: MODEL, node: "worker", event: "Run", args: {}, state: {});
     }
 
     async fn redeliver(&mut self) {
         if let Some(job) = &mut self.job {
-            job.paid = false;
+            job.paid &= self.order == Order::RunFirst;
             trace_event!(self.sink, model: MODEL, node: "queue", event: "Redeliver",
                 args: {}, state: {});
         }
@@ -373,11 +401,44 @@ impl Product {
         Ok(())
     }
 
+    fn charged(&self) -> u64 {
+        self.hub.ledger.lock().expect("ledger").charged()
+    }
+
+    fn job_hold(&self) -> &'static str {
+        self.job
+            .map_or("none", |job| self.hub.hold(Self::key(job.attempt)))
+    }
+
     fn assert_charged_once(&self) {
-        let charged = self.hub.ledger.lock().expect("ledger").charged();
-        let paid_runs = if self.runs > 0 { COST } else { charged };
+        let charged = self.charged();
         assert!(charged <= COST, "{}: charged {charged}", self.run);
-        assert_eq!(charged, paid_runs, "{}: the job ran unpaid", self.run);
+        if self.runs > 0 {
+            let may_be_unpaid =
+                self.order == Order::RunFirst && matches!(self.job_hold(), "pending" | "expired");
+            assert!(
+                charged == COST || may_be_unpaid,
+                "{}: the job ran unpaid",
+                self.run
+            );
+        }
+    }
+
+    /// One delivery to the worker of a product that runs first. A stored result is never dropped,
+    /// so only the settle is left to repeat.
+    async fn work_run_first(
+        &mut self,
+        fault: Fault,
+        settle_early: bool,
+        redelivered: bool,
+    ) -> Result<(), TestError> {
+        match self.job {
+            Some(_) if redelivered => self.redeliver().await,
+            Some(job) if job.result.is_none() && !settle_early => self.run_job().await,
+            Some(job) if !job.paid => self.settle(fault).await?,
+            _ => {}
+        }
+        Ok(())
     }
 
     async fn random_walk(&mut self, seed: u64) -> Result<(), TestError> {
@@ -392,6 +453,10 @@ impl Product {
             let unlucky = random.below(4) == 0;
             match random.below(16) {
                 0 => self.expire(attempt).await,
+                1..=5 if self.order == Order::RunFirst => {
+                    let settle_early = random.below(2) == 0;
+                    self.work_run_first(fault, settle_early, unlucky).await?;
+                }
                 1..=5 => self.work(fault, unlucky).await?,
                 _ => self.ask(attempt, fault, unlucky).await?,
             }
@@ -412,7 +477,7 @@ fn unanswered(fault: Fault) -> &'static str {
 async fn random_schedules_charge_once_and_match_the_model() -> Result<(), TestError> {
     let mut paid_runs = 0;
     for seed in 1..=SEEDS {
-        let mut product = Product::new("credit_spend", seed).await?;
+        let mut product = Product::new(Order::SettleFirst, "credit_spend", seed).await?;
         product.random_walk(seed).await?;
         paid_runs += product.runs;
         product.sink.finish().await?;
@@ -423,7 +488,7 @@ async fn random_schedules_charge_once_and_match_the_model() -> Result<(), TestEr
 
 #[tokio::test]
 async fn a_job_that_runs_twice_is_charged_once() -> Result<(), TestError> {
-    let mut product = Product::new("credit_spend_twice", 1).await?;
+    let mut product = Product::new(Order::SettleFirst, "credit_spend_twice", 1).await?;
     product.ask(0, Fault::Lost, false).await?;
     product.ask(0, Fault::None, false).await?;
     product.ask(0, Fault::None, false).await?;
@@ -434,7 +499,72 @@ async fn a_job_that_runs_twice_is_charged_once() -> Result<(), TestError> {
     product.work(Fault::None, false).await?;
     product.work(Fault::None, false).await?;
     assert_eq!(product.runs, 2);
-    assert_eq!(product.hub.ledger.lock().expect("ledger").charged(), COST);
+    assert_eq!(product.charged(), COST);
+    product.sink.finish().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn random_schedules_that_run_first_keep_the_result_and_charge_once() -> Result<(), TestError>
+{
+    let (mut charged, mut expired) = (0, 0);
+    for seed in 1..=SEEDS {
+        let mut product = Product::new(Order::RunFirst, "credit_spend_run_first", seed).await?;
+        product.random_walk(seed).await?;
+        if product.runs > 0 {
+            product.settle(Fault::None).await?;
+            let result = product.job.and_then(|job| job.result);
+            assert_eq!((product.runs, result), (1, Some(1)), "{}", product.run);
+            match product.job_hold() {
+                "settled" => charged += 1,
+                "expired" => expired += 1,
+                hold => return Err(format!("{}: the hold is {hold}", product.run).into()),
+            }
+            product.assert_charged_once();
+        }
+        product.sink.finish().await?;
+    }
+    assert!(charged > 0, "no seed charged a job");
+    assert!(expired > 0, "no hold expired after the run");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_result_outlives_failed_settles_and_is_charged_once_after_the_repeat()
+-> Result<(), TestError> {
+    let mut product = Product::new(Order::RunFirst, "credit_spend_open_settle", 1).await?;
+    product.ask(0, Fault::None, false).await?;
+    product.ask(0, Fault::None, false).await?;
+    for _ in 0..3 {
+        product.settle(Fault::Unreached).await?;
+    }
+    product.run_job().await;
+    product.settle(Fault::Unreached).await?;
+    assert_eq!(product.charged(), 0);
+    assert_eq!(product.job.and_then(|job| job.result), Some(1));
+
+    product.work_run_first(Fault::None, false, true).await?;
+    product.work_run_first(Fault::Lost, false, false).await?;
+    product.work_run_first(Fault::None, false, false).await?;
+    product.work_run_first(Fault::None, false, false).await?;
+    assert_eq!(product.runs, 1);
+    assert_eq!(product.job.and_then(|job| job.result), Some(1));
+    assert_eq!(product.charged(), COST);
+    product.sink.finish().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_delivery_of_a_paid_job_needs_no_second_settle() -> Result<(), TestError> {
+    let mut product = Product::new(Order::RunFirst, "credit_spend_paid_redelivery", 1).await?;
+    product.ask(0, Fault::None, false).await?;
+    product.ask(0, Fault::None, false).await?;
+    product.settle(Fault::None).await?;
+    product.run_job().await;
+    product.redeliver().await;
+    product.run_job().await;
+    assert_eq!(product.runs, 2);
+    assert_eq!(product.charged(), COST);
     product.sink.finish().await?;
     Ok(())
 }
@@ -442,7 +572,7 @@ async fn a_job_that_runs_twice_is_charged_once() -> Result<(), TestError> {
 /// The first attempt gives its hold back because the job could not be written.
 #[tokio::test]
 async fn a_retry_after_a_failed_enqueue_pays_for_the_job() -> Result<(), TestError> {
-    let mut product = Product::new("credit_spend_retry", 1).await?;
+    let mut product = Product::new(Order::SettleFirst, "credit_spend_retry", 1).await?;
     product.ask(0, Fault::None, false).await?;
     product.ask(0, Fault::None, true).await?;
     product.ask(0, Fault::None, false).await?;
@@ -451,7 +581,7 @@ async fn a_retry_after_a_failed_enqueue_pays_for_the_job() -> Result<(), TestErr
     product.work(Fault::None, false).await?;
     product.work(Fault::None, false).await?;
     assert_eq!(product.runs, 1);
-    assert_eq!(product.hub.ledger.lock().expect("ledger").charged(), COST);
+    assert_eq!(product.charged(), COST);
     product.sink.finish().await?;
     Ok(())
 }

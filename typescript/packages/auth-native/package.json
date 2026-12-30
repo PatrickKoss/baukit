@@ -1,6 +1,6 @@
 {
   "name": "@baukit/auth-native",
-  "version": "0.52.0",
+  "version": "0.53.0",
   "description": "Provider-neutral native OIDC authorization-code client with S256 PKCE, secure-storage and browser-flow ports, and refresh rotation.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -73,12 +73,13 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
-    "@baukit/auth-web": "^0.52.0",
-    "@baukit/data-contracts": "^0.52.0",
-    "@baukit/purchases-core": "^0.52.0",
-    "@baukit/trace-validation": "^0.52.0",
+    "@baukit/auth-web": "^0.53.0",
+    "@baukit/data-contracts": "^0.53.0",
+    "@baukit/purchases-core": "^0.53.0",
+    "@baukit/trace-validation": "^0.53.0",
     "fast-check": "catalog:",
     "expo-auth-session": "57.0.13",
+    "expo-linking": "57.0.14",
     "expo-secure-store": "57.0.4",
     "expo-web-browser": "57.0.3",
     "typescript": "6.0.3",
@@ -88,14 +89,17 @@
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
     "jsdom": "30.1.1",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "react-native": "0.86.3"
   },
   "peerDependencies": {
     "expo-auth-session": "^57.0.13",
+    "expo-linking": "^57.0.14",
     "expo-secure-store": "^57.0.4",
     "expo-web-browser": "^57.0.3",
     "@clerk/expo": "^4.8.1",
-    "react": "^19.2.3"
+    "react": "^19.2.3",
+    "react-native": "^0.86.3"
   },
   "peerDependenciesMeta": {
     "@clerk/expo": {
@@ -106,8 +110,8 @@
     }
   },
   "dependencies": {
-    "@baukit/api-runtime": "^0.52.0",
-    "@baukit/async": "^0.52.0",
-    "@baukit/type-guards": "^0.52.0"
+    "@baukit/api-runtime": "^0.53.0",
+    "@baukit/async": "^0.53.0",
+    "@baukit/type-guards": "^0.53.0"
   }
 }

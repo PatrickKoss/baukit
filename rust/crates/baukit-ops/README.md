@@ -86,7 +86,7 @@ The `data-keys` feature has `keys_admin::rotate_keys_router(rings, token)`, whic
 | 202 `{"rotation":"accepted"}` | the next pass of the rotation makes a new key |
 | 200 `{"rotation":"already_running"}` | a rotation is under way, nothing changed |
 | 404 | no ring has that name |
-| 401 | the token is missing or wrong |
+| 401 with `WWW-Authenticate: Bearer` | the token is missing or wrong |
 | 503 | the key store or, with an audit log, the audit store does not answer. Nothing was requested if the code is `audit_unavailable` |
 
 `keys_admin::audited_rotate_keys_router(rings, token, audit)` records each call that has the right token in a
@@ -202,6 +202,21 @@ If another role owns the database and the login may act as it, that pool runs as
 migration under one of two logins that take turns then leaves tables that the other login may alter.
 A superuser stays itself. Give the migration a direct URL, because a pooler in transaction mode
 spreads one session over several server connections.
+
+Call `baukit_ops::repair_invalid_indexes(&pool)` after `Migrator::run`, also when the run failed. A
+`CREATE INDEX CONCURRENTLY IF NOT EXISTS` that was interrupted leaves an invalid index, which the next
+run skips and records as applied. The function works on the current schema:
+
+- It rebuilds invalid indexes with `REINDEX INDEX CONCURRENTLY`.
+- It drops the `_ccnew` and `_ccold` indexes that an interrupted `REINDEX` left.
+- It leaves an index alone while another session builds it, and lists it in `IndexRepair::building`.
+- It fails with `IndexRepairError::StillInvalid`, which names each index that it could not repair, for
+  example a unique index over duplicate rows or an index of a role that the login may not act as.
+
+Migrate programs that run at the same time repair one after the other. The configured `lock_timeout`
+applies to the repair too, so a transaction that stays open longer makes it fail, and the next run
+tries again. An invalid index of a partitioned table is not touched, because it becomes valid only
+once every partition has its index attached.
 
 Both use `baukit_resilience::startup::retry_within`, the shared loop, and log each retry with
 `tracing`. `StartupError` and `RetryAttempt` are re-exported here.

@@ -9,6 +9,19 @@ Configuration loads `config/local.toml`, environment-specific configuration and
 Deployment secrets belong in the existing secret store and environment bindings.
 Never put an API key in a web or mobile environment file.
 
+## The page for connected clients
+
+`auth.manage_url` is the page on which a user changes what a connected client may do. A client that lacks a
+permission gets 403 `grant_required` with this address and shows it to the user. Without the setting,
+`local` uses {% if context.web or context.pwa %}`/settings/permissions` of the local web app{% else %}an address of the API without a page and logs a warning{% endif %}. In every other environment the API does not start
+until `{{ context.app_env }}__AUTH__MANAGE_URL` is set.
+
+An app without a web version needs an `https` link that opens the app on that page: a universal link on iOS
+and an App Link on Android, for example `https://app.example.com/settings/permissions`. The API refuses a
+custom scheme, because the client may run on a device without the app.
+
+The REST API also accepts the API tokens that a user creates under `/api-tokens`, with every provider.
+
 ## OIDC and external issuers
 
 `--auth oidc` includes a development Keycloak realm. Keycloak runs only on
@@ -41,6 +54,14 @@ and requires a matching access-token `azp`. This rejects foreign clients even
 when their tokens contain the backend audience. The environment key is
 `{{ context.app_env }}__AUTH__AUTHORIZED_PARTIES`, a JSON array. MCP keeps its
 separate resource verifier and does not inherit this REST allowlist.
+
+`auth.first_party_clients` lists the clients of your own apps, by default the generated ones.
+Their tokens are the user's session. Any other client is an agent with the scopes of its token, see
+[openapi-drift.md](openapi-drift.md). An app that is missing there gets 403 `permission_denied` on `/me` and 403
+`grant_required` on routes that need a permission.
+
+A new agent gets the permissions that `GET /permissions` marks with `onByDefault`, for 90 days. The user
+changes, revokes and reconnects it under `/agent-grants`, see [the settings page](#the-page-for-connected-clients).
 
 The web `BAUKIT_WEB_OIDC_AUDIENCE`, `BAUKIT_WEB_OIDC_RESOURCE` and space-separated
 `BAUKIT_WEB_OIDC_SCOPES` configure authorization requests. Mobile uses the matching

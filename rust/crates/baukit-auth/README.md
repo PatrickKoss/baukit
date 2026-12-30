@@ -221,8 +221,8 @@ UTC timestamp for OIDC, Clerk, and WorkOS tokens. A missing claim returns `None`
 as do internal principals. API-token principals return the token's `created_at`.
 Minting a token needs an admitted session, so tokens issued before an erasure
 stay fenced and tokens issued after re-onboarding pass. `ApiTokenVerifier` uses the token
-owner id as the subject; products that store tokens against an internal user id build the
-principal with `Principal::from_api_token(resolved_subject, token)`. A present claim must be a non-negative
+owner id as the subject. Products that store tokens against an internal user id give the service an
+`ApiTokenAuditAccount` with `with_audit_account`, and the principal gets the subject that it resolves. A present claim must be a non-negative
 integer and cannot be in the future beyond the configured clock skew. It is
 reserved and is not copied into selected profile claims. Trusted adapters can
 set it with `with_authenticated_at`. Use this session login time for erasure
@@ -302,6 +302,307 @@ and reviewable.
 `MultiIssuerVerifier` accepts tokens from several issuers at once, which is what a migration between
 providers actually needs.
 
+## Permissions
+
+`baukit_auth::access` decides which routes a caller may use. A caller may do what the user may do,
+the grant allows and the token carries, all three. The user's own session keeps the full rights of
+the user. Every other caller is an agent and has only its permissions.
+
+A permission is `<resource>:<action>` with one of the actions `read`, `write`, `delete`, `send`,
+`spend` and `fetch`. `send` reaches another person, `spend` costs money or credits, and `fetch` loads
+an address the caller chose. No permission includes another, so `notes:write` does not allow
+`notes:read`. The same text is the OAuth scope and the stored permission of an API token.
+
+```rust
+use axum::{Router, http::Method, middleware};
+use baukit_auth::{
+    AuthState, IdentityVerifier,
+    access::{Access, AccessTable, AccessTableError, Permission, Route, enforce_access},
+    establish_principal,
+};
+use utoipa::openapi::OpenApi;
+
+const NOTES_READ: Permission = Permission::new("notes:read");
+
+const ROUTES: &[Route] = &[
+    (Method::GET, "/v1/notes", Access::Granted(&[NOTES_READ])),
+    (Method::GET, "/v1/me/export", Access::SessionOnly),
+    (Method::GET, "/healthz", Access::Public),
+];
+
+fn protect<V: IdentityVerifier>(
+    routes: Router,
+    document: &OpenApi,
+    auth: AuthState<V>,
+) -> Result<Router, AccessTableError> {
+    let table = AccessTable::new(ROUTES, document)?;
+    Ok(routes
+        .route_layer(middleware::from_fn_with_state(table, enforce_access))
+        .layer(middleware::from_fn_with_state(auth, establish_principal)))
+}
+```
+
+`AccessTable::new` fails when an operation of the OpenAPI document has no rule, when two rules name
+the same route, and when a permission is malformed or missing. Return the error from the start of the
+service. A route that the document leaves out and the table does not name answers 403 to everyone,
+also to a session. Add the layer to the outermost router after the last route, and keep CORS outside
+it, because a preflight request has no rule. A rule may name a route that is not in the document.
+
+`Permission::on_by_default` marks a read that is harmless for every user. `baukit-mcp` asks a new AI
+assistant for these permissions first. `AccessTable::new` refuses the mark on any other action.
+
+`baukit_test::check_access_table` calls every route of the table without its right and names each
+handler that sits outside the layer. `AccessTable::rules` lists the rules for a check of your own.
+
+`document_access` writes the rules into the OpenAPI document: `x-access` on every operation, and the
+permissions of a granted one as the scopes of its bearer scheme. `permissions_schema` turns
+`AccessTable::permissions` and the permissions of your MCP tools into the content of a committed
+`permissions.json`, so a test shows a new permission or a changed default to the reviewer.
+
+The table knows nothing about rows, so every query still names the owner. A handler reads the caller
+with `Extension<Caller>` and asks `caller.may(NOTES_READ)` where the answer depends on the request.
+`Caller::with_user_permissions` limits a caller to the role of its user. Put the result into the
+request extensions before `enforce_access` runs.
+
+The verifier decides what is a session:
+
+| Verifier | A session is a token |
+|---|---|
+| `OidcVerifier`, for example Keycloak | whose `azp` is in `OidcConfig::with_first_party_clients` |
+| `ClerkVerifier`, web and native | with a `sid` claim |
+| `WorkOsVerifier` | with a `sid` claim |
+| `ClerkOAuthVerifier`, `ClerkMcpVerifier`, `ApiTokenVerifier` | never |
+| your own `IdentityVerifier` | whose principal you mark with `Principal::with_session` |
+
+A token with an `act` claim comes from somebody who acts for the user, for example support staff, and
+is never a session. The list of first-party clients is empty by default, so name your web app, your
+mobile app and the client of the browser session. Never name a client that an AI assistant uses.
+
+Code that builds a new `Principal` from a verified one, for example with another subject, has to carry this over.
+`Principal::new` is an agent without scopes. Call `with_session` only when the verified principal `is_session`.
+
+## Connected OAuth clients
+
+An OAuth token says what a client asked for, and a user cannot take that back before the token
+expires. `baukit_auth::client_grant` stores one grant for each client of an account, for example an
+AI assistant. `ClientGrantService::caller` reads the row on every request and keeps no copy in memory,
+so a revoke refuses the next request.
+
+```rust
+use std::sync::Arc;
+
+use baukit_auth::{
+    Principal,
+    access::Permission,
+    client_grant::{ClientGrantError, ClientGrantService, ClientGrantStore},
+};
+use uuid::Uuid;
+
+const DEFAULTS: &[Permission] = &[Permission::new("notes:read")];
+
+# async fn example(
+#     store: Arc<impl ClientGrantStore>,
+#     owner_id: Uuid,
+#     principal: &Principal,
+# ) -> Result<(), Box<dyn std::error::Error>> {
+let grants = ClientGrantService::new(store, DEFAULTS)?;
+
+match grants.caller(owner_id, principal).await {
+    Ok(caller) => assert!(!caller.may(Permission::new("notes:write"))),
+    Err(ClientGrantError::Revoked | ClientGrantError::Expired) => {}
+    Err(error) => return Err(error.into()),
+}
+# Ok(())
+# }
+```
+
+- The first request of a client stores a grant for 90 days. It has the default permissions of the
+  product that the token also carries. A default must be a `read` permission, or
+  `ClientGrantService::new` fails. Leave health, finance and journal data out of the defaults.
+- A client may do what the user may do, the grant allows and the token carries, all three. A wider
+  token does not widen the grant.
+- `change` sets the label, the permissions and an expiry of at most 365 days. `revoke` ends the grant.
+  Call these and `reconnect` only for the user's own session.
+- A revoked or expired grant keeps the client out, also when it signs in again. `reconnect` gives it a
+  new grant with a new id and the default permissions. The old id never works again.
+- `with_own_clients(["shop-extension"], &[NOTES_READ, NOTES_WRITE])` names clients that the product
+  ships and that are no session, such as a browser extension, a command-line tool with the device flow
+  or a hub that signs in to the products it connects. Their grant starts with these permissions, cut
+  to the scopes of the token. Call it once per list, so a public browser extension does not start with
+  the permissions of a hub. Without it they can only read until the user allows more. The user can
+  limit and revoke them like any other client. Never put them into `with_first_party_clients`, which
+  gives every right of the user, also to delete the account.
+- A token without an issuer or a client id is refused. Name the claim that holds the client with
+  `PrincipalClaimMapping`.
+- When the store fails, `caller` returns `ClientGrantError::Storage`. Refuse the request.
+
+A session and an API token pass through without a stored grant.
+
+`PostgresClientGrantStore` needs the `sqlx-postgres` feature and the table `client_grants`. Copy
+`POSTGRES_CLIENT_GRANTS_MIGRATION_SQL` (`migrations/0007_baukit_auth_client_grants.sql`) into the
+product's own migrations and add the owner key:
+
+```sql
+ALTER TABLE client_grants
+    ADD CONSTRAINT client_grants_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE client_grants VALIDATE CONSTRAINT client_grants_owner_fk;
+```
+
+`erase_owner_client_grants` deletes the grants of one account when the owner row stays. Never purge a
+revoked or expired grant that has no `replaced_at`. Without its row the client counts as new and gets
+the default permissions again.
+
+`with_audit_events` records a `client_grant_changed` entry for each created, changed, revoked and
+reconnected grant, in the transaction of the change. If the entry cannot be written, the change does not
+stay. The first request of a client then fails too. Entries name the account by its owner id. Set
+`with_audit_account` when that is not the authentication subject, as for API tokens:
+
+```rust,ignore
+let store = PostgresClientGrantStore::new(pool.clone())
+    .with_audit_events(PostgresAuditEvents::new(pool, tenant))
+    .with_audit_account(accounts);
+```
+
+### Check the grant on every request
+
+`check_client_grant` puts the `Caller` with its stored grant into the request extensions, before
+`enforce_access` decides. Give it a `GrantOwner`, which finds the account of a principal in the
+product's own table, and the address of the settings page:
+
+```rust
+use std::sync::Arc;
+
+use axum::{Router, middleware::from_fn_with_state};
+use baukit_auth::{
+    AuthState, IdentityVerifier, Principal,
+    access::{AccessTable, enforce_access},
+    client_grant::{
+        ClientGrantService, ClientGrantStore, GrantCheck, GrantOwner, GrantOwnerError, ManageUrl,
+        ManageUrlError, check_client_grant,
+    },
+    establish_principal,
+};
+use uuid::Uuid;
+
+struct Users;
+
+impl GrantOwner for Users {
+    async fn owner_of(&self, principal: &Principal) -> Result<Option<Uuid>, GrantOwnerError> {
+        // SELECT id FROM users WHERE issuer = $1 AND subject = $2
+        # let _ = principal;
+        # Ok(None)
+    }
+}
+
+fn protect<V: IdentityVerifier>(
+    routes: Router,
+    auth: AuthState<V>,
+    table: AccessTable,
+    grants: ClientGrantService<impl ClientGrantStore>,
+) -> Result<Router, ManageUrlError> {
+    let settings = ManageUrl::new("https://app.example/settings/agents")?;
+    let check = GrantCheck::new(grants, Arc::new(Users), settings);
+    Ok(routes
+        .route_layer(from_fn_with_state(table, enforce_access))
+        .route_layer(from_fn_with_state(check, check_client_grant))
+        .layer(from_fn_with_state(auth, establish_principal)))
+}
+```
+
+| Case | Answer |
+|---|---|
+| The grant is revoked or expired, or the token names no client | 403 `grant_required` on every route |
+| The grant lacks a permission of the route | 403 `grant_required` with the permission in `missing` |
+| Only the token lacks the permission, or the route is for sessions | 403 `permission_denied` |
+| The product has no account for the principal, or erased it while the grant was read | 403 `permission_denied` |
+| The account or the grant cannot be read | 503 `unavailable` with `Retry-After` |
+
+```json
+{
+  "error": {
+    "code": "grant_required",
+    "message": "This connection may not use notes:delete.",
+    "details": { "missing": ["notes:delete"], "manageUrl": "https://app.example/settings/agents" }
+  }
+}
+```
+
+`grant_required` has no `WWW-Authenticate` header, because a new sign-in does not change the grant.
+The layer replaces a `Caller` from an outer layer. A layer that narrows the caller with
+`with_user_permissions` goes between `check_client_grant` and `enforce_access`. `/mcp` uses the same
+`GrantCheck` through `baukit_mcp::ClientGrantPolicy`.
+
+### Check again before a write commits
+
+A request that passed the door can wait for a lock or for another service, and the user can revoke the
+client in the meantime. `Caller::recheck` reads the row again inside the transaction and holds it with
+`FOR SHARE`. A revoke, a removed permission, the expiry or a reconnect since then makes it fail, and
+dropping the transaction rolls the write back:
+
+```rust,no_run
+# #[cfg(feature = "sqlx-postgres")]
+# mod example {
+use baukit_auth::{access::{Caller, Permission}, client_grant::RecheckError};
+use baukit_core::clock::SystemClock;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+const NOTES_DELETE: Permission = Permission::new("notes:delete");
+
+async fn delete_note(
+    pool: &PgPool,
+    caller: &Caller,
+    owner_id: Uuid,
+    note_id: Uuid,
+) -> Result<(), RecheckError> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query("DELETE FROM notes WHERE owner_id = $1 AND id = $2")
+        .bind(owner_id)
+        .bind(note_id)
+        .execute(&mut *transaction)
+        .await?;
+    caller
+        .recheck(&mut transaction, owner_id, &[NOTES_DELETE], &SystemClock)
+        .await?;
+    Ok(transaction.commit().await?)
+}
+# }
+```
+
+- With a security feed, begin the transaction with `TransactionalAuditEvents::begin` or
+  `begin_fenced_write` instead of `pool.begin()`. See the README of `baukit-erasure`.
+- Call it after the product's own statements and before the transaction records an audit entry, then
+  commit. A revoke locks the grant first and the audit chain second, so the other order can deadlock.
+- A revoke waits until the transaction ends, so keep that time short, and never call another service
+  while you hold the row.
+- It covers API tokens too, for their revoke and their expiry. A session passes without a query.
+- It reads the tokens from `api_tokens`. A product with its own token table reads the row itself, with
+  `FOR SHARE` and the owner or tenant in the `WHERE` clause, and passes it as `OwnTokenRow` to
+  `Caller::recheck_own_token`, or to `recheck_own_token` in a job. The docs of the method have the
+  code.
+- An account erasure takes its locks in the order of the writes, or the two can deadlock:
+  1. the row that the product's writes lock first, such as the sync counter of the owner, with
+     `SELECT ... FOR UPDATE`
+  2. the product's own rows
+  3. `erase_owner_client_grants` and `erase_owner_api_tokens`
+  4. the audit entries and the row that the foreign keys of grants and tokens point at
+
+  When the writes lock the row of step 4 first, the erasure does too. An insert into a table with a
+  foreign key to that row locks it. A reconnect holds its grant and then waits for that row, so each
+  change of a grant then has to run in the security feed of `baukit-erasure`, whose store takes the
+  subject lock of the erasure before its first row. Without such a scope, keep the row in step 4.
+  A cascade from the owner row does not keep that order, so delete the product's rows first.
+- `RecheckError` is an answer: 403 `grant_required`, 401 for an API token that ended, 403
+  `permission_denied`, or 503 when the row cannot be read.
+- A job stores `Caller::via` in its payload and calls `recheck_credential` in the transaction that does
+  its work. End the job as cancelled when that fails with anything but `RecheckError::Database`.
+- For a mail or a call to another service, check in the transaction that claims the send. A revoke
+  stops new actions at once. It does not undo what was sent.
+
+The model [GrantRevoke](../../../models/GrantRevoke/README.md) covers the order of a check, a write, a
+job, a revoke and a reconnect.
+
 ## Personal access tokens
 
 Interactive OIDC login does not work for a CLI, a cron job, or an MCP server calling the same API.
@@ -338,6 +639,7 @@ use baukit_auth::{
     ApiTokenFormat, ApiTokenService, ApiTokenStore, ApiTokenVerifier, AuthState,
     IdentityVerifier, NewApiToken,
 };
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 # async fn example(
@@ -348,7 +650,9 @@ use uuid::Uuid;
 let tokens = ApiTokenService::with_format(store, ApiTokenFormat::new("acme_")?);
 
 // Return the secret in the creation response; it cannot be recovered later.
-let issued = tokens.issue(owner_id, NewApiToken::new("CI deploy")).await?;
+let expires_at = Timestamp::now() + SignedDuration::from_hours(90 * 24);
+let request = NewApiToken::new("CI deploy", ["builds:write"], expires_at);
+let issued = tokens.issue(owner_id, request).await?;
 assert!(issued.secret.starts_with("acme_"));
 
 let _auth = AuthState::new(ApiTokenVerifier::new(tokens, oidc));
@@ -366,13 +670,13 @@ secret scanning works at all.
 handlers stay unaware of which one arrived. Verified token metadata is available through
 `Principal::api_token`.
 
-A token can carry grants: opaque permission strings the product defines and checks.
-`NewApiToken::with_grants` sets them at issue time, and `Principal::grants` returns them after
-verification. It returns `None` for OIDC and internal principals, so "no grants" and "not an API
-token" stay distinct. Each grant is an RFC 6749 scope token of at most 128 bytes, and a token carries
-at most 64. Anything else fails with `ApiTokenError::InvalidGrants` before the store is called.
-The product defines grant names. `baukit-auth` does not map them to OIDC scopes;
-`Principal::scopes()` remains empty for API-token principals.
+Every token carries 1 to 64 permissions, each `<resource>:<action>` as described under
+[permissions](#permissions). Anything else fails with `ApiTokenError::InvalidGrants` before the store
+is called. `Principal::grants` returns them after verification, and `None` for OIDC and internal
+principals. `Principal::scopes()` remains empty for API-token principals.
+
+Every token expires, at most `MAX_API_TOKEN_LIFETIME` (365 days) after its creation. A later or past
+expiry fails with `ApiTokenError::InvalidExpiry`. Offer 90 days as the default in your form.
 
 For a remote MCP endpoint, pass an `Arc<ApiTokenVerifier>` wrapping the product's
 MCP-bound OIDC verifier to `baukit_mcp::router`. MCP's `Principal::from` uses
@@ -389,12 +693,13 @@ for wiring and subject mapping.
 
 ```rust
 use baukit_auth::{ApiTokenService, NewApiToken, Principal};
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 # async fn example(tokens: ApiTokenService<impl baukit_auth::ApiTokenStore>, owner_id: Uuid) -> Result<(), Box<dyn std::error::Error>> {
-let issued = tokens
-    .issue(owner_id, NewApiToken::new("Nightly export").with_grants(["records:read"]))
-    .await?;
+let expires_at = Timestamp::now() + SignedDuration::from_hours(90 * 24);
+let request = NewApiToken::new("Nightly export", ["records:read"], expires_at);
+let issued = tokens.issue(owner_id, request).await?;
 # let _ = issued;
 # Ok(())
 # }
@@ -479,6 +784,15 @@ let _tokens = ApiTokenService::new(Arc::new(store));
 # }
 ```
 
+### Record a token in its own transaction
+
+`issue` stores the token first and records it afterwards. `PostgresApiTokenStore::with_audit_events` records
+each created and revoked token in the transaction of the change instead. Give the audit log to the store or
+to the service, not to both. In a transaction of your own, insert the prepared token
+with `insert_api_token` as shown below, then call
+`tokens.record_created_in(&mut transaction, subject, &token)` and commit. `subject` is the authentication
+subject of the owner.
+
 ### Insert in a caller-owned transaction
 
 Use `ApiTokenService::prepare` to validate a request and generate a
@@ -514,9 +828,10 @@ let owner: Option<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE i
 if owner.is_none() {
     return Err("owner not found".into());
 }
+let expires_at = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(90 * 24);
 let (prepared, generated) = tokens.prepare(
     owner_id,
-    NewApiToken::new("Nightly export").with_grants(["records:read"]),
+    NewApiToken::new("Nightly export", ["records:read"], expires_at),
 )?;
 let active: i64 = sqlx::query_scalar(
     "SELECT count(*) FROM api_tokens WHERE owner_id = $1
@@ -557,8 +872,10 @@ expired before a cutoff and skips rows another writer holds; call it until it re
 batch size.
 
 Every store operation returns `ApiTokenStoreError`. Use `ApiTokenStoreError::internal(error)` for SQL,
-network, and provider failures. The typed error retains its diagnostic string for internal handling,
-but `ApiTokenError::Storage` displays only `"API token storage failed"`.
+network, and provider failures. It keeps the error as its `source()`, but `ApiTokenError::Storage`
+displays only `"API token storage failed"`. A log line about it names the SQLSTATE, the table and the
+constraint of a database error and no value of a row. Pass the error itself. A string made from it
+has lost the SQLSTATE and may hold such a value.
 
 A product policy can return structured public data without putting arbitrary text in an API response:
 
@@ -596,11 +913,11 @@ credential now stop at the authentication middleware, before an inner anonymous 
 
 ## Scope
 
-The crate verifies credentials. It does not authorize: roles, permissions, and ownership checks belong
-to the product, which is the only place that knows what its resources are. Scopes and grants arrive
-verified, but deciding what they allow is still the product's job. The only storage it ships is the
-optional PostgreSQL token store, and it runs no migrations. `baukit-test` ships an
-`InMemoryApiTokenStore` and a `MockOidcServer` so services can test the whole path without a live
+The crate verifies credentials and checks the [permissions](#permissions) of a caller against the
+table of the product. Roles and ownership checks belong to the product, which is the only place that
+knows what its resources are. The only storage it ships is the
+optional PostgreSQL stores for tokens, client grants and browser sessions, and it runs no migrations.
+`baukit-test` ships an `InMemoryApiTokenStore`, an `InMemoryClientGrantStore` and a `MockOidcServer` so services can test the whole path without a live
 provider.
 
 ## Browser sessions

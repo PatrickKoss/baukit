@@ -20,7 +20,11 @@ impl<K: SuiteErasureLinks, V: SuiteProfileRevoker> SuiteErasureNotifier
             Ok(links) => self.revoker.revoke_before_erasure(&links).await,
             Err(error) => {
                 let error = SuiteServiceError::from(error);
-                tracing::warn!(code = error.code(), "Suite erasure link lookup failed");
+                tracing::warn!(
+                    code = error.code(),
+                    error = error.cause_without_values(),
+                    "Suite erasure link lookup failed"
+                );
             }
         }
     }

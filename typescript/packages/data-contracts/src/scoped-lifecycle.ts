@@ -114,7 +114,11 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     account?: TokenAccount,
   ): Promise<ScopedPersistencePartition<TPersistence> | undefined> {
     requiredIdentityPart(subject, 'Authenticated subject');
+    if (account !== undefined) this.registry.remember(subject, account);
     if (this.lifecycleState.status === 'ready' && this.activePartition?.subject === subject) {
+      if (account !== undefined) {
+        void this.enqueue(() => this.registry.confirmOpen(subject, this.now(), account));
+      }
       return Promise.resolve(this.activePartition);
     }
     const revision = ++this.revision;
@@ -155,14 +159,21 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   /**
    * Erases `subject`'s partition, also when its opening has not finished or an earlier process opened it.
    * Rejects when the data or its registry entry could not be deleted. While another subject is selected,
-   * that one stays open with its state, and a failure is in `failedErasures`.
+   * that one stays open with its state, and a failure is in `failedErasures`. The registry has the erasure
+   * before a running transition ends, so the next start finishes it when the app ends first.
    */
   public handleProfileErased(subject: string): Promise<void> {
     requiredIdentityPart(subject, 'Erased subject');
+    const erase = this.options.erase;
+    if (erase !== undefined) {
+      void ignoreFailure(
+        this.registry.markErased(subject),
+        'the deletion marks the partition again and reports the error',
+      );
+    }
     if (this.anotherSubjectSelected(subject)) {
       return this.enqueue(() => this.erasures.eraseUnselected(subject));
     }
-    const erase = this.options.erase;
     const revision = ++this.revision;
     let cleanup: ProfileErasureCleanup = 'pending';
     let error = profileErasedError();
@@ -193,9 +204,10 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
    */
   public handleAccountErased(erased: ErasedProfile): Promise<AccountErasure> {
     const revision = this.revision;
+    const reporting = this.erasures.reportAccount(erased, this.isRequested);
     return this.enqueue(async () => {
       try {
-        return await this.erasures.eraseAccount(erased);
+        return await this.erasures.eraseAccount(erased, reporting);
       } catch (cause) {
         const { status } = this.lifecycleState;
         const isAnotherSelected = status === 'ready' || status === 'initializing';
@@ -284,20 +296,22 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     };
   }
 
-  private readonly isSelected = (subject: string): boolean => {
+  private readonly isSelected = (subject: string): boolean =>
+    this.activePartition?.subject === subject || this.isRequested(subject);
+
+  /** Whether the app wants `subject` open. A partition that is still closing is not requested. */
+  private readonly isRequested = (subject: string): boolean => {
     const state = this.lifecycleState;
-    return (
-      this.activePartition?.subject === subject ||
-      (state.status === 'initializing' && state.subject === subject)
-    );
+    if (state.status === 'ready') return state.partition.subject === subject;
+    return state.status === 'initializing' && state.subject === subject;
   };
 
   private now(): number {
     return this.options.now?.() ?? Date.now();
   }
 
-  private recordUse(subject: string, account?: TokenAccount): Promise<void> {
-    return this.registry.recordUse(subject, this.now(), account);
+  private recordUse(subject: string): Promise<void> {
+    return this.registry.recordUse(subject, this.now());
   }
 
   private anotherSubjectSelected(subject: string): boolean {
@@ -356,7 +370,10 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
       };
       this.lastSelectedPartition = context;
       if (await this.finishMarkedErasure(context, revision)) return undefined;
-      await this.recordUse(subject, account);
+      if (await this.registry.recordOpening(subject, this.now(), account)) {
+        await this.finishErasure(context, revision);
+        return undefined;
+      }
       if (revision !== this.revision) return undefined;
       const persistence = await this.options.open(context);
       if (revision !== this.revision) {
@@ -389,11 +406,18 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   ): Promise<boolean> {
     const unfinished = this.erasures.isUnfinished(context.subject);
     if (!unfinished && !(await this.registry.isMarkedErased(context.subject))) return false;
+    await this.finishErasure(context, revision);
+    return true;
+  }
+
+  private async finishErasure(
+    context: OpenScopedPersistenceContext,
+    revision: number,
+  ): Promise<void> {
     const erase = this.options.erase;
     if (erase === undefined) throw missingEraseHook();
     const erased = await this.erasures.finish(context, erase);
     if (revision === this.revision) this.blockErasedProfile(erased);
-    return true;
   }
 
   /** Returns whether this device had a partition of `subject`. */

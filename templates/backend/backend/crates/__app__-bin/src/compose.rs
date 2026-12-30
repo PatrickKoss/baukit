@@ -4,7 +4,9 @@ use std::error::Error;
 {% endif %}
 use axum::{Router, http::Method};
 {% if context.auth_enabled %}use baukit_auth::{
-    AuthState, IdentityVerifier, ProviderVerifier, browser_session::PendingRotations,
+    ApiTokenAuditAccount, ApiTokenVerifier, AuthState, IdentityVerifier, ProviderVerifier,
+    browser_session::PendingRotations,
+    client_grant::{GrantCheck, GrantOwner},
 };
 {% endif %}use baukit_config::{% if context.auth_enabled %}{BaukitConfig, Environment}{% else %}BaukitConfig{% endif %};
 use baukit_core::{clock::SystemClock, rng::OsSecretRng};
@@ -13,11 +15,13 @@ use baukit_core::{clock::SystemClock, rng::OsSecretRng};
     client_telemetry_router,
 };
 {% else %}use baukit_http::{CLIENT_TELEMETRY_ROUTE, ClientTelemetryOptions, client_telemetry_router};
+{% endif %}{% if context.mcp %}use baukit_mcp::ClientGrantPolicy;
 {% endif %}{% if context.auth_enabled %}use baukit_ratelimit::{RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore};
 {% else %}use baukit_ratelimit::{InMemoryRateLimitStore, RateLimitOptions, SharedRateLimitStore};
 {% endif %}{% if context.auth_enabled or context.platform %}use sqlx::PgPool;
 {% endif %}
 {% if not context.auth_enabled %}use {{ context.app_crate }}_api::finalize_api;
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_api::access::access_table;
 {% endif %}{% if context.auth_enabled and context.platform %}use {{ context.app_crate }}_api::account_layers;
 {% endif %}use {{ context.app_crate }}_api::routes;
 use {{ context.app_crate }}_api::{ApiItemService, ApiPorts, ApiState};
@@ -29,13 +33,15 @@ use {{ context.app_crate }}_postgres::PostgresUserRepository;
 {% endif %}
 {% if context.auth_enabled %}use crate::IdentityDeleter;
 use crate::{
-    BrowserSessionDependencies, BrowserSessionKeys, browser_session_router, protect_routes,
+    BrowserSessionDependencies, BrowserSessionKeys, browser_session_router, manage_url,
+    protect_routes,
 };
 {% endif %}{% if not context.auth_enabled and not context.platform %}use crate::ItemStore;
-{% endif %}use crate::{
+{% endif %}{% if context.auth_enabled %}use crate::{ProductConfig, RateLimits, SECURITY_TXT_ROUTE, feature_flags, security_txt_router};
+{% else %}use crate::{
     ProductConfig, RateLimits, SECURITY_TXT_ROUTE, feature_flags, rate_limited, security_txt_router,
 };
-{% if context.mcp %}use crate::{mcp_policy, mcp_verifier};
+{% endif %}{% if context.mcp %}use crate::{mcp_policy, mcp_verifier};
 {% endif %}{% if context.auth_enabled %}
 const HSTS_MAX_AGE: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 {% endif %}{% if context.auth_enabled %}const BROWSER_SESSION_ROUTES: [&str; 3] = [
@@ -62,6 +68,10 @@ impl ApiPorts for ProductPorts {
     type ProductErasure = PostgresProfileErasure;
     type AuditEvents = crate::ProductAuditEvents;
     type Consent = crate::ProductConsentStore;
+    type ApiTokens = crate::ProductApiTokenStore;
+    type ClientGrants = crate::ProductClientGrantStore;
+    type Activity = baukit_audit::PostgresActivityLog;
+    type ActivityLabels = crate::ProductActivityLabels;
 {% elif context.platform %}    type Items = PostgresItemRepository;
 {% else %}    type Items = ItemStore;
 {% endif %}}
@@ -84,7 +94,8 @@ pub struct ApiDependencies<P: ApiPorts{% if context.auth_enabled %}, V = Provide
 {% endif %}    pub item_service: ApiItemService<P>,
 {% if context.auth_enabled %}    pub session_keys: BrowserSessionKeys,
     pub api_state: ApiState<P>,
-    pub auth: AuthState<V>,
+    /// Verifies the tokens of the identity provider. `compose_api` puts the API tokens in front.
+    pub auth: Arc<V>,
 {% endif %}{% if context.mcp %}    pub verifier: Arc<ProviderVerifier>,
 {% endif %}    /// Replaces the configured rate-limit store. Tests pass an in-memory store here.
     pub rate_limit_store: Option<SharedRateLimitStore>,
@@ -103,12 +114,16 @@ pub struct ComposedApi {
 ///
 /// # Errors
 ///
-/// Returns an error when rate-limit, HTTP, browser-session, MCP or platform configuration is invalid
-/// or a backing service cannot be reached.
+/// Returns an error when rate-limit, HTTP, browser-session, MCP or platform configuration is invalid,
+/// `auth.manage_url` is missing or wrong, a route of the OpenAPI document has no access rule or a
+/// backing service cannot be reached.
 pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     config: &BaukitConfig<ProductConfig>,
     deps: &ApiDependencies<P, V>,
-) -> Result<ComposedApi, Box<dyn Error>> {
+) -> Result<ComposedApi, Box<dyn Error>>
+where
+    P::Users: GrantOwner + ApiTokenAuditAccount + Clone,
+{
     let rate_limit_options = RateLimitOptions::from_config(&config.rate_limit)?;
     let redis = match deps.rate_limit_store {
         Some(_) => None,
@@ -119,7 +134,15 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     };
     let limits = rate_limits(deps, &rate_limit_options, redis.as_ref());
     let mut http = public_http_options(config)?;
-    let mut late = Vec::new();
+    let access = access_table()?;
+    let users = deps.api_state.users.repository();
+    let credentials = deps.api_state.credentials.clone();
+    let grants = GrantCheck::new(credentials.grants, Arc::clone(users), manage_url(config)?);
+    let tokens = credentials
+        .tokens
+        .with_audit_account(P::Users::clone(users));
+    let auth = AuthState::new(ApiTokenVerifier::new(tokens, Arc::clone(&deps.auth)));
+    let mut late = vec![security_txt_router(), client_telemetry()];
     let mut late_routes = vec![
         (Method::GET, SECURITY_TXT_ROUTE),
         (Method::POST, CLIENT_TELEMETRY_ROUTE),
@@ -139,40 +162,44 @@ pub async fn compose_api<P: ApiPorts, V: IdentityVerifier>(
     if !config.product.platform.standalone() {
         late_routes.push((Method::POST, PLATFORM_INBOUND_ROUTE));
     }
-{% endif %}    let api = protect_routes(
-        routes(deps.api_state.clone()),
-        late,
-        deps.auth.clone(),
-        limits.as_ref(),
-    )?;
-    let api = api
-        .merge(rate_limited(security_txt_router(), limits.as_ref()))
-        .merge(rate_limited(client_telemetry(), limits.as_ref()));
-{% if context.platform %}    let organizations = account_layers(platform.organization_routes, &deps.api_state);
-    let api = api.merge(protect_routes(
-        organizations,
-        [],
-        deps.auth.clone(),
-        limits.as_ref(),
-    )?);
+    late.push(platform.router);
 {% endif %}{% if context.mcp %}    let item_reads = Arc::new(deps.item_service.clone());
-    let mcp_services = {{ context.app_crate }}_mcp::services(item_reads);
+    let accounts = deps.api_state.account_scopes();
     // baukit_mcp limits verified callers itself; the IP limiter covers requests with invalid tokens.
     let mcp = baukit_mcp::router(
         config.product.mcp.clone(),
         mcp_caller_verifier(config, &deps.verifier).await?,
-        mcp_services,
+        {{ context.app_crate }}_mcp::services(item_reads, accounts),
         mcp_store(config, limits.as_ref())?,
-        mcp_policy(&config.product.auth, &config.product.mcp)?,
+        ClientGrantPolicy::new(
+            mcp_policy(&config.product.auth, &config.product.mcp)?,
+            grants.clone(),
+        ),
     )
     .await?;
     if config.product.mcp.enabled {
         late_routes.extend(MCP_POST_ROUTES.map(|path| (Method::POST, path)));
         late_routes.extend(MCP_GET_ROUTES.map(|path| (Method::GET, path)));
     }
-    let api = api.merge(rate_limited(mcp, limits.as_ref()));
-{% endif %}{% if context.platform %}    let api = api
-        .merge(rate_limited(platform.router, limits.as_ref()))
+    late.push(mcp);
+{% endif %}    let api = protect_routes(
+        routes(deps.api_state.clone()),
+        late,
+        auth{% if context.platform %}.clone(){% endif %},
+        grants{% if context.platform %}.clone(){% endif %},
+        &access,
+        limits.as_ref(),
+    )?;
+{% if context.platform %}    let organizations = account_layers(platform.organization_routes, &deps.api_state);
+    let api = api
+        .merge(protect_routes(
+            organizations,
+            [],
+            auth,
+            grants,
+            &access,
+            limits.as_ref(),
+        )?)
         .layer(axum::Extension(platform.entitlements));
 {% endif %}    let api = api.layer(axum::Extension(Arc::new(feature_flags(
         &config.product.flags,
@@ -214,6 +241,7 @@ async fn session_router<P: ApiPorts, V: IdentityVerifier>(
         issuer: &config.product.auth.issuer,
         http,
         pool: deps.pool.clone(),
+        erasures: deps.api_state.erasure.service.store().clone(),
         keys: deps.session_keys.clone(),
         rate_limit,
         rate_limit_store,

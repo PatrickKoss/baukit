@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+## 0.53.0
+
+### Fixed
+
+- `createFetchListener` keeps the worker alive until a late answer is stored. Before, the browser could stop the
+  worker as soon as the page had its cached copy, and the copy stayed old. That concerned `stale-while-revalidate`
+  and `network-first` after `networkTimeoutMs`.
+
+### Added
+
+- `reportLoadedFiles` for the page and `createLoadedFilesListener` for the worker. Together they store the
+  files of a page that opened before the worker had control, so it opens offline after the first visit.
+
+### Changed
+
+- Breaking: `FetchLikeEvent` has `waitUntil`. `self.addEventListener('fetch', listener)` needs no change. Code that
+  calls the listener with an object of its own must pass `waitUntil` too, or the call throws a `TypeError`.
+- The package now depends on `@baukit/type-guards`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.53.0
+
 ## 0.52.0
 
 ### Changed

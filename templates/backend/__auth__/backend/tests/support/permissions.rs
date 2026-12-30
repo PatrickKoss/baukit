@@ -47,7 +47,20 @@ pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
         .route("get", "/items/{id}", OWNER_ONLY)
         .route("put", "/items/{id}", OWNER_ONLY)
         .route("delete", "/items/{id}", OWNER_ONLY)
+        .route("get", "/permissions", SIGNED_IN)
+        .route("get", "/api-tokens", SIGNED_IN)
+        .route("post", "/api-tokens", SIGNED_IN)
+        .route("delete", "/api-tokens/{id}", UNKNOWN_ID)
+        .route("get", "/agent-grants", SIGNED_IN)
+        .route("patch", "/agent-grants/{id}", UNKNOWN_ID)
+        .route("delete", "/agent-grants/{id}", UNKNOWN_ID)
+        .route("post", "/agent-grants/{id}/reconnect", UNKNOWN_ID)
         .route("delete", "/me", SIGNED_IN)
+        .exclude(
+            "get",
+            "/me/activity",
+            "needs a period in its query; activity.rs proves who gets which entries",
+        )
 }
 {% if context.platform %}
 /// Settings of a product whose hub lists `member` and `owner` in the fixture organization.

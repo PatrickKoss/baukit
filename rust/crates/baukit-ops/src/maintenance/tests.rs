@@ -284,3 +284,45 @@ async fn a_failed_purge_logs_the_cause_below_its_error() -> Result<(), Box<dyn E
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_failed_purge_logs_no_value_of_a_row() {
+    let value = "a private note";
+    let failing = Purges::new().with("tokens", move |_| async move {
+        Err::<PurgeBatch, _>(baukit_test::rejected_value_error(value))
+    });
+    let capture = TraceCapture::install();
+    maintenance(failing).run(&SystemClock, || false).await;
+    baukit_test::assert_failure_logged_once(&capture, value);
+}
+
+#[tokio::test]
+async fn a_next_slot_that_is_not_enqueued_logs_its_cause_once() -> Result<(), Box<dyn Error>> {
+    let now: Timestamp = "2026-03-01T06:00:00Z".parse()?;
+    let slots = MemoryJobStore::new();
+    let pool = PgPool::connect_lazy("postgres://localhost/closed")?;
+    pool.close().await;
+    let job = MaintenanceJob::new(
+        maintenance(rows("sessions", 1)),
+        baukit_jobs::PostgresJobStore::new(pool),
+    )?
+    .with_clock(FixedClock(now));
+    job.recurring().enqueue_initial(&slots, now).await?;
+    let claimed = slots
+        .claim("worker", &[MAINTENANCE_JOB_TYPE], now, LEASE)
+        .await?
+        .ok_or("no maintenance slot was due")?;
+    let cancellation = JobCancellation::detached(JobLease::of(&claimed, "worker"));
+    let capture = TraceCapture::install();
+
+    let handled = job.handle(&claimed, cancellation).await;
+
+    assert!(handled.is_err_and(|error| error.to_string() == "next_slot_not_enqueued"));
+    let lines = capture.log_lines();
+    let causes = lines
+        .iter()
+        .filter(|line| line.to_string().contains("closed pool"))
+        .count();
+    assert_eq!(causes, 1, "{lines:#?}");
+    Ok(())
+}

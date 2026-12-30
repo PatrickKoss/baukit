@@ -30,19 +30,19 @@ export default function SignInScreen(): ReactElement {
       <ScrollView contentContainerStyle={styles.page}>
         <Text style={styles.eyebrow}>BAUKIT MOBILE</Text>
         <Text style={styles.title}>{PRODUCT_NAME}</Text>
-        <Text style={styles.subtitle}>Sign in to your account.</Text>
+        <Text style={styles.subtitle}>{t('signInToAccount')}</Text>
 
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Sign in</Text>
+          <Text style={styles.sectionTitle}>{t('signIn')}</Text>
           {auth.signInStopped === true && auth.signInRefusal === undefined ? (
             <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
               {t('signInStopped')}
             </Text>
           ) : null}
-          {auth.error === undefined ? null : <Text style={styles.error}>{auth.error}</Text>}
+          {auth.error === undefined ? null : <Text style={styles.error}>{t(auth.error.text)}</Text>}
           {auth.announcement === undefined ? null : (
             <Text accessibilityLiveRegion="polite" style={styles.muted}>
-              {auth.announcement}
+              {t(auth.announcement.text)}
             </Text>
           )}
           {auth.finishingSignIn === true ? (

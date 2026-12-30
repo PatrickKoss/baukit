@@ -1,6 +1,9 @@
-use baukit_core::clock::{Clock as _, SystemClock};
+use baukit_core::{
+    clock::{Clock as _, SystemClock},
+    error_text::error_without_values,
+};
 use baukit_telemetry::MetricLabel;
-use std::sync::Arc;
+use std::{borrow::Borrow, sync::Arc};
 
 use axum::{
     Json, Router,
@@ -12,7 +15,7 @@ use axum::{
     routing::get,
 };
 use baukit_auth::{IdentityVerifier, VerificationFailureLog};
-use baukit_ratelimit::{Quota, RateLimitStore};
+use baukit_ratelimit::{Quota, RateLimitStore, RateLimitStoreError};
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
 };
@@ -21,11 +24,13 @@ use serde_json::{Value, json};
 use crate::{
     AuthenticationPolicy, McpConfig, McpConfigError, McpServices, PolicyDenial, Principal,
     PromptService, ResourceService, ToolService, VerifiedPrincipal,
+    client_grant::grant_required,
     server::{Catalog, ProductServer, RegisteredServices, permitted_scopes, valid_scope},
 };
 
 const MAX_BEARER_TOKEN_BYTES: usize = 16 * 1024;
 const IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS: u64 = 5;
+const RATE_LIMIT_UNAVAILABLE_RETRY_AFTER_SECONDS: u64 = 1;
 const INVALID_BEARER_BUCKET: &str = "invalid-bearer";
 const API_TOKEN_BUCKET: &str = "token";
 const OAUTH_BUCKET: &str = "oauth";
@@ -72,8 +77,7 @@ impl<V, S, A> Clone for Security<V, S, A> {
 /// # Errors
 ///
 /// The errors of [`McpConfig::validate`], [`McpConfigError::Invalid`] for duplicate or invalid
-/// service definitions or for initial scopes that no definition requires, and
-/// [`McpConfigError::Quota`] for an invalid rate-limit quota.
+/// service definitions, and [`McpConfigError::Quota`] for an invalid rate-limit quota.
 pub async fn router<V, S, A, T, R, P>(
     config: McpConfig,
     verifier: V,
@@ -95,7 +99,7 @@ where
     config.validate()?;
     register_request_families();
     let services = Arc::new(RegisteredServices::new(services)?);
-    let initial_scopes = services.catalog.initial_scopes(&config)?;
+    let initial_scopes = services.catalog.initial_scopes(&config);
     let metadata = config.metadata(initial_scopes.clone());
     let mut transport = StreamableHttpServerConfig::default();
     transport.legacy_session_mode = false;
@@ -294,12 +298,10 @@ async fn verify<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>
         Ok(principal) => Ok(principal),
         Err(cause) if cause.is_unavailable() => {
             state.failures.record(&cause);
-            let mut response = error(StatusCode::SERVICE_UNAVAILABLE, "identity_unavailable");
-            response.headers_mut().insert(
-                header::RETRY_AFTER,
-                HeaderValue::from(IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS),
-            );
-            Err(Box::new(response))
+            Err(Box::new(unavailable(
+                "identity_unavailable",
+                IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS,
+            )))
         }
         Err(cause) if cause.is_misconfigured() => {
             state.failures.record(&cause);
@@ -349,16 +351,29 @@ async fn reject_token<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationP
             metrics::counter!("http_rate_limit_decisions_total", "scope" => "mcp", "outcome" => "limited").increment(1);
             Box::new(rate_limited(decision.retry_after))
         }
-        _ => Box::new(invalid_token(state)),
+        Ok(_) => Box::new(invalid_token(state)),
+        Err(store_error) => {
+            log_store_failure(&store_error);
+            Box::new(invalid_token(state))
+        }
     }
 }
 
-fn rate_limited(retry_after: std::time::Duration) -> Response {
-    let mut response = error(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
-    response.headers_mut().insert(
-        header::RETRY_AFTER,
-        HeaderValue::from(retry_after.as_secs().max(1)),
+fn log_store_failure(error: &RateLimitStoreError) {
+    tracing::error!(
+        error = %error_without_values(error),
+        "the rate limit store of MCP failed"
     );
+}
+
+fn rate_limited(retry_after: std::time::Duration) -> Response {
+    let rounded_up = retry_after
+        .as_secs()
+        .saturating_add(u64::from(retry_after.subsec_nanos() > 0));
+    let mut response = error(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from(rounded_up.max(1)));
     response
 }
 
@@ -405,11 +420,15 @@ async fn consume<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy
     key: &str,
     quota: Quota,
 ) -> Result<(), Box<Response>> {
-    let Ok(decision) = state.store.check_and_consume(key, quota).await else {
-        return Err(Box::new(error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "rate_limit_unavailable",
-        )));
+    let decision = match state.store.check_and_consume(key, quota).await {
+        Ok(decision) => decision,
+        Err(store_error) => {
+            log_store_failure(&store_error);
+            return Err(Box::new(unavailable(
+                "rate_limit_unavailable",
+                RATE_LIMIT_UNAVAILABLE_RETRY_AFTER_SECONDS,
+            )));
+        }
     };
     let outcome = MetricLabel::fixed(if decision.allowed {
         "allowed"
@@ -435,6 +454,7 @@ async fn apply_policy<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationP
         Ok(_) => "allowed",
         Err(PolicyDenial::Inactive) => "inactive",
         Err(PolicyDenial::InsufficientScope(_)) => "insufficient_scope",
+        Err(PolicyDenial::GrantRequired(_)) => "grant_required",
         Err(PolicyDenial::Unavailable) => "unavailable",
         Err(PolicyDenial::RateLimited(_)) => "limited",
     };
@@ -489,6 +509,7 @@ async fn screen_post_body<V: IdentityVerifier, S: RateLimitStore, A: Authenticat
     }
     if let Some(scopes) = state.services.required_scopes(&message)
         && !permitted_scopes(principal, &scopes)
+        && grant_required(principal, &scopes).is_none()
     {
         return Err(Box::new(challenge(
             state,
@@ -535,24 +556,17 @@ fn policy_denial<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy
             }
             challenge(state, StatusCode::FORBIDDEN, "insufficient_scope", &scopes)
         }
-        PolicyDenial::Unavailable => {
-            let mut response = error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "authentication_policy_unavailable",
-            );
-            response.headers_mut().insert(
-                header::RETRY_AFTER,
-                HeaderValue::from(IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS),
-            );
-            response
-        }
-        PolicyDenial::RateLimited(retry_after) => {
-            let mut response = error(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
-            if let Ok(value) = HeaderValue::from_str(&retry_after.as_secs().max(1).to_string()) {
-                response.headers_mut().insert(header::RETRY_AFTER, value);
-            }
-            response
-        }
+        PolicyDenial::GrantRequired(denial) => (
+            StatusCode::FORBIDDEN,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(crate::client_grant::denial_content(&denial, "error")),
+        )
+            .into_response(),
+        PolicyDenial::Unavailable => unavailable(
+            "authentication_policy_unavailable",
+            IDENTITY_UNAVAILABLE_RETRY_AFTER_SECONDS,
+        ),
+        PolicyDenial::RateLimited(retry_after) => rate_limited(retry_after),
     }
 }
 
@@ -560,7 +574,7 @@ fn challenge<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
     state: &Security<V, S, A>,
     status: StatusCode,
     code: &str,
-    scopes: &[String],
+    scopes: &[impl Borrow<str>],
 ) -> Response {
     let scope = if scopes.is_empty() {
         String::new()
@@ -584,6 +598,14 @@ fn challenge<V: IdentityVerifier, S: RateLimitStore, A: AuthenticationPolicy>(
             "invalid_challenge_configuration",
         ),
     }
+}
+
+fn unavailable(code: &str, retry_after_seconds: u64) -> Response {
+    let mut response = error(StatusCode::SERVICE_UNAVAILABLE, code);
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from(retry_after_seconds));
+    response
 }
 
 fn error(status: StatusCode, code: &str) -> Response {

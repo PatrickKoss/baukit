@@ -115,12 +115,22 @@ impl SuiteLink {
                 .is_some_and(|claimed_at| later(claimed_at, SUITE_PROBE_RESULT_WAIT) <= now)
     }
 
-    /// How long a delivery at `now` waits for the result of the probe on its way, if there is one.
-    pub(crate) fn probe_result_wait(&self, now: Timestamp) -> Option<Duration> {
-        let abandoned_at = later(self.probe_without_result()?, SUITE_PROBE_RESULT_WAIT);
-        Duration::try_from(abandoned_at.duration_since(now))
-            .ok()
-            .filter(|wait| !wait.is_zero())
+    /// How long a delivery at `now` waits: until the probe on its way is abandoned, or until the next
+    /// probe when that is due within [`SUITE_PROBE_RESULT_WAIT`]. A delivery that started later can
+    /// have claimed the probe and given it back at its own, later time.
+    pub(crate) fn probe_wait(&self, now: Timestamp) -> Option<Duration> {
+        let wait_until = |at: Timestamp| {
+            Duration::try_from(at.duration_since(now))
+                .ok()
+                .filter(|wait| !wait.is_zero())
+        };
+        if let Some(claimed_at) = self.probe_without_result() {
+            return wait_until(later(claimed_at, SUITE_PROBE_RESULT_WAIT));
+        }
+        if self.status != LinkStatus::Active || self.delivery_health != DeliveryHealth::Disabled {
+            return None;
+        }
+        wait_until(self.next_probe_at?).filter(|wait| *wait <= SUITE_PROBE_RESULT_WAIT)
     }
 
     /// The time of the last probe claim, unless its result is stored. A failed probe stores its

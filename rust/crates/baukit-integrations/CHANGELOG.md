@@ -4,6 +4,12 @@ All notable changes to `baukit-integrations` are documented here.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
+### Fixed
+
+- The error of the PostgreSQL store for token renewals shows the SQLSTATE, table and constraint instead of the message of the database, which can hold values of a row.
+
 ## [0.52.0] - 2026-12-25
 
 ### Added

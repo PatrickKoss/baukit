@@ -2,7 +2,6 @@ import contextlib
 import importlib.util
 import io
 import os
-import random
 import socket
 import subprocess
 import tempfile
@@ -10,6 +9,8 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import call, patch
+
+from test_android_qa import free_relay_console_port
 
 SOURCE = Path(__file__).resolve().parents[1] / "templates/mobile/mobile/scripts/qa/android-adb.py"
 spec = importlib.util.spec_from_file_location("android_adb", SOURCE)
@@ -370,7 +371,7 @@ class AndroidHealthTests(unittest.TestCase):
 
     def test_stop_waits_for_a_relay_that_outlives_its_emulator(self):
         gone = "List of devices attached\n"
-        console_port = 2 * random.SystemRandom().randrange(6000, 7000)
+        console_port = free_relay_console_port()
         self.serial = f"emulator-{console_port}"
         for port in (console_port + 1, console_port + 10001):
             with self.subTest(port=port), socket.create_server(("127.0.0.1", port)):

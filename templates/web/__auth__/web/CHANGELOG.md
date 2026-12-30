@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## [0.53.0] - 2026-12-29
+{% if context.auth_clerk %}
+### Fixed
+
+- Clerk: the policy allows `blob:` in `worker-src`, because Clerk's browser SDK runs its timers in such a worker. Before, Chromium blocked the worker with two errors in the console, and the SDK refreshed the session once after the page loaded and never again. `getToken()` still worked. Copy `web/csp/vite-plugin.ts` and its test, and set `blobWorkers: true` in `web/vite.config.ts`.
+{% endif %}
 ## [0.52.0] - 2026-12-25
 
 ### Fixed
@@ -326,8 +332,6 @@
 - Wait for automatic polling before asserting calls in profile deletion tests.
 
 ## [0.7.0] - tag v0.7.0
-
-Tagger: Patrick Koss <pati.koss@gmx.de>
 
 baukit 0.7.0
 2026-10-04

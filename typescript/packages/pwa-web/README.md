@@ -1,9 +1,9 @@
 # `@baukit/pwa-web`
 
 `@baukit/pwa-web` decides which caching strategy a PWA service worker should apply to a request.
-The decision is a pure function over the request's method, URL, mode, and destination. Nothing in
-this package reads `self`, `caches`, `clients`, or `location`, so every branch is unit-testable in
-plain Node.
+The decision is a pure function over the request's method, URL, mode, and destination. The parts
+for the worker read no `self`, `caches`, `clients`, or `location`, so every branch is unit-testable in
+plain Node. Only `reportLoadedFiles` runs in the page and uses its globals.
 
 Products own the cache names, precache list, install and activate handlers, and offline fallback
 copy. This package owns the classification and the strategy execution around whatever cache the
@@ -158,6 +158,9 @@ self.addEventListener('fetch', (event) => {
 });
 ```
 
+Pass the `FetchEvent` itself. The listener also calls `event.waitUntil`, so the browser keeps the worker
+alive until a late answer is stored. An object of your own needs `request`, `respondWith` and `waitUntil`.
+
 Behavior per strategy:
 
 - `browser` leaves the request to the browser and its HTTP cache.
@@ -165,8 +168,8 @@ Behavior per strategy:
 - `cache-first` returns a hit, otherwise fetches and stores the answer.
 - `network-first` fetches and stores the answer. When the fetch throws, or is still pending after
   `networkTimeoutMs` (default 4,000 ms, `false` disables it), it serves the cached copy, or
-  the fallback of a navigation. A late response still updates the cache, and a late failure
-  goes to `onRevalidateError`. With nothing cached it waits for the network or rethrows its error.
+  the fallback of a navigation. A late response still updates the cache, also when the page already has its
+  copy, and a late failure goes to `onRevalidateError`. With nothing cached it waits for the network or rethrows its error.
 - `stale-while-revalidate` returns the cached response and refreshes in the background. On a
   miss it awaits the network. A background failure goes to `onRevalidateError`.
 
@@ -291,50 +294,59 @@ already open. Chromium leaves out a page whose answer arrives after that call. O
 the page then has no controller until the next navigation, and no error says so. The files it loads
 bypass the worker and are not stored, so they can be missing offline.
 
-Let the page tell the worker which files it loaded. The worker stores the missing ones and claims the
-page again. Run this in the page on every load, after the registration:
+Call `reportLoadedFiles` once when the page starts. As soon as a worker is active, it tells the worker
+which files the page loaded, also those from before the call. Without a registered worker it does
+nothing:
 
 ```js
-const registration = await navigator.serviceWorker.ready;
+import { reportLoadedFiles } from '@baukit/pwa-web';
 
-new PerformanceObserver((list) => {
-  const addresses = list.getEntries().map((entry) => entry.name);
-  registration.active?.postMessage({ type: 'loaded-files', addresses });
-}).observe({ type: 'resource', buffered: true });
+reportLoadedFiles();
 ```
 
-`buffered: true` also reports the files from before the observer started. The worker accepts only
-build files of its own origin, because the list also has API reads and files of other origins:
+A page without a bundler loads the worker artifact with a `script` element and calls
+`BaukitPwa.reportLoadedFiles()`. The function returns another one that ends the reports.
+
+The worker answers with `createLoadedFilesListener`. It takes the options of `createFetchListener`, so
+both store the same files in the same caches:
 
 ```js
-const isBuildFile = (address) => {
-  const url = new URL(address);
-  return url.origin === self.location.origin && url.pathname.startsWith('/assets/') && !url.search;
+const options = {
+  appOrigin: self.location.origin,
+  // The other options and the ports of the fetch listener.
 };
 
-const storeBuildFile = async (cache, address) => {
-  if (await cache.match(address)) return;
-  const response = await fetch(address);
-  if (response.ok && !response.redirected) await cache.put(address, response);
-};
-
-const storeLoadedFiles = async (addresses) => {
-  const cache = await caches.open(STATIC_CACHE);
-  await Promise.allSettled(
-    addresses.filter(isBuildFile).map((address) => storeBuildFile(cache, address)),
-  );
-  await self.clients.claim();
-};
-
-self.addEventListener('message', (event) => {
-  if (event.data?.type === 'loaded-files') {
-    event.waitUntil(storeLoadedFiles(event.data.addresses));
-  }
-});
+self.addEventListener('fetch', createFetchListener(options));
+self.addEventListener(
+  'message',
+  createLoadedFilesListener({
+    ...options,
+    newRequest: (address) => new Request(address),
+    claimPages: () => self.clients.claim(),
+  }),
+);
 ```
 
-Replace `/assets/` with the folder of your build, such as `/_expo/static/`. `STATIC_CACHE` is the
-cache that `putCache` uses for `cache-first`.
+For each report the listener claims the open pages, fetches the files that `matchCache` does not find
+and gives them to `putCache`. A failure goes to `onRevalidateError`. It ignores every other message, so
+the worker can have more `message` listeners.
+
+The listener does not trust the page. It stores only
+
+- static files of `appOrigin` outside `apiPathPrefixes`, and the paths in `storedPaths`,
+- whose address has no query, fragment or user name, because such a part can hold a token,
+- whose answer passes the rules of [What the cache may hold](#what-the-cache-may-hold).
+
+It ignores a message with more than 250 addresses or with one over 2,048 characters. The page splits
+longer lists. Two kinds of files wait for a later visit, when the worker sees their requests. One is a
+static file with a query. The other is an answer to `fetch` that the page did not read to its end,
+because Chromium then reports no loaded file.
+
+A report never names the page itself. Without a network the page opens from `navigationFallback`, which
+the `install` handler stores. Without that option the stored files do not help.
+
+The worker knows only the address of a file, not the `integrity` attribute of its element. The browser
+still checks that attribute when the page gets the stored file.
 
 ## What this package does not do
 

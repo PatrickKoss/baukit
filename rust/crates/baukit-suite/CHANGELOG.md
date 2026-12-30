@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
+### Changed
+
+- **Breaking:** The CreditSpend trace spec requires `order` (`settle_first` or `run_first`) in `CreateJob` lines and `attempt` in `Settle` lines. With `run_first` it accepts one run while the settle is open, and a second delivery of a paid job without a new settle.
+- **Breaking:** `CreditsError::CoolingDown { retry_after }` is new. It says that the client sent nothing to the hub, and for how long that lasts. Before, a cooldown was `CreditsError::Unavailable`, which also covers a lost answer.
+- **Breaking:** `Credits::reserve` with the key of a finished hold tells whether the user paid. A settled hold answers `CreditsError::AlreadySettled { charged }`, whose text is now `credits_reservation_settled`. A released hold answers the new `CreditsError::AlreadyReleased` with the text `credits_reservation_released`. Before, both were `AlreadySettled` with the text `credits_reservation_finished`.
+- A suite route whose store is down or too slow, or whose rate limiter fails, writes one ERROR line, `request answered as unavailable` with the cause. The lines `Suite store unavailable` and `Suite request failed` are gone for these answers.
+- The text of `PayloadError` no longer repeats the event type, a key or the decoder's message. Read them from the variant.
+
+### Fixed
+
+- An event is no longer lost when another delivery gives back the first probe of a disabled link at a later time. A delivery now waits when the next probe is due within `SUITE_PROBE_RESULT_WAIT` (5 minutes). Before, it ended with `suite_link_disabled`.
+- `PostgresPlatformInbox::purge_received_before` returns an error after 5 minutes without an answer from the database, for example while another session locks the table. Before, the maintenance job could wait without an end.
+- `SuiteStoreError` and the log lines of the suite show the SQLSTATE, table and constraint of a database error instead of its message, which can hold values of a row.
+- An erasure that fails at the owner lock returns the error of PostgreSQL. Before, it returned `sqlx::Error::Protocol`, and the log did not name the cause.
+- The log line `Suite job service failed` names the cause in `error`, without stored data. A job payload that does not parse logs the kind of the error.
+- The log lines "Suite request failed", "Suite cleanup failed" and "Skipping corrupt suite erasure revoke" no longer contain the text of unreadable stored data. The last one names the link.
+- The log lines "Suite erasure revoke failed", "Suite erasure link lookup failed" and "Skipping suite emission" name the cause, without values of a row.
+- Routes that need a signed-in person send `WWW-Authenticate: Bearer` when nobody is signed in.
+- The spans of the suite log no text of a stored row or a payload. `SuiteStoreError::InvalidData` names the column and the link, or the field and the job.
+- A rate limiter that fails writes the WARN line `suite rate limiter failed` with its cause.
+
 ## [0.52.0] - 2026-12-25
 
 ### Breaking

@@ -1,6 +1,6 @@
 {
   "name": "@baukit/sync-client",
-  "version": "0.52.0",
+  "version": "0.53.0",
   "description": "Client-side scheduling, transport, status reporting, and ordering for offline-capable sync loops.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -46,6 +46,11 @@
       "types": "./dist/conformance.d.ts",
       "import": "./dist/conformance.js",
       "default": "./dist/conformance.js"
+    },
+    "./messages": {
+      "types": "./dist/messages.d.ts",
+      "import": "./dist/messages.js",
+      "default": "./dist/messages.js"
     }
   },
   "files": [
@@ -63,11 +68,15 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "dependencies": {
-    "@baukit/async": "^0.52.0"
+    "@baukit/async": "^0.53.0"
   },
   "devDependencies": {
-    "@baukit/trace-validation": "^0.52.0",
-    "@baukit/type-guards": "^0.52.0",
+    "@baukit/data-contracts": "workspace:*",
+    "@baukit/data-contracts-dexie": "workspace:*",
+    "@baukit/data-contracts-expo-sqlite": "workspace:*",
+    "@baukit/localization-core": "workspace:*",
+    "@baukit/trace-validation": "^0.53.0",
+    "@baukit/type-guards": "^0.53.0",
     "@types/node": "26.6.4",
     "abort-controller": "catalog:",
     "dexie": "4.4.6",
@@ -79,10 +88,14 @@
     "vitest": "5.0.5"
   },
   "peerDependencies": {
+    "@baukit/localization-core": "^0.53.0",
     "expo-network": "^57.0.2",
     "react-native": "^0.86.3"
   },
   "peerDependenciesMeta": {
+    "@baukit/localization-core": {
+      "optional": true
+    },
     "expo-network": {
       "optional": true
     },

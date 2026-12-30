@@ -17,6 +17,11 @@ export interface NativeOidcConfig {
   readonly scopes?: readonly string[];
   /** Adds `offline_access` to the requested scopes. Defaults to false. */
   readonly offlineAccess?: boolean;
+  /**
+   * The language the app shows, for example `() => i18n.resolvedLanguage`, sent as `ui_locales`. Read at
+   * every sign-in. A value that is no language tag and an error of the function send nothing.
+   */
+  readonly locale?: () => string | undefined;
   /** Defaults to `redirectUri`. */
   readonly postLogoutRedirectUri?: string;
   /** Defaults to 30 seconds. */
@@ -76,6 +81,12 @@ export interface SecureStoragePort {
   delete(key: string): Promise<void>;
 }
 
+/** What only the process that opened the sign-in page knows. Both values are secret until the answer. */
+export interface StartedAuthorization {
+  readonly state: string;
+  readonly codeVerifier: string;
+}
+
 export interface AuthorizationRequest {
   readonly authorizationEndpoint: string;
   readonly clientId: string;
@@ -84,8 +95,12 @@ export interface AuthorizationRequest {
   readonly audience?: string;
   readonly resource?: string;
   readonly prompt?: 'login' | 'create';
+  /** Language tags separated by spaces, for the parameter `ui_locales`. */
+  readonly uiLocales?: string;
   /** Segments a decorating browser flow puts in front of its random state. Other flows ignore them. */
   readonly stateDecoration?: readonly string[];
+  /** Await it before the page opens. Without the call a new process cannot finish the sign-in. */
+  readonly beforeOpen?: (started: StartedAuthorization) => Promise<void>;
 }
 
 export type AuthorizationResult =
@@ -130,5 +145,11 @@ export interface NativeOidcEnvironment {
   readonly fetch: FetchPort;
   readonly storage: SecureStoragePort;
   readonly browser: BrowserFlowPort;
+  /**
+   * The last link that opened the app, `null` without one. With it `initialize()` finishes a sign-in
+   * whose process the system ended while the page was open. The client then keeps the state and the
+   * verifier of an open page in `storage` for at most ten minutes.
+   */
+  readonly startLink?: () => string | null;
   readonly now: () => number;
 }

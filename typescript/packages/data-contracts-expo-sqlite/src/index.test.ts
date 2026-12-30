@@ -22,6 +22,7 @@ interface FakeState {
   readonly records: Map<string, FakeRow>;
   readonly keyValues: Map<string, string>;
   readonly schemaMetadata: Map<string, { readonly name: string; readonly version: number }>;
+  readonly refusedRows: Map<string, string>;
 }
 
 type ConnectionRole = 'root' | 'transaction';
@@ -55,6 +56,7 @@ function emptyState(): FakeState {
     records: new Map(),
     keyValues: new Map(),
     schemaMetadata: new Map(),
+    refusedRows: new Map(),
   };
 }
 
@@ -63,6 +65,7 @@ function copyState(state: FakeState): FakeState {
     records: new Map([...state.records].map(([key, value]) => [key, { ...value }])),
     keyValues: new Map(state.keyValues),
     schemaMetadata: new Map([...state.schemaMetadata].map(([key, value]) => [key, { ...value }])),
+    refusedRows: new Map(state.refusedRows),
   };
 }
 
@@ -70,9 +73,11 @@ function replaceState(target: FakeState, source: FakeState): void {
   target.records.clear();
   target.keyValues.clear();
   target.schemaMetadata.clear();
+  target.refusedRows.clear();
   for (const [key, value] of source.records) target.records.set(key, value);
   for (const [key, value] of source.keyValues) target.keyValues.set(key, value);
   for (const [key, value] of source.schemaMetadata) target.schemaMetadata.set(key, value);
+  for (const [key, value] of source.refusedRows) target.refusedRows.set(key, value);
 }
 
 function databaseLocked(): Error {
@@ -154,7 +159,14 @@ class FakeSqliteFile {
   }
 }
 
+/** SQLite orders text by its UTF-8 bytes. */
+function compareText(left: string, right: string): number {
+  return Buffer.compare(Buffer.from(left), Buffer.from(right));
+}
+
 class FakeSQLiteConnection {
+  private readonly savepoints: FakeState[] = [];
+
   public constructor(
     public readonly file: FakeSqliteFile,
     private readonly role: ConnectionRole,
@@ -163,13 +175,17 @@ class FakeSQLiteConnection {
 
   public execAsync(source: string): Promise<void> {
     return this.file.runStatement(this.role, () => {
-      if (!source.startsWith('CREATE TABLE')) {
+      if (source.startsWith('SAVEPOINT')) this.savepoints.push(copyState(this.state));
+      else if (source.startsWith('RELEASE')) this.savepoints.pop();
+      else if (source.startsWith('ROLLBACK TO')) this.rollBackSavepoint();
+      else if (!source.startsWith('CREATE TABLE')) {
         throw new Error('Unexpected fake SQLite statement.');
       }
     });
   }
 
-  public runAsync(source: string, ...params: unknown[]): Promise<SQLiteRunResult> {
+  public runAsync(source: string, ...values: unknown[]): Promise<SQLiteRunResult> {
+    const params = values.flat();
     return this.file.runStatement(this.role, () => {
       this.apply(source, params);
       return { changes: 1, lastInsertRowId: 0 };
@@ -180,14 +196,24 @@ class FakeSQLiteConnection {
     return this.file.runStatement(this.role, () => this.first(source, params) as T | null);
   }
 
-  public getAllAsync<T>(_source: string, ...params: unknown[]): Promise<T[]> {
+  public getAllAsync<T>(source: string, ...values: unknown[]): Promise<T[]> {
+    const params = values.flat();
     const namespace = params[0] as string;
-    const afterId = params[1] as string;
-    const limit = params[2] as number;
+    if (source.includes('FROM baukit_refused_rows')) {
+      const payloads = [...this.state.refusedRows.values()];
+      return this.file.runStatement(this.role, () =>
+        payloads.map((payload): unknown => ({ payload })).map((row) => row as T),
+      );
+    }
+    const lower = params[1] as string;
+    const upper = source.includes('id < ?') ? (params[2] as string) : undefined;
+    const limit = params.at(-1) as number;
     return this.file.runStatement(this.role, () =>
       [...this.state.records.values()]
-        .filter((row) => row.namespace === namespace && row.id > afterId)
-        .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+        .filter((row) => row.namespace === namespace)
+        .filter(({ id }) => compareText(id, lower) >= (source.includes('id >= ?') ? 0 : 1))
+        .filter(({ id }) => upper === undefined || compareText(id, upper) < 0)
+        .sort((left, right) => compareText(left.id, right.id))
         .slice(0, limit)
         .map((row) => pageRow(row) as T),
     );
@@ -197,17 +223,32 @@ class FakeSQLiteConnection {
     return Promise.resolve(this.role === 'transaction');
   }
 
+  private rollBackSavepoint(): void {
+    const savepoint = this.savepoints.pop();
+    if (savepoint === undefined) throw new Error('no such savepoint');
+    replaceState(this.state, savepoint);
+  }
+
+  private applyRefusedRow(source: string, params: unknown[]): void {
+    const [namespace, type, id, payload] = params as string[];
+    const key = [namespace, type, id].join('\0');
+    if (source.startsWith('INSERT')) this.state.refusedRows.set(key, String(payload));
+    else if (params.length > 1) this.state.refusedRows.delete(key);
+    else this.state.refusedRows.clear();
+  }
+
   private apply(source: string, params: unknown[]): void {
     const namespace = params[0] as string;
-    if (source.startsWith('INSERT INTO baukit_records')) {
-      const id = params[1] as string;
-      this.state.records.set(`${namespace}\0${id}`, {
-        namespace,
-        id,
-        payload: params[2] as string,
-      });
+    if (source.includes(' baukit_refused_rows')) this.applyRefusedRow(source, params);
+    else if (source.startsWith('INSERT INTO baukit_records')) {
+      for (let index = 0; index < params.length; index += 3) {
+        const [, id, payload] = params.slice(index, index + 3) as [string, string, string];
+        this.state.records.set(`${namespace}\0${id}`, { namespace, id, payload });
+      }
     } else if (source.startsWith('DELETE FROM baukit_records')) {
-      this.state.records.delete(`${namespace}\0${params[1] as string}`);
+      for (const id of params.slice(1) as string[]) {
+        this.state.records.delete(`${namespace}\0${id}`);
+      }
     } else if (source.startsWith('INSERT INTO baukit_key_values')) {
       this.state.keyValues.set(`${namespace}\0${params[1] as string}`, params[2] as string);
     } else if (source === 'DELETE FROM baukit_key_values WHERE namespace = ?') {
@@ -242,6 +283,10 @@ class FakeSQLiteConnection {
     }
     if (source.includes('FROM baukit_key_values')) {
       const payload = this.state.keyValues.get(`${namespace}\0${params[1] as string}`);
+      return payload === undefined ? null : { payload };
+    }
+    if (source.includes('FROM baukit_refused_rows')) {
+      const payload = this.state.refusedRows.get(params.join('\0'));
       return payload === undefined ? null : { payload };
     }
     if (source.includes('FROM baukit_schema_metadata')) {

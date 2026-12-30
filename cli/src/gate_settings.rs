@@ -230,7 +230,7 @@ pub fn list_gate_steps(root: &Path) -> Option<Result<GateSteps, String>> {
     Some(parse_gate_steps(&String::from_utf8_lossy(&output.stdout)))
 }
 
-const STEP_TABLE_START: &str = "cat <<'STEPS'\n";
+const STEP_TABLE_START: &str = "cat <<STEPS\n";
 const STEP_TABLE_END: &str = "STEPS\n";
 
 /// Renders the template gate's step table for `capabilities` and returns its step names.
@@ -527,6 +527,7 @@ pub fn validate(
         failures,
     );
     admission::validate_admission(&quality.admission, failures);
+    admission::validate_quiet_steps(quality, gate.map_or(&known, |gate| &gate.steps), failures);
     allow_empty::validate_allow_empty(quality, gate.map_or(&known, |gate| &gate.steps), failures);
     tiers::validate_tiers(quality, gate.map_or(&known, |gate| &gate.steps), failures);
     step_costs::validate_step_costs(quality, gate.map_or(&known, |gate| &gate.steps), failures);
@@ -561,6 +562,7 @@ pub mod webkit;
 pub use admission::AdmissionSettings;
 pub use cache::CacheSettings;
 pub use ci::{CiSettings, DEFAULT_CI_TIMEOUT_MINUTES};
+pub(crate) use mutants_budget::validate_mutants;
 pub use step_costs::StepCost;
 
 #[cfg(test)]

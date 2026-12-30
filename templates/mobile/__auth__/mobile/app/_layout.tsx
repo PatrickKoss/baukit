@@ -3,11 +3,13 @@ import { Stack } from 'expo-router';
 import { unverifiedTokenAccount } from '@baukit/api-runtime';
 import type { PersistenceSession } from '@baukit/data-contracts/react';
 import { useWebHistorySnapshot } from '@baukit/navigation/expo-router';
-import { installNativeErrorHandlers } from '@baukit/telemetry-native';
+{% if context.pwa and not context.web %}import { reportLoadedFiles } from '@baukit/pwa-web';
+{% endif %}import { installNativeErrorHandlers } from '@baukit/telemetry-native';
 
 import { telemetry } from '../src/api';
 import { AppShell } from '../src/app-shell';
 import { authClient, AuthProvider, useAuth } from '../src/auth';
+import { BelowNotice } from '../src/below-notice';
 import { useAccountConsent } from '../src/consent';
 import { AuthenticatedLocalDataProvider } from '../src/local-data';
 import { useAccountGuard } from '../src/next-account';
@@ -20,8 +22,13 @@ import { useTheme } from '../src/theme';
 {% endif %}
 const groupOptions = { headerShown: false };
 
-installNativeErrorHandlers(telemetry);
+type NoticePage = Parameters<typeof pageOfOneAccount>[0] & {
+  readonly options: { readonly headerShown?: boolean | undefined };
+};
 
+installNativeErrorHandlers(telemetry);
+{% if context.pwa and not context.web %}reportLoadedFiles();
+{% endif %}
 export default function RootLayout(): ReactElement {
   return (
     <AuthProvider>
@@ -91,18 +98,29 @@ function AppNavigator({
     headerStyle: { backgroundColor: theme.color.surface },
     headerTintColor: theme.color.text,
   };
+  const layoutWithNotice = (page: NoticePage) => {
+    const failed = profileError !== undefined;
+    const hasHeader = page.options.headerShown !== false;
+    return (
+      <>
+        {failed ? (
+          <ProfileFailure error={profileError} onRetry={onRetryProfile} belowHeader={hasHeader} />
+        ) : null}
+        <BelowNotice shown={failed && !hasHeader}>{pageOfOneAccount(page)}</BelowNotice>
+      </>
+    );
+  };
   return (
     <AuthenticatedLocalDataProvider {...persistence}>
-      {profileError === undefined ? null : (
-        <ProfileFailure error={profileError} onRetry={onRetryProfile} />
-      )}
-      <Stack screenOptions={screenOptions} screenLayout={pageOfOneAccount}>
+      <Stack screenOptions={screenOptions} screenLayout={layoutWithNotice}>
         <Stack.Protected guard={!signedIn}>
           <Stack.Screen name="(auth)" options={groupOptions} />
         </Stack.Protected>
         <Stack.Protected guard={signedIn}>
           <Stack.Screen name="(tabs)" options={groupOptions} />
-        </Stack.Protected>
+{% if context.backend %}          <Stack.Screen name="settings/activity" />
+          <Stack.Screen name="settings/permissions" />
+{% endif %}        </Stack.Protected>
       </Stack>
     </AuthenticatedLocalDataProvider>
   );

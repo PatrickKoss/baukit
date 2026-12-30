@@ -2,19 +2,16 @@ import { retryableOnce } from '@baukit/async';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 import {
   assertAuthorizationSucceeded,
-  signInPrompt,
+  signInPage,
   discoverProvider,
   endSessionUrl,
   fetchSubject,
   normalizeConfig,
   refreshWindowMs,
   makeSession,
-  readProviderError,
-  isTerminalRefreshRejection,
   isTerminalRefreshError,
   transientRefreshError,
   parseSession,
-  isTokenResponse,
   type NormalizedConfig,
   type ReceivedTokenResponse,
 } from './oidc-support.js';
@@ -32,9 +29,11 @@ export { isTerminalRefreshError, normalizeIssuer } from './oidc-support.js';
 export { subscribeAccountState, type AccountState } from './account-state.js';
 export { scheduleTokenRenewal, type TokenRenewalOptions } from './token-renewal.js';
 
-import { withinStartWait, withProviderDeadline } from './provider-deadline.js';
+import { PendingSignIn } from './pending-sign-in.js';
+import { withinStartWait } from './provider-deadline.js';
 import { serialStorage } from './serial-storage.js';
 import { sessionExpiredEvent } from './session-expired-event.js';
+import { exchangeTokens } from './token-exchange.js';
 import type {
   NativeOidcConfig,
   OidcProviderMetadata,
@@ -65,6 +64,7 @@ export type {
   SecureStoragePort,
   AuthorizationRequest,
   AuthorizationResult,
+  StartedAuthorization,
   EndSessionRequest,
   BrowserFlowPort,
   FetchPort,
@@ -72,7 +72,6 @@ export type {
   NativeOidcEnvironment,
 } from './native-oidc-types.js';
 
-type TokenFailureCode = 'refresh_failed' | 'token_exchange_failed';
 type SessionListener = (session: OidcSession | undefined) => void;
 type SessionExpiredListener = (event: SessionExpiredEvent) => void;
 
@@ -85,6 +84,7 @@ export class NativeOidcClient {
   private readonly forceLoginStorageKey: string;
   private readonly listeners = new Set<SessionListener>();
   private readonly sessionExpiredListeners = new Set<SessionExpiredListener>();
+  private readonly pendingSignIn: PendingSignIn;
   private currentSession: OidcSession | undefined;
   private sessionChanges = 0;
   private initialized = false;
@@ -102,9 +102,17 @@ export class NativeOidcClient {
     this.storage = serialStorage(environment.storage);
     this.sessionStorageKey = `${this.config.storageKeyPrefix}.session`;
     this.forceLoginStorageKey = `${this.config.storageKeyPrefix}.force-login`;
+    this.pendingSignIn = new PendingSignIn(
+      { ...environment, storage: this.storage },
+      `${this.config.storageKeyPrefix}.pending-sign-in`,
+      this.config.redirectUri,
+    );
   }
 
-  /** Loads secure storage once. Corrupt values are removed and treated as signed out. */
+  /**
+   * Loads secure storage once. Corrupt values are removed and treated as signed out. With `startLink`
+   * it also finishes a sign-in that the end of the process interrupted, and rejects when that fails.
+   */
   public initialize(): Promise<OidcSession | undefined> {
     if (this.initialized) {
       return Promise.resolve(this.currentSession);
@@ -149,13 +157,18 @@ export class NativeOidcClient {
         scopes: this.config.scopes,
         ...(this.config.audience === undefined ? {} : { audience: this.config.audience }),
         ...(this.config.resource === undefined ? {} : { resource: this.config.resource }),
-        ...signInPrompt(options.entry, forceLogin),
+        ...signInPage(options.entry, forceLogin, this.config.locale),
         ...(options.stateDecoration === undefined
           ? {}
           : { stateDecoration: options.stateDecoration }),
+        ...(this.environment.startLink === undefined
+          ? {}
+          : { beforeOpen: (started) => this.pendingSignIn.remember(started) }),
       });
     } catch {
       throw new OidcError('authorization_failed');
+    } finally {
+      await this.pendingSignIn.forget();
     }
 
     if (result.type === 'cancel' || result.type === 'dismiss') {
@@ -163,24 +176,9 @@ export class NativeOidcClient {
     }
     assertAuthorizationSucceeded(result);
 
-    const tokens = await this.exchange(
-      metadata.tokenEndpoint,
-      new URLSearchParams({
-        grant_type: 'authorization_code',
-        client_id: this.config.clientId,
-        redirect_uri: this.config.redirectUri,
-        code: result.code,
-        code_verifier: result.codeVerifier,
-      }),
-      'token_exchange_failed',
-    );
-    const subject = await (this.environment.protocol?.subject(tokens.access_token) ??
-      fetchSubject(metadata.userInfoEndpoint, tokens.access_token, this.environment.fetch));
-    const session = makeSession(tokens, subject);
-    this.refreshPromise = undefined;
-    await this.writeSession(session);
-    await this.deleteForceLoginBestEffort();
-    return { status: 'success', subject };
+    const session = await this.redeem(metadata, result);
+    await this.startSession(session);
+    return { status: 'success', subject: session.subject };
   }
 
   /**
@@ -302,11 +300,47 @@ export class NativeOidcClient {
     }
     this.refreshPromise = undefined;
     this.setCurrentSession(undefined);
+    void this.pendingSignIn.forget();
     try {
       await this.storage.delete(this.sessionStorageKey);
     } catch {
       throw new OidcError('storage_failed');
     }
+  }
+
+  private async redeem(
+    metadata: OidcProviderMetadata,
+    answer: Extract<AuthorizationResult, { readonly type: 'success' }>,
+  ): Promise<OidcSession> {
+    const tokens = await exchangeTokens(this.environment, {
+      endpoint: metadata.tokenEndpoint,
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: this.config.clientId,
+        redirect_uri: this.config.redirectUri,
+        code: answer.code,
+        code_verifier: answer.codeVerifier,
+      }),
+      failureCode: 'token_exchange_failed',
+    });
+    const subject = await (this.environment.protocol?.subject(tokens.access_token) ??
+      fetchSubject(metadata.userInfoEndpoint, tokens.access_token, this.environment.fetch));
+    return makeSession(tokens, subject);
+  }
+
+  private async startSession(session: OidcSession): Promise<void> {
+    this.refreshPromise = undefined;
+    await this.writeSession(session);
+    await this.deleteForceLoginBestEffort();
+  }
+
+  private async finishInterruptedSignIn(): Promise<void> {
+    const changesBefore = this.sessionChanges;
+    const answer = await this.pendingSignIn.takeAnswer();
+    if (answer === undefined) return;
+    assertAuthorizationSucceeded(answer);
+    const session = await this.redeem(await this.discover(), answer);
+    if (this.sessionChanges === changesBefore) await this.startSession(session);
   }
 
   private async initializeOnce(): Promise<OidcSession | undefined> {
@@ -332,7 +366,11 @@ export class NativeOidcClient {
     } else {
       this.setCurrentSession(session);
     }
-    this.initialized = true;
+    try {
+      await (session === undefined ? this.finishInterruptedSignIn() : this.pendingSignIn.forget());
+    } finally {
+      this.initialized = true;
+    }
     if (this.config.refreshOnRestore) await this.refreshExpiredRestore();
     return this.currentSession;
   }
@@ -355,16 +393,16 @@ export class NativeOidcClient {
     let tokens: ReceivedTokenResponse;
     try {
       const metadata = await this.discover();
-      tokens = await this.exchange(
-        metadata.tokenEndpoint,
-        new URLSearchParams({
+      tokens = await exchangeTokens(this.environment, {
+        endpoint: metadata.tokenEndpoint,
+        body: new URLSearchParams({
           grant_type: 'refresh_token',
           client_id: this.config.clientId,
           refresh_token: refreshToken,
           scope: this.config.scopes.join(' '),
         }),
-        'refresh_failed',
-      );
+        failureCode: 'refresh_failed',
+      });
     } catch (cause) {
       if (isTerminalRefreshError(cause)) {
         if (this.currentSession !== previous) return undefined;
@@ -377,57 +415,6 @@ export class NativeOidcClient {
     const session = makeSession(tokens, previous.subject, previous);
     await this.writeSession(session);
     return session.accessToken;
-  }
-
-  private exchange(
-    endpoint: string,
-    body: URLSearchParams,
-    failureCode: TokenFailureCode,
-  ): Promise<ReceivedTokenResponse> {
-    return withProviderDeadline(
-      (signal) => this.requestTokens(endpoint, body, failureCode, signal),
-      () => new OidcError(failureCode, { retryable: failureCode === 'refresh_failed' }),
-    );
-  }
-
-  private async requestTokens(
-    endpoint: string,
-    body: URLSearchParams,
-    failureCode: TokenFailureCode,
-    signal: AbortSignal,
-  ): Promise<ReceivedTokenResponse> {
-    let response: Response;
-    try {
-      response = await (this.environment.protocol?.exchange(endpoint, body, signal) ??
-        this.environment.fetch(endpoint, {
-          method: 'POST',
-          headers: { 'content-type': 'application/x-www-form-urlencoded' },
-          body,
-          signal,
-        }));
-    } catch {
-      throw new OidcError(failureCode, { retryable: failureCode === 'refresh_failed' });
-    }
-    const receivedAt = this.environment.now();
-    if (!response.ok) {
-      const providerError = await readProviderError(response);
-      throw new OidcError(failureCode, {
-        status: response.status,
-        retryable:
-          failureCode === 'refresh_failed' &&
-          !isTerminalRefreshRejection(response.status, providerError),
-      });
-    }
-    let value: unknown;
-    try {
-      value = await response.json();
-    } catch {
-      throw new OidcError('invalid_token_response');
-    }
-    if (!isTokenResponse(value)) {
-      throw new OidcError('invalid_token_response');
-    }
-    return { ...value, receivedAt };
   }
 
   private async writeSession(session: OidcSession): Promise<void> {

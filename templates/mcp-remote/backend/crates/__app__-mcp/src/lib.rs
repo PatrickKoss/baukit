@@ -1,13 +1,18 @@
 //! MCP adapters for product services.
 
+mod account_tools;
+pub use account_tools::AccountTools;
+
 use std::{future::Future, sync::Arc};
 
+use baukit_auth::client_grant::GrantOwner;
 use baukit_mcp::{
     JwtOnlyPolicy, McpServices, Principal, ScopedTool, ToolError, ToolLabel, ToolLabels,
     ToolService,
 };
 use serde_json::{Value, json};
 
+use {{ context.app_crate }}_api::{AccountScopes, access::ITEMS_READ};
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_ports::{Clock, ItemRepository, SecretRng};
 use {{ context.app_crate }}_services::{ItemService, ServiceError};
@@ -16,9 +21,19 @@ pub fn authentication_policy() -> JwtOnlyPolicy {
     JwtOnlyPolicy
 }
 
+/// The item tools as the MCP router serves them. Each call runs in the scope of its account.
+pub type AccountItemTools<S, U> = AccountTools<ItemTools<S>, U>;
+
 /// Everything the MCP router serves.
-pub fn services<S: ItemReadService>(items: Arc<S>) -> McpServices<ItemTools<S>> {
-    McpServices::new(ItemTools::new(items))
+pub fn services<S: ItemReadService, U: GrantOwner>(
+    items: Arc<S>,
+    accounts: AccountScopes<U>,
+) -> McpServices<AccountItemTools<S, U>> {
+    describe(AccountTools::new(ItemTools::new(items), accounts))
+}
+
+fn describe<T: ToolService>(tools: T) -> McpServices<T> {
+    McpServices::new(tools)
         .with_server_info(baukit_mcp::Implementation::new(
             "{{ context.app_name }}",
             env!("CARGO_PKG_VERSION"),
@@ -27,7 +42,6 @@ pub fn services<S: ItemReadService>(items: Arc<S>) -> McpServices<ItemTools<S>> 
         .with_tool_labels(tool_labels())
 }
 
-pub const READ_SCOPE: &str = "items:read";
 const MAX_ITEMS: usize = 20;
 
 pub trait ItemReadService: Send + Sync + 'static {
@@ -56,7 +70,7 @@ impl<S: ItemReadService> ItemTools<S> {
     }
 }
 
-/// Stands in for the item service where [`services`] is only exported and never called.
+/// Stands in for the item service where the tools are only exported and never called.
 pub struct NoItems;
 
 impl ItemReadService for NoItems {
@@ -65,9 +79,14 @@ impl ItemReadService for NoItems {
     }
 }
 
-/// The export of [`services`] that `mcp-tools.json` pins.
+/// What [`services`] serves, without an account or an item store behind it.
+pub fn exported_services() -> McpServices<ItemTools<NoItems>> {
+    describe(ItemTools::new(Arc::new(NoItems)))
+}
+
+/// The export of the tools that `mcp-tools.json` pins.
 pub fn tools_schema() -> Result<Value, baukit_mcp::McpConfigError> {
-    baukit_mcp::service_schema(&services(Arc::new(NoItems)))
+    baukit_mcp::service_schema(&exported_services())
 }
 
 /// The names a person reads when a client asks to approve a tool call.
@@ -87,8 +106,7 @@ pub fn tool_definitions() -> Vec<ScopedTool> {
         output_schema: Some(
             json!({"type":"object","oneOf":[{"type":"object","properties":{"items":{"type":"array","maxItems":20,"items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string"}},"required":["id","name"],"additionalProperties":false}}},"required":["items"],"additionalProperties":false},{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"}},"required":["code","message"],"additionalProperties":false}]}),
         ),
-        required_scopes: vec![READ_SCOPE.to_owned()],
-        read_only: true,
+        permissions: &[ITEMS_READ],
         annotations: Default::default(),
     }]
 }

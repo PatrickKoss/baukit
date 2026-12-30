@@ -6,6 +6,7 @@ import {
   ServerProfileConfirmation,
   ServerProfileSession,
   type ConfirmedProfile,
+  type ProfileRequest,
   type ServerProfileState,
 } from './server-profile.js';
 
@@ -105,7 +106,7 @@ describe('ServerProfileSession', () => {
     const storage = memoryStorage();
     const confirmation = new ServerProfileConfirmation(storage, KEY);
     if (options.saved !== undefined) await confirmation.remember(options.saved);
-    const read = vi.fn<() => Promise<Profile>>();
+    const read = vi.fn<(request: ProfileRequest) => Promise<Profile>>();
     const states: ServerProfileState<Profile>[] = [];
     const confirmed = vi.fn();
     const open = () =>
@@ -147,6 +148,22 @@ describe('ServerProfileSession', () => {
     expect(states).toEqual([{ profileId: 'profile-1', error: cause }]);
     expect(confirmed).not.toHaveBeenCalled();
     session.stop();
+  });
+
+  it('passes the network hold for a press only, never for the reads that follow by timer', async () => {
+    const { read, open, settle, confirmed } = await start({ saved: SAVED });
+    read.mockRejectedValue(new ApiUnavailableError('request', 0));
+    const session = open();
+    session.ask(confirmed);
+    await settle();
+    session.ask(confirmed, { passNetworkHold: true });
+    await vi.advanceTimersByTimeAsync(60_000);
+    session.stop();
+
+    const [automatic, pressed, ...timed] = read.mock.calls;
+    expect([automatic, pressed]).toEqual([[{}], [{ passNetworkHold: true }]]);
+    expect(timed.length).toBeGreaterThan(1);
+    expect(timed.every(([request]) => request.passNetworkHold === undefined)).toBe(true);
   });
 
   it('opens the saved profile after 5 s without an answer and takes the late answer', async () => {
@@ -197,6 +214,49 @@ describe('ServerProfileSession', () => {
     expect(storage.values.size).toBe(0);
     expect(read).toHaveBeenCalledTimes(2);
     expect(confirmed).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { what: 'an unreadable answer', cause: new TypeError('unexpected answer') },
+    { what: 'HTTP 404', cause: httpError(404) },
+    {
+      what: 'a token that cannot be renewed any more',
+      cause: new OidcError('refresh_failed', { retryable: false }),
+    },
+  ])('keeps an open profile and names the error after $what', async ({ cause }) => {
+    const { storage, read, states, open, settle, confirmed } = await start();
+    read.mockResolvedValueOnce(answer).mockRejectedValueOnce(cause).mockResolvedValue(answer);
+    const session = open();
+    session.ask(confirmed);
+    await settle();
+    session.ask(confirmed);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(states.at(-1)).toEqual({ profileId: 'profile-1', profile: answer, error: cause });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(storage.values.size).toBe(1);
+
+    session.ask(confirmed);
+    await settle();
+    expect(states.at(-1)).toEqual({ profileId: 'profile-1', profile: answer });
+  });
+
+  it('keeps a profile open that only this device remembers after a lasting error', async () => {
+    const { read, states, open, settle, confirmed } = await start({ saved: SAVED });
+    const lasting = httpError(404);
+    read.mockRejectedValueOnce(offline).mockRejectedValue(lasting);
+    open().ask(confirmed);
+    await settle();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(states.at(-1)).toEqual({ profileId: 'profile-1', error: lasting });
+  });
+
+  it('opens nothing after a lasting error without an open profile', async () => {
+    const { read, states, open, confirmed } = await start({ saved: SAVED });
+    const lasting = httpError(404);
+    read.mockRejectedValue(lasting);
+    open().ask(confirmed);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(states).toEqual([{ error: lasting }]);
   });
 
   it('does not open the saved profile when the refusal comes while it is being read', async () => {

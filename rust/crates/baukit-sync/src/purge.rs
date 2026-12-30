@@ -26,7 +26,10 @@ use std::{
     num::NonZeroU32,
 };
 
-use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch as MaintenanceBatch, Purges, cutoff};
+use baukit_core::{
+    error_text::sqlx_error_without_values,
+    maintenance::{PURGE_BATCH, PurgeBatch as MaintenanceBatch, Purges, cutoff},
+};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgPool, Postgres, Row as _, Transaction};
@@ -280,7 +283,7 @@ pub fn tombstone_purges(
 ///
 /// # Errors
 ///
-/// Returns any database error unchanged.
+/// Returns any database error through [`sqlx_error_without_values`].
 #[tracing::instrument(skip_all, err(level = "debug"))]
 pub async fn purge_horizon(
     transaction: &mut Transaction<'_, Postgres>,
@@ -290,6 +293,7 @@ pub async fn purge_horizon(
         .bind(owner_id)
         .fetch_optional(&mut **transaction)
         .await
+        .map_err(sqlx_error_without_values)
 }
 
 async fn drain_table(

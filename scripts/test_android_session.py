@@ -41,6 +41,14 @@ class AndroidSessionTests(unittest.TestCase):
     def end_session(self):
         self.attached.unlink(missing_ok=True)
         self.session.unlink(missing_ok=True)
+        self.assert_ends(self.processes, "processes of the start still run")
+
+    def processes(self):
+        """The commands that name the test's folder. A waiter for the host lock creates it again."""
+        listing = run_process(
+            ["ps", "-axww", "-o", "args="], capture_output=True, text=True, check=True
+        )
+        return [command for command in listing.stdout.splitlines() if str(self.root) in command]
 
     def start(self, **settings):
         recipe = 'bash "$0" start || exit $?; exit 0'

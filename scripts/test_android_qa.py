@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import re
 import signal
 import socket
@@ -17,6 +18,9 @@ HANG_WATCHDOG_SECONDS = 120
 FIRST_TEST_CONSOLE_PORT = 5600
 LAST_EMULATOR_CONSOLE_PORT = 5682
 PORTS_PER_EMULATOR = 2
+FIRST_RELAY_TEST_CONSOLE_PORT = 10000
+RELAY_PORT_OFFSETS = (0, 1, 10001, 20001)
+LOCAL_PORT_RANGE = Path("/proc/sys/net/ipv4/ip_local_port_range")
 CALLER_SETTING_PREFIXES = ("BAUKIT_", "CCACHE_", "EXPO_", "PRUEFSTAND_", "RCT_USE_", "pnpm_config_")
 CALLER_SETTINGS = ("APP_VARIANT", "JAVA_TOOL_OPTIONS", "MAESTRO_DIR", "USE_CCACHE")
 
@@ -60,6 +64,24 @@ def free_console_ports(count: int, start: int = FIRST_TEST_CONSOLE_PORT) -> int:
     raise AssertionError(f"no free block of {count} emulator console ports from {start}")
 
 
+def port_can_be_bound(port: int) -> bool:
+    try:
+        socket.create_server(("127.0.0.1", port)).close()
+    except OSError:
+        return False
+    return True
+
+
+def free_relay_console_port() -> int:
+    """Console port whose relay ports are free and below the range Linux gives to connections."""
+    first_local_port = int(LOCAL_PORT_RANGE.read_text().split()[0])
+    ports = range(FIRST_RELAY_TEST_CONSOLE_PORT, first_local_port - RELAY_PORT_OFFSETS[-1], 2)
+    for console in random.SystemRandom().sample(ports, len(ports)):
+        if all(port_can_be_bound(console + offset) for offset in RELAY_PORT_OFFSETS):
+            return console
+    raise AssertionError(f"no free relay ports for a console port in {ports}")
+
+
 SEED_WAIT_FLOW = """appId: test
 ---
 - launchApp
@@ -78,12 +100,14 @@ def render(
     auth_oidc: bool = False,
 ) -> str:
     flags = {"backend": backend, "auth_oidc": auth_oidc, "auth_enabled": auth_enabled}
-    pattern = r"{% if context\.(\w+) %}((?:(?!{% if).)*?){% endif (?:%}|-%}\s*)"
+    condition = r"{% if context\.(\w+)(?: and context\.(\w+))? %}"
+    pattern = condition + r"((?:(?!{% if).)*?){% endif (?:%}|-%}\s*)"
     while "{% if" in source:
 
         def choose(match):
-            yes, _, no = match[2].partition("{% else %}")
-            return yes if flags[match[1]] else no
+            yes, _, no = match[3].partition("{% else %}")
+            names = [name for name in match.group(1, 2) if name]
+            return yes if all(flags[name] for name in names) else no
 
         source, count = re.subn(pattern, choose, source, flags=re.S)
         if not count:

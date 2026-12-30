@@ -246,6 +246,9 @@ narrowest level that works:
 | `migration.networkPolicy.additionalEgress` | migration Job pods |
 | `seed.networkPolicy.additionalEgress` | seed Job pods |
 
+The migration Job of the first install starts before the release-wide rules exist. Put the rules it needs
+under `migration.networkPolicy.additionalEgress`, which Helm creates before the Job.
+
 Each value is a raw list of Kubernetes NetworkPolicy egress rules. A webhook
 sender that targets arbitrary public hosts needs a rule for TCP 443 to
 `0.0.0.0/0` with the private ranges listed under `except`, so the policy and
@@ -267,7 +270,9 @@ The generated backend wires this in
 the identity scope, so junk bearer tokens are throttled per client before any
 token verification. Routers that verify callers themselves, such as MCP,
 browser sessions and signed webhooks, go in the `late` list and get both scopes
-without `establish_principal`, which puts them in the IP bucket.
+without `establish_principal`, which puts them in the IP bucket. Every router
+also gets the [access rules](auth.md#say-who-may-use-each-route), so a late route
+needs a rule too, `Public` when it verifies callers itself.
 
 For a stricter quota on part of an authenticated router, add an
 `authenticated_route_group`. The template limits item writes this way with a

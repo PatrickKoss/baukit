@@ -1,0 +1,38 @@
+import type { ReactElement } from 'react';
+
+import { LoadFailure } from '../app-panels';
+import { AccountPage, type AccountPageSession } from './account-page';
+import { AgentsSection } from './agents-section';
+import { permissionsClient } from './client';
+import { useTexts } from './texts';
+import { TokensSection } from './tokens-section';
+import { useAccountLoad } from './use-account-load';
+import './permissions.css';
+
+function AccountPermissions(): ReactElement {
+  const { copy } = useTexts();
+  const { latest, retry, state } = useAccountLoad(permissionsClient.permissions);
+  return (
+    <>
+      {state.status === 'failed' ? (
+        <LoadFailure onRetry={retry}>{copy.loadFailed.permissions}</LoadFailure>
+      ) : null}
+      <AgentsSection known={latest} />
+      <TokensSection known={latest} />
+    </>
+  );
+}
+
+/** What connected assistants and API tokens may do. The API sends people here with `manageUrl`. */
+export function PermissionsPage({
+  session,
+}: {
+  readonly session: AccountPageSession;
+}): ReactElement {
+  const { copy } = useTexts();
+  return (
+    <AccountPage copy={copy} session={session}>
+      <AccountPermissions />
+    </AccountPage>
+  );
+}

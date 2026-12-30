@@ -130,6 +130,8 @@ mod postgres;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres_credentials;
 #[cfg(feature = "sqlx-postgres")]
+mod postgres_indexes;
+#[cfg(feature = "sqlx-postgres")]
 mod postgres_pool;
 #[cfg(feature = "sqlx-postgres")]
 mod postgres_startup;
@@ -140,6 +142,8 @@ pub use postgres::{
 };
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres_credentials::refresh_credentials;
+#[cfg(feature = "sqlx-postgres")]
+pub use postgres_indexes::{IndexRepair, IndexRepairError, repair_invalid_indexes};
 #[cfg(feature = "sqlx-postgres")]
 pub use postgres_pool::{connect_options, connect_pool, connect_pool_lazy, pool_options};
 #[cfg(feature = "sqlx-postgres")]

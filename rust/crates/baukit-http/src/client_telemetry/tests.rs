@@ -75,7 +75,7 @@ async fn post_body(
 ) -> Result<(StatusCode, Value, Vec<(Level, Fields)>), Box<dyn std::error::Error>> {
     let captured = Captured::default();
     let subscriber = Registry::default().with(captured.clone());
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let _guard = baukit_test::capture_default(subscriber);
     let response = client_telemetry_router(options)
         .oneshot(
             Request::post(CLIENT_TELEMETRY_ROUTE)

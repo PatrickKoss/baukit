@@ -486,9 +486,8 @@ The `Credits` port has `reserve(subject, amount, idempotency_key)`,
 product's credit actions and keep each action's cost in product configuration,
 such as `limits.json`, defaulting to zero. A zero amount returns
 `CreditHold::Free` and makes no ledger call. A paid amount returns
-`CreditHold::Reserved(reservation)`. Settle or release that reservation when the
-action finishes. A repeat with the same key and amount returns the first
-reservation, so retries are safe.
+`CreditHold::Reserved(reservation)`. A repeat with the same key and amount
+returns the first reservation while it is pending, so retries are safe.
 
 `settings.platform.credits(Some(hub))?` returns `HubCredits` in hub mode and
 `ZeroCostCredits` in standalone mode, where `hub` may be `None`. `ZeroCostCredits`
@@ -511,7 +510,58 @@ response for another wallet, subject, reservation or amount as
 | 404 `platform_subject_not_found` | `SubjectNotFound` |
 | 403 `account_inactive` | `AccountInactive` |
 | 503 `platform_credits_unavailable`, other 5xx, 408, 429, transport | `Unavailable` |
+| No request sent: open breaker, busy client or token cooldown | `CoolingDown { retry_after }` |
+| Repeated `reserve`, hold is `settled` | `AlreadySettled { charged }` |
+| Repeated `reserve`, hold is `released` | `AlreadyReleased` |
+| Repeated `reserve`, hold is `expired` | `ReservationExpired` |
 | Anything else | `Hub(HubError)` |
+
+#### Settle first or run first
+
+Give each press of the user a fresh key. Reserve, then write the job row and the reservation ID in one
+transaction. If the job is not written, release the hold. Then choose one of two orders:
+
+| Order | What the worker does | What it costs |
+| --- | --- | --- |
+| Settle first | Repeats `settle` until the hub answers, and only then runs the job. | A hub outage delays the job. A job that fails for good is already paid, and the hub refuses to release a settled hold, so let the user repeat it on the same job row without a new reservation. |
+| Run first | Runs the job, stores the result and the open settle in one transaction, and repeats `settle` until the hub answers. | A hub outage delays only the charge. If the hold expires before the hub gets the settle, that run stays unpaid. |
+
+Choose settle first when an unpaid run costs too much. Choose run first when the user should not wait for
+the hub, or when the amount is known only after the run. When you run first:
+
+- Check for a stored result before each run. A second delivery that finds one only repeats the open settle, so at
+  most one run per hold is unpaid.
+- Store the hub's answer on the job row. A paid job needs no second settle.
+- Never throw away a finished result because a settle failed. Deliver it and keep the settle open.
+
+[The CreditSpend model](../../models/CreditSpend/README.md) checks both orders and explains why run first cannot
+close the unpaid run.
+
+#### Repeats and answers to the client
+
+`CreditsError::Unavailable` says that no usable answer came. The hub may have done the work. What to do
+depends on the call that failed, so use two error codes in the product's API.
+
+| Call | Repeat it with | What is known | Answer to the client |
+| --- | --- | --- | --- |
+| `reserve` | the same key and amount | Nothing ran and nothing is charged. A hold may exist. | An error that says so and allows a new press. The new press is a new request with a new key. |
+| `settle` | the stored reservation ID and the same amount | The charge is unknown. | The result if the job ran, otherwise "in progress". Never an error that invites a new press, because that would reserve and charge again. The key stays. |
+
+- **A reserve without an answer is not a final failure.** Store the key before the call and repeat it. If the user has
+  already got an error, repeat it in the background and release the hold that comes back. Otherwise the credits stay
+  held until the hub's sweep expires the hold.
+- **`CoolingDown`** means that the client sent nothing for this call, because earlier ones failed. Repeat it after
+  `retry_after` with the same key. An earlier call with that key may still have reached the hub.
+- **`AlreadySettled { charged }` from `reserve`** means that the user paid `charged` credits for this key. Deliver the result of the
+  first run and do not reserve again. **`AlreadyReleased`** means that the user paid nothing. The next press needs a new key.
+- **A refused reserve is final for its key.** After `Insufficient`, a new press needs a new key. Do not store the refusal as the
+  answer to later presses, because the user may have bought credits since.
+- **`ReservationExpired` from `settle`** ends the repeats. If the job has not run, drop it, and the next press starts again. If it
+  ran, keep the result, mark the settle as unpaid and do not reserve again.
+- **`IdempotencyConflict` from `settle`** means that the hold was released or settled with another amount. Keep the
+  result and report the conflict as a bug.
+- **`Hub(_)` from `settle`**, such as an invalid response or a refused token, does not say whether the hub charged. Keep the
+  settle open and alert.
 
 Amounts above `MAX_CREDIT_AMOUNT` (2^53 - 1) fail locally with `AmountInvalid`.
 The balance `revision` counts `credits.changed` events. Plain reserve, settle and

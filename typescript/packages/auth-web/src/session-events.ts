@@ -54,18 +54,18 @@ export function sessionExpiredEvent(
   return { type: 'session-expired', reason, ...(erased === undefined ? {} : { erased }) };
 }
 
-export class SessionListeners {
-  private readonly listeners = new Set<SessionExpiredListener>();
+export class SessionListeners<TEvent = SessionExpiredEvent> {
+  private readonly listeners = new Set<(event: TEvent) => void>();
 
   /** Returns the function that removes the listener. */
-  public add(listener: SessionExpiredListener): () => void {
+  public add(listener: (event: TEvent) => void): () => void {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
     };
   }
 
-  public notify(event: SessionExpiredEvent): void {
+  public notify(event: TEvent): void {
     for (const listener of this.listeners) {
       try {
         listener(event);

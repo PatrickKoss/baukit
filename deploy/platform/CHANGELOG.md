@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
+### Fixed
+
+- The local platform no longer picks a port that another program holds on `::1`. Browsers ask that address first for
+  `localhost`.
+- `lint/image-findings.toml` allows CVE-2026-161164 for PostHog 1.43.1. Its plugin server has node-forge 1.3.1, which
+  accepts some changed certificates, and no fixed image exists. PostHog uses it only to convert a Google key file.
+- `lint/image-findings.toml` also allows CVE-2026-161291, CVE-2026-161292, CVE-2026-161304 and CVE-2026-161320 for the
+  same node-forge. A crafted Google key file, which only a member of the PostHog organization can supply, can keep the
+  plugin server busy.
+
 ## [0.52.0] - 2026-12-25
 
 ### Security

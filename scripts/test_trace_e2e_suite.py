@@ -15,7 +15,14 @@ from pathlib import Path
 from unittest import mock
 
 import trace_e2e_suite as suite
-from process_runner import start_process
+from fork_stops import (
+    ForkStop,
+    build_library,
+    end_session,
+    needs_a_preloaded_library,
+    preloaded,
+)
+from process_runner import children_of, start_process
 
 SCRIPT = (Path(__file__).resolve().parent / "trace-e2e.sh").read_text()
 
@@ -215,6 +222,30 @@ class StoppedSuiteTest(unittest.TestCase):
                 process.send_signal(signal.SIGUSR1)
                 time.sleep(0.15)
         self.assertEqual((process.returncode, self.lines("stop")), (0, ["stop"]))
+
+    def forked_or_ended(self, run: subprocess.Popen) -> bool:
+        """The stop at the fork can end the script before a busy host shows its child."""
+        return bool(self.lines("cleaned") or children_of(children_of({run.pid})))
+
+    @needs_a_preloaded_library
+    def test_a_program_that_lost_the_stop_at_its_fork_ends_too(self) -> None:
+        script = 'trap "echo cleaned >>$1" EXIT; sleep 60; :'
+        library = build_library(self.root)
+        for sender in ("child", "parent"):
+            with self.subTest(sender=sender):
+                self.log.write_text("")
+                counter = self.root / f"forks-{sender}"
+                bash = ["bash", "-c", script, "run", str(self.log)]
+                stop = ForkStop(1, sender, only_the_script=True)
+                command = preloaded(library, counter, stop, bash)
+                with start_process([*suite.RUN, *command], start_new_session=True) as process:
+                    try:
+                        self.wait_until(lambda run=process: self.forked_or_ended(run))
+                        process.send_signal(signal.SIGTERM)
+                        status = process.wait(timeout=20)
+                    finally:
+                        end_session(process)
+                self.assertEqual((status, self.lines("cleaned")), (143, ["cleaned"]))
 
 
 if __name__ == "__main__":

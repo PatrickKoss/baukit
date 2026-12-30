@@ -41,6 +41,7 @@ const RENDERED_FILES: &[&str] = &[
     "keycloak/reconcile.json",
     "backend/crates/dev-ports-product-bin/src/lib.rs",
     "backend/crates/dev-ports-product-bin/src/browser_session.rs",
+    "backend/crates/dev-ports-product-bin/src/credentials.rs",
     "backend/tests/snapshots/integration__config_loader__effective_settings.snap",
     "config/local.toml",
     "scripts/pkce-login.py",
@@ -1353,9 +1354,12 @@ fn doctor_requires_every_template_gate_step_for_the_capabilities() -> anyhow::Re
     doctor(root)?;
     let path = root.join("scripts/quality-gate.sh");
     let source = fs::read_to_string(&path)?;
-    let step = "expo-doctor mobile mobile-lint selected -\n";
-    assert!(source.contains(step));
-    fs::write(&path, source.replace(step, ""))?;
+    let without_step: String = source
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("expo-doctor mobile "))
+        .collect();
+    assert_ne!(source, without_step);
+    fs::write(&path, without_step)?;
     let error = doctor(root)
         .expect_err("a gate without expo-doctor must fail")
         .to_string();

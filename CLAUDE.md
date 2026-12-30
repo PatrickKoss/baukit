@@ -68,7 +68,7 @@ docs_only` selects only the fast lane; keep markdown that a step reads (rustdoc,
 version coherence, Helm packaging) off that list.
 The gate has two tiers. The default full tier, run before a merge, leaves out the
 `[quality.tiers] release_only` steps of `scripts/ci-gate.toml`: platform-e2e, platform-e2e-nodes, trace-e2e, native-android,
-expo-device, platform-images (the trivy scan), kani, verus and fuzz. It runs
+expo-device, apk-bundle, platform-images (the trivy scan), kani, verus and fuzz. It runs
 one of them only when a path changed since the merge base with `origin/main` selects it through
 `[quality.affected]`, when a change forces the full gate, or when there is no merge base. So a
 change under deploy/, the Android paths or the proof code already brings in its steps. The
@@ -116,6 +116,7 @@ change:
 | Dexie real-browser conformance | `make ts-browser-test` |
 | Keycloak theme and device sign-in in a browser | `mise exec -- sh scripts/ci-gate.sh --step keycloak-browser` (after touching the Keycloak theme, its scripts or `auth-node`; needs Docker) |
 | Generated mobile Android compile | `make native-android-gate` (after touching mobile templates, CLI generation, or their native dependencies) |
+| Changed package in the release APK | `make apk-bundle-gate` (after touching the mobile template's `scripts/qa/build-android.sh`; builds the release APK of a generated app twice, needs no emulator) |
 | Expo SQLite, Hermes vectors, and expo-notifications on Android | `make expo-device-conformance` (after touching data contracts, the Expo SQLite adapter, localization-core, the notifications packages, their fixtures, or `scripts/expo-android-conformance.sh`) |
 | Generated fixture | see below (after touching cli/, templates/, or public APIs the templates use) |
 
@@ -170,8 +171,8 @@ fails on a `.snap` file no test read. Review changes with `cargo insta review`
 ### Generated-fixture check
 
 `make generated-fixture-gate` runs all fixture flavors from CI: backend, web,
-mobile, mobile-pwa, mobile-pwa-auth, combined, mcp, auth, clerk, workos, platform-standalone and
-platform. `make platform-fixture-gate` checks standalone and OIDC platform
+mobile, mobile-pwa, mobile-pwa-auth, mobile-pwa-clerk, mobile-pwa-workos, combined, mcp, auth, clerk,
+workos, platform-standalone and platform. `make platform-fixture-gate` checks standalone and OIDC platform
 backends with web clients, including signed-event PostgreSQL tests and the daily
 worker purge. Use `FIXTURE_FLAVORS="backend platform"` with the full target for a
 subset.
@@ -185,6 +186,13 @@ adds `--worker` and ends with `scripts/mcp-remote-smoke.py`, which calls MCP ove
 Keycloak token. It also builds its backend images and starts the API image until `/readyz` answers,
 in a branch of its own beside the other checks. With those images `scripts/backend-profile-smoke.py` starts the
 `backend` profile of `compose.yaml` with its defaults and deletes an account. `make mcp-fixture-gate` runs only that flavor.
+
+The mobile-pwa-clerk and mobile-pwa-workos flavors have no separate web app, so the phone app's web
+export signs in with the vendor's SDK. They run the mobile checks, scan the web export for local
+sign-in code and serve it to Chromium under its own `csp.txt`. `scripts/mobile-pwa/vendor-sign-in.mjs`
+opens a link signed out, signs in and expects the page of the link. It answers for the vendor itself,
+so it needs no account, and an error in the browser console fails the run. The clerk and workos
+flavors export and scan the native bundles.
 
 The fixture scripts regenerate each product from scratch on every run, into
 `.generated-fixture/flavors/<flavor>`, `affected` and `native-android`.
@@ -265,6 +273,8 @@ Edit it there, not here.
 - No bulk suppression: no `eslint-suppressions.json` or `--suppress-all`, no clippy `-A`/`--cap-lints`
   in gate scripts, no lint set to `allow` in `[lints]` or `.cargo/config.toml` rustflags, no eslint rule
   set to `off`/`warn` outside `@baukit/eslint-config`, no golangci `disable`/`exclude` settings.
+  Only the mutated builds of `make mutants` cap lints (`cap_lints` in `backend/.cargo/mutants.toml`),
+  because a mutated body leaves unused variables, and a denied warning would keep the tests from running.
 - No file grows past 1000 lines (Rust) or 500 lines (TS). Allowlisted files may not grow at all: split them.
 - Domain logic stays free of frameworks. I/O sits behind a port with an adapter, and services orchestrate.
 - TypeScript parses untrusted data with guards (`@baukit/type-guards`), never `as unknown as T`.
@@ -315,5 +325,5 @@ Edit it there, not here.
   dashboards/alerts/recording rules reference those names, keep them in sync.
 - Templates in `templates/` generate downstream products: any template change
   must keep the generated fixture green in all CI flavors
-  (backend, web, mobile, mobile-pwa, mobile-pwa-auth, combined, mcp, auth, clerk, workos,
-  platform-standalone, platform).
+  (backend, web, mobile, mobile-pwa, mobile-pwa-auth, mobile-pwa-clerk, mobile-pwa-workos, combined,
+  mcp, auth, clerk, workos, platform-standalone, platform).

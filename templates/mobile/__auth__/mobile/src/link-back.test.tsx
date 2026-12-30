@@ -166,7 +166,9 @@ const app: Record<string, ComponentType | (object & { readonly default: Componen
   '(tabs)/workspace/privacy': page('privacy'),
   '(tabs)/workspace/record/[id]': page('record/[id]'),
   'delete-profile': page('delete-profile'),
-};
+{% if context.backend %}  'settings/activity': page('settings/activity'),
+  'settings/permissions': page('settings/permissions'),
+{% endif %}};
 
 async function pass(milliseconds: number): Promise<void> {
   for (let passed = 0; passed < milliseconds; passed += STEP_MS) {
@@ -202,17 +204,15 @@ async function startApp(path: string, answerMs: number): Promise<void> {
   await pass(200);
 }
 
-/** Android sends the answer of the sign-in as a link. */
-async function answerSignIn(): Promise<void> {
+async function receiveLink(path: string): Promise<void> {
   await act(() => {
-    for (const listener of mockLinkListeners) {
-      listener({
-        url: `${PRODUCT_NAME}://${OIDC_REDIRECT_PATH}?code=code&state=state`,
-      });
-    }
+    for (const listener of mockLinkListeners) listener({ url: `${PRODUCT_NAME}:/${path}` });
   });
   await pass(STEP_MS);
 }
+
+/** Android sends the answer of the sign-in as a link. */
+const answerSignIn = () => receiveLink(`/${OIDC_REDIRECT_PATH}?code=code&state=state`);
 
 type State = NonNullable<ReturnType<Container['getRootState']>>;
 
@@ -333,7 +333,9 @@ const LINKS = [
   },
   { link: '/workspace/items', page: 'items', query: {}, back: [] },
   { link: '/settings', page: 'settings', query: {}, back: [] },
-  {
+{% if context.backend %}  { link: '/settings/activity', page: 'settings/activity', query: {}, back: [] },
+  { link: '/settings/permissions', page: 'settings/permissions', query: {}, back: [] },
+{% endif %}  {
     link: '/profile?code=one',
     page: 'profile',
     query: { code: 'one' },
@@ -379,3 +381,23 @@ it.each(LINKS.filter(({ back }) => back.length > 0))(
     expect(await backPath()).toEqual(back);
   },
 );
+
+describe.each([
+  ['the layout of the tabs loads', { tabsAreOpen: false }, { tabsAreOpen: true }],
+  ['the local data loads', { localDataIsOpen: false }, { localDataIsOpen: true }],
+] as const)('a link that arrives while %s', (_page, loading, loaded) => {
+  it.each([
+    { start: '/', link: '/profile?code=one', page: 'profile', back: ['index'] },
+    { start: '/', link: '/workspace/privacy', page: 'privacy', back: ['items', 'index'] },
+    { start: '/settings', link: '/profile', page: 'profile', back: ['index'] },
+  ])('$link after a start on $start goes back to $back', async (walk) => {
+    mockApp = { ...mockApp, ...loading };
+    await startApp(walk.start, IN_TIME_MS);
+    await change({ session: SIGNED_IN });
+    await receiveLink(walk.link);
+    await pass(LOADING_MS);
+    await change(loaded);
+    expect(shownPage()).toBe(walk.page);
+    expect(await backPath()).toEqual(walk.back);
+  });
+});

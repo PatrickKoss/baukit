@@ -100,12 +100,23 @@ describe('variant environment', () => {
 
   it('gives every variant and set of public values its own Metro cache', () => {
     const url = 'https://api.example.test';
-    expect(variantCacheVersion({ EXPO_PUBLIC_API_URL: url })).toBeUndefined();
+    const plain = variantCacheVersion({ EXPO_PUBLIC_API_URL: url });
+    expect(plain).toBe(variantCacheVersion({ PATH: '/bin', EXPO_PUBLIC_API_URL: url }));
+    expect(plain).not.toBe(variantCacheVersion({ EXPO_PUBLIC_API_URL: `${url}/v2` }));
     const dev = variantCacheVersion({ APP_VARIANT: 'dev', EXPO_PUBLIC_API_URL: url });
     expect(dev).toBe(
       variantCacheVersion({ EXPO_PUBLIC_API_URL: url, PATH: '/bin', APP_VARIANT: 'dev' }),
     );
+    expect(dev).not.toBe(plain);
     expect(dev).not.toBe(variantCacheVersion({ APP_VARIANT: 'lab', EXPO_PUBLIC_API_URL: url }));
     expect(dev).not.toBe(variantCacheVersion({ APP_VARIANT: 'dev' }));
+  });
+
+  it('gives every app config its own Metro cache and leaves other variables out of its name', () => {
+    const environment = { EXPO_PUBLIC_API_URL: 'https://api.example.test', API_TOKEN: 'private' };
+    const first = variantCacheVersion(environment, { version: '1.0.0' });
+    expect(first).toBe(variantCacheVersion(environment, { version: '1.0.0' }));
+    expect(first).not.toBe(variantCacheVersion(environment, { version: '1.0.1' }));
+    expect(first).not.toContain('private');
   });
 });

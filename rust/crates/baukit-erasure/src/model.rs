@@ -1,7 +1,9 @@
 //! The receipts, states and errors every erasure store shares, and the product callback.
 
 use std::{
+    error::Error,
     future::{Future, ready},
+    iter::successors,
     pin::Pin,
     time::Duration,
 };
@@ -169,6 +171,20 @@ impl From<ErasureError> for ApiError {
         }
     }
 }
+
+/// Whether `error` or one of its sources is [`ErasureError::ProfileErased`].
+///
+/// A store that writes behind the fence, such as an API token store with
+/// [`FeedAuditEvents`](crate::FeedAuditEvents), wraps the refusal in its own error. A route that
+/// maps the error of such a store asks this first and answers with
+/// `ApiError::from(ErasureError::ProfileErased)`. Without it a session of an erased profile gets the
+/// answer for a broken store, and the client tries again.
+#[must_use]
+pub fn is_profile_erased(error: &(dyn Error + 'static)) -> bool {
+    successors(Some(error), |link| (*link).source())
+        .any(|link| matches!(link.downcast_ref(), Some(ErasureError::ProfileErased)))
+}
+
 impl IntoResponse for ErasureError {
     fn into_response(self) -> Response {
         ApiError::from(self).into_response()

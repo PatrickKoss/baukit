@@ -462,12 +462,40 @@ fn wrapper_validates_config(code: &str) -> bool {
 
 /// Whether whitespace-free `code` has `impl ToolService for`, with or without generic parameters.
 fn implements_tool_service(code: &str) -> bool {
-    code.split("impl").skip(1).any(|rest| {
-        skip_generic_parameters(rest).is_some_and(|rest| {
-            ["ToolServicefor", "baukit_mcp::ToolServicefor"]
-                .iter()
-                .any(|symbol| rest.starts_with(symbol))
+    !tool_service_impls(code).is_empty()
+}
+
+fn tool_service_impls(code: &str) -> Vec<&str> {
+    let starts = code
+        .match_indices("impl")
+        .filter_map(|(index, keyword)| code.get(index + keyword.len()..))
+        .filter(|rest| {
+            skip_generic_parameters(rest).is_some_and(|rest| {
+                ["ToolServicefor", "baukit_mcp::ToolServicefor"]
+                    .iter()
+                    .any(|symbol| rest.starts_with(symbol))
+            })
         })
+        .collect::<Vec<_>>();
+    let ends = starts.iter().skip(1).map(|next| next.len()).chain([0]);
+    starts
+        .iter()
+        .zip(ends)
+        .filter_map(|(start, end)| start.get(..start.len() - end))
+        .collect()
+}
+
+/// Whether a `ToolService` lists tools of its own. A wrapper that returns the tools of the service
+/// inside it does not count, so it cannot hide that the inner service is gone or lists nothing.
+fn registers_tools(code: &str) -> bool {
+    tool_service_impls(code).into_iter().any(|service| {
+        service
+            .split_once("fntools(")
+            .and_then(|(_, method)| method.split_once('{'))
+            .and_then(|(_, body)| body.split_once('}'))
+            .is_some_and(|(body, _)| {
+                !body.is_empty() && !(body.starts_with("self.") && body.ends_with(".tools()"))
+            })
     })
 }
 
@@ -551,17 +579,12 @@ pub(super) fn validate_wiring(
     require_router_merge(&crates, &router, &graph, failures)?;
     let tools = source(root, manifest, "mcp_tools", &tools, true)?;
     require(
-        implements_tool_service(&tools)
-            && tools.split("fntools(").skip(1).any(|method| {
-                method
-                    .split_once('{')
-                    .is_some_and(|(_, body)| !body.starts_with('}'))
-            }),
+        registers_tools(&tools),
         "tool registration and scope enforcement",
         failures,
     );
     require(
-        tools.contains("required_scopes:"),
+        tools.contains("permissions:"),
         "scope enforcement",
         failures,
     );
@@ -620,6 +643,22 @@ fn validate(config: &McpConfig) { config.validate(); }
             "#[cfg(test)] mod tests { fn run() { api.merge(baukit_mcp::router(config)); } }",
         );
         assert!(!router_merged(&tests_only, &tests_only));
+    }
+
+    #[test]
+    fn a_wrapper_around_a_tool_service_registers_no_tools() {
+        let wrapper = "impl<T:ToolService>ToolServiceforScoped<T>{fntools(&self)->Vec<ScopedTool>{self.inner.tools()}}";
+        let own = "impl<S>ToolServiceforItemTools<S>{fntools(&self)->Vec<ScopedTool>{tool_definitions()}}";
+        assert!(!registers_tools(wrapper));
+        assert!(registers_tools(own));
+        assert!(registers_tools(&format!("{wrapper}{own}")));
+        let after_call = own.replace(
+            "fntools(",
+            "fncall(&self)->implFuture<Output=Value>{run()}fntools(",
+        );
+        assert!(registers_tools(&after_call));
+        let empty = own.replace("tool_definitions()", "");
+        assert!(!registers_tools(&format!("{wrapper}{empty}")));
     }
 
     #[test]

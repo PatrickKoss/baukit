@@ -152,6 +152,7 @@ The [quality gates guide](quality-gates.md) explains how the gate uses them.
 | `shared` | list of globs | `[]` | Extra paths whose change runs the full gate. |
 | `affected_replaces` | list of globs from `[quality.affected]` | `[]`; `baukit new` writes `mobile/.maestro/**` with mobile | Globs that replace the wider ones instead of adding to them. |
 | `shell_lint_exclude` | list of globs | `[]` | Shell scripts `repo-lint.sh shell-lint` skips in a Git checkout. Applies to both profiles. |
+| `pin_fixtures` | list of folders | `[]` | Test fixtures `scripts/rust-toolchain-pin.test.py` does not compare with the versions of the product, such as `backend/tests/fixtures/old-app`. The check fails for a folder that does not exist, or that names no Node or corepack version and holds no broken `package.json`. Applies to both profiles. |
 | `light` | list of lane or step names | `[]` | Lanes or steps that take no core share. |
 | `waits_for` | table of name to list | gate default | Read by `scripts/gate.py` only. Lanes or steps a step starts after. |
 | `disk` | table | `floor_gb = 40` | Read by `scripts/gate.py` only. `floor_gb` and `[quality.disk.step_floor_gb]`. |
@@ -254,7 +255,7 @@ mutants took 62 seconds before the whole suite started, and `first_run` is over 
 slower computer or in a larger workspace, set `build` to twice the time of `python3 scripts/mutants.py
 build` in an empty folder, and `first_run` to at least four times the seconds of one mutant.
 
-`scripts/mutants.py` rejects an unknown key and a value below 1.
+`baukit doctor` and `scripts/mutants.py` reject an unknown key and a value that is no integer above 0.
 
 ### `mutants_first` under `[quality]`
 
@@ -266,7 +267,7 @@ workspace, in this order. An array of paths from the repository root, empty by d
 mutants_first = ["backend/crates/app-domain/src/pricing.rs"]
 ```
 
-`scripts/mutants.py` rejects a path that is no file under `backend/`.
+`baukit doctor` and `scripts/mutants.py` reject a path that is no file under `backend/`.
 
 ### `[quality.mutants_fixtures]`
 
@@ -281,6 +282,9 @@ keycloak = ["python3", "backend/tests/support/fixtures.py", "keycloak"]
 The command runs from the repository root before the first test run. It prints `NAME=VALUE` lines
 and then an empty line, keeps its server until its stdin closes, and then removes it. Every test run
 gets those variables. The server start counts against the step's budget.
+
+`baukit doctor` rejects an entry that is no array of strings or names no program. It does not run the
+command and does not look for the program on `PATH`.
 
 ### `[quality.lane_budget_seconds]`
 
@@ -426,7 +430,7 @@ With `images` in `never` the step runs in every gate instead.
 
 Settings for `scripts/gate_admission.py`. Before a heavy step of the strict gate leases a counted
 resource or draws cores, it waits until the host is inside these limits, tightened by `band`.
-`docs/quality-gate.md` in a generated product explains the settle window and how the defaults were
+`docs/gate-shared-host.md` in a strict product explains the settle window and how the defaults were
 measured.
 
 | Key | Type | Default |
@@ -445,6 +449,20 @@ measured.
 Doctor and the gate reject an unknown key and a negative number. After `max_wait_seconds` the step
 starts anyway. The gate's own running steps count like any other load: their real use runs
 past the cores they were granted, from Gradle daemons, emulators and cluster controllers.
+
+### `[quality.admission.quiet_steps]`
+
+Maps a gate step to the highest load per core at which it may start, for a step whose result depends
+on how busy the host is, such as a check of CPU time per row. Only that step waits for the lower
+load, at most `max_wait_seconds`.
+
+```toml
+[quality.admission.quiet_steps]
+query-cost = 0.5
+```
+
+The value must be above 0 and below `max_load_per_core`. Doctor and the gate reject an unknown step
+and a light step, which skips admission.
 
 ## `[gate]`
 

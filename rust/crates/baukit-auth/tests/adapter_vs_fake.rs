@@ -33,7 +33,7 @@ enum Command {
         token: u64,
         hash: u8,
         at_s: u64,
-        lifetime_s: Option<u64>,
+        lifetime_s: u64,
     },
     Find {
         hash: u8,
@@ -49,6 +49,7 @@ enum Command {
     },
     List {
         owner: u64,
+        at_s: u64,
     },
 }
 
@@ -62,14 +63,14 @@ fn generate(rng: &mut DifferentialRng) -> Command {
             token,
             hash: hash_slot(rng),
             at_s,
-            lifetime_s: rng.chance(1, 2).then(|| 1 + rng.below(MAX_LIFETIME_S)),
+            lifetime_s: 1 + rng.below(MAX_LIFETIME_S),
         },
         2 => Command::Find {
             hash: hash_slot(rng),
         },
         3 => Command::Touch { token, at_s },
         4 => Command::Revoke { owner, token, at_s },
-        _ => Command::List { owner },
+        _ => Command::List { owner, at_s },
     }
 }
 
@@ -130,9 +131,9 @@ impl<S: ApiTokenStore> DifferentialSubject<Command> for Driver<S> {
                     name: format!("token {token}"),
                     secret_hash: vec![hash; 32],
                     display_prefix: "bk_test".to_owned(),
-                    grants: BTreeSet::from(["read".to_owned()]),
+                    grants: BTreeSet::from(["records:read".to_owned()]),
                     created_at: instant(at_s),
-                    expires_at: lifetime_s.map(|lifetime| instant(at_s + lifetime)),
+                    expires_at: instant(at_s + lifetime_s),
                 })
                 .await
                 .map(Observed::Token),
@@ -151,9 +152,9 @@ impl<S: ApiTokenStore> DifferentialSubject<Command> for Driver<S> {
                 .revoke(owner_id(owner), id(token), instant(at_s))
                 .await
                 .map(Observed::Revoked),
-            Command::List { owner } => self
+            Command::List { owner, at_s } => self
                 .0
-                .list_for_owner(owner_id(owner))
+                .list_for_owner(owner_id(owner), instant(at_s))
                 .await
                 .map(Observed::Listed),
         };

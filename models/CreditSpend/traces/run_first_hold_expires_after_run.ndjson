@@ -1,0 +1,8 @@
+{"v":1,"model":"CreditSpend","seq":1,"clock":1,"node":"a1","event":"Reserve","args":{"answer":"held","attempt":"a1","key":"a1"},"state":{"hold":"pending"}}
+{"v":1,"model":"CreditSpend","seq":2,"clock":2,"node":"a1","event":"CreateJob","args":{"attempt":"a1","order":"run_first"},"state":{}}
+{"v":1,"model":"CreditSpend","seq":3,"clock":3,"node":"worker","event":"Run","args":{},"state":{}}
+{"v":1,"model":"CreditSpend","seq":4,"clock":4,"node":"hub","event":"Expire","args":{"key":"a1"},"state":{"hold":"expired"}}
+{"v":1,"model":"CreditSpend","seq":5,"clock":5,"node":"worker","event":"Settle","args":{"answer":"expired","attempt":"a1"},"state":{"hold":"expired"}}
+{"v":1,"model":"CreditSpend","seq":6,"clock":6,"node":"a2","event":"Reserve","args":{"answer":"held","attempt":"a2","key":"a2"},"state":{"hold":"pending"}}
+{"v":1,"model":"CreditSpend","seq":7,"clock":7,"node":"a2","event":"RejectJob","args":{"attempt":"a2"},"state":{}}
+{"v":1,"model":"CreditSpend","seq":8,"clock":8,"node":"a2","event":"Release","args":{"answer":"released","attempt":"a2"},"state":{"hold":"released"}}

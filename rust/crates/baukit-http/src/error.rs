@@ -3,10 +3,13 @@ use std::{collections::BTreeMap, error::Error as StdError, fmt, panic::Location,
 use axum::{
     Json,
     extract::rejection::{JsonRejection, PathRejection, QueryRejection},
-    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header::RETRY_AFTER},
+    http::{
+        HeaderMap, HeaderName, HeaderValue, StatusCode,
+        header::{RETRY_AFTER, WWW_AUTHENTICATE},
+    },
     response::{IntoResponse, Response},
 };
-use baukit_core::pagination::PaginationError;
+use baukit_core::{error_text::error_without_values, pagination::PaginationError};
 use serde_json::Value;
 
 use crate::{
@@ -15,6 +18,7 @@ use crate::{
 };
 
 const SERVICE_SCOPE: &str = "service";
+const BEARER_CHALLENGE: HeaderValue = HeaderValue::from_static("Bearer");
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum JsonRejectionClass {
@@ -50,7 +54,7 @@ impl JsonRejectionClass {
 /// The public code and message must be stable and safe for clients. Attach
 /// internal diagnostic errors with [`ApiError::internal`]; the response logs
 /// the cause and its source chain once at ERROR in the request span and never
-/// serializes it.
+/// serializes it. A `503` always writes one log line, see [`ApiError::with_cause`].
 pub struct ApiError {
     status: StatusCode,
     code: String,
@@ -58,14 +62,7 @@ pub struct ApiError {
     details: BTreeMap<String, Value>,
     headers: Option<Box<HeaderMap>>,
     cause: Option<Box<dyn StdError + Send + Sync>>,
-    outage: Option<Outage>,
-}
-
-/// What the log line of a `503 unavailable` says. It holds nothing of the request.
-#[derive(Clone, Copy)]
-struct Outage {
-    caller: &'static Location<'static>,
-    retry_after_seconds: u64,
+    unavailable_at: Option<&'static Location<'static>>,
 }
 
 impl ApiError {
@@ -74,10 +71,14 @@ impl ApiError {
     /// `code` should be a stable snake_case identifier and `message` must not
     /// contain internal or sensitive information.
     ///
+    /// The response to a `503` writes the log line that [`Self::unavailable`] describes.
+    ///
     /// # Panics
     ///
     /// Panics if `code` is not a non-empty `snake_case` identifier.
+    #[track_caller]
     pub fn new(status: StatusCode, code: impl Into<String>, message: impl Into<String>) -> Self {
+        let caller = Location::caller();
         let code = code.into();
         assert!(
             is_valid_error_code(&code),
@@ -90,7 +91,7 @@ impl ApiError {
             details: BTreeMap::new(),
             headers: None,
             cause: None,
-            outage: None,
+            unavailable_at: (status == StatusCode::SERVICE_UNAVAILABLE).then_some(caller),
         }
     }
 
@@ -163,18 +164,26 @@ impl ApiError {
         )
     }
 
-    /// Returns a `401 unauthorized` error with a safe message.
+    /// Returns a `401 unauthorized` error with a safe message and `WWW-Authenticate: Bearer`.
+    ///
+    /// Replace the challenge with [`Self::with_header`] if the route takes other credentials.
     pub fn unauthorized(message: impl Into<String>) -> Self {
         Self::new(StatusCode::UNAUTHORIZED, "unauthorized", message)
+            .with_header(WWW_AUTHENTICATE, BEARER_CHALLENGE)
     }
 
-    /// Returns the standard `401 unauthenticated` authentication error.
+    /// Returns the standard `401 unauthenticated` authentication error with
+    /// `WWW-Authenticate: Bearer`.
+    ///
+    /// Replace the challenge with [`Self::with_header`] if you can say more about the credential or
+    /// the route takes other credentials.
     pub fn unauthenticated() -> Self {
         Self::new(
             StatusCode::UNAUTHORIZED,
             "unauthenticated",
             "Authentication is required",
         )
+        .with_header(WWW_AUTHENTICATE, BEARER_CHALLENGE)
     }
 
     /// Returns a `403 forbidden` error with a safe message.
@@ -232,28 +241,26 @@ impl ApiError {
     /// Clients hold back only the route that answered. When the cause hits every route, add
     /// [`Self::service_wide`].
     ///
-    /// The response writes one log line at `warn` with the source location of the caller. Log the
-    /// cause where it is known, because this error does not carry it.
+    /// The response writes one log line with the source location of the caller. Give it the error
+    /// that made the service unavailable with [`Self::with_cause`]. The line is at `error` with a
+    /// cause and at `warn` without one.
     #[track_caller]
     #[must_use]
     pub fn unavailable(retry_after: Duration) -> Self {
-        let mut error = Self::shed(retry_after);
-        error.outage = Some(Outage {
-            caller: Location::caller(),
-            retry_after_seconds: retry_after_seconds(retry_after),
-        });
-        error
-    }
-
-    /// The answer of [`Self::unavailable`] without its log line, for load that sheds requests by
-    /// the thousand and counts them in a metric.
-    pub(crate) fn shed(retry_after: Duration) -> Self {
         Self::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "unavailable",
             "The service is temporarily unavailable",
         )
         .with_retry_after(retry_after_seconds(retry_after))
+    }
+
+    /// The answer of [`Self::unavailable`] without its log line, for load that sheds requests by
+    /// the thousand and counts them in a metric.
+    pub(crate) fn shed(retry_after: Duration) -> Self {
+        let mut error = Self::unavailable(retry_after);
+        error.unavailable_at = None;
+        error
     }
 
     /// Marks a `503` as an outage of the whole service with [`X_BAUKIT_UNAVAILABLE_SCOPE`].
@@ -270,9 +277,27 @@ impl ApiError {
 
     /// Returns an opaque `500 internal` error and retains its cause for logging.
     pub fn internal(error: impl StdError + Send + Sync + 'static) -> Self {
-        let mut api_error = Self::internal_without_cause();
-        api_error.cause = Some(Box::new(error));
-        api_error
+        Self::internal_without_cause().with_cause(error)
+    }
+
+    /// Retains the error behind this answer for the log line of the response.
+    ///
+    /// The line is at `error` and has the messages of `error` and its sources. The client never sees
+    /// them. A database error appears with its SQLSTATE, table and constraint and without the values
+    /// of a row, see [`error_without_values`]. Don't log the same error yourself.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use baukit_http::ApiError;
+    ///
+    /// # fn example(error: std::io::Error) -> ApiError {
+    /// ApiError::unavailable(Duration::from_secs(5)).with_cause(error)
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn with_cause(mut self, error: impl StdError + Send + Sync + 'static) -> Self {
+        self.cause = Some(Box::new(error));
+        self
     }
 
     pub(crate) fn timeout() -> Self {
@@ -332,6 +357,37 @@ impl ApiError {
             "internal",
             "An internal error occurred",
         )
+    }
+
+    fn log(&self) {
+        let cause = self
+            .cause
+            .as_deref()
+            .map(|cause| error_without_values(cause));
+        let retry_after_s = self
+            .headers
+            .as_ref()
+            .and_then(|headers| headers.get(RETRY_AFTER)?.to_str().ok()?.parse::<u64>().ok());
+        let code = self.code.as_str();
+        match (self.unavailable_at, cause) {
+            (Some(caller), Some(error)) => tracing::error!(
+                %error,
+                code,
+                %caller,
+                retry_after_s,
+                "request answered as unavailable"
+            ),
+            (Some(caller), None) => tracing::warn!(
+                code,
+                %caller,
+                retry_after_s,
+                "request answered as unavailable"
+            ),
+            (None, Some(error)) => {
+                tracing::error!(%error, code, "request failed with an internal error");
+            }
+            (None, None) => {}
+        }
     }
 
     /// Returns this error's HTTP status.
@@ -422,33 +478,10 @@ impl StdError for ApiError {
     }
 }
 
-struct CauseChain<'a>(&'a (dyn StdError + 'static));
-
-impl fmt::Display for CauseChain<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}", self.0)?;
-        let mut source = self.0.source();
-        while let Some(cause) = source {
-            write!(formatter, ": {cause}")?;
-            source = cause.source();
-        }
-        Ok(())
-    }
-}
-
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let request_id = current_request_id();
-        if let Some(cause) = self.cause.as_deref() {
-            tracing::error!(error = %CauseChain(cause), "request failed with an internal error");
-        }
-        if let Some(outage) = self.outage {
-            tracing::warn!(
-                caller = %outage.caller,
-                retry_after_s = outage.retry_after_seconds,
-                "request answered as unavailable"
-            );
-        }
+        self.log();
 
         let envelope = ErrorEnvelope {
             error: ErrorBody {

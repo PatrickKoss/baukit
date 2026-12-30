@@ -60,7 +60,8 @@ function assertNonNegative(value: number, name: string): void {
  * do not count. The first `blockedUntil` or `recordNetworkFailure` that sees the browser online again
  * after it was seen offline calls {@link OriginCooldown.reconnected}. Each run of network failures
  * without a response in between doubles the cooldown up to `maxCooldownMs`, minus jitter, matching
- * the open time in `fixtures/resilience/breaker-v1.json`.
+ * the open time in `fixtures/resilience/breaker-v1.json`. A clock that was set back does not hold longer:
+ * the next use after it cuts every hold to its limit from the new time.
  */
 export class OriginCooldown {
   readonly #threshold: number;
@@ -100,9 +101,17 @@ export class OriginCooldown {
   /** Returns the time the origin, or `route` on it, unblocks, or null when calls may proceed. */
   blockedUntil(origin: string, route?: string): number | null {
     this.#trackConnectivity();
-    const state = this.#origins.get(origin);
+    this.#capHolds();
+    const networkRetryAt = this.#origins.get(origin)?.networkRetryAt ?? 0;
+    const retryAt = Math.max(networkRetryAt, this.retryAfterUntil(origin, route) ?? 0);
+    return this.#now() < retryAt ? retryAt : null;
+  }
+
+  /** Like {@link OriginCooldown.blockedUntil}, but ignores a hold from network failures. */
+  retryAfterUntil(origin: string, route?: string): number | null {
+    this.#capHolds();
     const routeRetryAt = route === undefined ? 0 : this.#routeRetryAt(routeKey(origin, route));
-    const retryAt = Math.max(state?.retryAt ?? 0, state?.networkRetryAt ?? 0, routeRetryAt);
+    const retryAt = Math.max(this.#origins.get(origin)?.retryAt ?? 0, routeRetryAt);
     return this.#now() < retryAt ? retryAt : null;
   }
 
@@ -111,6 +120,7 @@ export class OriginCooldown {
    * `maxRetryAfterHoldMs`, never shortening an existing cooldown.
    */
   coolDown(origin: string, delayMs: number, route?: string): void {
+    this.#capHolds();
     const until = this.#now() + Math.min(delayMs, this.#maxRetryAfterHoldMs);
     if (route !== undefined) {
       const key = routeKey(origin, route);
@@ -122,12 +132,13 @@ export class OriginCooldown {
   }
 
   /**
-   * Drops every network failure count and cooldown; `Retry-After` holds stay. The cooldown calls it
-   * itself once it sees the browser back online; call it from your own `online` handler to react
-   * before the next request.
+   * Drops the network failure count and cooldown of `origin`, or of every origin without one;
+   * `Retry-After` holds stay. The cooldown calls it itself once it sees the browser back online; call
+   * it from your own `online` handler to react before the next request.
    */
-  reconnected(): void {
-    for (const state of this.#origins.values()) {
+  reconnected(origin?: string): void {
+    for (const [key, state] of this.#origins) {
+      if (origin !== undefined && key !== origin) continue;
       state.consecutiveNetworkFailures = 0;
       state.networkOpenings = 0;
       state.networkRetryAt = 0;
@@ -153,6 +164,7 @@ export class OriginCooldown {
     if (this.#trackConnectivity()) {
       return;
     }
+    this.#capHolds();
     const state = this.#state(origin);
     state.consecutiveNetworkFailures += 1;
     if (state.consecutiveNetworkFailures < this.#threshold) {
@@ -175,6 +187,18 @@ export class OriginCooldown {
       this.reconnected();
     }
     return false;
+  }
+
+  #capHolds(): void {
+    const latestRetryAfter = this.#now() + this.#maxRetryAfterHoldMs;
+    const latestNetwork = this.#now() + this.#maxCooldownMs;
+    for (const state of this.#origins.values()) {
+      state.retryAt = Math.min(state.retryAt, latestRetryAfter);
+      state.networkRetryAt = Math.min(state.networkRetryAt, latestNetwork);
+    }
+    for (const [key, retryAt] of this.#routes) {
+      this.#routes.set(key, Math.min(retryAt, latestRetryAfter));
+    }
   }
 
   #routeRetryAt(key: string): number {

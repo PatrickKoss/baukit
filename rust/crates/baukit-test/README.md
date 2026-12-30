@@ -223,6 +223,31 @@ assert_permission_table(&document, &SecurityTarget::router(router), &fixtures, &
 - Rows run from top to bottom and callers from left to right. Put an operation that deletes a fixture
   last.
 
+### Access table
+
+`check_access_table(&router, &table, &document)` checks the router against the `AccessTable` of
+`baukit_auth::access`. It calls every route of the table, also one that the document leaves out:
+
+- without a credential, and expects 401 unless the route is public.
+- for a route with permissions, as an API token that has all permissions of the table except one, once
+  for each permission the route needs, and expects 403.
+- for a route for sessions, as an API token with every permission, and expects 403.
+
+```rust,no_run
+# async fn product_test(
+#     router: axum::Router,
+#     table: baukit_auth::access::AccessTable,
+#     document: utoipa::openapi::OpenApi,
+# ) {
+baukit_test::assert_access_table(&router, &table, &document).await;
+# }
+```
+
+The error names each handler that sits outside the `enforce_access` layer. That handler has then run,
+so use a test database. The check needs no token and no fixtures. Pass the router without its rate
+limiter, because the many requests would get 429. A rule whose method the router lacks passes,
+because the layer answers 403 there as well.
+
 ### Pull conformance
 
 Pull SQL for sync tables is product code. `check_pull_conformance(&adapter)` drives a product
@@ -494,6 +519,19 @@ With these grants a test passes although a migration forgot one. When the runtim
 its tables, create it with `PostgresAppRole::new(..)?.with_migration_grants_only()`. It then has only the rights
 that your migrations grant.
 
+A build with `trace-validation` writes its trace lines to `baukit_trace_events`, which the app role may not create.
+With the feature `trace-validation` of `baukit-test`, a fixture with an app role and migrations creates that table
+with the login of the migrations and grants the app role `SELECT` and `INSERT` on it. Turn the feature on where the
+traced build of the product is turned on:
+
+```toml
+[features]
+trace-validation = ["baukit-jobs/trace-validation", "baukit-test/trace-validation"]
+```
+
+A test that applies its migrations after the start of the fixture calls
+`baukit_trace::database::create_events_table` itself.
+
 Run the product under test with that login, not only the migrations, or a missing right shows up in production
 first:
 
@@ -659,6 +697,10 @@ the malformed ones you need for negative cases. `InMemoryApiTokenStore` implemen
 tests that exercise personal access tokens. It stores grants with the token and, like the PostgreSQL
 store, never moves `last_used_at` backwards. Call `fail_with` with `ApiTokenStoreError::Internal` or
 `ApiTokenStoreError::PolicyRejected` to test both failure paths without a database adapter.
+
+`InMemoryClientGrantStore` implements `ClientGrantStore` for tests with connected OAuth clients. Build
+their principal with `Principal::with_client` and `Principal::with_scopes`, and call `fail_with` to test
+a store outage.
 
 `FakeConnector` plays back scripted outbound-integration scenarios, including signature headers, for
 testing retry and failure handling without a real upstream.

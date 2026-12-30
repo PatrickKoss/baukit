@@ -1508,7 +1508,7 @@ One of:
 Add a better evidence or acceptance command if the given one is weak.
 ```
 
-=== 739 .dockerignore
+=== 764 .dockerignore
 .git
 .env
 .quality-gate
@@ -1524,8 +1524,9 @@ backend/fuzz/**/Cargo.lock
 mobile/**/node_modules
 mobile/**/.expo
 mobile/**/expo-env.d.ts
-mobile/**/android
-mobile/**/ios
+mobile/android
+mobile/ios
+mobile/modules/*/android/build
 mobile/**/ios-build
 mobile/**/.qa
 mobile/**/maestro-debug
@@ -1813,21 +1814,24 @@ This file is the coordinated vulnerability disclosure policy. When you publish i
 more than a year ahead, and when `Contact` is missing. Run `baukit check security-txt --update` to
 set `Expires` 364 days ahead in every `security.txt`, then commit and deploy.
 
-=== 1157 backend/.cargo/mutants.toml
+=== 1387 backend/.cargo/mutants.toml
 # cargo-mutants settings for the backend workspace. scripts/mutants.py runs it: `make mutants-diff`
 # and the gate's mutants step on the branch diff, `make mutants` and the nightly workflow on all of it.
 # Every exclude_re or exclude_globs entry needs a `# reason` and counts against
 # `[mutants] max-excludes` in baukit-check.toml.
 test_tool = "nextest"
 timeout_multiplier = 2.0
+# A mutated body leaves its parameters and imports unused. With `warnings = "deny"` such a mutant
+# would not build, and no test would show whether it is caught. Only the builds of mutants get this.
+cap_lints = true
 # A mutant faces every test of `make test`: the ignored ones too, and those of other crates, because
 # the PostgreSQL tests of the adapter crate belong to the binary crate. `test_workspace` would leave
 # the unmutated run, which sets the timeout, with the tests of the mutated crate alone. `--workspace`
 # goes to the build too, so the tests run on what the build compiled instead of compiling again.
 additional_cargo_args = ["--workspace"]
 # A mutant fails at its first failing test, and the `mutants` profile of .config/nextest.toml runs the
-# fast tests before those of the binary crate. scripts/mutants_cargo.py removes the containers of
-# the tests that the stop cut short.
+# fast tests before those of the binary crate. scripts/mutants_cargo.py removes the containers and
+# databases of the tests that the stop cut short.
 additional_cargo_test_args = ["--run-ignored=all", "--max-fail=1:immediate", "--profile=mutants"]
 
 === 571 backend/.config/nextest.toml
@@ -1877,21 +1881,21 @@ publish = false
 [workspace.dependencies]
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
-baukit-core = "0.52.0"
-baukit-config = "0.52.0"
-baukit-egress = "0.52.0"
-baukit-flags = "0.52.0"
-baukit-http = "0.52.0"
-baukit-openapi = "0.52.0"
-baukit-ops = "0.52.0"
-baukit-ratelimit = "0.52.0"
-baukit-runtime = "0.52.0"
-baukit-sim = "0.52.0"
-baukit-sync = "0.52.0"
-baukit-telemetry = "0.52.0"
-baukit-test = "0.52.0"
-baukit-trace = "0.52.0"
-baukit-jobs = "0.52.0"
+baukit-core = "0.53.0"
+baukit-config = "0.53.0"
+baukit-egress = "0.53.0"
+baukit-flags = "0.53.0"
+baukit-http = "0.53.0"
+baukit-openapi = "0.53.0"
+baukit-ops = "0.53.0"
+baukit-ratelimit = "0.53.0"
+baukit-runtime = "0.53.0"
+baukit-sim = "0.53.0"
+baukit-sync = "0.53.0"
+baukit-telemetry = "0.53.0"
+baukit-test = "0.53.0"
+baukit-trace = "0.53.0"
+baukit-jobs = "0.53.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -2022,7 +2026,7 @@ RUN --mount=type=cache,id=snapshot-app-cargo-registry,target=/usr/local/cargo/re
 FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
-LABEL dev.baukit.version="0.52.0"
+LABEL dev.baukit.version="0.53.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2031,13 +2035,13 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.52.0"
+LABEL dev.baukit.version="0.53.0"
 ENTRYPOINT ["/app/migrate"]
 
 FROM ${RUNTIME_IMAGE} AS worker
 WORKDIR /app
 COPY --from=builder /out/worker /app/worker
-LABEL dev.baukit.version="0.52.0"
+LABEL dev.baukit.version="0.53.0"
 ENTRYPOINT ["/app/worker"]
 
 === 918 backend/clippy.toml
@@ -2055,7 +2059,7 @@ disallowed-methods = [
   { path = "reqwest::get", reason = "raw HTTP client skips the SSRF guard; send outbound requests through baukit_egress::GuardedClient" },
 ]
 
-=== 569 backend/crates/snapshot-app-api/Cargo.toml
+=== 535 backend/crates/snapshot-app-api/Cargo.toml
 [package]
 name = "snapshot-app-api"
 version.workspace = true
@@ -2072,7 +2076,6 @@ baukit-config.workspace = true
 baukit-http.workspace = true
 baukit-openapi.workspace = true
 baukit-sync.workspace = true
-baukit-telemetry.workspace = true
 snapshot-app-domain.workspace = true
 snapshot-app-ports.workspace = true
 snapshot-app-services.workspace = true
@@ -2081,7 +2084,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2095 backend/crates/snapshot-app-bin/Cargo.toml
+=== 2191 backend/crates/snapshot-app-bin/Cargo.toml
 [package]
 name = "snapshot-app-bin"
 version.workspace = true
@@ -2114,15 +2117,16 @@ snapshot-app-postgres.workspace = true
 snapshot-app-services.workspace = true
 baukit-jobs.workspace = true
 snapshot-app-worker.workspace = true
-serde_json.workspace = true
 sqlx.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 baukit-config = { workspace = true, features = ["test-support"] }
+baukit-jobs = { workspace = true, features = ["test-support"] }
 baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support", "jobs"] }
 insta = "1.49.0"
@@ -2134,7 +2138,7 @@ tower.workspace = true
 [features]
 # Local trace runs only: `BAUKIT_TRACE_VALIDATION=1` in the compose trace
 # profile builds it, and the binary then refuses staging and production.
-trace-validation = ["dep:baukit-trace", "baukit-trace/postgres", "baukit-telemetry/trace-validation", "baukit-sync/trace-validation", "baukit-jobs/trace-validation"]
+trace-validation = ["dep:baukit-trace", "baukit-trace/postgres", "baukit-test/trace-validation", "baukit-telemetry/trace-validation", "baukit-sync/trace-validation", "baukit-jobs/trace-validation"]
 
 [[bin]]
 name = "api"
@@ -2161,7 +2165,7 @@ test = false
 name = "integration"
 path = "../../tests/main.rs"
 
-=== 1710 backend/crates/snapshot-app-bin/src/bin/migrate.rs
+=== 2060 backend/crates/snapshot-app-bin/src/bin/migrate.rs
 use std::{
     env,
     error::Error,
@@ -2203,7 +2207,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let pool = baukit_ops::connect_for_migrations(&database, config.startup.budget).await?;
     let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations");
     let migrator = sqlx::migrate::Migrator::new(migrations.clone()).await?;
-    migrator.run(&pool).await?;
+    let applied = migrator.run(&pool).await;
+    match baukit_ops::repair_invalid_indexes(&pool).await {
+        Ok(repair) if repair.is_empty() => {}
+        Ok(repair) => writeln!(io::stdout().lock(), "{repair}")?,
+        Err(error) if applied.is_err() => writeln!(io::stderr().lock(), "{error}")?,
+        Err(error) => return Err(error.to_string().into()),
+    }
+    applied?;
     #[cfg(feature = "trace-validation")]
     baukit_trace::database::create_events_table(&pool).await?;
     pool.close().await;
@@ -2610,7 +2621,148 @@ serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
-=== 300 backend/crates/snapshot-app-ports/Cargo.toml
+=== 4070 backend/crates/snapshot-app-domain/src/lib.rs
+use std::num::NonZeroUsize;
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use uuid::Uuid;
+
+pub mod limits;
+
+/// Rows a sync pull returns when the client names no page size.
+pub const DEFAULT_PULL_LIMIT: NonZeroUsize = NonZeroUsize::MIN.saturating_add(99);
+/// The largest page a client may ask for.
+pub const MAX_PULL_LIMIT: NonZeroUsize = NonZeroUsize::MIN.saturating_add(499);
+
+/// The page size of a sync pull, or `None` when the client asks for no rows or too many.
+#[must_use]
+pub fn pull_limit(requested: Option<usize>) -> Option<NonZeroUsize> {
+    let Some(requested) = requested else {
+        return Some(DEFAULT_PULL_LIMIT);
+    };
+    NonZeroUsize::new(requested).filter(|limit| *limit <= MAX_PULL_LIMIT)
+}
+
+/// The `(revision, id)` position a sync pull resumes after.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct SyncCursor {
+    pub revision: i64,
+    pub id: Uuid,
+}
+
+impl SyncCursor {
+    /// A cursor that skips every row of `revision`, as a client that stored only a revision sends.
+    #[must_use]
+    pub const fn after_revision(revision: i64) -> Self {
+        Self {
+            revision,
+            id: Uuid::max(),
+        }
+    }
+}
+
+/// One sync pull: resume after `after`, carry the resync pass horizon, return at most `limit` rows.
+/// `device` names the pulling device; the cursor belongs to it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ItemPull {
+    pub after: SyncCursor,
+    pub horizon_revision: Option<i64>,
+    pub limit: NonZeroUsize,
+    pub device: Option<Uuid>,
+}
+
+/// An item's state at `revision`. `name` is `None` for a deleted item.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ItemChange {
+    pub id: Uuid,
+    pub revision: i64,
+    pub name: Option<String>,
+}
+
+/// One page of changes, in `(revision, id)` order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ItemPullPage {
+    pub changes: Vec<ItemChange>,
+    pub next: SyncCursor,
+    pub more: bool,
+    pub horizon_revision: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Item {
+    pub id: Uuid,
+    pub owner_id: String,
+    pub name: String,
+}
+
+impl Item {
+    pub fn new(
+        id: Uuid,
+        owner_id: impl Into<String>,
+        name: impl Into<String>,
+    ) -> Result<Self, DomainError> {
+        let sent = name.into();
+        let name = sent.trim();
+        if name.is_empty() {
+            return Err(DomainError::EmptyName);
+        }
+        limits::check_sent_text("item.name", &sent)?;
+        Ok(Self {
+            id,
+            owner_id: owner_id.into(),
+            name: name.to_owned(),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Error, Eq, PartialEq)]
+pub enum DomainError {
+    #[error("item name must not be empty")]
+    EmptyName,
+    #[error(transparent)]
+    Limit(#[from] limits::LimitError),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn item_normalizes_its_name() -> Result<(), DomainError> {
+        let id = Uuid::nil();
+        assert_eq!(Item::new(id, "owner", "  first  ")?.name, "first");
+        assert_eq!(Item::new(id, "owner", " "), Err(DomainError::EmptyName));
+        Ok(())
+    }
+
+    #[test]
+    fn padding_counts_toward_the_longest_name() -> Result<(), Box<dyn std::error::Error>> {
+        let longest = limits::limits_policy()?.text.max_characters;
+        let padded = |length: usize| format!("{:<length$}", "x");
+        assert_eq!(Item::new(Uuid::nil(), "owner", padded(longest))?.name, "x");
+        assert!(matches!(
+            Item::new(Uuid::nil(), "owner", padded(longest + 1)),
+            Err(DomainError::Limit(limits::LimitError::Exceeded { .. }))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn item_names_with_a_nul_character_are_invalid() {
+        for name in ["\0", "a\0b", " a\0 "] {
+            assert!(matches!(
+                Item::new(Uuid::nil(), "owner", name),
+                Err(DomainError::Limit(limits::LimitError::NulCharacter {
+                    field: "item.name",
+                    ..
+                }))
+            ));
+        }
+    }
+}
+
+=== 323 backend/crates/snapshot-app-ports/Cargo.toml
 [package]
 name = "snapshot-app-ports"
 version.workspace = true
@@ -2624,11 +2776,14 @@ workspace = true
 [dependencies]
 baukit-core.workspace = true
 snapshot-app-domain.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
-=== 2252 backend/crates/snapshot-app-ports/src/lib.rs
+=== 2464 backend/crates/snapshot-app-ports/src/lib.rs
 use std::future::Future;
+
+use serde::{Deserialize, Serialize};
 
 use snapshot_app_domain::Item;
 use snapshot_app_domain::ItemPull;
@@ -2671,6 +2826,13 @@ pub trait ItemRepository: Send + Sync + 'static {
         pull: ItemPull,
     ) -> impl Future<Output = Result<ItemPullPage, RepositoryError>> + Send + 'a;
     fn ready(&self) -> impl Future<Output = Result<(), RepositoryError>> + Send + '_;
+}
+
+pub const ITEM_CREATED_JOB_TYPE: &str = "item.created";
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ItemCreatedJob {
+    pub item_id: Uuid,
 }
 
 #[derive(Debug, Error)]
@@ -2875,7 +3037,7 @@ pub enum ServiceError {
     Random(#[from] SecretRngError),
 }
 
-=== 376 backend/crates/snapshot-app-worker/Cargo.toml
+=== 375 backend/crates/snapshot-app-worker/Cargo.toml
 [package]
 name = "snapshot-app-worker"
 version.workspace = true
@@ -2890,15 +3052,15 @@ workspace = true
 baukit-jobs.workspace = true
 baukit-ops = { workspace = true, features = ["maintenance"] }
 baukit-telemetry.workspace = true
-snapshot-app-domain.workspace = true
+snapshot-app-ports.workspace = true
 serde_json.workspace = true
 
-=== 2542 backend/crates/snapshot-app-worker/src/lib.rs
+=== 2594 backend/crates/snapshot-app-worker/src/lib.rs
 use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler, PostgresJobStore};
 use baukit_ops::maintenance::{MAINTENANCE_JOB_TYPE, Maintenance, MaintenanceJob};
 use baukit_telemetry::tracing;
 
-use snapshot_app_domain::{ITEM_CREATED_JOB_TYPE, ItemCreatedJob};
+use snapshot_app_ports::{ITEM_CREATED_JOB_TYPE, ItemCreatedJob};
 
 const JOB_TYPES: &[&str] = &[ITEM_CREATED_JOB_TYPE];
 
@@ -2969,8 +3131,10 @@ impl JobHandler for DemoJobHandler {
         if cancellation.is_cancelled() {
             return Err(JobError::retryable("job_cancelled"));
         }
-        let payload: ItemCreatedJob = serde_json::from_value(job.payload.clone())
-            .map_err(|_| JobError::permanent("invalid_item_created_payload"))?;
+        let payload: ItemCreatedJob =
+            serde_json::from_value(job.payload.clone()).map_err(|error| {
+                JobError::permanent("invalid_item_created_payload").log_cause(&error)
+            })?;
         tracing::info!(
             message = "demo item-created job handled",
             job_id = %job.id,
@@ -3681,7 +3845,7 @@ mod operator_routes;
 mod router_proptest;
 mod support;
 
-=== 1458 backend/tests/composed/nul_character.rs
+=== 1520 backend/tests/composed/nul_character.rs
 use std::{error::Error, net::SocketAddr};
 
 use axum::http::{Method, StatusCode};
@@ -3717,9 +3881,11 @@ async fn a_nul_character_in_the_url_is_a_documented_400() -> Result<(), Box<dyn 
 #[tokio::test]
 async fn refused_urls_count_against_the_rate_limit() -> Result<(), Box<dyn Error>> {
     let composed = support::compose(&Quota::ONE)?;
+    let authorization = None;
     let client: SocketAddr = "10.10.0.2:40000".parse()?;
     for status in [StatusCode::BAD_REQUEST, StatusCode::TOO_MANY_REQUESTS] {
-        let request = support::request(Method::GET, "/items?note=a%00b", client, None, Vec::new())?;
+        let url = "/items?note=a%00b";
+        let request = support::request(Method::GET, url, client, authorization, Vec::new())?;
         let reply = support::send(&composed.api.router, request).await?;
         assert_eq!(reply.status, status);
     }
@@ -4756,7 +4922,7 @@ runbooks = "docs/runbooks"
 
 === 776 baukit.toml
 schema_version = 1
-template_version = "0.52.0"
+template_version = "0.53.0"
 
 [app]
 name = "snapshot-app"
@@ -4780,7 +4946,7 @@ pwa = false
 
 [dependencies.baukit]
 source = "registry"
-version = "0.52.0"
+version = "0.53.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -4834,7 +5000,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.52.0
+    tag: v0.53.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -5383,11 +5549,11 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.52.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -5845,7 +6011,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.52.0 --depth 1 \
+git clone --branch v0.53.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -5853,7 +6019,7 @@ python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --rules deploy/observability/rules/api.rules.yml
 ```
 
-=== 2923 docs/openapi-drift.md
+=== 2925 docs/openapi-drift.md
 # OpenAPI drift
 
 `backend/openapi.json` is the contract. The Rust code is the only thing allowed
@@ -5864,7 +6030,7 @@ to author it, and every client reads it. The `api-drift` job in
 
 The specification could be generated on demand, but then no reviewer ever sees
 an API change. Committing it puts every added field, renamed property, and
-removed endpoint into the diff, next to the code that caused it. The job's job
+removed endpoint into the diff, next to the code that caused it. The check's job
 is to make sure that file cannot lie.
 
 ## What the job checks
@@ -6291,7 +6457,7 @@ if __name__ == "__main__":
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.52.0
+version=v0.53.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {
@@ -6679,15 +6845,16 @@ class LockfilesTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-=== 2465 scripts/mutants_cargo.py
+=== 2767 scripts/mutants_cargo.py
 #!/usr/bin/env python3
 """The cargo that cargo-mutants calls during a mutation run.
 
 It runs the real cargo from BAUKIT_MUTANTS_CARGO. Around each test run it removes the test
 containers of the mutated tree in BAUKIT_MUTANTS_TREE and the networks they created during the
-mutation run, which started at the epoch time in BAUKIT_MUTANTS_STARTED. A mutant that fails a test
-stops the run at once, before the tests that started containers clean up after themselves, and
-cargo-mutants stops a test run that times out the same way.
+mutation run, which started at the epoch time in BAUKIT_MUTANTS_STARTED. It also drops the test
+databases that nothing is connected to on the server in BAUKIT_MUTANTS_POSTGRES, which the mutation
+run started for itself. A mutant that fails a test stops the run at once, before the running tests
+clean up after themselves, and cargo-mutants stops a test run that times out the same way.
 
 Before each call it copies the outcomes.json that BAUKIT_MUTANTS_OUTCOMES names. cargo-mutants
 writes that file again after every mutant, so a kill can leave half of it.
@@ -6702,11 +6869,12 @@ import sys
 from pathlib import Path
 
 from process_runner import start_process
-from shared_postgres import remove_leftover_containers
+from shared_postgres import drop_leftover_databases, remove_leftover_containers
 
 CARGO_VARIABLE = "BAUKIT_MUTANTS_CARGO"
 TREE_VARIABLE = "BAUKIT_MUTANTS_TREE"
 STARTED_VARIABLE = "BAUKIT_MUTANTS_STARTED"
+POSTGRES_VARIABLE = "BAUKIT_MUTANTS_POSTGRES"
 OUTCOMES_VARIABLE = "BAUKIT_MUTANTS_OUTCOMES"
 SAVED_SUFFIX = ".saved"
 SIGNALLED_EXIT = 128
@@ -6721,6 +6889,8 @@ def runs_tests(arguments: list[str]) -> bool:
 def remove_leftovers() -> None:
     tree = Path(os.environ[TREE_VARIABLE])
     remove_leftover_containers(tree, float(os.environ[STARTED_VARIABLE]))
+    if server_url := os.environ.get(POSTGRES_VARIABLE):
+        drop_leftover_databases(server_url)
 
 
 def saved_outcomes(outcomes: Path) -> Path:
@@ -7157,7 +7327,7 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
-=== 3308 scripts/release.sh
+=== 3646 scripts/release.sh
 #!/usr/bin/env bash
 # Builds, pushes and signs the backend images for HEAD, attests a CycloneDX SBOM, an OpenVEX
 # document and a SLSA v1 provenance predicate onto each digest, then pins them in deploy/gitops/testing
@@ -7223,13 +7393,18 @@ if [[ -n ${REGISTRY_TOKEN:-} ]]; then
     -u "${REGISTRY_USER:?REGISTRY_USER must name the registry user}" --password-stdin
 fi
 
+# Asks the registry for the images that the Dockerfile names first, with retries, because BuildKit fails
+# the whole build with the first reset connection there.
+build_and_push() {
+  run bash "$repo_root/scripts/docker-retry.sh" sh "$repo_root/scripts/docker.sh" buildx build \
+    "$@" --call=outline "$repo_root" >/dev/null
+  run sh "$repo_root/scripts/docker.sh" buildx build "$@" --push "$repo_root"
+}
 # Builds and pushes <process> as <image>. Every build uses the repository root as its context.
 build_image() {
   local process=$1 image=$2
-  run sh "$repo_root/scripts/docker.sh" buildx build \
-    --file "$repo_root/backend/Dockerfile" --target "$process" \
-    --build-arg BACKEND_CONTEXT=backend --build-arg "GIT_COMMIT=$commit" \
-    --tag "$image" --push "$repo_root"
+  build_and_push --file "$repo_root/backend/Dockerfile" --target "$process" \
+    --build-arg BACKEND_CONTEXT=backend --build-arg "GIT_COMMIT=$commit" --tag "$image"
 }
 
 pins=()

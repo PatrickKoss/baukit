@@ -16,6 +16,12 @@ const VENDOR_TIMEOUT_MS = 10_000;
 /** For an answer about the session. The SDKs repeat a failed request for up to minutes. */
 export const VENDOR_ANSWER_MS = 15_000;
 
+/**
+ * For one step of loading the SDK. The SDKs repeat a failed request for about 35 seconds, and a request
+ * without an answer would otherwise block every later call until the page loads again.
+ */
+export const VENDOR_STEP_MS = 45_000;
+
 export const refreshFailed = (): OidcError => new OidcError('refresh_failed', { retryable: true });
 
 export interface VendorSignOut {
@@ -159,6 +165,11 @@ export class VendorSession {
   public expire(reason: SessionExpiredReason, erased?: ErasedProfile): void {
     this.clear();
     this.notify(reason, erased);
+  }
+
+  /** For a session that the vendor refuses. A running sign-out of the same account ends it without this. */
+  public refuse(): void {
+    if (this.endingFor !== this.changes) this.expire('refresh_rejected');
   }
 
   private notify(reason: SessionExpiredReason, erased?: ErasedProfile): void {

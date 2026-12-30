@@ -1,6 +1,6 @@
 {
   "name": "@baukit/data-contracts",
-  "version": "0.52.0",
+  "version": "0.53.0",
   "description": "Runtime-neutral data contracts, measurement helpers, and executable adapter conformance tests.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -42,6 +42,16 @@
       "import": "./dist/export.js",
       "default": "./dist/export.js"
     },
+    "./shared-files": {
+      "types": "./dist/shared-files.d.ts",
+      "import": "./dist/shared-files.js",
+      "default": "./dist/shared-files.js"
+    },
+    "./shared-files-expo": {
+      "types": "./dist/shared-files-expo.d.ts",
+      "import": "./dist/shared-files-expo.js",
+      "default": "./dist/shared-files-expo.js"
+    },
     "./revisioned-writes": {
       "types": "./dist/revisioned-writes.d.ts",
       "import": "./dist/revisioned-writes.js",
@@ -61,6 +71,11 @@
       "types": "./dist/differential.d.ts",
       "import": "./dist/differential.js",
       "default": "./dist/differential.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js",
+      "default": "./dist/testing.js"
     },
     "./vitest": {
       "types": "./dist/vitest.d.ts",
@@ -82,27 +97,42 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
-    "@baukit/trace-validation": "^0.52.0",
-    "@baukit/type-guards": "^0.52.0",
+    "@baukit/trace-validation": "^0.53.0",
+    "@baukit/type-guards": "^0.53.0",
     "@testing-library/react": "16.3.3",
     "@types/react": "19.3.0",
     "abort-controller": "catalog:",
+    "expo-file-system": "57.0.7",
+    "expo-sharing": "57.0.27",
     "fast-check": "catalog:",
     "jsdom": "30.1.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "react-native": "0.86.3",
     "typescript": "6.0.3",
     "vitest": "5.0.5"
   },
   "dependencies": {
-    "@baukit/api-runtime": "^0.52.0",
-    "@baukit/async": "^0.52.0"
+    "@baukit/api-runtime": "^0.53.0",
+    "@baukit/async": "^0.53.0"
   },
   "peerDependencies": {
-    "react": "^19.2.0"
+    "expo-file-system": "^57.0.7",
+    "expo-sharing": "^57.0.27",
+    "react": "^19.2.0",
+    "react-native": "^0.86.3"
   },
   "peerDependenciesMeta": {
+    "expo-file-system": {
+      "optional": true
+    },
+    "expo-sharing": {
+      "optional": true
+    },
     "react": {
+      "optional": true
+    },
+    "react-native": {
       "optional": true
     }
   }

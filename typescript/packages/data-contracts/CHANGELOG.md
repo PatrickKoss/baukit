@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+## 0.53.0
+
+### Added
+
+- `@baukit/data-contracts/shared-files-expo` owns the file copies that a phone app makes when it shares or picks a file. `share` keeps the copy on Android, where the receiving app can read it later. `readPicked` deletes a picked copy also when reading fails. `removeLeftovers`, `openAccount`, `removeAll` and `eraseAccount` clear the copies at the start, for another account, on a sign-out and with an erasure. `@baukit/data-contracts/shared-files` holds the rules without Expo.
+- `accountLeftovers` from `@baukit/data-contracts/testing` lists what an erased account left on the device: entries that name the account, and keys that no list of device keys allows. It reads localStorage, AsyncStorage, their fakes and pairs of a key and a value.
+- `applyPulledRows` keeps a pulled row that the app refuses and goes on with the page. It tries the page in one attempt first, so `applyRow` can get the same row more than once. `RefusedRowStore` holds the rows, `countRefusedRows` counts them and tells rows that need a newer app (`needsUpdate`) from rows that wait for other data (`waiting`), and `hasExpiredRefusedRows` says when a full resync is due after 90 days.
+- `RecordStore.putMany` and `deleteMany` write or delete many records, all or nothing. `list` takes a `prefix` of the ID. `describeRecordStoreContract` and `describeTransactionalStorageContract` check them, and `checkStorageDifferential` runs them against the memory store.
+- `encodeRecordCursor` and `decodeRecordCursor` make and read the cursors of `RecordStore.list` for custom storage adapters.
+
+### Changed
+
+- **Breaking:** `RecordStore` has `putMany` and `deleteMany`, `PageOptions` has `prefix`, and `MAX_PAGE_SIZE` is 1,000 instead of 100. Custom storage adapters implement all of it and accept the larger page.
+- **Breaking:** `StorageTransaction` has `refusedRows` and `ReentrantStorageTransaction` has `attempt`. Custom storage adapters implement both.
+
+### Fixed
+
+- The README sample for a full resync in one transaction takes a newer server row also when the device has a rejection record for that row. It says to load a store that has rows but no cursor with the swap. If your app copied the sample, make the same change.
+- A report that a profile is erased while its partition is open now survives the end of the app. The registry entry keeps the refused token's account digest, time and ID, and the next start or close deletes the partition. A newer token that confirms the profile takes the report back. Before, the report was only in memory, and the data stayed on the device until `purgeSignedOutPartitions`.
+- A refused token without a profile ID deletes the partition also when the running app confirmed the profile with that token and another tab confirmed it with another token of the same second. Before, the data stayed.
+- `handleProfileErased` and `handleAccountErased` record the erasure in the registry at the call. Before, the record waited until the running `selectSubject` or `clear` was done. When the app ended before that, the data stayed on the device, also after later starts. A newer token that confirms the profile still takes the report of `handleAccountErased` back.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/api-runtime@0.53.0
+  - @baukit/async@0.53.0
+
 ## 0.52.0
 
 ### Fixed

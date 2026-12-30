@@ -25,6 +25,23 @@ export type SyncAttentionItem<
   },
 > = T;
 
+/** How many pulled rows the app refused and kept aside, as `countRefusedRows` returns them. */
+export interface SyncRefusedRowCounts {
+  readonly count: number;
+  /** Rows that a newer version of the app can read. */
+  readonly needsUpdate: number;
+  /** Rows that wait for another row. An update of the app does not help them. */
+  readonly waiting: number;
+  readonly byType: readonly { readonly type: string; readonly count: number }[];
+}
+
+const NO_REFUSED_ROWS: SyncRefusedRowCounts = {
+  count: 0,
+  needsUpdate: 0,
+  waiting: 0,
+  byType: [],
+};
+
 export interface SyncStatusSnapshot<TAttention = SyncAttentionItem> {
   status: SyncStatus;
   lastAttemptAt: string | null;
@@ -35,6 +52,11 @@ export interface SyncStatusSnapshot<TAttention = SyncAttentionItem> {
   retryAt: string | null;
   attention: readonly TAttention[];
   pendingCount: number;
+  /**
+   * Rows of the server that this app version cannot store. The sync did not fail because of them,
+   * and they are no unsent changes.
+   */
+  refusedRows: SyncRefusedRowCounts;
   initialPullStatus: InitialPullStatus;
   /**
    * Increments when a run ends, also after a failed one, which may have applied some changes before
@@ -57,6 +79,7 @@ export interface SyncStatusHydration<TAttention = SyncAttentionItem> {
   lastSuccessAt: string | null;
   attention?: readonly TAttention[];
   pendingCount?: number;
+  refusedRows?: SyncRefusedRowCounts;
 }
 
 export interface SyncFailureUpdate {
@@ -83,6 +106,7 @@ function initialSnapshot<TAttention>(): SyncStatusSnapshot<TAttention> {
     retryAt: null,
     attention: [],
     pendingCount: 0,
+    refusedRows: NO_REFUSED_ROWS,
     initialPullStatus: 'uninitialized',
     refreshRevision: 0,
     securityBlock: null,
@@ -167,7 +191,7 @@ export class SyncStatusStore<TAttention = SyncAttentionItem> {
       lastAttemptAt: attemptAt,
       error: null,
       retryAt: null,
-      initialPullStatus: state.lastSuccessAt === null ? 'pulling' : 'settled',
+      initialPullStatus: state.initialPullStatus === 'settled' ? 'settled' : 'pulling',
     }));
   }
 
@@ -236,6 +260,11 @@ export class SyncStatusStore<TAttention = SyncAttentionItem> {
     });
   }
 
+  /** Call it after each pull. It changes neither `status` nor `pendingCount`. */
+  setRefusedRows(refusedRows: SyncRefusedRowCounts): void {
+    this.set(() => ({ refusedRows }));
+  }
+
   /** Restores persisted status on a cold start, before the first run. */
   hydrate(hydration: SyncStatusHydration<TAttention>): void {
     const items = hydration.attention ?? [];
@@ -250,6 +279,7 @@ export class SyncStatusStore<TAttention = SyncAttentionItem> {
       retryAt: null,
       attention: [...items],
       pendingCount,
+      refusedRows: hydration.refusedRows ?? NO_REFUSED_ROWS,
       initialPullStatus: hydration.lastSuccessAt === null ? 'uninitialized' : 'settled',
       refreshRevision: state.refreshRevision + 1,
     }));
@@ -284,6 +314,7 @@ export class SyncStatusStore<TAttention = SyncAttentionItem> {
       failure: null,
       retrying: false,
       retryAt: null,
+      initialPullStatus: state.lastSuccessAt === null ? 'uninitialized' : 'settled',
     }));
   }
 
@@ -305,4 +336,5 @@ export interface SyncStatusSink<TAttention = SyncAttentionItem> {
   setAuth(message: string, update?: SyncFailureUpdate): void;
   setFailure(failure: SyncFailure, message: string, update?: SyncFailureUpdate): void;
   setRetrying(retryAt: string, pendingCount?: number): void;
+  setRefusedRows(refusedRows: SyncRefusedRowCounts): void;
 }

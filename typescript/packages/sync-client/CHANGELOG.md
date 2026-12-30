@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+## 0.53.0
+
+### Added
+
+- The conformance suite has two more cases for adapters with `fullResync.swap`, one for a newer server row after a refused edit and one for a first load after a push. An adapter that copied the old README sample fails the first.
+- The conformance suite has three cases for a full resync that swaps all rows in one transaction, with unsent changes, a failure before the commit and refused rows. They run when `fullResync` has the new optional `swap`.
+- The conformance kit has a case for an edit that waits while a page brings another row with the same time. The device keeps its edit until the server answers, and afterwards both devices show the row of the server. The device either records the refusal or sends the edit with a later time. The adapter interface is unchanged. A product with its own adapter can see this case fail after the upgrade.
+
+### Changed
+
+- **Breaking:** `SyncStatusSnapshot.refusedRows` counts refused rows apart from a failed sync, with `needsUpdate` and `waiting` for the two groups, `SyncStatusSink` has `setRefusedRows`, and the conformance adapter needs `refusedRows`.
+- `@baukit/sync-client/messages` has a text for rows that need a newer app and one for rows that wait for other data, in English, German and Spanish. `refusedRowTexts` picks the one to show. The entry needs `@baukit/localization-core`.
+
+### Fixed
+
+- A retry after a failed first pull no longer sets `initialPullStatus` back to `pulling`. `deriveInitialSyncState` stays at `offline-cached` or `sync-error-cached` until a run succeeds. Before, a start page shown for `syncing` covered the app again on every retry. `resumeAfterAuth` sets `initialPullStatus` to `uninitialized` while no run has succeeded, so the first pull after a new sign-in shows the start page as before.
+- The scheduler waits at most 60 s for `SyncRateLimitError.retryAt`, the limit of its backoff. Before, a wrong date in `Retry-After` or a device clock that was set back stopped a triggered sync for that long. A longer `Retry-After` is now asked again after 60 s, within the 5 retries. `defaultSyncRetryDelayMs` has the same limit. If you copied `delayMs` from the README, add `Math.min`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.53.0
+  - @baukit/localization-core@0.53.0
+
 ## 0.52.0
 
 ### Added

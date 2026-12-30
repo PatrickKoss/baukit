@@ -1,4 +1,5 @@
 import { appScheme } from '../src/app-scheme';
+import { staysOnDeletion } from '../src/link-during-deletion';
 import { rememberLaterLink, rememberStartLink } from '../src/opened-link';
 import { OIDC_REDIRECT_PATH } from '../src/product';
 import { applySignInRedirector } from '../src/sign-in/redirect-hook';
@@ -25,9 +26,11 @@ export function redirectSystemPath({
 }: {
   readonly path: string;
   readonly initial: boolean;
-}): string {
+}): string | null {
   const target = redirectPath(path);
-  if (initial) rememberStartLink(path, target, redirectPath);
-  else rememberLaterLink(target);
-  return target;
+  if (initial) {
+    rememberStartLink(path, target, redirectPath);
+    return target;
+  }
+  return staysOnDeletion(rememberLaterLink(target)) ? null : target;
 }

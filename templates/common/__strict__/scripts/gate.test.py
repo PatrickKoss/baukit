@@ -822,7 +822,7 @@ class StepCostTests(unittest.TestCase):
     def test_pool_debt_holds_back_this_gates_later_steps(self):
         with tempfile.TemporaryDirectory() as directory:
             pool = gate.CorePool(Path(directory), 4)
-            budget = gate.CoreBudget(4, pool, 1024, gate.EmulatorReserve(1))
+            budget = gate.CoreBudget(4, None, 1024, gate.EmulatorReserve(1), pool)
             self.assertEqual(budget.acquire(2, debt=3), 5)
             self.assertEqual(budget.available(), -1)
             granted = []
@@ -835,6 +835,14 @@ class StepCostTests(unittest.TestCase):
             self.assertEqual(granted, [1])
             budget.release(1)
             self.assertEqual(pool.available(), 4)
+
+    def test_a_step_from_the_pool_gets_only_what_the_debt_leaves(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pool = gate.CorePool(Path(directory), 6)
+            budget = gate.CoreBudget(6, None, 1024, gate.EmulatorReserve(1), pool)
+            self.assertEqual(budget.acquire(1, debt=3), 4)
+            self.assertEqual(budget.acquire(4), 2)
+            self.assertEqual(budget.available(), 0)
 
     def test_cost_cores_raise_an_emulator_steps_reserve(self):
         runner = self.runner({"android-e2e": gate.StepCost(cores=4)})
@@ -1669,6 +1677,21 @@ def use_an_extra_pid_every_second_time(attempt):
         subprocess.run(["true"], check=True)
 
 
+def ready_sleep(ready):
+    """A command whose child creates the file, so that the shell already waits for it by then.
+
+    A shell that creates the file itself starts its sleep afterwards. A sleep that starts after the
+    gate listed the processes gets no SIGTERM, and the shell runs its trap only once it ends.
+    """
+    return f"sh -c 'touch {ready}; exec sleep 60'"
+
+
+def only_child(shell):
+    """The one process under the shell. None while the `touch` of `ready_sleep` still runs there."""
+    children = gate_processes.tree_of([shell], gate_processes.live_parents()) - {shell}
+    return children.pop() if len(children) == 1 else None
+
+
 class ProcessTreeTests(unittest.TestCase):
     def test_end_process_trees_kills_grandchildren_that_ignore_sigterm(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1687,7 +1710,7 @@ class ProcessTreeTests(unittest.TestCase):
     def test_end_process_trees_lets_the_cleanup_of_a_step_finish(self):
         with tempfile.TemporaryDirectory() as directory:
             ready, cleaned = Path(directory) / "ready", Path(directory) / "cleaned"
-            script = f"trap 'sleep 1 && touch {cleaned}; exit 143' TERM; touch {ready}; sleep 60"
+            script = f"trap 'sleep 1 && touch {cleaned}; exit 143' TERM; {ready_sleep(ready)}"
             shell = subprocess.Popen(["sh", "-c", script])
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline and not ready.exists():
@@ -1704,18 +1727,17 @@ class ProcessTreeTests(unittest.TestCase):
         os_kill = os.kill
         with tempfile.TemporaryDirectory() as directory:
             ready, cleaned = Path(directory) / "ready", Path(directory) / "cleaned"
-            script = f"trap 'touch {cleaned}; exit 143' TERM; touch {ready}; sleep 60"
+            script = f"trap 'touch {cleaned}; exit 143' TERM; {ready_sleep(ready)}"
             for attempt in range(MAX_PID_ORDER_ATTEMPTS):
                 use_an_extra_pid_every_second_time(attempt)
                 shell = subprocess.Popen(["sh", "-c", script])
                 deadline = time.monotonic() + 10
                 child = None
-                while time.monotonic() < deadline and not (ready.exists() and child):
+                while time.monotonic() < deadline and child is None:
                     time.sleep(0.05)
-                    children = gate_processes.tree_of(
-                        [shell.pid], gate_processes.live_parents()
-                    ) - {shell.pid}
-                    child = next(iter(children), None)
+                    if ready.exists():
+                        child = only_child(shell.pid)
+                self.assertIsNotNone(child, "the shell never waited for a single child")
                 if next(iter({shell.pid, child})) == child:
                     break
                 shell.kill()
@@ -1760,7 +1782,7 @@ class ProcessTreeTests(unittest.TestCase):
     def test_end_process_trees_kills_a_cleanup_that_outlives_the_grace(self):
         with tempfile.TemporaryDirectory() as directory:
             ready, pid = Path(directory) / "ready", Path(directory) / "pid"
-            script = f"trap 'sleep 60 & echo $! > {pid}; wait' TERM; touch {ready}; sleep 60"
+            script = f"trap 'sleep 60 & echo $! > {pid}; wait' TERM; {ready_sleep(ready)}"
             shell = subprocess.Popen(["sh", "-c", script])
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline and not ready.exists():
@@ -2186,6 +2208,29 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn("c waits for the host", result.stdout)
         self.assertRegex(result.stdout, r"gate: queue time before steps ran, \d+ s in all")
         self.assertRegex(result.stdout, r"\n  b\s+1 s queued\n")
+
+    def test_a_quiet_step_waits_while_other_steps_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            proc = Path(directory)
+            (proc / "loadavg").write_text(f"{os.cpu_count() * 0.5} 1.00 1.00 1/100 1\n")
+            result, ran, _, _ = self.run_gate(
+                ["a fast - always -", "timing web - selected -", "b backend - selected -"],
+                [],
+                settings_text=(
+                    "[quality.admission]\npoll_seconds = 0.2\njitter_seconds = 0\n"
+                    "settle_seconds = 0\nmax_wait_seconds = 2\n"
+                    "[quality.admission.quiet_steps]\ntiming = 0.2\n"
+                ),
+                env={"BAUKIT_GATE_HOST_PROC": str(proc), "BAUKIT_GATE_ADMISSION": "on"},
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("admission: timing starts below 0.2 load per core", result.stdout)
+        self.assertIn("gate: [web] timing waits for the host: load 0.50 per core", result.stdout)
+        self.assertNotIn("b waits for the host", result.stdout)
+        self.assertLess(ran.index("ran b"), ran.index("ran timing"))
+        steps = json.loads(self.log_files["timings.json"])["steps"]
+        waits = {step["name"]: step["admission_wait_s"] for step in steps}
+        self.assertEqual(waits, {"a": 0, "b": 0, "timing": 2})
 
     def test_unknown_admission_keys_fail(self):
         result, ran, _, _ = self.run_gate(

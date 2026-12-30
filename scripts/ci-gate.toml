@@ -31,6 +31,9 @@ memory-gib = 12
 prepare = []
 
 [quality]
+# 12 s of preparing work waited for a free core and kept trace-e2e back until 941 s of a 2980 s
+# release run, which ended with trace-e2e. Light steps start at once.
+light = ["ts-install", "fixture-ts-packages", "fixture-cli"]
 # Emulator block 5780 to 5787 for native-android, outside every product block.
 android_emulator_port = 5780
 android_emulators = 2
@@ -74,9 +77,9 @@ docs_only = [
 # git history (secret-scan, ts-duplicates), the last release tag (migrations) and the timing of
 # the last full mutation run (mutants, ts-mutants), so they always run. trace-e2e builds whole products
 # from rust/, templates/ and typescript/, and [quality.affected] names only the paths worth its time, so
-# its key would miss inputs.
+# its key would miss inputs. The same holds for apk-bundle, which builds one app twice for minutes.
 [quality.cache]
-never = ["cargo-deny", "osv", "secret-scan", "platform-images", "migrations", "ts-duplicates", "mutants", "ts-mutants", "trace-e2e"]
+never = ["cargo-deny", "osv", "secret-scan", "platform-images", "migrations", "ts-duplicates", "mutants", "ts-mutants", "trace-e2e", "apk-bundle"]
 # release-diff and openapi-breaking read the previous release tag; only their keys carry its commit.
 # platform-e2e and release-diff also build sources whose changes don't select them, because they
 # take too long for each merge. product-sources puts those sources in their keys.
@@ -107,8 +110,10 @@ docker-heavy = ["platform-e2e", "platform-e2e-nodes", "trace-e2e"]
 # The 0.32.0 gate started fuzz after the other lanes had drained the pool, so it got 1 core
 # and ran its 19 targets of 60 s one after another: 2236 s, the slowest lane. With 6 cores
 # the targets run in 4 rounds (about 240 s) and the build gets 6 jobs.
+# cli-tests took 780 to 958 s with 1 core and 192 to 243 s with 4.
 [quality.min_cores]
 fuzz = 6
+cli-tests = 4
 
 # The weighted share gives a long step up to the whole pool when few lanes are left: the
 # full-tier gate on main granted fixture-2 20 of 24 cores, and with fixture-1's 4 the pool
@@ -126,6 +131,7 @@ fixture-3 = 6
 platform-e2e = 8
 platform-e2e-nodes = 2
 trace-e2e = 2
+apk-bundle = 6
 
 # Work that runs outside a step's own workers. Its cores come out of the budget on top of
 # the workers, and its memory counts against MemAvailable at admission while it runs.
@@ -159,6 +165,9 @@ memory_gb = 10
 
 [quality.step_costs.native-android]
 memory_gb = 10
+
+[quality.step_costs.apk-bundle]
+memory_gb = 6
 
 [quality.step_costs.expo-device]
 memory_gb = 10
@@ -213,7 +222,7 @@ memory_gb = 4
 # selects them through [quality.affected], or a change forces the full gate; `--tier release`
 # runs them always. The nightly scheduled ci.yml run on main runs every job, these included.
 [quality.tiers]
-release_only = ["models-inductive", "runbook-queries", "platform-e2e", "platform-e2e-nodes", "trace-e2e", "native-android", "expo-device", "platform-images", "kani", "verus", "verus-equivalence", "fuzz", "release-diff"]
+release_only = ["models-inductive", "runbook-queries", "platform-e2e", "platform-e2e-nodes", "trace-e2e", "native-android", "expo-device", "apk-bundle", "platform-images", "kani", "verus", "verus-equivalence", "fuzz", "release-diff"]
 # No change brings these into a full or an affected run. Their [quality.affected] paths only key the result cache.
 release_run_only = ["platform-e2e-nodes"]
 
@@ -337,6 +346,7 @@ migrations = 30
 "scripts/proof_artifacts.py" = ["proof-mutants"]
 "scripts/cargo_target.py" = ["proof-mutants", "suite-features"]
 "scripts/mutants.py" = ["mutants", "ts-mutants"]
+"scripts/pull-test-images.sh" = ["mutants"]
 "scripts/stryker_results.py" = ["mutants", "ts-mutants"]
 "scripts/mutant-survivors.py" = ["mutants", "ts-mutants"]
 "rust/.cargo/mutants.toml" = ["mutants"]
@@ -350,6 +360,8 @@ migrations = 30
 "rust/crates/baukit-auth/src/browser_session/**" = ["models", "model-traces", "trace-e2e"]
 "rust/crates/baukit-auth/src/verifier/**" = ["models", "model-traces"]
 "rust/crates/baukit-auth/src/key_flight.rs" = ["models", "model-traces"]
+"rust/crates/baukit-auth/src/client_grant/**" = ["models", "model-traces"]
+"rust/crates/baukit-auth/tests/**" = ["model-traces"]
 "rust/crates/baukit-suite/**" = ["models", "model-traces"]
 "rust/crates/baukit-erasure/**" = ["models", "model-traces"]
 "rust/crates/baukit-credential-vault/**" = ["models", "model-traces"]
@@ -460,6 +472,8 @@ migrations = 30
 # `baukit models trace`, the traced services, their image and the sign-in the scenarios use.
 "cli/src/models/**" = ["trace-e2e"]
 "cli/src/tools.rs" = ["trace-e2e"]
+"templates/backend/__auth__/keycloak/themes/**" = ["keycloak-browser"]
+"templates/backend/__auth__/scripts/*keycloak-theme*" = ["keycloak-browser"]
 "templates/web/web/nginx/default.conf" = ["ts"]
 "templates/backend/compose.yaml" = ["trace-e2e"]
 "templates/backend/backend/Dockerfile.jinja" = ["trace-e2e"]
@@ -481,6 +495,9 @@ migrations = 30
 "scripts/backend-profile-smoke.py" = ["fixtures"]
 "scripts/UpstreamReset.java" = ["fixtures"]
 "scripts/check-mobile-native-matrix.py" = ["native-android"]
+"scripts/check-apk-bundle.py" = ["apk-bundle"]
+"templates/mobile/mobile/scripts/qa/build-android.sh" = ["apk-bundle"]
+"templates/mobile/mobile/scripts/qa/build-dependencies.sh" = ["apk-bundle"]
 "scripts/expo-android-conformance.sh" = ["expo-device"]
 "scripts/expo-android-stop.sh" = ["expo-device"]
 "scripts/expo-conformance.sh" = ["expo-device"]

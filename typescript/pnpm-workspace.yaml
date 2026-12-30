@@ -12,9 +12,9 @@ peerDependencyRules:
     eslint-plugin-react-native-a11y>eslint: '10'
 overrides:
   glob@13: 14.0.7
-  minimatch@10: 11.0.10
-  minimatch@11: 11.0.10
-  node-forge@1: 1.4.4
+  minimatch@10: 11.0.30
+  minimatch@11: 11.0.30
+  node-forge@1: 1.5.0
   parse5@7: 8.1.1
   parse5@8: 8.1.1
   plist@3: 5.2.2

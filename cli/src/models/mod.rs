@@ -23,7 +23,9 @@ pub use check::{ModelCheckRequest, check};
 pub use coverage::{CoverageRequest, coverage};
 pub use merge::{Projection, TraceLine, merge_dir, split};
 pub use scripts::TlcSource;
-use scripts::{BaukitSpecs, TRACE_SCRIPT, Workspace, model_names};
+use scripts::{
+    BaukitSpecs, TRACE_SCRIPT, Workspace, golden_names, is_embedded_trace_spec, model_names,
+};
 pub(crate) use scripts::{embedded_register, is_embedded_model};
 pub use verify::{VerifyRequest, verify};
 
@@ -125,14 +127,14 @@ fn write_part(path: &Path, part: &[TraceLine]) -> Result<()> {
     fs::write(path, text).with_context(|| format!("write {}", path.display()))
 }
 
-/// Checks the golden traces in `models/<Name>/traces`.
+/// Checks the golden traces in `models/<Name>/traces` against the spec of the product, or against
+/// the one baukit ships when that folder has none. Traces without either spec are a finding.
 ///
 /// # Errors
 ///
 /// Returns an error when TLC cannot be installed or `trace-check.sh` cannot start.
 pub fn check_golden<F: Fetch>(models: &Path, tlc: &TlcSource<'_, F>) -> Result<CollectReport> {
-    let mut names = model_names(models)?;
-    names.retain(|name| models.join(name).join("traces").is_dir());
+    let names = golden_names(models)?;
     if names.is_empty() {
         return Ok(CollectReport {
             lines: vec![format!(
@@ -142,16 +144,31 @@ pub fn check_golden<F: Fetch>(models: &Path, tlc: &TlcSource<'_, F>) -> Result<C
             failed: false,
         });
     }
-    let workspace = Workspace::open(models, TRACE_SCRIPT, BaukitSpecs::Leave, tlc)?;
-    let targets: Vec<PathBuf> = if workspace.is_scratch() {
-        names
-            .iter()
-            .map(|name| workspace.models().join(name).join("traces"))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    run_trace_script(&workspace, &targets)
+    if models.join(TRACE_SCRIPT).is_file() {
+        let workspace = Workspace::open(models, TRACE_SCRIPT, BaukitSpecs::Leave, tlc)?;
+        return run_trace_script(&workspace, &[]);
+    }
+    let own = model_names(models)?;
+    let (checked, orphans): (Vec<_>, Vec<_>) = names
+        .into_iter()
+        .partition(|name| own.contains(name) || is_embedded_trace_spec(name));
+    let mut report = CollectReport::default();
+    for name in orphans {
+        report.fail(format!(
+            "FAIL  {name}/traces: no {name}Trace.tla in {}, and baukit ships none",
+            models.join(&name).display()
+        ));
+    }
+    if checked.is_empty() {
+        return Ok(report);
+    }
+    let workspace = Workspace::open(models, TRACE_SCRIPT, BaukitSpecs::Include, tlc)?;
+    let targets: Vec<PathBuf> = checked
+        .iter()
+        .map(|name| workspace.models().join(name).join("traces"))
+        .collect();
+    report.append(run_trace_script(&workspace, &targets)?);
+    Ok(report)
 }
 
 fn run_trace_script(workspace: &Workspace, targets: &[PathBuf]) -> Result<CollectReport> {

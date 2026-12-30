@@ -97,6 +97,11 @@ starts after the erasure stores nothing:
 | `PostgresConsentStore::record` | 401 `profile_erased` |
 | suite link, exchange and revoke | 404. The next request gets 401 `profile_erased` from the fence |
 | `PostgresEntitlementCache` in a read | the read returns the entitlements it pulled and stores no new row |
+| API token and client grant stores with `FeedAuditEvents` | the store's error has `ErasureError::ProfileErased` as a source, and the template's routes answer 401 `profile_erased` |
+
+A route of your own that calls such a store asks `baukit_erasure::is_profile_erased(&error)` before
+it maps the error, and answers with `ErasureError::ProfileErased.into()`. Otherwise the client gets
+503 and tries again.
 
 They open a transaction of their own and hold the subject lock until it commits. Do not call the
 consent store or the suite services while a fenced write of the same request is open. The second
@@ -169,9 +174,11 @@ migration constant, such as `CREDENTIALS_MIGRATION_SQL`, say when it is needed:
 | `baukit_token_renewals` | the row of a renewal stays unless `ProductErasure` calls `erase_owner_renewals`. A renewal that starts during the erasure deletes its row itself, unless the process is killed first |
 | `push_devices`, `push_pending_receipts`, `push_delivery_claims` | a registration or a send that ends after the erasure leaves a row with a device token or a claim |
 | `api_tokens` | a token created by a late request stays in the table |
+| `client_grants` | the grants of connected OAuth clients stay unless `ProductErasure` calls `erase_owner_client_grants`, and the first request of a client that ends after the erasure writes a row again |
 | `baukit_idempotency_receipts` | the answer of a write that ends after the erasure stays until its retention ends |
 
-With the key, the late insert fails because the owner is gone. For API tokens you can also call
+A generated backend has the key for `api_tokens` and `client_grants`, on `user_identities (user_id)`. With
+the key, the late insert fails because the owner is gone. For API tokens you can also call
 `insert_api_token` on the connection of a `begin_fenced_write` transaction. Claim an idempotency key the
 same way. Its receipts have a text owner, so a key to a table with another type needs a generated column. The
 [baukit-http README](../../rust/crates/baukit-http/README.md#keep-receipts-in-postgresql) has the SQL.
@@ -218,6 +225,9 @@ After a `profile_erased` response, shared SSO clients force a fresh login. The a
 auth-native adapters do that with `clearSession({ reason: 'profile_erased', erased })`. `erased` names the
 refused profile and account, so the device erases only that partition, also after an app restart. See
 [local data ownership](../platform/local-data-ownership-contract.md).
+
+A phone app that shares or picks files also has copies in its cache folder. Delete them with
+[`createExpoSharedFiles`](../../typescript/packages/data-contracts/README.md#copies-of-shared-and-picked-files).
 
 ## Mount the data subject API
 
@@ -326,24 +336,26 @@ other devices. The web and mobile templates wire it in `src/consent.ts`.
 
 ## Audit log
 
-`baukit-audit` records sign-ins, role changes, API token creation and revocation, exports,
-erasures, admin actions, config changes and reads of `confidential-prototype` data (see
-[Compliance](compliance.md#prototype-data-and-tisax)) in a hash chain per tenant. Call
-`baukit_audit::append_in_transaction` inside the transaction that makes the change, so the entry
-and the change commit together. Entries carry a pseudonymous subject UUID from
-`AuditLog::pseudonym`, never the account id, an email address, a token, an IP address or a user
-agent.
+`baukit-audit` records sign-ins, role changes, API token creation and revocation, exports, erasures, admin actions,
+config changes and reads of `confidential-prototype` data (see [Compliance](compliance.md#prototype-data-and-tisax))
+in hash chains per tenant, one for consents, one for sales and one for the rest. SQL of your own on these tables
+compares `tenant_id` with three keys: the tenant, the tenant followed by `#consent`, and the tenant followed by
+`#billing`. Call `baukit_audit::append_in_transaction` inside the transaction that makes the change, so the entry and
+the change commit together. Entries carry a pseudonymous subject UUID from `AuditLog::pseudonym`, never the account
+id, an email address, a token, an IP address or a user agent.
 
 Erasure keeps the entries and deletes the pseudonym mapping with `AuditLog::forget_subject`. The
 chain still verifies, and the entries no longer point at a person. Run it in the same erasure job
 that deletes the profile.
 
-Retention runs per data class (security and administration 400 days, privacy 3 years by default).
-Expired payloads are redacted, and the expired start of the chain is deleted behind an anchor, so
-what remains still verifies. The daily [maintenance run](jobs.md#one-run-for-every-purge) verifies every
-chain first and applies retention second. A break raises `BaukitAuditChainBroken`, or
-fails the maintenance CronJob of a product without a worker. Follow the
-[audit chain runbook](../runbooks/app/audit-chain-broken.md).
+Retention runs per data class. Security, privacy and administration entries stay 400 days by default. A consent entry
+stays while the consent is active and 3 years after it ends. A billing entry stays 10 years after the end of its
+calendar year. An erasure keeps both and deletes their link to the account. Have a tax adviser confirm the periods
+before you sell. Expired payloads are redacted, and the expired start of each chain is deleted behind an anchor, so
+what remains still verifies. Consents and sales have chains of their own, so they do not keep the entries of old
+sign-ins. The daily [maintenance run](jobs.md#one-run-for-every-purge) verifies every chain first and applies
+retention second. A break raises `BaukitAuditChainBroken`, or fails the maintenance CronJob of a product without a
+worker. Follow the [audit chain runbook](../runbooks/app/audit-chain-broken.md).
 
 `data-inventory.toml` in a product with sign-in classifies the three audit tables.
 `baukit_audit_subjects.external_id` is the account subject, so it is personal data, and erasure
@@ -351,6 +363,19 @@ deletes its row through the `ErasureService` wired with `ProductAuditEvents`. Th
 pseudonym UUIDs and stay, exempt from erasure and export.
 
 The crate README documents the canonical encoding and the database triggers.
+
+## Activity feed
+
+A user reads what happened in the own account at `GET /me/activity`. The feed is a profile of behaviour, so only the
+user's own session may read it, and no API token, agent or MCP tool. It holds action codes, times and ids, but no
+content. The names of tokens and objects are looked up when the feed is read. With `via=session` the user sees
+only what they did without a token or an agent. An action of support shows as "support" without the person.
+
+Entries go after 400 days. Call `TransactionalActivityLog::forget_in` for the account in `ProductErasure`, which
+deletes the feed with all entries. The backend template does all of this, writes the changes of items in their
+transaction, and puts the feed into `GET /me/export`. In the feed of someone else, an erased member then reads as a former member.
+The [baukit-data-subject README](../../rust/crates/baukit-data-subject/README.md#activity) shows how to mount the
+route.
 
 ## Reference
 

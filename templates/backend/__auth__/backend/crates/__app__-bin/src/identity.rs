@@ -1,5 +1,8 @@
 use crate::{AuthConfig, AuthProvider};
-use baukit_auth::{ClerkVerifier, OidcConfig, OidcVerifier, ProviderVerifier, WorkOsVerifier};
+use baukit_auth::{
+    ClerkVerifier, OidcConfig, OidcVerifier, PrincipalClaimMapping, ProviderVerifier,
+    WorkOsVerifier,
+};
 use std::{error::Error, sync::Arc, time::Duration};
 
 pub async fn auth_verifier(
@@ -10,9 +13,14 @@ pub async fn auth_verifier(
         AuthProvider::Oidc => {
             let mut oidc = OidcConfig::new(&config.issuer, &config.audience)?
                 .with_clock_skew(Duration::ZERO)
+                .with_principal_claims(PrincipalClaimMapping::new().client_id_claim("azp"))
                 .with_startup_budget(startup_budget)?;
             if !config.authorized_parties.is_empty() {
                 oidc = oidc.with_allowed_clients(config.authorized_parties.clone())?;
+            }
+            let first_party = first_party_clients(config);
+            if !first_party.is_empty() {
+                oidc = oidc.with_first_party_clients(first_party)?;
             }
             if let Some(uri) = &config.jwks_uri {
                 oidc = oidc.with_jwks_uri(uri)?;
@@ -41,6 +49,13 @@ pub async fn auth_verifier(
             Ok(Arc::new(verifier.into()))
         }
     }
+}
+
+fn first_party_clients(config: &AuthConfig) -> Vec<String> {
+    let browser = &config.browser_session;
+    let browser = browser.enabled.then(|| browser.client_id.clone());
+    let listed = config.first_party_clients.iter().cloned();
+    listed.chain(browser).collect()
 }
 {% if context.mcp %}
 pub async fn mcp_verifier(
@@ -75,7 +90,7 @@ pub async fn mcp_verifier(
         };
         return Ok(verifier);
     }
-    let mapping = baukit_auth::PrincipalClaimMapping::new()
+    let mapping = PrincipalClaimMapping::new()
         .client_id_claim(if auth.provider == AuthProvider::Oidc {
             "azp"
         } else {

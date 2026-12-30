@@ -7,13 +7,17 @@ use baukit_jobs::{
 };
 use jiff::Timestamp;
 
-use crate::{AuditLog, ChainVerification, RetentionPolicy, pass::Pass};
+use crate::{
+    AuditLog, ChainVerification, RetentionPolicy,
+    pass::{Pass, PassError},
+};
 
 /// The job type of the daily verify-then-retain pass.
 pub const MAINTENANCE_JOB_TYPE: &str = "audit.maintenance";
 
 const DAILY: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_ATTEMPTS: u32 = 5;
+const CHAINS_UNAVAILABLE: &str = "audit_chains_unavailable";
 
 /// A recurring job that verifies every tenant chain, then applies retention.
 ///
@@ -73,7 +77,7 @@ impl<L: AuditLog + 'static, S: JobStore, C: Clock> AuditMaintenanceJob<L, S, C> 
         self.recurring
             .enqueue_initial(&self.store, now)
             .await
-            .map_err(|_| JobError::retryable("enqueue_failed"))
+            .map_err(|error| JobError::retryable("enqueue_failed").log_cause(&error))
     }
 
     async fn verify_and_retain(&self, cancellation: &JobCancellation) -> Result<(), JobError> {
@@ -86,7 +90,12 @@ impl<L: AuditLog + 'static, S: JobStore, C: Clock> AuditMaintenanceJob<L, S, C> 
             let step = pass
                 .step(&self.verification, &self.policy, now)
                 .await
-                .map_err(|_| JobError::retryable("audit_chains_unavailable"))?;
+                .map_err(|error| match error {
+                    PassError::Unread(_) => JobError::retryable(CHAINS_UNAVAILABLE),
+                    PassError::Store(error) => {
+                        JobError::retryable(CHAINS_UNAVAILABLE).log_cause(&error)
+                    }
+                })?;
             if !step.more {
                 return Ok(());
             }
@@ -104,18 +113,18 @@ impl<L: AuditLog + 'static, S: JobStore, C: Clock> JobHandler for AuditMaintenan
         job: &ClaimedJob,
         cancellation: JobCancellation,
     ) -> Result<(), JobError> {
-        self.recurring
-            .slot_of(job)
-            .map_err(|_| JobError::permanent("invalid_maintenance_payload"))?;
+        self.recurring.slot_of(job).map_err(|error| {
+            JobError::permanent("invalid_maintenance_payload").log_cause(&error)
+        })?;
         self.verify_and_retain(&cancellation).await?;
         let next = self
             .recurring
             .next_job(job, self.clock.now())
-            .map_err(|_| JobError::permanent("invalid_next_slot"))?;
+            .map_err(|error| JobError::permanent("invalid_next_slot").log_cause(&error))?;
         self.store
             .enqueue(next)
             .await
-            .map_err(|_| JobError::retryable("next_slot_not_enqueued"))?;
+            .map_err(|error| JobError::retryable("next_slot_not_enqueued").log_cause(&error))?;
         Ok(())
     }
 }

@@ -2,7 +2,8 @@
 
 Usage: maestro-lint.py FLOW...
 
-The rejected steps are taps by coordinate or index, `optional`, and `waitForAnimationToEnd`.
+The rejected steps are taps by coordinate or index, `optional`, `waitForAnimationToEnd`, and
+`launchApp` with `clearState: true` and without `stopApp: false`.
 """
 
 import re
@@ -14,19 +15,23 @@ USAGE_ERROR = 2
 TAPS = frozenset({"tapOn", "doubleTapOn", "longPressOn"})
 DOCUMENT_START = "---"
 WAIT = "waitForAnimationToEnd"
+LAUNCH = "launchApp"
+SECOND_STOP = f"{LAUNCH} with clearState stops the app a second time; add `stopApp: false`"
 # The keys below these hold variable names, not command options.
 VARIABLES = frozenset({"env"})
 STRING = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^']|'')*'")
 COMMENT = re.compile(r"(?:^| )#.*$")
 INDENT = re.compile(r"^ *(?:- +)*")
-KEY = re.compile(r"(?:^|(?<=[{,\[])) *(?P<key>[A-Za-z][\w-]*) *:(?= |$)")
+KEY = re.compile(r"(?:^|(?<=[{,\[])) *(?P<key>[A-Za-z][\w-]*) *:(?= +(?P<value>[^\s,}]+)| |$)")
 BLOCK_SCALAR = re.compile(r"[:-] +[|>][+-]?\d?[+-]?$")
 
 
 @dataclass(frozen=True)
 class Key:
+    line: int
     column: int
     name: str
+    value: str
 
 
 def bare(match: re.Match[str]) -> str:
@@ -51,39 +56,43 @@ def broken_rule(path: list[str]) -> str | None:
     return None
 
 
-def keys_of(content: str, column: int) -> list[Key]:
+def stops_twice(options: dict[str, str]) -> bool:
+    return options.get("clearState") == "true" and options.get("stopApp") != "false"
+
+
+def keys_of(content: str, line: int, column: int) -> list[Key]:
     """Lists the keys of one line. Each open brace moves a key one column in, like a nested line."""
     if content == WAIT:
-        return [Key(column, WAIT)]
+        return [Key(line, column, WAIT, "")]
     keys = []
     for match in KEY.finditer(content):
         before = content[: match.start("key")]
-        keys.append(Key(column + before.count("{") - before.count("}"), match["key"]))
+        depth = before.count("{") - before.count("}")
+        keys.append(Key(line, column + depth, match["key"], match["value"] or ""))
     return keys
 
 
-def line_findings(text: str, parents: list[Key]) -> list[str]:
-    line = COMMENT.sub("", STRING.sub(bare, text)).rstrip()
-    prefix = INDENT.match(line)
+def paths_of(text: str, line: int, parents: list[Key]) -> list[list[Key]]:
+    """Lists each key of one line below its parents, and leaves the last path in `parents`."""
+    bared = COMMENT.sub("", STRING.sub(bare, text)).rstrip()
+    prefix = INDENT.match(bared)
     column = prefix.end() if prefix else 0
-    content = line[column:]
+    content = bared[column:]
     if not content:
         return []
-    findings = []
-    for key in keys_of(content, column):
+    paths = []
+    for key in keys_of(content, line, column):
         while parents and parents[-1].column >= key.column:
             parents.pop()
         parents.append(key)
-        rule = broken_rule([parent.name for parent in parents])
-        if rule is not None:
-            findings.append(rule)
-    return findings
+        paths.append(list(parents))
+    return paths
 
 
-def rule_findings(flow: Path) -> list[str]:
+def flow_paths(flow: Path) -> list[list[Key]]:
     parents: list[Key] = []
     scalar_indent: int | None = None
-    findings = []
+    paths = []
     for number, text in enumerate(flow.read_text(encoding="utf-8").splitlines(), start=1):
         indent = len(text) - len(text.lstrip(" "))
         if scalar_indent is not None and (not text.strip() or indent > scalar_indent):
@@ -91,8 +100,25 @@ def rule_findings(flow: Path) -> list[str]:
         if text.startswith(DOCUMENT_START):
             parents.clear()
         scalar_indent = indent if BLOCK_SCALAR.search(text.rstrip()) else None
-        findings += [f"{flow}:{number}: {rule}" for rule in line_findings(text, parents)]
-    return findings
+        paths += paths_of(text, number, parents)
+    return paths
+
+
+def rule_findings(flow: Path) -> list[str]:
+    findings = []
+    launches: dict[Key, dict[str, str]] = {}
+    for path in flow_paths(flow):
+        key = path[-1]
+        rule = broken_rule([parent.name for parent in path])
+        if rule is not None:
+            findings.append((key.line, rule))
+        if key.name == LAUNCH:
+            launches[key] = {}
+        elif len(path) > 1 and path[-2] in launches:
+            launches[path[-2]][key.name] = key.value
+    stopped_twice = [key.line for key, options in launches.items() if stops_twice(options)]
+    findings += [(line, SECOND_STOP) for line in stopped_twice]
+    return [f"{flow}:{line}: {rule}" for line, rule in sorted(findings)]
 
 
 def main(arguments: list[str]) -> int:

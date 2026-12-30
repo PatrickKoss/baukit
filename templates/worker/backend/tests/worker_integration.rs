@@ -1,4 +1,5 @@
-use baukit_core::{clock::SystemClock, rng::OsSecretRng};
+{% if context.auth_enabled %}use baukit_audit::Via;
+{% endif %}use baukit_core::{clock::SystemClock, rng::OsSecretRng};
 use std::{
     error::Error,
     sync::{
@@ -12,24 +13,24 @@ use std::{
     ErasureService, ErasureState, IdentityDeletionError, IdentityRetention, PostgresErasureStore,
 };
 {% endif %}use baukit_jobs::{
-    ClaimedJob, JobCancellation, JobError, JobHandler, JobStore as _, NewJob, PostgresJobStore,
-    WorkerConfig, WorkerRunner,
+    ClaimedJob, JobCancellation, JobError, JobHandler, JobLease, JobStore as _, NewJob,
+    PostgresJobStore, WorkerConfig, WorkerRunner,
 };
 use baukit_ops::{ExemplarStore, TrafficGate};
 use baukit_runtime::ShutdownToken;
 
 use crate::support::{
-    database,
+    database,{% if context.auth_enabled %} sessions,{% endif %}
     telemetry::{prometheus_handle, service_info},
 };
 
 use {{ context.app_crate }}_bin::worker_operations_router;
 use {{ context.app_crate }}_domain::Item;
+use {{ context.app_crate }}_ports::ITEM_CREATED_JOB_TYPE;
 use {{ context.app_crate }}_ports::ItemRepository as _;
-{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresItemRepository;
-use {{ context.app_crate }}_postgres::PostgresProfileErasure;
-{% else %}use {{ context.app_crate }}_postgres::PostgresItemRepository;
-{% endif %}use {{ context.app_crate }}_services::ItemService;
+{% if context.auth_enabled %}use {{ context.app_crate }}_ports::{ItemCreatedJob, Requester};
+{% endif %}use {{ context.app_crate }}_postgres::PostgresItemRepository;
+use {{ context.app_crate }}_services::ItemService;
 use {{ context.app_crate }}_worker::DemoJobHandler;
 
 #[tokio::test]
@@ -42,8 +43,13 @@ async fn durable_outbox_runs_the_generated_demo_handler() -> Result<(), Box<dyn 
         OsSecretRng,
     );
     let item = service
-        .create("worker-owner", "worker fixture".to_owned())
-        .await?;
+{% if context.auth_enabled %}        .create(
+            &sessions::caller(),
+            "worker-owner",
+            "worker fixture".to_owned(),
+        )
+{% else %}        .create("worker-owner", "worker fixture".to_owned())
+{% endif %}        .await?;
     let (job_id, status, payload): (uuid::Uuid, String, serde_json::Value) =
         sqlx::query_as("SELECT id, status, payload FROM job_outbox WHERE payload->>'item_id' = $1")
             .bind(item.id.to_string())
@@ -199,7 +205,7 @@ async fn pending_erasure(
             "worker-erasure-subject",
             None,
             "worker-erasure-key-001",
-            &PostgresProfileErasure::default(),
+            &{{ context.app_crate }}_bin::profile_erasure(pool.clone())?,
         )
         .await?;
     assert_eq!(operation.status, ErasureState::Pending);
@@ -372,8 +378,13 @@ async fn a_paused_postgres_marks_the_worker_unready_and_the_job_still_finishes()
         OsSecretRng,
     );
     let item = service
-        .create("paused-owner", "paused fixture".to_owned())
-        .await?;
+{% if context.auth_enabled %}        .create(
+            &sessions::caller(),
+            "paused-owner",
+            "paused fixture".to_owned(),
+        )
+{% else %}        .create("paused-owner", "paused fixture".to_owned())
+{% endif %}        .await?;
     let finished = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let status: Option<String> =
@@ -401,8 +412,11 @@ async fn two_owners_with_one_item_id_each_get_their_job() -> Result<(), Box<dyn 
     let repository = PostgresItemRepository::new(pool.clone());
     let id = uuid::Uuid::now_v7();
     for owner in ["first-owner", "second-owner"] {
-        repository.create(Item::new(id, owner, "same ID")?).await?;
-    }
+{% if context.auth_enabled %}        repository
+            .create(&sessions::caller(), Item::new(id, owner, "same ID")?)
+            .await?;
+{% else %}        repository.create(Item::new(id, owner, "same ID")?).await?;
+{% endif %}    }
     let jobs: i64 =
         sqlx::query_scalar("SELECT count(*) FROM job_outbox WHERE payload->>'item_id' = $1")
             .bind(id.to_string())
@@ -415,7 +429,7 @@ async fn two_owners_with_one_item_id_each_get_their_job() -> Result<(), Box<dyn 
 fn demo_runner(pool: &sqlx::PgPool) -> Result<WorkerRunner<DemoJobHandler>, Box<dyn Error>> {
     Ok(WorkerRunner::new(
         Arc::new(PostgresJobStore::new(pool.clone())),
-        Arc::new(DemoJobHandler::new()),
+        Arc::new(DemoJobHandler::new({% if context.auth_enabled %}PostgresJobStore::new(pool.clone()){% endif %})),
         WorkerConfig {
             worker_id: "generated-worker-test".to_owned(),
             concurrency: 1,
@@ -455,3 +469,114 @@ async fn run_until_succeeded<H: JobHandler>(
     finished??;
     Ok(())
 }
+
+const PRIVATE_VALUE: &str = "a private note";
+
+async fn claim_created_item(
+    jobs: &PostgresJobStore,
+    payload: serde_json::Value,
+) -> Result<ClaimedJob, Box<dyn Error>> {
+    jobs.enqueue(NewJob::new(ITEM_CREATED_JOB_TYPE, payload, 1))
+        .await?;
+    let types = [ITEM_CREATED_JOB_TYPE];
+    let lease = Duration::from_secs(60);
+    let claimed = jobs
+        .claim("worker", &types, jiff::Timestamp::now(), lease)
+        .await?;
+    Ok(claimed.ok_or("no job to claim")?)
+}
+
+async fn handle_item(
+    handler: &DemoJobHandler,
+    job: &ClaimedJob,
+) -> Result<baukit_test::TraceCapture, Box<dyn Error>> {
+    let cancellation = JobCancellation::detached(JobLease::of(job, "worker"));
+    let capture = baukit_test::TraceCapture::install();
+    let failed = handler.handle(job, cancellation).await;
+    assert!(failed.is_err());
+    Ok(capture)
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_unreadable_payload_logs_its_cause_and_no_value() -> Result<(), Box<dyn Error>> {
+    let (_fixture, pool) = database::start().await?;
+    let jobs = PostgresJobStore::new(pool.clone());
+    let job = claim_created_item(&jobs, serde_json::json!({"item_id": PRIVATE_VALUE})).await?;
+
+    let handler = DemoJobHandler::new({% if context.auth_enabled %}jobs{% endif %});
+    let capture = handle_item(&handler, &job).await?;
+
+    let lines = capture.log_lines();
+    assert_eq!(lines.len(), 1, "{lines:#?}");
+    let line = lines[0].to_string();
+    assert!(line.contains("does not match the expected type"), "{line}");
+    assert!(!line.contains(PRIVATE_VALUE), "{line}");
+    Ok(())
+}
+{% if context.auth_enabled %}
+async fn claim_item_of_a_token(jobs: &PostgresJobStore) -> Result<ClaimedJob, Box<dyn Error>> {
+    let payload = serde_json::to_value(ItemCreatedJob {
+        item_id: uuid::Uuid::now_v7(),
+        requested_by: Requester {
+            user_id: Some(uuid::Uuid::now_v7()),
+            via: Via::ApiToken(uuid::Uuid::now_v7()),
+        },
+    })?;
+    claim_created_item(jobs, payload).await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_credential_check_that_cannot_run_logs_its_cause_once() -> Result<(), Box<dyn Error>> {
+    let (fixture, pool) = database::start().await?;
+    let owner = database::owner_pool(&fixture).await?;
+    let jobs = PostgresJobStore::new(pool.clone());
+    let job = claim_item_of_a_token(&jobs).await?;
+    let handler = DemoJobHandler::new(jobs);
+    sqlx::raw_sql("ALTER TABLE api_tokens RENAME TO moved_tokens")
+        .execute(&owner)
+        .await?;
+
+    let unread = handle_item(&handler, &job).await?;
+    assert_eq!(causes(&unread, "SQLSTATE 42P01"), 1);
+
+    pool.close().await;
+    let unreachable = handle_item(&handler, &job).await?;
+    assert_eq!(causes(&unreachable, "closed pool"), 1);
+    owner.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_cancellation_that_fails_logs_its_cause_once() -> Result<(), Box<dyn Error>> {
+    let (fixture, pool) = database::start().await?;
+    let owner = database::owner_pool(&fixture).await?;
+    let jobs = PostgresJobStore::new(pool.clone());
+    let job = claim_item_of_a_token(&jobs).await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION reject() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN PERFORM 'a private note'::text::uuid; RETURN NULL; END $$;
+         CREATE TRIGGER reject BEFORE UPDATE ON job_outbox
+         FOR EACH ROW EXECUTE FUNCTION reject()",
+    )
+    .execute(&owner)
+    .await?;
+
+    let capture = handle_item(&DemoJobHandler::new(jobs), &job).await?;
+
+    baukit_test::assert_failure_logged_once(&capture, PRIVATE_VALUE);
+    owner.close().await;
+    pool.close().await;
+    Ok(())
+}
+
+fn causes(capture: &baukit_test::TraceCapture, cause: &str) -> usize {
+    let lines = capture.log_lines();
+    lines
+        .iter()
+        .filter(|line| line.to_string().contains(cause))
+        .count()
+}
+{% endif %}

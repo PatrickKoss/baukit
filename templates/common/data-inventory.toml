@@ -22,8 +22,12 @@ store = "account-management"
 description = "Record each grant and withdrawal of consent, and Global Privacy Control opt-outs, to prove them under GDPR Art. 7(1)."
 store = "account-management"
 
+[purposes.activity]
+description = "Show users what happened in their account: sign-ins, changes to API tokens and connected OAuth clients, data exports and changes to their items."
+store = "app-functionality"
+
 [purposes.audit]
-description = "Keep a tamper-evident record of sign-ins, API token changes, data exports, erasures and configuration changes."
+description = "Keep a tamper-evident record of sign-ins, changes to API tokens and connected OAuth clients, data exports, erasures and configuration changes."
 store = "app-functionality"
 {% endif %}{% if context.platform %}
 [purposes.entitlements]
@@ -99,6 +103,46 @@ export = { route = "GET /me/export" }
 user_id = { category = "identifier", personal = false }
 subject = { category = "user-id", personal = true }
 created_at = { category = "operational", personal = false }
+
+[tables.api_tokens]
+purpose = "account"
+retention = "at least 30 days after the token expired or was revoked, then purged by the daily maintenance run"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "erase_owner_api_tokens" }
+export = { route = "GET /me/export" }
+
+[tables.api_tokens.columns]
+id = { category = "identifier", personal = false }
+owner_id = { category = "user-id", personal = true }
+name = { category = "user-content", personal = true }
+token_hash = { category = "credential", personal = true }
+token_prefix = { category = "identifier", personal = false }
+grants = { category = "operational", personal = false }
+created_at = { category = "operational", personal = false }
+expires_at = { category = "operational", personal = false }
+last_used_at = { category = "operational", personal = false }
+revoked_at = { category = "operational", personal = false }
+
+[tables.client_grants]
+purpose = "account"
+retention = "until the account is erased, so a revoked OAuth client stays out"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "erase_owner_client_grants" }
+export = { route = "GET /me/export" }
+
+[tables.client_grants.columns]
+id = { category = "identifier", personal = false }
+owner_id = { category = "user-id", personal = true }
+issuer = { category = "operational", personal = false }
+client_id = { category = "identifier", personal = false }
+label = { category = "user-content", personal = true }
+permissions = { category = "operational", personal = false }
+resources = { category = "operational", personal = false }
+created_at = { category = "operational", personal = false }
+expires_at = { category = "operational", personal = false }
+last_used_at = { category = "operational", personal = false }
+revoked_at = { category = "operational", personal = false }
+replaced_at = { category = "operational", personal = false }
 
 [tables.baukit_auth_browser_sessions]
 purpose = "account"
@@ -191,8 +235,8 @@ anchor_prev_hash = { category = "operational", personal = false }
 
 [tables.baukit_audit_entries]
 purpose = "audit"
-retention = "security and administration entries 400 days, privacy entries 3 years; the daily maintenance run redacts expired payloads and deletes rows below the tenant's anchor"
-legal_basis = "Art. 6(1)(f) GDPR"
+retention = "security, privacy and administration entries 400 days, consent entries 3 years after the consent ends, billing entries 10 years after the end of their calendar year; the daily maintenance run redacts expired payloads and deletes rows below the anchor of each chain"
+legal_basis = "Art. 6(1)(f) GDPR, for billing entries Art. 6(1)(c) GDPR"
 erasure = { exempt = "entries hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so the entries no longer link to the person and the hash chain still verifies" }
 export = { exempt = "pseudonymous security records; the entries hold no data the user provided" }
 
@@ -209,11 +253,45 @@ payload_digest = { category = "operational", personal = false }
 prev_hash = { category = "operational", personal = false }
 hash = { category = "operational", personal = false }
 
+[tables.baukit_activity_feeds]
+purpose = "activity"
+retention = "until the account is erased"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "forget_in" }
+export = { exempt = "maps the account to the random id of its feed; GET /me/export returns the entries of the feed" }
+
+[tables.baukit_activity_feeds.columns]
+feed = { category = "identifier", personal = false }
+owner_kind = { category = "operational", personal = false }
+owner_id = { category = "user-id", personal = true }
+created_at = { category = "operational", personal = false }
+
+[tables.baukit_activity_entries]
+purpose = "activity"
+retention = "400 days, then purged by the daily maintenance run"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "forget_in" }
+export = { route = "GET /me/export" }
+
+[tables.baukit_activity_entries.columns]
+feed = { category = "pseudonymous", personal = true }
+id = { category = "identifier", personal = false }
+occurred_at = { category = "operational", personal = true }
+action = { category = "operational", personal = true }
+outcome = { category = "operational", personal = true }
+actor_kind = { category = "operational", personal = false }
+actor_feed = { category = "pseudonymous", personal = true }
+via = { category = "operational", personal = false }
+via_id = { category = "identifier", personal = false }
+target_kind = { category = "operational", personal = false }
+target_id = { category = "identifier", personal = false }
+item_count = { category = "operational", personal = false }
+
 [tables.consent_records]
 purpose = "consent"
 retention = "until the account is erased; the audit chain keeps a pseudonymous proof"
 legal_basis = "Art. 6(1)(c) GDPR with Art. 7(1) GDPR"
-erasure = { delete = "erase_consents" }
+erasure = { delete = "withdraw_and_erase_consents" }
 export = { route = "GET /me/export" }
 
 [tables.consent_records.columns]

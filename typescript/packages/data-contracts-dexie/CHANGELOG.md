@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.53.0
+
+### Added
+
+- `putMany`, `deleteMany` and `list({ prefix })` on the record store. A batch that fails in IndexedDB aborts the transaction it runs in, also when the callback or an `attempt` catches the error.
+
+### Changed
+
+- **Breaking:** Schema version 2 adds the table for refused rows. An older app still opens the database and does not see that table. `DexieRefusedRowStore`, `dexieRowTransaction`, `dexieRowRefusal` and `enableAttempts` are for apps with their own schema.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/data-contracts@0.53.0
+
 ## 0.52.0
 
 ### Fixed

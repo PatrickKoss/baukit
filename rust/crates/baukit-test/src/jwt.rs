@@ -369,6 +369,30 @@ impl MockOidcServer {
         issue_session(&self.state, session)
     }
 
+    /// Like [`Self::issue_session`], for the client `client_id`. Its access tokens, also the
+    /// refreshed ones, name the client in `azp` and `client_id`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::issue_session`].
+    pub fn issue_client_session(
+        &self,
+        subject: impl Into<String>,
+        audience: impl Into<String>,
+        client_id: impl Into<String>,
+        access_token_lifetime: Duration,
+    ) -> Result<MockOidcSession, JwtFixtureError> {
+        let session = MockSession {
+            subject: subject.into(),
+            audience: audience.into(),
+            client_id: Some(client_id.into()),
+            access_token_lifetime,
+            refresh_rejected: false,
+            revoked: false,
+        };
+        issue_session(&self.state, session)
+    }
+
     /// Issues a single-use authorization code bound to a client, redirect URI, and S256 challenge.
     ///
     /// This replaces an interactive authorize endpoint in tests. Compute the challenge as

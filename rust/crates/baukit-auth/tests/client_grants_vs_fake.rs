@@ -1,0 +1,273 @@
+#![cfg(test)]
+//! Holds `InMemoryClientGrantStore` equal to `PostgresClientGrantStore` on generated command streams.
+
+use std::{collections::BTreeSet, error::Error};
+
+use baukit_auth::client_grant::{
+    ClientGrant, ClientGrantChange, ClientGrantStore, NewClientGrant, PostgresClientGrantStore,
+    ReplacementGrant,
+};
+use baukit_test::{
+    DifferentialConfig, DifferentialRng, DifferentialSubject, InMemoryClientGrantStore,
+    assert_differential,
+};
+use jiff::{SignedDuration, Timestamp};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::merged::migrations;
+
+const OWNERS: u64 = 2;
+const GRANT_SLOTS: u64 = 4;
+const NEW_GRANT_SLOTS: u64 = 8;
+const CLIENTS: u64 = 2;
+const ISSUERS: u64 = 2;
+const MAX_OFFSET_S: u64 = 6;
+const MAX_LIFETIME_S: u64 = 3;
+
+#[derive(Clone, Copy, Debug)]
+struct Target {
+    owner: u64,
+    grant: u64,
+    at_s: u64,
+}
+
+#[derive(Clone, Debug)]
+enum Command {
+    Contact {
+        target: Target,
+        issuer: u64,
+        client: u64,
+        lifetime_s: u64,
+    },
+    Touch(Target),
+    Change {
+        target: Target,
+        labelled: bool,
+        writes: bool,
+        lifetime_s: u64,
+    },
+    Revoke(Target),
+    Reconnect {
+        target: Target,
+        new: u64,
+        lifetime_s: u64,
+    },
+    List {
+        owner: u64,
+        at_s: u64,
+    },
+}
+
+fn generate(rng: &mut DifferentialRng) -> Command {
+    let target = Target {
+        owner: rng.below(OWNERS),
+        grant: rng.below(GRANT_SLOTS),
+        at_s: rng.below(MAX_OFFSET_S),
+    };
+    let lifetime_s = 1 + rng.below(MAX_LIFETIME_S);
+    match rng.below(9) {
+        0 | 1 => Command::Contact {
+            target,
+            issuer: rng.below(ISSUERS),
+            client: rng.below(CLIENTS),
+            lifetime_s,
+        },
+        2 => Command::Touch(target),
+        3 | 7 => Command::Change {
+            target,
+            labelled: rng.below(4) > 0,
+            writes: rng.below(2) == 0,
+            lifetime_s,
+        },
+        4 => Command::Revoke(target),
+        5 | 6 => Command::Reconnect {
+            target,
+            new: rng.below(NEW_GRANT_SLOTS),
+            lifetime_s,
+        },
+        _ => Command::List {
+            owner: target.owner,
+            at_s: target.at_s,
+        },
+    }
+}
+
+fn id(slot: u64) -> Uuid {
+    Uuid::from_u128(u128::from(slot) + 1)
+}
+
+fn owner_id(slot: u64) -> Uuid {
+    Uuid::from_u128((u128::from(slot) + 1) << 64)
+}
+
+fn instant(offset_s: u64) -> Timestamp {
+    let base = jiff::tz::TimeZone::UTC
+        .to_timestamp(jiff::civil::datetime(2026, 9, 27, 12, 0, 0, 0))
+        .expect("valid test instant");
+    base + SignedDuration::from_secs(i64::try_from(offset_s).unwrap_or(0))
+}
+
+fn permissions(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+/// What a caller observes. A failure compares by kind, since its diagnostic is private to each
+/// adapter.
+#[derive(Debug, PartialEq, Eq)]
+enum Observed {
+    Contacted(ClientGrant),
+    Done,
+    Changed(Option<ClientGrant>),
+    Revoked(bool),
+    Reconnected(Option<ClientGrant>),
+    Listed(Vec<ClientGrant>),
+    Failed,
+}
+
+struct Driver<S>(S);
+
+impl<S: ClientGrantStore> DifferentialSubject<Command> for Driver<S> {
+    type Output = Observed;
+
+    async fn apply(&mut self, command: &Command) -> Observed {
+        let store = &self.0;
+        let result = match *command {
+            Command::Contact {
+                target,
+                issuer,
+                client,
+                lifetime_s,
+            } => store
+                .find_or_create(NewClientGrant {
+                    id: id(target.grant),
+                    owner_id: owner_id(target.owner),
+                    issuer: format!("https://{issuer}.example"),
+                    client_id: format!("client {client}"),
+                    permissions: permissions(&["notes:read"]),
+                    created_at: instant(target.at_s),
+                    expires_at: instant(target.at_s + lifetime_s),
+                })
+                .await
+                .map(Observed::Contacted),
+            Command::Touch(target) => store
+                .touch_last_used(
+                    owner_id(target.owner),
+                    id(target.grant),
+                    instant(target.at_s),
+                )
+                .await
+                .map(|()| Observed::Done),
+            Command::Change {
+                target,
+                labelled,
+                writes,
+                lifetime_s,
+            } => store
+                .change(
+                    owner_id(target.owner),
+                    id(target.grant),
+                    ClientGrantChange {
+                        label: labelled.then(|| "Work laptop".to_owned()),
+                        permissions: permissions(if writes { &["notes:write"] } else { &[] }),
+                        expires_at: instant(MAX_OFFSET_S + target.at_s + lifetime_s),
+                    },
+                    instant(target.at_s),
+                )
+                .await
+                .map(Observed::Changed),
+            Command::Revoke(target) => store
+                .revoke(
+                    owner_id(target.owner),
+                    id(target.grant),
+                    instant(target.at_s),
+                )
+                .await
+                .map(Observed::Revoked),
+            Command::Reconnect {
+                target,
+                new,
+                lifetime_s,
+            } => store
+                .reconnect(
+                    owner_id(target.owner),
+                    id(target.grant),
+                    ReplacementGrant {
+                        id: id(new),
+                        permissions: permissions(&["notes:read"]),
+                        created_at: instant(target.at_s),
+                        expires_at: instant(target.at_s + lifetime_s),
+                    },
+                )
+                .await
+                .map(Observed::Reconnected),
+            Command::List { owner, at_s } => store
+                .list_for_owner(owner_id(owner), instant(at_s))
+                .await
+                .map(Observed::Listed),
+        };
+        result.unwrap_or(Observed::Failed)
+    }
+}
+
+async fn emptied(pool: &PgPool) -> Result<Driver<PostgresClientGrantStore>, String> {
+    sqlx::query("TRUNCATE client_grants")
+        .execute(pool)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(Driver(PostgresClientGrantStore::new(pool.clone())))
+}
+
+async fn memory() -> Result<Driver<InMemoryClientGrantStore>, String> {
+    Ok(Driver(InMemoryClientGrantStore::new()))
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn memory_store_matches_postgres_on_generated_streams()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let migrations = migrations()?;
+    let fixture = baukit_test::start_postgres_with_migrations(migrations.path()).await?;
+    let pool = PgPool::connect(fixture.connection_url()).await?;
+    assert_differential(
+        DifferentialConfig::default(),
+        || generate,
+        async || emptied(&pool).await,
+        memory,
+    )
+    .await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn generated_streams_reach_every_outcome() {
+    let mut rng = DifferentialRng::new(1);
+    let mut outcomes = BTreeSet::new();
+    for _ in 0..20 {
+        let mut driver = memory().await.expect("driver");
+        for _ in 0..DifferentialConfig::default().steps {
+            let observed = driver.apply(&generate(&mut rng)).await;
+            outcomes.insert(match observed {
+                Observed::Contacted(grant) if grant.revoked_at.is_some() => "contacted revoked",
+                Observed::Contacted(grant) if grant.last_used_at.is_some() => "contacted used",
+                Observed::Changed(Some(_)) => "changed",
+                Observed::Revoked(true) => "revoked",
+                Observed::Reconnected(Some(grant)) if grant.label.is_some() => "kept the label",
+                Observed::Listed(grants) if grants.len() > 1 => "listed several",
+                Observed::Failed => "failed",
+                _ => "other",
+            });
+        }
+    }
+    for kind in [
+        "contacted revoked",
+        "contacted used",
+        "changed",
+        "revoked",
+        "kept the label",
+        "listed several",
+        "failed",
+    ] {
+        assert!(outcomes.contains(kind), "no stream reached {kind}");
+    }
+}

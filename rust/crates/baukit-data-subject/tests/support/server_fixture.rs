@@ -776,7 +776,11 @@ async fn fixture_router(
     let api_token = tokens
         .issue(
             Uuid::now_v7(),
-            NewApiToken::new("fixture").with_grants(["data-subject.erase", "data-subject.export"]),
+            NewApiToken::new(
+                "fixture",
+                ["data-subject:delete", "data-subject:read"],
+                jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1),
+            ),
         )
         .await?
         .secret;

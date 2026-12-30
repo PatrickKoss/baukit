@@ -18,6 +18,9 @@ baukit models verify
 Each `missing state keys` line names an event and a key. First check whether the code can log the key. Take
 the value from the row the statement returned, as for the other keys.
 
+A device that records `ClientSync` itself logs `pending`. The [model's README](../../models/ClientSync/README.md#what-pending-means-for-a-products-own-recorder)
+says which edits belong to it.
+
 ## Declare the keys that cannot always be there
 
 Some lines have no value to log. A write that hit no row returns none. Move such a key from `state` to
@@ -37,6 +40,10 @@ operator `HasKeys` is new in `BaukitTrace.tla`:
 ```
 
 A line that breaks this condition is rejected, not invalid.
+
+`Begin` of baukit's `SyncPull` spec has such a condition: every pull that is not a resync needs `hi`. A product
+that builds its `TraceRecord` itself adds `.state("hi", window.hi)`. Without it the first `Begin` is rejected. From
+0.53.0 the verdict names the key: `missing keys {"hi"}`.
 
 ## Update the golden traces
 

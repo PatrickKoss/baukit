@@ -12,27 +12,27 @@ use baukit_data_subject::consent::{
 use baukit_erasure::{
     ErasureAudit, ErasureError, ErasureOutcome, ErasurePreflight, ErasureService, ErasureState,
     ErasureStore, IDENTITY_DELETE_JOB_TYPE, IdentityDeletionError, IdentityDeletionHandler,
-    IdentityRetention, MemoryErasureStore, MemoryUnitOfWork, PostgresErasureStore, ProductErasure,
-    test_support::started_memory_store,
+    IdentityRetention, MemoryErasureStore, MemoryUnitOfWork, PgUnitOfWork, PostgresErasureStore,
+    ProductErasure, test_support::started_memory_store,
 };
 use baukit_jobs::{
     JobCancellation, JobHandler as _, JobLease, JobStore, MemoryJobStore, PostgresJobStore,
     StoreError,
 };
-use baukit_test::FakeIdentityAccountDeleter;
+use baukit_test::{FakeIdentityAccountDeleter, TraceCapture};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use crate::support::erasure;
+use crate::support::{database, erasure, sessions};
 
 use {{ context.app_crate }}_bin::InMemoryItemRepository;
+use {{ context.app_crate }}_bin::profile_erasure;
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemPull;
 use {{ context.app_crate }}_domain::SyncCursor;
 use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
-use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 
 const ERASED: &str = "erased-subject";
 const KEPT: &str = "kept-subject";
@@ -72,7 +72,10 @@ impl<S, P, I: ItemRepository, C: ConsentStore> World<S, P, I, C> {
     /// Writes one row of each kind and returns the sync cursor after them.
     async fn seed(&self, subject: &str) -> Result<SyncCursor, Box<dyn Error>> {
         self.items
-            .create(Item::new(Uuid::now_v7(), subject, "item")?)
+            .create(
+                &sessions::caller(),
+                Item::new(Uuid::now_v7(), subject, "item")?,
+            )
             .await?;
         let consent = ConsentChange {
             purpose: Purpose::new("analytics")?,
@@ -324,9 +327,47 @@ async fn profile_erasure_on_postgres() -> Result<(), Box<dyn Error>> {
     let pool = store.pool().clone();
     check_profile_erasure(World {
         store,
-        product: PostgresProfileErasure::default(),
+        product: profile_erasure(pool.clone())?,
         items: PostgresItemRepository::new(pool.clone()),
         consents: PostgresConsentStore::new(pool),
     })
     .await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_failed_profile_erasure_logs_its_cause_and_no_value() -> Result<(), Box<dyn Error>> {
+    const VALUE: &str = "a private note";
+    let fixture = erasure::erasure_fixture().await?;
+    let pool = fixture.erasure.service.store().pool().clone();
+    PostgresItemRepository::new(pool.clone())
+        .create(
+            &sessions::caller(),
+            Item::new(Uuid::now_v7(), ERASED, "item")?,
+        )
+        .await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'invalid input: a private note' USING ERRCODE = '22P02'; END $$;
+         CREATE TRIGGER refuse BEFORE DELETE ON items FOR EACH ROW EXECUTE FUNCTION refuse();",
+    )
+    .execute(&database::owner_pool(&fixture.container).await?)
+    .await?;
+    let mut work = PgUnitOfWork::new(pool.begin().await?);
+    let capture = TraceCapture::install();
+
+    let refused = profile_erasure(pool)?.erase(&mut work, ERASED).await;
+
+    assert!(refused.is_err());
+    let lines: Vec<_> = capture
+        .log_lines()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains("SQLSTATE 22P02")),
+        "{lines:#?}"
+    );
+    assert!(lines.iter().all(|line| !line.contains(VALUE)), "{lines:#?}");
+    Ok(())
 }

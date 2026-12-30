@@ -19,11 +19,13 @@ export const englishCatalog = {
   home: {
     emptyItems: 'No items yet.',
     itemsTitle: 'Items',
+    subtitle: 'Items from the shared backend API',
   },
   status: {
     unavailable: 'The service is unavailable. Retrying at {time}.',
     crashed: 'Something went wrong',
     crashedDetail: 'The app hit an unexpected error. Try again to reload this screen.',
     retry: 'Try again',
+    itemsFailed: 'Could not load items.',
   },
 } as const;

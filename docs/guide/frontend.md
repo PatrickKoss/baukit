@@ -121,7 +121,7 @@ The [localization contract](../platform/localization-contract.md) holds the rule
 
 `@baukit/preferences-core` defines typed preferences, how each one updates and in which order side effects run. Products provide the definitions, a storage adapter and the effects.
 
-`appearancePreferenceDefinitions` defines the color mode and two accent colors, and `createLastUsedAppearance` keeps the last used ones on the device for the first paint. `deriveAccentRoles` from `@baukit/ui-tokens` turns a picked color into a background, its text color, and readable colors for text and controls. Test your presets with `checkAccentPresets`, and one derived set of colors with `checkAccentRoles`. Both return every pair below its contrast limit.
+`appearancePreferenceDefinitions` defines the color mode and two accent colors, and `createLastUsedAppearance` keeps the last used ones on the device for the first paint. `deriveAccentRoles` from `@baukit/ui-tokens` turns a picked color into a background, its text color, and readable colors for text and controls. Test your presets with `checkAccentPresets`, and one derived set of colors with `checkAccentRoles`. Both return every pair below its contrast limit. `deriveSwitchColors` does the same work for the native Android switch, whose knob lies on the track and on the card. Render the track it returns, because it moves a track on which no knob is readable.
 
 `@baukit/preferences-core/settings` holds the groups of a settings page, their order and their names. The tests of both templates pass the rendered groups to `checkSettingsGroups`. [Settings and appearance](../migrations/settings-contract.md) lists the groups.
 
@@ -143,6 +143,26 @@ Consent, identity and what may never leave the device are rules, not code choice
 
 The generated web app ships without a service worker. To add one, follow the steps in `templates/web/web/README.md`: add `@baukit/pwa-web`, set `capabilities.pwa = true` in `baukit.toml`, and run `pnpm build:sw`. The script `scripts/build-sw.mjs` copies `@baukit/pwa-web/worker` to `public/baukit-pwa-worker.js`. Your own `sw.js` loads it with `importScripts` and registers `createFetchListener({...})` as its `fetch` listener. The listener leaves every request that is not a GET to the browser. Requests with an `Authorization` header and every `/auth/session/*` call stay network only. `baukit doctor` checks the worker build when the capability is on.
 
+On a slow first visit Chromium can leave a page without a worker until the next navigation, and its files are then missing offline. `reportLoadedFiles()` in the page and `createLoadedFilesListener({...})` as the worker's `message` listener close that gap. A product generated with `--pwa` already calls the first one. The [package README](../../typescript/packages/pwa-web/README.md#files-of-the-first-visit) shows the worker part.
+
+### Test it with Playwright
+
+- A test server that listens on `127.0.0.1` with a random port needs `http://127.0.0.1:PORT` as its address, not `http://localhost:PORT`. The browser asks `::1` first for `localhost`, and another program can hold the same port there. The page then loads from that program or fails with `net::ERR_INVALID_HTTP_RESPONSE`. `listen(0, 'localhost')` has the same fault, because it binds only one of the two addresses. Service workers also run on `http://127.0.0.1`. When a test needs two sites, let the second server listen on `::1` and open `http://[::1]:PORT`.
+- In WebKit, `context.route` doesn't see a request that the page sends through a service worker. The request reaches the server without the stub, while Chromium still asks the route. Create the context with `serviceWorkers: 'block'` for specs that stub the API, or let the test server answer.
+- WebKit and Chromium open at most six HTTP/1.1 connections to one server. Six answers that a spec holds back block every later request to that server, also a script or a page.
+- After `context.setOffline(true)`, the WebKit of Playwright 1.63.0 fails `page.reload()` and `page.goto()` with `WebKit encountered an internal error`, also when the service worker has an answer. Playwright 1.66.1 passes.
+
+### Storage quota in Chromium tests
+
+Each Playwright context in Chromium is a private window. It shares a random 15 to 20 % of the machine's memory, and one site gets a third of that. A benchmark that fills IndexedDB or the Cache API can therefore pass once and fail the next time with `QuotaExceededError`. Set the quota yourself:
+
+```ts
+const devtools = await context.newCDPSession(page);
+await devtools.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 20_000_000_000 });
+```
+
+`navigator.storage.estimate()` doesn't show this limit. It reports 10 GiB with and without the override. `Storage.getUsageAndQuota` returns the real one.
+
 ## Content Security Policy with `@baukit/csp`
 
 `@baukit/csp` builds the policy that web builds and mobile web exports serve. The package owns the directives. The product only lists its origins. ADR [0006](../adr/0006-browser-token-handling.md) section 7 records why scripts never get `'unsafe-inline'`.
@@ -158,6 +178,8 @@ In the web template, `csp/origins.ts` names a slot for each runtime origin with 
 - `suiteHub` is `@SUITE_HUB_API_URL@`
 
 Clerk and WorkOS products add vendor origins there too. Clerk's frontend API is the `@CLERK_PUBLISHABLE_KEY@` slot, which the image fills with the host the key encodes.
+
+Clerk's browser SDK runs its timers in a worker from a `blob:` URL, and [Clerk's CSP guide](https://clerk.com/docs/guides/secure/best-practices/csp-headers) asks for `blob:` in `worker-src`. The templates set `blobWorkers: true` for Clerk, and the policy of every other product keeps `worker-src 'self'`. Without the option, Chromium blocks the worker and the SDK does not fall back to the timers of the page. It refreshes the session once after the page loads and never again, also while the tab is in front. `getToken()` still works. An app that hosts Clerk's script itself needs the option too. The payment page policy keeps `worker-src 'self'`.
 
 The build then does three things:
 
@@ -234,6 +256,18 @@ Throw `CodedError` for a failure that callers tell apart, test for it with `hasE
 - `retryableOnce(load)` shares one load between callers and tries again after a failed one.
 - `createCallQueue()` runs calls one at a time, in the order they were requested. A failed call does not stop the next.
 - `useAsyncData` and `useAsyncAction` from `@baukit/async/react` replace hand-written busy flags. Apps with React Query keep `useQuery` and `useMutation`.
+
+### A new `QueryClient` needs a new key
+
+`useQuery` and `useMutation` create their observer once per mounted component, with the client of that moment. When `QueryClientProvider` later gets another client, a mounted component keeps reading the old one, with the data of the old account. If you create a client per account, put a key above everything that reads it:
+
+```tsx
+<QueryClientProvider client={client}>
+  <AccountPages key={accountId} />
+</QueryClientProvider>
+```
+
+A changed key mounts the tree again and runs its effects again. Keep a page that takes a one-time code from its address outside the key. Otherwise it sends the code a second time when the sign-in changes the account, and the server refuses it.
 
 ## Lint with `@baukit/eslint-config`
 

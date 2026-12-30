@@ -3,10 +3,10 @@ use std::{error::Error, sync::Arc, time::Duration};
 
 use axum::{
     body::{Body, to_bytes},
-    http::{Method, Request, StatusCode, header},
+    http::{Method, Request, StatusCode, header, request::Builder},
     response::IntoResponse as _,
 };
-{% if context.auth_enabled %}use baukit_auth::{AuthState, OidcConfig, OidcVerifier};
+{% if context.auth_enabled %}use baukit_auth::AuthState;
 {% endif %}use baukit_config::HttpConfig;
 {% if context.auth_enabled %}use baukit_data_subject::consent::ConsentService;
 {% endif %}use baukit_ops::TrafficGate;
@@ -27,10 +27,15 @@ use tower::ServiceExt as _;
     ports::{self, InMemoryPorts},
     telemetry::{CAPTURE_LOCK, prometheus_handle, service_info},
 };
-{% if context.auth_enabled %}use crate::support::{erasure, failing, permissions, ports::test_consent};
+{% if context.auth_enabled %}use crate::support::{
+    erasure, failing, permissions,
+    ports::{test_consent, test_credentials},
+    sessions::{self, AUDIENCE},
+};
 {% endif %}
 use {{ context.app_crate }}_api::ApiState;
-use {{ context.app_crate }}_api::map_limit_error;
+{% if context.auth_enabled %}use {{ context.app_crate }}_api::access::access_table;
+{% endif %}use {{ context.app_crate }}_api::map_limit_error;
 use {{ context.app_crate }}_api::openapi_document;
 use {{ context.app_crate }}_api::router;
 {% if context.auth_enabled %}use {{ context.app_crate }}_bin::ConsentConfig;
@@ -46,8 +51,7 @@ use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_services::UserService;
 {% else %}use {{ context.app_crate }}_services::ItemService;
 {% endif %}
-{% if context.auth_enabled %}pub const AUDIENCE: &str = "{{ context.app_name }}-backend";
-{% endif %}const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
+const ZERO_ID: &str = "00000000-0000-0000-0000-000000000000";
 
 #[tokio::test]
 {% if context.auth_enabled %}#[ignore = "requires Docker PostgreSQL"]
@@ -58,7 +62,7 @@ use {{ context.app_crate }}_services::UserService;
 {% if context.auth_enabled %}    let fixture = erasure::erasure_fixture().await?;
     let users = UserService::new(Arc::new(InMemoryUserRepository::new()));
     let issuer = baukit_test::MockOidcServer::start().await?;
-    let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
+    let verifier = sessions::verifier(&issuer).await?;
 {% endif %}    let api = router(
         ApiState::<InMemoryPorts> {
             items: items.clone(),
@@ -66,14 +70,16 @@ use {{ context.app_crate }}_services::UserService;
             auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
+            credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
-        &HttpConfig::default(),
+{% if context.auth_enabled %}        access_table()?,
+{% endif %}        &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
     let api = conforming(api, api_document()?);
     let request = Request::builder().method(Method::GET).uri("/items");
-{% if context.auth_enabled %}    let claims = issuer.claims("conformance-user", AUDIENCE, Duration::from_secs(60))?;
-    let token = issuer.mint(&claims)?;
+{% if context.auth_enabled %}    let token = sessions::token(&issuer, "conformance-user")?;
     let request = request.header(
         axum::http::header::AUTHORIZATION,
         baukit_test::authorization_header(&token)?,
@@ -109,9 +115,8 @@ use {{ context.app_crate }}_services::UserService;
 {% if context.auth_enabled %}    let fixture = erasure::erasure_fixture().await?;
     let users = UserService::new(Arc::new(InMemoryUserRepository::new()));
     let issuer = baukit_test::MockOidcServer::start().await?;
-    let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
-    let claims = issuer.claims("json-test-user", AUDIENCE, Duration::from_secs(60))?;
-    let token = issuer.mint(&claims)?;
+    let verifier = sessions::verifier(&issuer).await?;
+    let token = sessions::token(&issuer, "json-test-user")?;
 {% endif %}    let config = HttpConfig {
         body_size_limit: 64,
         ..HttpConfig::default()
@@ -123,14 +128,16 @@ use {{ context.app_crate }}_services::UserService;
             auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
+            credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
-        &config,
+{% if context.auth_enabled %}        access_table()?,
+{% endif %}        &config,
         baukit_config::Environment::Local,
     )?;
     let app = conforming(app, api_document()?);
 
-    let oversized_name = "x".repeat(64);
-    let oversized_body = [r#"{"name":""#, &oversized_name, r#""}"#].concat();
+    let oversized_body = [r#"{"name":""#, &"x".repeat(64), r#""}"#].concat();
     for (content_type, body, status, code) in [
         (
             Some("application/json"),
@@ -169,17 +176,13 @@ use {{ context.app_crate }}_services::UserService;
             "validation_failed",
         ),
     ] {
-        let request = Request::builder().method(Method::POST).uri("/items");
+        let request = Request::post("/items");
 {% if context.auth_enabled %}        let request = request.header(
             header::AUTHORIZATION,
             baukit_test::authorization_header(&token)?,
         );
-{% endif %}        let request = if let Some(content_type) = content_type {
-            request.header(header::CONTENT_TYPE, content_type)
-        } else {
-            request
-        };
-        let response = app.clone().oneshot(request.body(Body::from(body))?).await?;
+{% endif %}        let request = with_content_type(request, content_type).body(Body::from(body))?;
+        let response = app.clone().oneshot(request).await?;
         assert_eq!(response.status(), status, "{code}");
         let response_body: Value =
             serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await?)?;
@@ -187,6 +190,13 @@ use {{ context.app_crate }}_services::UserService;
     }
 
     Ok(())
+}
+
+fn with_content_type(request: Builder, content_type: Option<&str>) -> Builder {
+    match content_type {
+        Some(content_type) => request.header(header::CONTENT_TYPE, content_type),
+        None => request,
+    }
 }
 
 /// The number at `pointer` in the schema, which the API must enforce.
@@ -220,9 +230,8 @@ fn parameter_bound(
 {% if context.auth_enabled %}    let fixture = erasure::erasure_fixture().await?;
     let users = UserService::new(Arc::new(InMemoryUserRepository::new()));
     let issuer = baukit_test::MockOidcServer::start().await?;
-    let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
-    let claims = issuer.claims("bounds-user", AUDIENCE, Duration::from_secs(60))?;
-    let token = issuer.mint(&claims)?;
+    let verifier = sessions::verifier(&issuer).await?;
+    let token = sessions::token(&issuer, "bounds-user")?;
 {% endif %}    let app = router(
         ApiState::<InMemoryPorts> {
             items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
@@ -230,8 +239,11 @@ fn parameter_bound(
             auth: AuthState::new(verifier.into()),
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
+            credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
-        &HttpConfig::default(),
+{% if context.auth_enabled %}        access_table()?,
+{% endif %}        &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
     let document = api_document()?;
@@ -355,12 +367,10 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
         composed_router(&issuer, fixture.erasure.clone(), product).await?,
         document.clone(),
     );
-    let token = |subject: &str| -> Result<String, Box<dyn Error>> {
-        Ok(issuer.mint(&issuer.claims(subject, AUDIENCE, Duration::from_secs(60))?)?)
-    };
+    let token = |subject: &str| sessions::token(&issuer, subject);
     let item_id = create_item(&api, &token("alice")?, "alice-private-item").await?;
     let target = baukit_test::SecurityTarget::router(api);
-    let fixtures = baukit_test::OperationFixtures::new()
+    let fixtures = with_credential_bodies(OperationFixtures::new())
         .path_value("id", &item_id)
         .path_value("operationId", ZERO_ID)
         .path_value("purpose", "analytics")
@@ -410,11 +420,13 @@ async fn item_routes_deny_other_tenants_and_invalid_tokens() -> Result<(), Box<d
         &document,
         &target,
         &fixtures,
-        &baukit_test::AuthNegativeCase::new(&issuer, AUDIENCE){% if context.platform %}.public(
-            "post",
-            PLATFORM_INBOUND_PATH,
-            "the hub signs the body; the permission table proves that no user token opens it",
-        ){% endif %},
+        &baukit_test::AuthNegativeCase::new(&issuer, AUDIENCE){% if context.platform %}
+            .claim("azp", sessions::OWN_CLIENT)
+            .public(
+                "post",
+                PLATFORM_INBOUND_PATH,
+                "the hub signs the body; the permission table proves that no user token opens it",
+            ){% else %}.claim("azp", sessions::OWN_CLIENT){% endif %},
     )
     .await;
     assert!(!negative.probed.is_empty(), "{negative}");
@@ -446,7 +458,7 @@ pub async fn composed_router(
     AUDIENCE.clone_into(&mut config.product.auth.audience);
     config.http.cors_allowed_origins = vec!["http://localhost:5173".to_owned()];
     let verifier = Arc::new(baukit_auth::ProviderVerifier::from(
-        OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?,
+        sessions::verifier(issuer).await?,
     ));
     let items = ports::sim_item_service(Arc::new(InMemoryItemRepository::new()));
     let pool = sqlx::PgPool::connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")?;
@@ -464,8 +476,10 @@ pub async fn composed_router(
             auth: AuthState::from_shared(Arc::clone(&verifier)),
             erasure,
             consent: test_consent()?,
+            credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
         },
-        auth: AuthState::from_shared({% if context.mcp %}Arc::clone(&verifier){% else %}verifier{% endif %}),
+        auth: {% if context.mcp %}Arc::clone(&verifier){% else %}verifier{% endif %},
 {% if context.mcp %}        verifier,
 {% endif %}        rate_limit_store: Some(baukit_ratelimit::SharedRateLimitStore::new(
             baukit_ratelimit::InMemoryRateLimitStore::default(),
@@ -555,7 +569,30 @@ const PLATFORM_INBOUND_PATH: &str = "/platform/inbound";
     Ok(serde_json::to_value(document)?)
 {% endif %}}
 
-/// Every route is probed twice: once on working ports for its span and access line, and once on
+{% if context.auth_enabled %}/// Bodies that the credential routes accept.
+fn with_credential_bodies(fixtures: OperationFixtures) -> OperationFixtures {
+    let next_week = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(7 * 24);
+    fixtures
+        .body(
+            "post",
+            "/api-tokens",
+            serde_json::json!({
+                "name": "fixture",
+                "permissions": ["items:read"],
+                "expiresInDays": 1,
+            }),
+        )
+        .body(
+            "patch",
+            "/agent-grants/{id}",
+            serde_json::json!({
+                "permissions": ["items:read"],
+                "expiresAt": next_week.to_string(),
+            }),
+        )
+}
+
+{% endif %}/// Every route is probed twice: once on working ports for its span and access line, and once on
 /// ports that fail every call, which forces the 5xx and its ERROR line without a test-only route.
 #[tokio::test]
 {% if context.auth_enabled %}#[ignore = "requires Docker PostgreSQL"]
@@ -565,10 +602,9 @@ const PLATFORM_INBOUND_PATH: &str = "/platform/inbound";
     let capture = TraceCapture::install();
 {% if context.auth_enabled %}    let fixture = erasure::erasure_fixture().await?;
     let issuer = baukit_test::MockOidcServer::start().await?;
-    let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
+    let verifier = sessions::verifier(&issuer).await?;
     let auth = AuthState::new(verifier.into());
-    let token =
-        issuer.mint(&issuer.claims("observed-user", AUDIENCE, Duration::from_secs(60))?)?;
+    let token = sessions::token(&issuer, "observed-user")?;
 {% endif %}    let healthy = router(
         ApiState::<InMemoryPorts> {
             items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
@@ -576,8 +612,11 @@ const PLATFORM_INBOUND_PATH: &str = "/platform/inbound";
             auth: auth.clone(),
             erasure: fixture.erasure.clone(),
             consent: test_consent()?,
+            credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
-        &HttpConfig::default(),
+{% if context.auth_enabled %}        access_table()?,
+{% endif %}        &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
     let failing = router(
@@ -590,11 +629,14 @@ const PLATFORM_INBOUND_PATH: &str = "/platform/inbound";
                 failing::FailingConsentStore,
                 ConsentConfig::default().policy()?,
             ),
+            credentials: failing::failing_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
-        &HttpConfig::default(),
+{% if context.auth_enabled %}        access_table()?,
+{% endif %}        &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
-    let fixtures = OperationFixtures::new()
+    let fixtures = {% if context.auth_enabled %}with_credential_bodies(OperationFixtures::new()){% else %}OperationFixtures::new(){% endif %}
         .path_value("id", ZERO_ID)
         .body("post", "/items", serde_json::json!({"name": "observed"}))
         .body("put", "/items/{id}", serde_json::json!({"name": "renamed"})){% if context.auth_enabled %}
@@ -633,7 +675,7 @@ async fn every_documented_route_is_traced() -> Result<(), Box<dyn Error>> {
     let _global = prometheus_handle()?;
     let capture = TraceCapture::install();
 {% if context.auth_enabled %}    let issuer = baukit_test::MockOidcServer::start().await?;
-    let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
+    let verifier = sessions::verifier(&issuer).await?;
 {% endif %}    let app = router(
         ApiState::<InMemoryPorts> {
             items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
@@ -641,8 +683,11 @@ async fn every_documented_route_is_traced() -> Result<(), Box<dyn Error>> {
             auth: AuthState::new(verifier.into()),
             erasure: erasure::erasure_api(unreachable_pool()?)?,
             consent: test_consent()?,
+            credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
-        &HttpConfig::default(),
+{% if context.auth_enabled %}        access_table()?,
+{% endif %}        &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
     let app = conforming(app, api_document()?);
@@ -710,6 +755,10 @@ impl {{ context.app_crate }}_api::ApiPorts for PostgresItemPorts {
     type ProductErasure = PostgresProfileErasure;
     type AuditEvents = baukit_audit::NoAuditEvents;
     type Consent = baukit_data_subject::consent::InMemoryConsentStore;
+    type ApiTokens = baukit_test::InMemoryApiTokenStore;
+    type ClientGrants = baukit_test::InMemoryClientGrantStore;
+    type Activity = baukit_audit::MemoryActivityLog;
+    type ActivityLabels = crate::support::ports::NoLabels;
 {% endif %}}
 
 #[tokio::test]
@@ -718,7 +767,7 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
     use baukit_jobs::JobHandler as _;
     use outbound_job::{OutboundJob, run_until_drained};
 
-    use {{ context.app_crate }}_domain::ITEM_CREATED_JOB_TYPE;
+    use {{ context.app_crate }}_ports::ITEM_CREATED_JOB_TYPE;
     use {{ context.app_crate }}_worker::WorkerJobHandler;
 
     let _serial = CAPTURE_LOCK.lock().await;
@@ -727,8 +776,8 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
     let postgres = start_postgres().await?;
     let pool = app_pool(&postgres).await?;
 {% if context.auth_enabled %}    let issuer = baukit_test::MockOidcServer::start().await?;
-    let verifier = OidcVerifier::discover(OidcConfig::new(issuer.issuer(), AUDIENCE)?).await?;
-    let token = issuer.mint(&issuer.claims("traced-user", AUDIENCE, Duration::from_secs(60))?)?;
+    let verifier = sessions::verifier(&issuer).await?;
+    let token = sessions::token(&issuer, "traced-user")?;
     baukit_erasure::test_support::started_hash_keys(&pool).await?;
 {% endif %}    let api = router(
         ApiState::<PostgresItemPorts> {
@@ -741,8 +790,11 @@ async fn an_item_request_traces_into_its_job_and_the_outbound_call() -> Result<(
             auth: AuthState::new(verifier.into()),
             erasure: erasure::erasure_api(pool.clone())?,
             consent: test_consent()?,
+            credentials: test_credentials()?,
+            activity: crate::support::ports::test_activity(),
 {% endif %}        },
-        &HttpConfig::default(),
+{% if context.auth_enabled %}        access_table()?,
+{% endif %}        &HttpConfig::default(),
         baukit_config::Environment::Local,
     )?;
     let request = Request::post("/items")

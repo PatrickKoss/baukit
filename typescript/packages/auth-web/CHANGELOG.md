@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+## 0.53.0
+
+### Added
+
+- `onOtherProfileErased()` on `BrowserSessionClient` tells which profile another tab erased when that news arrives after the next sign-in. Before, the tab dropped it, and the data of the erased account stayed on the device. The session of the tab goes on, and `onSessionExpired()` stays silent. Pass the profile to `ErasedProfileReports.report` of `@baukit/data-contracts`.
+- `browserSessionEnvironment()` returns the environment that `BrowserSessionClient` uses by default. Spread it to replace one part, such as `fetch`.
+- `locale: () => string | undefined` in the configuration of `BrowserSessionClient` and `OidcClient`. Each sign-in calls it and sends the answer as `ui_locales`, so the sign-in page opens in the language of the app. Before, it opened in the language of the browser. A function that throws or returns no language tag never stops a sign-in. Keycloak needs `internationalizationEnabled` and the language in `supportedLocales`.
+
+### Fixed
+
+- `BrowserSessionClient` no longer ends the session of the next person when a tab of a version before 0.51.4 reports an older end late. Such a tab does not say which sign-in it means, so this tab asks the backend and ends the session only on a 401. While the backend cannot be reached, the session goes on, and the next refresh asks again. A sign-out by the person in the old tab still ends the session at once. An account that a tab of this version erased stays signed out in the other tabs too, also when one of them was asking the backend at that moment. `localStorage[<storageKeyPrefix>:session-cleared]` marks that.
+
+- `ClerkWebClient` no longer signs the person out when the page loads while Clerk cannot be reached and the browser holds no session cookie of Clerk. The SDK then reports that nobody is signed in. `handleCallback()` and `accessToken()` now reject with a retryable `refresh_failed`, `logout()` with `logout_failed`, and `account()` keeps its answer. The next call asks Clerk again and goes on with the session, without a reload of the page. The same holds when the network returns while the page loads, when a token arrives after a `logout()` that failed with `logout_failed`, and when Clerk answers a sign-out in another tab with a 403 or a 500. In these cases the SDK reports nobody while Clerk still has the session. The account now stays signed in until Clerk ends the session, and the next `logout()` asks Clerk again.
+- `ClerkWebClient` starts a new attempt when a request of Clerk's SDK got no answer for 45 seconds while the SDK loaded. The same holds for a token request without an answer. `accessToken()` still rejects after 15 seconds, and a later call gets the token of a request that took longer. Before, `accessToken()`, `login()` and `logout()` failed until the page loaded again.
+- `ClerkWebClient` and `WorkOsWebClient` no longer report `refresh_rejected` during the person's own `logout()`. A token call that the provider refused in that time ended the session with this reason, and the app showed it as an expired session.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.53.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/api-runtime@0.53.0
+  - @baukit/async@0.53.0
+  - @baukit/type-guards@0.53.0
+
 ## 0.52.0
 
 ### Fixed

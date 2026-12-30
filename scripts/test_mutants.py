@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from process_runner import run_process
+from stryker_results import incremental_file
 from test_verification_scripts import load
 
 mutants = load("mutants")
@@ -188,6 +189,7 @@ class BudgetedStepTest(unittest.TestCase):
         self.changes: dict = {}
         self.unfiltered: list[str] = []
         self.without_mutants: set[str] = set()
+        self.tested_before_the_cut = 0
         write_budget(self.root, 30, 20)
 
     def write(self, name: str, text: str) -> None:
@@ -250,6 +252,9 @@ class BudgetedStepTest(unittest.TestCase):
 
     def run_turbo(self, packages: list[str], arguments: list[str], deadline: float) -> int | None:
         if not self.in_time(self.build_seconds, deadline):
+            listed = [{"status": "Killed", "duration": 5}] * self.tested_before_the_cut
+            saved = {"files": {"src/index.ts": {"mutants": [{"status": "Killed"}, *listed]}}}
+            self.write(str(incremental_file(packages[0])), json.dumps(saved))
             return None
         self.tested.append(arguments[1])
         name = arguments[1].partition(":")[0]
@@ -397,6 +402,19 @@ class BudgetedStepTest(unittest.TestCase):
         self.assertEqual(self.step("ts-diff")[0], 0)
         self.assertEqual(self.tested, [])
 
+    def test_a_typescript_file_that_was_cut_off_says_how_many_mutants_it_tested(self) -> None:
+        self.changes = {"demo": {"src/index.ts": [(1, 1)]}}
+        self.write("typescript/packages/demo/src/index.ts", "export {}\n")
+        self.build_seconds = 1000
+        self.tested_before_the_cut = 3
+        for _ in range(3):
+            status, output = self.step("ts-diff")
+            self.assertEqual(status, 0, output)
+            self.assertIn("tested 3 in", output)
+            self.assertIn("1 files left in changed lines", output)
+        self.tested_before_the_cut = 0
+        self.assertIn("0 mutants tested", self.step("ts-diff")[1])
+
 
 class StrykerSandboxTest(unittest.TestCase):
     """Package tests read `../../../../fixtures` and the shared vitest and TypeScript settings."""
@@ -480,6 +498,28 @@ class CopyTest(unittest.TestCase):
             self.assertEqual((copy / "guide.md").stat().st_mtime_ns, kept)
             self.assertEqual((copy / "script.sh").read_text(), "#!/bin/sh\ntrue\n")
             self.assertFalse((copy / "gone.md").exists())
+
+    def test_a_listed_file_that_another_step_removes_is_left_out(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root, copy = Path(directory, "checkout"), Path(directory, "copy")
+            root.mkdir()
+            mutants.run_process(["git", "init", "-q", str(root)], check=True)
+            (root / "guide.md").write_text("text")
+            (root / "temporary.ts").write_text("")
+            removed = root / "temporary.ts"
+
+            def list_then_remove(path: Path) -> bool:
+                listed = path.is_file()
+                if path == removed:
+                    path.unlink()
+                return listed
+
+            with (
+                mock.patch.object(mutants, "ROOT", root),
+                mock.patch.object(mutants, "is_file_or_link", list_then_remove),
+            ):
+                mutants.sync_copy(copy)
+            self.assertEqual([path.name for path in copy.iterdir()], ["guide.md"])
 
 
 def running(pid: str) -> bool:

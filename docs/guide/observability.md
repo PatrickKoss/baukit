@@ -170,13 +170,24 @@ and audit codes do not accept it, so the `log level raised` line is where the fi
 A failed request writes one ERROR line. When a handler returns `ApiError::internal(cause)`, the
 response logs `request failed with an internal error` at ERROR in the request span, with the cause
 and its whole `source()` chain in the `error` field, for example
-`error=loading the item failed: connection refused`.
+`error=loading the item failed: connection refused`. A database error appears as its SQLSTATE, table and
+constraint, for example `SQLSTATE 23505, table people, constraint one_per_email`, because PostgreSQL puts
+values of the row into its messages.
+
+`ApiError::unavailable(delay).with_cause(error)` writes the same kind of line for a `503`, `request answered as
+unavailable`, with the source location of the caller. A `503` without a cause writes it at WARN.
 
 Every span below the boundary records its error at WARN. Adapters, services and handlers carry
 `#[tracing::instrument(skip_all, err(level = "warn"))]`, so the trace still shows which span
 failed and why. Bare `err` would add an ERROR event per layer, and an alert on ERROR lines would
 count one failure three times. `baukit check` (the `ob-adapter-span` and `ob-service-span` rules)
 rejects bare `err` and `err(level = "error")` on adapter and service methods.
+
+### Test that a log keeps personal data out
+
+Plant a plain name such as `Quillon Abernathy` in the request, and fail the test when the name is in the log. Don't
+plant an e-mail address. `baukit-telemetry` replaces every address in a log line or span with `[REDACTED]`, so the
+test would pass although the code logs the field.
 
 ### Expected refusals
 

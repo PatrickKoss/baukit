@@ -47,6 +47,117 @@ await drafts.clearPrefix('note:');
 The older `StorageTransaction` and `Transaction` interfaces remain available
 for adapters that implement only the original surface.
 
+`ReentrantStorageTransaction.attempt(work)` runs `work` inside the open transaction. When `work` rejects, its
+writes are undone, the error reaches the caller and the transaction goes on. Use the context that
+`work` gets, and run attempts one after another.
+
+## Refused rows
+
+A pull can bring a row that the app cannot store: its type or value is newer than the app, its parent is
+missing, or another row still holds its unique value. `applyPulledRows` keeps such rows in `refusedRows`
+of the transaction, so that one of them does not stop the pull.
+
+```ts
+const reports = await store.withTransaction(async (transaction) => {
+  const refused = await applyPulledRows({
+    transaction,
+    rows: page.rows,
+    pullCompleted: !page.hasMore,
+    appVersion,
+    applyRow: async ({ records }, row) => {
+      if (!isNote(row.content)) throw new RowRefusedError('invalid');
+      await records.put(row.content);
+    },
+  });
+  await transaction.keyValues.set('cursor', page.cursor);
+  return refused;
+});
+```
+
+It first tries the whole page in one attempt. When a row is refused, it undoes that attempt and goes row by
+row. So `applyRow` can get the same row more than once in a call, and must change nothing outside the
+context it gets.
+
+Rows refused with `missing_reference` or `conflict` get another try at the end of every pull, rows
+refused with `unknown_type` or `invalid` only with another `appVersion`. A newer revision replaces a kept
+row, an older one does not. `releaseUniqueValues` lets rows swap unique values: it frees the unique columns
+of all rows that wait for each other, and then `applyRow` writes them. It must change nothing else.
+
+An error that is neither a `RowRefusedError` nor known to `refusalOf` rejects the call, so a full disk
+rolls back the page.
+
+A kept row is personal data. It lives in the partition's database, so account erasure and
+`purgeSignedOutPartitions` delete it. `hasExpiredRefusedRows` tells when a row is older than 90 days.
+Start a full resync then, which calls `refusedRows.clear()` in the transaction that resets the cursor.
+`applyPulledRows` returns only types, reasons and counts, and `countRefusedRows` gives the numbers for
+`SyncStatusStore.setRefusedRows`. `needsUpdate` counts the rows of an unknown type or with an unreadable
+value, `waiting` the rows that a later pull can store.
+
+## Many records at once
+
+`RecordStore.putMany(records)` and `deleteMany(ids)` store all of the call or nothing, also outside a
+transaction. When an ID comes twice, the last record wins. A missing ID of `deleteMany` is no error, and
+there is no limit on the length. `list({ prefix })` returns only IDs that start with exactly that text, in
+the order of all IDs, with up to `MAX_PAGE_SIZE` (1,000) records per page. A cursor belongs to its prefix.
+
+### First load and full resync
+
+A first load into an empty store writes each page in its own transaction, together with the cursor, the
+same way as any other pull. The app shows the first rows early, and a load that stops goes on at the
+last cursor. A store without a cursor can still have rows, because the app pushed them or got them in a push
+answer before its first pull. The server may have deleted and purged such a row since, and no page names it. Load
+that store with the swap below, or the row stays on the device for good.
+
+After `resync_required` there are two ways to rebuild a store that has rows:
+
+- Reset, then pull. One transaction clears the server's rows and sets the cursor to zero, and the pages
+  come in as in a first load. The app shows an incomplete list until the last page, also after a restart
+  without a network. It needs no memory for more than one page.
+- Swap. Download all pages first, then exchange the rows in one transaction. The old rows stay visible
+  until the commit, and only rows that differ are written. The download is held in memory, and one that
+  stops starts again from zero.
+
+Take the swap when the device already has rows that the person uses and all rows fit in memory. In an empty
+store it only delays the first row. It needs no other path for a resync that changes nearly every row,
+because `putMany` writes those in batches too.
+
+```ts
+await store.withTransaction(async ({ records, refusedRows, keyValues }) => {
+  const { unsent, rejected } = await readChangedIds(keyValues);
+  const incoming = new Map(
+    downloaded.filter(({ id }) => !unsent.has(id)).map((note) => [note.id, note]),
+  );
+  const gone: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await records.list({ cursor, limit: MAX_PAGE_SIZE, prefix: 'note:' });
+    for (const local of page.items) {
+      const remote = incoming.get(local.id);
+      if (remote === undefined) {
+        if (!unsent.has(local.id) && !rejected.has(local.id)) gone.push(local.id);
+      } else if (isSameNote(remote, local) || (rejected.has(local.id) && !isNewer(remote, local))) {
+        incoming.delete(local.id);
+      }
+    }
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+
+  await refusedRows.clear();
+  await records.deleteMany(gone);
+  await records.putMany([...incoming.values()]);
+  await keyValues.set('cursor', lastCursor);
+});
+```
+
+Read the unsent changes and the local rows inside that transaction, because the person can edit during the
+download. `readChangedIds` returns two sets of row IDs, one for rows with an unsent change, also deleted
+ones, and one for rows with a rejection record. A rejection record keeps a row that the server lacks, but it does not
+hold back a newer row of the server. The next pull would not bring that row again, because the cursor is past
+it. When the server's row can be newer than the unsent change, apply your conflict rule as in a pull.
+Give rows that the app cannot read to `applyPulledRows` with `pullCompleted: true` in the same transaction. The
+`swap` callback of `@baukit/sync-client/conformance` checks the unsent changes, the refused edits and rows, the cursor
+and a failure before the commit.
+
 ## Resource-budget measurements
 
 Import production measurements from the `/limits` subpath. Checks return the measured and allowed
@@ -245,7 +356,75 @@ value. `baukit_core::export::encode_csv` in Rust passes the same vectors
 - `unavailable`: the runtime has no share or save mechanism, so nothing was attempted.
 - `failed`: a mechanism was attempted and reported an error other than cancellation.
 
-`SHARE_OUTCOMES` lists the same values. The package ships no Expo or browser implementation yet.
+`SHARE_OUTCOMES` lists the same values. For a phone app, `@baukit/data-contracts/shared-files-expo` writes
+and shares the file. The package ships no browser implementation yet.
+
+## Copies of shared and picked files
+
+A phone app that shares a file writes a copy into its cache folder first, and a file or image picker leaves
+a copy there too. The system deletes them only when it needs the space, so they can outlive the account.
+`createExpoSharedFiles` from `@baukit/data-contracts/shared-files-expo` owns these copies on Android and
+iOS. It needs the optional peers `expo-file-system`, `expo-sharing` and `react-native`. Create it once per
+app:
+
+```ts
+import { createExpoSharedFiles } from '@baukit/data-contracts/shared-files-expo';
+
+export const sharedFiles = createExpoSharedFiles({
+  isOldExport: (name) => /^notes-export-.*\.csv$/u.test(name),
+});
+
+const outcome = await sharedFiles.share(
+  { name: 'notes.csv', contents: csv },
+  { mimeType: 'text/csv' },
+);
+const notes = await sharedFiles.readPicked(asset.uri, () => readImport(asset));
+```
+
+- `share` writes each file into a folder of its own and resolves `shared` or `unavailable`. An Android app
+  may read the file after the share sheet closed, so the copy stays there until the next clean-up. On iOS,
+  and when nothing was shared, it goes at once.
+- `readPicked` deletes the picked copy after `read`, also when `read` rejects. Do every check inside `read`,
+  also the one for the file type. A URI outside the app's cache and `Documents/Inbox`, such as an Android
+  `content://` URI, is the person's own file and stays.
+- `isOldExport` names files that earlier versions of the app wrote straight into the cache folder.
+
+The app connects four moments:
+
+```ts
+await ignoreFailure(sharedFiles.removeLeftovers(), 'the next start tries again');
+
+const lifecycle = new ScopedPersistenceLifecycle({
+  open: async (partition) => {
+    await ignoreFailure(sharedFiles.openAccount(partition.subject), 'the next start tries again');
+    return openStore(partition);
+  },
+  erase: async (partition) => {
+    await sharedFiles.eraseAccount(partition.subject);
+    await deleteStore(partition);
+  },
+  // the other options
+});
+
+async function signOut() {
+  await auth.signOut();
+  await sharedFiles.removeAll();
+}
+```
+
+- `removeLeftovers` runs at the start, before the person can pick a file. It clears the export folder, the
+  folders of `expo-image-picker`, `expo-document-picker` and `expo-print`, and the old exports.
+- `openAccount` clears everything when another account opens, or after a sign-out.
+- `eraseAccount` belongs in the `erase` hook, which runs for a deleted account and for a partition past its
+  retention limit. When it rejects, the erasure stays open and runs again.
+- `removeAll` belongs beside the call that signs out. Don't call it whenever the app has no account. That is
+  also the case while the session is being checked and just before a session is reported as expired.
+
+A file that another app opened in this one lies in `Documents/Inbox` on iOS. The start leaves it there,
+because it can be the file the app was started with. `readPicked` and `removeAll` delete it.
+
+`createSharedFiles` in `@baukit/data-contracts/shared-files` holds the same rules without Expo. It takes a
+`SharedFileSystem` and a `ShareSheet`.
 
 ## Revisioned writes
 
@@ -492,6 +671,9 @@ createApiRuntime({
 useSessionPersistence(lifecycle, { ...session, otherErasures });
 ```
 
+In a browser, also pass the erasures that another tab reports late:
+`browserSessionClient.onOtherProfileErased(otherErasures.report)`.
+
 A report made while no hook is mounted waits for the next one. A deletion that fails is in
 `failedErasures`, and the next transition tries again.
 
@@ -505,15 +687,17 @@ A report has these limits:
 - A profile that is still selected goes when its partition closes, but only if the report has a `profileId`.
   A report with an account alone is not repeated, because the same token can have confirmed a new profile
   by then.
-- A report that waits for a hook, for the partition to close or for a registry that could not be written is
-  only in memory. When the app ends before that, it is gone and the data stays. It goes when the
-  same account is refused again on this device, or with `purgeSignedOutPartitions`. Once the registry entry
-  is marked, the next start finishes the deletion.
+- A report that waits for the partition to close is in the registry entry. When the app ends before that,
+  the next start deletes the partition instead of opening it. A newer token that confirms the profile
+  takes the report back.
+- A report that waits for a hook or for a registry that could not be written is only in memory. When the
+  app ends before that, it is gone and the data stays. It goes when the same account is refused again on
+  this device, or with `purgeSignedOutPartitions`.
 
 `handleAccountErased` resolves with what it found, so a test in your app can prove that the ID is right:
 
 - `erased`: At least one partition is deleted.
-- `waits-for-close`: The partition of `profileId` is still selected and goes when it closes.
+- `waits-for-close`: The partition of `profileId` is still selected and goes when it closes, or at the next start.
 - `kept`: The account has a partition, but the report does not prove that it is erased, for example because a
   newer token confirmed it.
 - `not-found`: Nothing here matches. The report has another profile ID or no readable account, or no owner is
@@ -585,7 +769,7 @@ if (result.status === 'unsent-changes' && (await personAgrees(result.count))) {
   cannot be read, or the store does not answer within 5 seconds, `selectSubject` rejects and opens nothing.
 - Partitions named by a custom `resolveStore` are not in the registry. The product cleans them up.
 
-`RecordStore.list` orders immutable string IDs ascending using JavaScript string comparison. Page sizes are limited to `1..MAX_PAGE_SIZE`, and continuation cursors must be opaque to callers. Adapters should implement keyset cursors based on the last returned ID, not numeric offsets, so insertion before a cursor cannot shift later pages.
+`RecordStore.list` orders immutable string IDs ascending using JavaScript string comparison. Page sizes are limited to `1..MAX_PAGE_SIZE`, and continuation cursors must be opaque to callers. Adapters should implement keyset cursors based on the last returned ID, not numeric offsets, so insertion before a cursor cannot shift later pages. `encodeRecordCursor` and `decodeRecordCursor` do that and check the prefix.
 
 ## Proving an adapter
 
@@ -631,13 +815,13 @@ erase hook, and `remaining(storeName)` returns the names of the files or
 databases that still exist, for example from `readdirSync` or
 `indexedDB.databases()`. The
 included `InMemoryStore` exposes `keyValues`,
-`records`, and `schemaMetadata` namespaces and is itself tested by every suite.
+`records`, `schemaMetadata`, and `refusedRows` namespaces and is itself tested by every suite.
 The import-envelope suite uses caller-supplied fixtures and a fresh harness. It checks malformed
 files, a write-free preview, field filtering, rollback after a halfway failure, and cursor or sync
 state changes after commit.
 
 `describeStorageDifferentialContract(makeDatabase)` runs seeded command streams of key/value,
-record, schema and transaction calls against `InMemoryStore` and the adapter, and fails with the
+record, batch, schema and transaction calls against `InMemoryStore` and the adapter, and fails with the
 shortest stream on which they disagree. `checkStorageDifferential` from
 `@baukit/data-contracts/differential` is the same check without Vitest, for a device app.
 
@@ -661,3 +845,21 @@ session. Retry an ambiguous request with the persisted idempotency key.
 Before-server hook failures remain safe diagnostic warnings. Local failures
 still attempt sign-out and report both failures; a sign-out failure stays
 visible. Neither cleanup failure should trigger a new server deletion.
+
+### Testing what stays on the device
+
+`accountLeftovers` from `@baukit/data-contracts/testing` lists the entries that an erased account left behind. Run it in a test after the erasure and expect an empty list:
+
+```ts
+const leftovers = await accountLeftovers({
+  stores: { localStorage, sessionStorage },
+  account: [profileId, subject],
+  deviceKeys: ['my-app:appearance:v1', /^my-app:cache:/u],
+});
+expect(leftovers).toEqual([]);
+```
+
+A store is `localStorage`, `AsyncStorage`, a fake of either, or pairs of a key and a value. Pass a `Map` for a fake of Expo SecureStore, which cannot list its keys. For SQLite, pass the rows and the database names as pairs. Each finding has the `store`, the `key` and a `reason`:
+
+- `account_in_key` and `account_in_value`: the entry names the account, as plain text, URL-encoded, escaped in JSON or as hex. A device key with such a value is a finding too.
+- `unknown_key`: nobody listed the key in `deviceKeys`. A digest of the account shows up here, because the helper cannot recognise it. Delete the entry with the account, or add the key when it belongs to the device.

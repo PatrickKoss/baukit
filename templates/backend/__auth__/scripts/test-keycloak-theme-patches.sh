@@ -55,6 +55,7 @@ run_suite_for() {
   keycloak_binding=$(compose_for "$suite_project" "$suite_image" port keycloak 8080)
   printf '%s\n' "$keycloak_binding" > "$suite_binding_file"
   export KEYCLOAK_BASE_URL="http://$keycloak_binding"
+  export KEYCLOAK_VERSION="$suite_version"
   export KEYCLOAK_REALM="{{ context.app_name }}"
   export KEYCLOAK_CLIENT_ID="{{ context.app_name }}-web"
   export KEYCLOAK_LOGIN_THEME="{{ context.login_theme }}"
@@ -182,12 +183,12 @@ free_other_host_ports
 
 active_versions="26.7.5 26.8.4"
 
-spawn_pgrp env KEYCLOAK_IMAGE="$image_26_7_5" docker compose \
+spawn_pgrp env KEYCLOAK_IMAGE="$image_26_7_5" bash scripts/docker-retry.sh docker compose \
   -f compose.yaml -f "$theme_compose" -p "$project_26_7_5" \
   up -d --wait keycloak >"$work_dir/up-26-7-5.log" 2>&1 &
 pid_up_7=$!
 child_pids=$pid_up_7
-spawn_pgrp env KEYCLOAK_IMAGE="$image_26_8_4" docker compose \
+spawn_pgrp env KEYCLOAK_IMAGE="$image_26_8_4" bash scripts/docker-retry.sh docker compose \
   -f compose.yaml -f "$theme_compose" -p "$project_26_8_4" \
   up -d --wait keycloak >"$work_dir/up-26-8-4.log" 2>&1 &
 pid_up_8=$!

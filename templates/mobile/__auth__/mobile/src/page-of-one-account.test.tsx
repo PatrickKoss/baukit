@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useState,
   useSyncExternalStore,
@@ -154,6 +155,25 @@ function LayoutWithSetup(): ReactElement {
   );
 }
 
+function LayoutInShellOfOneAccount(): ReactElement {
+  const { subject } = mockAuth.useSession();
+  return (
+    <Stack
+      layout={({ children }) => <Fragment key={subject ?? 'signed-out'}>{children}</Fragment>}
+      screenLayout={pageOfOneAccount}
+    />
+  );
+}
+
+function LayoutBelowShellOfOneAccount(): ReactElement {
+  const { subject } = mockAuth.useSession();
+  return (
+    <Fragment key={subject ?? 'signed-out'}>
+      <Stack screenLayout={pageOfOneAccount} />
+    </Fragment>
+  );
+}
+
 function showing(text: string) {
   return (): ReactElement => <Text>{text}</Text>;
 }
@@ -166,7 +186,9 @@ const app = {
   '(tabs)/_layout': Slot,
   '(tabs)/index': showing('Start screen'),
   '(tabs)/profile': showing('Profile screen'),
-  'delete-profile': showing('Delete profile screen'),
+{% if context.backend %}  'settings/activity': () => null,
+  'settings/permissions': () => null,
+{% endif %}  'delete-profile': showing('Delete profile screen'),
   invitation: Invitation,
   'invite/[code]': Invitation,
   terms: showing('Terms'),
@@ -394,5 +416,37 @@ describe('a flow with the step in its path', () => {
     await publish(session);
     expect(screen.getByText(text)).toBeOnTheScreen();
     expect(screen.queryByLabelText('Answer')).toBeNull();
+  });
+});
+
+describe.each([
+  ['in the layout of the navigator', LayoutInShellOfOneAccount],
+  ['around the navigator', LayoutBelowShellOfOneAccount],
+])('a page with a code below a shell that starts anew for each account, %s', (_where, layout) => {
+  beforeEach(async () => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    mockSession = SIGNED_OUT;
+    await renderRouter({ ...app, _layout: layout }, { initialUrl: '/invite/first' });
+    await publish(ADA);
+    expect(screen.getByText('Invitation first')).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['the session ends', SIGNED_OUT, 'Sign-in screen'],
+    ['another account follows', BOB, 'Start screen'],
+  ])('closes when %s', async (_when, session, text) => {
+    await publish(session);
+    expect(screen.getByText(text)).toBeOnTheScreen();
+    expect(requests).toEqual(['first with token-of-ada']);
+  });
+
+  it('opens with a code of the next account', async () => {
+    await go('/terms');
+    await publish(BOB);
+    await step(() => {
+      router.dismissTo('/invite/second' as Href);
+    });
+    expect(screen.getByText('Invitation second')).toBeOnTheScreen();
+    expect(requests).toEqual(['first with token-of-ada', 'second with token-of-bob']);
   });
 });

@@ -8,6 +8,7 @@ use baukit_auth::browser_session::{
 };
 use baukit_auth::client_auth::ClientAuth;
 use baukit_config::{Environment, Validate, ValidationError, ValidationErrors};
+use baukit_erasure::PostgresErasureStore;
 use baukit_http::HttpOptions;
 use baukit_ratelimit::{
     InMemoryRateLimitStore, RateLimitOptions, RedisRateLimitStore, SharedRateLimitStore,
@@ -17,6 +18,9 @@ use baukit_runtime::{ShutdownToken, TaskSupervisor};
 use baukit_telemetry::tracing;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+
+use {{ context.app_crate }}_postgres::FeedSignIns;
+use {{ context.app_crate }}_postgres::PostgresUserRepository;
 
 use crate::BrowserSessionKeys;
 
@@ -142,6 +146,7 @@ pub struct BrowserSessionDependencies<'a> {
     pub issuer: &'a str,
     pub http: &'a HttpOptions,
     pub pool: PgPool,
+    pub erasures: PostgresErasureStore,
     pub keys: BrowserSessionKeys,
     pub rate_limit: &'a RateLimitOptions,
     pub rate_limit_store: Option<RedisRateLimitStore>,
@@ -183,7 +188,8 @@ pub async fn browser_session_router(
         dependencies.rate_limit,
         local,
     )?;
-    let audit = crate::audit_events(dependencies.pool.clone())?;
+    let users = PostgresUserRepository::new(dependencies.pool.clone(), dependencies.erasures);
+    let audit = FeedSignIns::new(crate::audit_events(dependencies.pool.clone())?, users);
     let trace =
         SessionTrace::from_env("api")?.with_subject_logins("api", dependencies.pool.clone())?;
     let state = BrowserSessionState::discover(

@@ -43,7 +43,8 @@ export async function writePolicy(outDir, env) {
     styles: 'runtime-injected',
     origins: policyOrigins(env),
     scriptHashes,
-  });
+{% if context.auth_clerk %}    blobWorkers: true,
+{% endif %}  });
   await writeFile(join(outDir, POLICY_FILE), `${policy}\n`);
   return policy;
 }

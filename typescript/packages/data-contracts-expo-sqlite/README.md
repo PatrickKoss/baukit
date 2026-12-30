@@ -12,10 +12,15 @@ interface CachedRecord {
   readonly value: string;
 }
 
-const database = await SQLite.openDatabaseAsync('product.db');
+const database = await SQLite.openDatabaseAsync('product.db', { useNewConnection: true });
 const records = new SqliteRecordStore<CachedRecord>(database, 'cached-records');
 await records.initialize();
 ```
+
+Pass `useNewConnection: true`. Without it Expo SQLite returns the connection that is already open for the same file
+and options. The two handles then share an open transaction and each `PRAGMA`, so `foreignKeys: false` on one
+`ExpoSqliteConnection` turns the checks off for the other. `closeAsync()` on one handle leaves the connection open
+until the other one closes too. `deleteDatabaseAsync` rejects as long as any connection to the file is open.
 
 For key/value data, schema metadata, and atomic compound writes, use the
 composite adapter:
@@ -38,6 +43,18 @@ transaction. `close()` closes the logical adapter; pass
 
 Namespaces share one fixed `baukit_records` table without colliding. Call `initialize()` before using a store. Records are serialized as JSON, pagination is bounded and keyset-based, and malformed persisted payloads produce a content-free error.
 
+## Refused rows
+
+`initialize()` also creates `baukit_refused_rows` for [refused
+rows](../data-contracts/README.md#refused-rows). With an `ExpoSqliteConnection`, create the table once with
+`SqliteRefusedRowStore.initialize()` and pass `sqliteRowTransaction(transaction, namespace)` to
+`applyPulledRows`. Each row runs in a savepoint. `sqliteRowRefusal` maps the constraints: `UNIQUE` to
+`conflict`, `FOREIGN KEY` to `missing_reference`, `CHECK` and `NOT NULL` to `invalid`. Every other error,
+such as `database or disk is full`, still fails the pull.
+
+SQLite checks a `DEFERRABLE INITIALLY DEFERRED` foreign key only at the commit, where it fails the whole
+page. Declare none between synced tables.
+
 ## Deleting a partition
 
 `expoSqlitePartitionStorage` returns the `countUnsentChanges` and `erase` hooks of
@@ -46,7 +63,7 @@ data of [signed-out accounts](../data-contracts/README.md#data-of-signed-out-acc
 
 ```ts
 const storage = expoSqlitePartitionStorage<CachedRecord>({
-  openDatabase: (name) => SQLite.openDatabaseAsync(name),
+  openDatabase: (name) => SQLite.openDatabaseAsync(name, { useNewConnection: true }),
   deleteDatabase: (name) => SQLite.deleteDatabaseAsync(name),
   namespace: 'product',
   countUnsentChanges: (store) => countOutbox(store),
@@ -177,9 +194,9 @@ await connection.transaction(async (transaction) => {
   its transaction and turn it back on afterwards.
 - With `{ foreignKeys: false }` the connection runs `PRAGMA foreign_keys = OFF`
   there instead, also on a handle where other code switched them on. Use it when
-  synced tables reference each other. A pull brings rows by revision, so a child
-  can come before its parent, and the enforcement rolls that page back on every
-  retry. `ON DELETE` actions no longer fire, so delete the children yourself, in
+  the app shows a child whose parent has not arrived. A pull brings rows by
+  revision, so a child can come first, and the enforcement keeps it among the
+  [refused rows](#refused-rows) until the parent is there. `ON DELETE` actions no longer fire, so delete the children yourself, in
   the transaction that deletes the parent.
 - The setting belongs to the handle, not to the connection. Use one value for
   all connections on one handle.

@@ -1,10 +1,11 @@
 #![cfg(test)]
-use std::{collections::BTreeSet, error::Error, num::NonZeroU32, sync::Arc};
+use std::{collections::BTreeSet, error::Error, num::NonZeroU32, sync::Arc, time::Duration};
 
 use baukit_auth::{
     ApiTokenError, ApiTokenPolicyRejection, ApiTokenService, ApiTokenStore, ApiTokenVerifier,
-    AuthState, IdentityVerifier, NewApiToken, PostgresApiTokenStore, Principal, VerificationError,
-    erase_owner_api_tokens, insert_api_token, purge_inactive_api_tokens,
+    AuthState, IdentityVerifier, MAX_LISTED_API_TOKENS, NewApiToken, PostgresApiTokenStore,
+    Principal, VerificationError, erase_owner_api_tokens, insert_api_token,
+    purge_inactive_api_tokens,
 };
 use baukit_test::PostgresTestContainer;
 use jiff::{SignedDuration, Timestamp};
@@ -16,6 +17,7 @@ type TestError = Box<dyn Error + Send + Sync>;
 const ACTIVE_LIMIT: NonZeroU32 = NonZeroU32::new(3).expect("three is not zero");
 const CONCURRENT_ISSUES: usize = 10;
 const CONCURRENT_TOUCHES: i64 = 32;
+const HELD_ROW_LIMIT: Duration = Duration::from_secs(20);
 const PURGE_BATCH: NonZeroU32 = NonZeroU32::new(1).expect("one is not zero");
 
 struct RejectingVerifier;
@@ -53,6 +55,11 @@ async fn fixture() -> Result<(PostgresTestContainer, PgPool), TestError> {
     Ok((fixture, pool))
 }
 
+fn request(name: impl Into<String>, now: Timestamp) -> NewApiToken {
+    let expires_at = now + SignedDuration::from_hours(24 * 90);
+    NewApiToken::new(name, ["records:read"], expires_at)
+}
+
 async fn owner(pool: &PgPool) -> Result<Uuid, TestError> {
     let owner_id = Uuid::now_v7();
     sqlx::query("INSERT INTO owners (id) VALUES ($1)")
@@ -86,10 +93,12 @@ async fn a_token_and_its_grants_commit_together_or_not_at_all() -> Result<(), Te
     let grants = BTreeSet::from(["records:read".to_owned(), "records:write".to_owned()]);
 
     let issued = tokens
-        .issue_at(
+        .issue(
             owner_id,
-            NewApiToken::new("Deploy").with_grants(grants.clone()),
-            instant(),
+            NewApiToken {
+                grants: grants.clone(),
+                ..request("Deploy", Timestamp::now())
+            },
         )
         .await?;
     assert_eq!(issued.token.grants, grants);
@@ -110,18 +119,17 @@ async fn a_token_and_its_grants_commit_together_or_not_at_all() -> Result<(), Te
     let rejected = tokens
         .issue_at(
             owner_id,
-            NewApiToken::new("Unknown grant").with_grants(["records:delete"]),
+            NewApiToken {
+                grants: BTreeSet::from(["records:delete".to_owned()]),
+                ..request("Unknown grant", instant())
+            },
             instant(),
         )
         .await;
     assert!(matches!(rejected, Err(ApiTokenError::Storage(_))));
 
     let orphan = tokens
-        .issue_at(
-            Uuid::now_v7(),
-            NewApiToken::new("No owner").with_grants(["records:read"]),
-            instant(),
-        )
+        .issue_at(Uuid::now_v7(), request("No owner", instant()), instant())
         .await;
     assert!(matches!(orphan, Err(ApiTokenError::Storage(_))));
     assert_eq!(token_count(&pool).await?, 1);
@@ -141,7 +149,10 @@ async fn the_active_token_limit_holds_under_concurrent_issue() -> Result<(), Tes
     let expired = tokens
         .issue_at(
             owner_id,
-            NewApiToken::new("Old").expiring_at(instant() + SignedDuration::from_mins(1)),
+            NewApiToken {
+                expires_at: instant() + SignedDuration::from_mins(1),
+                ..request("Old", instant())
+            },
             instant(),
         )
         .await?;
@@ -152,7 +163,7 @@ async fn the_active_token_limit_holds_under_concurrent_issue() -> Result<(), Tes
         let tokens = tokens.clone();
         tokio::spawn(async move {
             tokens
-                .issue_at(owner_id, NewApiToken::new(format!("Token {index}")), later)
+                .issue_at(owner_id, request(format!("Token {index}"), later), later)
                 .await
         })
     });
@@ -170,7 +181,7 @@ async fn the_active_token_limit_holds_under_concurrent_issue() -> Result<(), Tes
 
     let other_owner = owner(&pool).await?;
     tokens
-        .issue_at(other_owner, NewApiToken::new("Separate owner"), later)
+        .issue_at(other_owner, request("Separate owner", later), later)
         .await?;
     Ok(())
 }
@@ -184,7 +195,7 @@ async fn a_revoked_token_stops_authenticating_and_only_its_owner_can_revoke_it()
     let owner_id = owner(&pool).await?;
     let stranger = owner(&pool).await?;
     let issued = tokens
-        .issue_at(owner_id, NewApiToken::new("CLI"), instant())
+        .issue_at(owner_id, request("CLI", instant()), instant())
         .await?;
 
     let foreign = tokens.revoke_at(stranger, issued.token.id, instant()).await;
@@ -210,6 +221,33 @@ async fn a_revoked_token_stops_authenticating_and_only_its_owner_can_revoke_it()
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_list_is_bounded_and_begins_with_the_active_tokens() -> Result<(), TestError> {
+    let (_container, pool) = fixture().await?;
+    let tokens = service(&pool);
+    let owner_id = owner(&pool).await?;
+    let active = tokens
+        .issue(owner_id, request("Oldest", Timestamp::now()))
+        .await?;
+    sqlx::query(
+        "INSERT INTO api_tokens
+             (id, owner_id, name, token_hash, token_prefix, created_at, expires_at, revoked_at)
+         SELECT gen_random_uuid(), $1, 'old', sha256(slot::TEXT::BYTEA), 'bk_old',
+                now() + INTERVAL '1 minute', now() + INTERVAL '1 day', now()
+         FROM generate_series(1, $2) AS slot",
+    )
+    .bind(owner_id)
+    .bind(i64::try_from(MAX_LISTED_API_TOKENS)?)
+    .execute(&pool)
+    .await?;
+
+    let listed = tokens.list_for_owner(owner_id).await?;
+    assert_eq!(listed.len(), MAX_LISTED_API_TOKENS);
+    assert_eq!(listed[0], active.token);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
 async fn an_expired_token_is_reported_and_its_last_use_is_left_alone() -> Result<(), TestError> {
     let (_container, pool) = fixture().await?;
     let tokens = service(&pool);
@@ -218,7 +256,7 @@ async fn an_expired_token_is_reported_and_its_last_use_is_left_alone() -> Result
     let issued = tokens
         .issue_at(
             owner_id,
-            NewApiToken::new("Short").expiring_at(expires_at),
+            NewApiToken::new("Short", ["records:read"], expires_at),
             instant(),
         )
         .await?;
@@ -244,7 +282,7 @@ async fn erasing_an_owner_erases_only_their_tokens() -> Result<(), TestError> {
     let kept = owner(&pool).await?;
     for owner_id in [cascaded, erased, erased, kept] {
         tokens
-            .issue_at(owner_id, NewApiToken::new("Token"), instant())
+            .issue_at(owner_id, request("Token", instant()), instant())
             .await?;
     }
 
@@ -264,16 +302,21 @@ async fn erasing_an_owner_erases_only_their_tokens() -> Result<(), TestError> {
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
-async fn concurrent_last_used_updates_keep_the_latest_instant() -> Result<(), TestError> {
+async fn last_use_never_moves_back_and_never_waits_for_a_held_row() -> Result<(), TestError> {
     let (_container, pool) = fixture().await?;
     let store = Arc::new(PostgresApiTokenStore::new(pool.clone()));
     let tokens = ApiTokenService::new(Arc::<PostgresApiTokenStore>::clone(&store));
     let owner_id = owner(&pool).await?;
     let issued = tokens
-        .issue_at(owner_id, NewApiToken::new("Busy"), instant())
+        .issue_at(owner_id, request("Busy", instant()), instant())
         .await?;
     let token_id = issued.token.id;
+    let last_used = async || -> Result<Option<Timestamp>, TestError> {
+        Ok(tokens.list_for_owner(owner_id).await?[0].last_used_at)
+    };
 
+    let earlier = instant() + SignedDuration::from_secs(CONCURRENT_TOUCHES / 2);
+    store.touch_last_used(token_id, earlier).await?;
     let offsets = (0..CONCURRENT_TOUCHES).map(|offset| (offset * 7) % CONCURRENT_TOUCHES);
     let touches = offsets
         .map(|offset| {
@@ -288,17 +331,25 @@ async fn concurrent_last_used_updates_keep_the_latest_instant() -> Result<(), Te
     for touch in touches {
         touch.await??;
     }
-    let latest = instant() + SignedDuration::from_secs(CONCURRENT_TOUCHES - 1);
-    assert_eq!(
-        tokens.list_for_owner(owner_id).await?[0].last_used_at,
-        Some(latest)
-    );
+    assert!(last_used().await? >= Some(earlier));
 
+    let latest = instant() + SignedDuration::from_secs(CONCURRENT_TOUCHES);
+    store.touch_last_used(token_id, latest).await?;
+    assert_eq!(last_used().await?, Some(latest));
     store.touch_last_used(token_id, instant()).await?;
-    assert_eq!(
-        tokens.list_for_owner(owner_id).await?[0].last_used_at,
-        Some(latest)
-    );
+    assert_eq!(last_used().await?, Some(latest));
+
+    let mut held = pool.begin().await?;
+    sqlx::query("SELECT 1 FROM api_tokens WHERE id = $1 FOR SHARE")
+        .bind(token_id)
+        .execute(&mut *held)
+        .await?;
+    let later = latest + SignedDuration::from_secs(1);
+    tokio::time::timeout(HELD_ROW_LIMIT, store.touch_last_used(token_id, later)).await??;
+    assert_eq!(last_used().await?, Some(latest));
+    held.commit().await?;
+    store.touch_last_used(token_id, later).await?;
+    assert_eq!(last_used().await?, Some(later));
     Ok(())
 }
 
@@ -308,22 +359,24 @@ async fn purge_removes_only_tokens_inactive_before_the_cutoff() -> Result<(), Te
     let (_container, pool) = fixture().await?;
     let tokens = service(&pool);
     let owner_id = owner(&pool).await?;
-    let issue = |name: &'static str, expires_at: Option<Timestamp>| {
+    let issue = |name: &'static str, expires_at: Timestamp| {
         let tokens = tokens.clone();
         async move {
-            let mut request = NewApiToken::new(name);
-            request.expires_at = expires_at;
+            let request = NewApiToken::new(name, ["records:read"], expires_at);
             tokens.issue_at(owner_id, request, instant()).await
         }
     };
     let cutoff = instant() + SignedDuration::from_hours(24 * 30);
-    let active = issue("Active", None).await?;
-    let expired_long_ago =
-        issue("Expired", Some(instant() + SignedDuration::from_hours(24))).await?;
-    let expires_after_cutoff =
-        issue("Expiring", Some(cutoff + SignedDuration::from_hours(24))).await?;
-    let revoked_long_ago = issue("Revoked", None).await?;
-    let revoked_recently = issue("Recently revoked", None).await?;
+    let after_cutoff = cutoff + SignedDuration::from_hours(24);
+    let active = issue("Active", after_cutoff).await?;
+    sqlx::query("UPDATE api_tokens SET expires_at = NULL WHERE id = $1")
+        .bind(active.token.id)
+        .execute(&pool)
+        .await?;
+    let expired_long_ago = issue("Expired", instant() + SignedDuration::from_hours(24)).await?;
+    let expires_after_cutoff = issue("Expiring", after_cutoff).await?;
+    let revoked_long_ago = issue("Revoked", after_cutoff).await?;
+    let revoked_recently = issue("Recently revoked", after_cutoff).await?;
     tokens
         .revoke_at(owner_id, revoked_long_ago.token.id, instant())
         .await?;
@@ -365,25 +418,23 @@ async fn a_caller_owned_transaction_can_roll_back_a_prepared_token() -> Result<(
     let (_container, pool) = fixture().await?;
     let tokens = service(&pool);
     let owner_id = owner(&pool).await?;
-    let (prepared, generated) = tokens.prepare(
-        owner_id,
-        NewApiToken::new("Rollback").with_grants(["records:read"]),
-    )?;
+    let (prepared, generated) = tokens.prepare(owner_id, request("Rollback", Timestamp::now()))?;
     let store = PostgresApiTokenStore::new(pool.clone());
     let mut invalid_name = prepared.record().clone();
     invalid_name.name.clear();
     let mut invalid_grants = prepared.record().clone();
     invalid_grants.grants = BTreeSet::from(["invalid scope".to_owned()]);
     let mut invalid_expiry = prepared.record().clone();
-    invalid_expiry.expires_at = Some(invalid_expiry.created_at);
+    invalid_expiry.expires_at = invalid_expiry.created_at;
     for (invalid, expected) in [
         (invalid_name, ApiTokenError::InvalidName),
         (invalid_grants, ApiTokenError::InvalidGrants),
         (invalid_expiry, ApiTokenError::InvalidExpiry),
     ] {
+        let refused = store.create(invalid).await.expect_err("invalid token");
         assert_eq!(
-            store.create(invalid).await.expect_err("invalid token"),
-            baukit_auth::ApiTokenStoreError::internal(expected),
+            refused.source().map(ToString::to_string),
+            Some(expected.to_string())
         );
     }
     assert_eq!(token_count(&pool).await?, 0);
@@ -422,13 +473,8 @@ async fn a_caller_owned_transaction_commits_a_verifiable_token() -> Result<(), T
         .fetch_one(&mut *transaction)
         .await?;
     assert_eq!(count, 0);
-    let (prepared, generated) = tokens.prepare_at(
-        owner_id,
-        NewApiToken::new("  Commit  ")
-            .with_grants(["records:read"])
-            .expiring_at(instant() + SignedDuration::from_hours(1)),
-        instant(),
-    )?;
+    let (prepared, generated) =
+        tokens.prepare_at(owner_id, request("  Commit  ", instant()), instant())?;
     let record = prepared.record();
     let inserted = insert_api_token(&mut *transaction, &prepared).await?;
     transaction.commit().await?;
@@ -438,7 +484,7 @@ async fn a_caller_owned_transaction_commits_a_verifiable_token() -> Result<(), T
     assert_eq!(verified, inserted);
     assert_eq!(verified.name, "Commit");
     assert_eq!(verified.grants, BTreeSet::from(["records:read".to_owned()]));
-    assert_eq!(verified.expires_at, record.expires_at);
+    assert_eq!(verified.expires_at, Some(record.expires_at));
     assert_eq!(token_count(&pool).await?, 1);
     Ok(())
 }
@@ -458,7 +504,7 @@ async fn a_closed_postgres_pool_returns_503_without_an_oauth_challenge() -> Resu
     let tokens = service(&pool);
     let owner_id = owner(&pool).await?;
     let issued = tokens
-        .issue(owner_id, NewApiToken::new("Automation"))
+        .issue(owner_id, request("Automation", Timestamp::now()))
         .await?;
     let auth = AuthState::new(ApiTokenVerifier::new(tokens, Arc::new(RejectingVerifier)));
     let app = Router::new()
@@ -494,7 +540,7 @@ async fn a_purge_keeps_its_limit_under_a_nested_loop() -> Result<(), TestError> 
     let owner_id = owner(&pool).await?;
     for name in ["First", "Second", "Third"] {
         let token = tokens
-            .issue_at(owner_id, NewApiToken::new(name), instant())
+            .issue_at(owner_id, request(name, instant()), instant())
             .await?;
         tokens
             .revoke_at(owner_id, token.token.id, instant())

@@ -7,7 +7,8 @@ interface PageProps {
 
 const PATH_PARAMETER = /\[(?:\.{3})?([^\]]+)\]/g;
 
-function recordOf({ name, params }: PageProps['route']): string {
+/** The path parameters of a route. Two routes with the same name and this value show the same record. */
+export function recordOf({ name, params }: PageProps['route']): string {
   const values = new Map<string, unknown>(Object.entries(params ?? {}));
   return JSON.stringify(
     [...name.matchAll(PATH_PARAMETER)].map(([, parameter = '']) =>

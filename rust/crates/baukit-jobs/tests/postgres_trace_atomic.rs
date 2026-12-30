@@ -64,6 +64,9 @@ async fn a_login_without_create_writes_to_the_table_the_migrations_step_made()
     let app = PgPool::connect(fixture.app_connection_url().ok_or("no app role")?).await?;
     let dir = tempfile::tempdir()?;
     let job = || NewJob::new(KIND, json!({}), 3);
+    sqlx::query("DROP TABLE IF EXISTS baukit_trace_events")
+        .execute(&owner)
+        .await?;
 
     let refused = traced_store(&app, dir.path(), "early")?
         .enqueue(job())

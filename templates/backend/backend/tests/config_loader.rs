@@ -53,6 +53,7 @@ fn parses_json_array_environment_values() -> Result<(), Box<dyn Error>> {
             features
         );
 {% endif %}{% if context.auth_enabled %}        assert_eq!(config.product.auth.authorized_parties, origins);
+        assert_eq!(config.product.auth.first_party_clients, origins);
         if mode != "empty" {
             assert_eq!(
                 config.product.auth.browser_session.redirect_uris,
@@ -125,7 +126,11 @@ fn every_command_checks_the_configuration_of_a_deployment() -> Result<(), Box<dy
         command
             .current_dir(directory.path())
             .arg(CHECK_CONFIG_FLAG)
-            .env(format!("{ENV_PREFIX}_ENVIRONMENT"), "production");
+            .env(format!("{ENV_PREFIX}_ENVIRONMENT"), "production"){% if context.auth_enabled %}
+            .env(
+                format!("{ENV_PREFIX}__AUTH__MANAGE_URL"),
+                "https://app.example/settings/permissions",
+            ){% endif %};
         for (name, value) in variables {
             command.env(format!("{ENV_PREFIX}__{name}"), value);
         }
@@ -150,7 +155,38 @@ fn every_command_checks_the_configuration_of_a_deployment() -> Result<(), Box<dy
     Ok(())
 }
 
-{% if context.mcp %}/// The key held one client before it became a list. Ignored, it would open the endpoint to every
+{% if context.auth_enabled %}#[test]
+fn a_deployed_api_needs_the_address_of_the_permissions_page() -> Result<(), Box<dyn Error>> {
+    let directory = tempfile::tempdir()?;
+    for (address, problem) in [
+        (None, "is required outside the local environment"),
+        (Some("app://settings/permissions"), "auth.manage_url"),
+    ] {
+        let mut command = configured_command(env!("CARGO_BIN_EXE_api"), "populated");
+        command
+            .current_dir(directory.path())
+            .arg(CHECK_CONFIG_FLAG)
+            .env(format!("{ENV_PREFIX}_ENVIRONMENT"), "production")
+            .env(
+                format!("{ENV_PREFIX}__DATABASE__URL"),
+                "postgres://postgres.example/app",
+            )
+            .env(
+                format!("{ENV_PREFIX}__RATE_LIMIT__REDIS_URL"),
+                "redis://redis.example",
+            );
+        if let Some(address) = address {
+            command.env(format!("{ENV_PREFIX}__AUTH__MANAGE_URL"), address);
+        }
+        let output = command.run_bounded()?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{address:?}");
+        assert!(stderr.contains(problem), "{stderr}");
+    }
+    Ok(())
+}
+
+{% endif %}{% if context.mcp %}/// The key held one client before it became a list. Ignored, it would open the endpoint to every
 /// client that carries `mcp.required_scopes`.
 #[test]
 fn the_former_oauth_client_id_stops_every_command() -> Result<(), Box<dyn Error>> {
@@ -301,7 +337,8 @@ pub fn configured_command(executable: impl AsRef<OsStr>, mode: &str) -> Command 
             "https://identity.example.com",
         )
         .env(format!("{ENV_PREFIX}__AUTH__CLIENT_ID"), "config-test")
-        .env(format!("{ENV_PREFIX}__AUTH__AUTHORIZED_PARTIES"), origins);
+        .env(format!("{ENV_PREFIX}__AUTH__AUTHORIZED_PARTIES"), origins)
+        .env(format!("{ENV_PREFIX}__AUTH__FIRST_PARTY_CLIENTS"), origins);
     if mode != "empty" {
         command.env(
             format!("{ENV_PREFIX}__AUTH__BROWSER_SESSION__REDIRECT_URIS"),

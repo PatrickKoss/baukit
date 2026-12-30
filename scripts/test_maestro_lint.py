@@ -1,7 +1,9 @@
 import os
+import re
 import shutil
 import tempfile
 import unittest
+from itertools import product
 from pathlib import Path
 
 import test_android_qa as qa
@@ -36,10 +38,25 @@ BROKEN = {
         "- waitForAnimationToEnd\n",
         "- waitForAnimationToEnd:\n    timeout: 500\n",
     ),
+    "launchApp with clearState stops the app a second time; add `stopApp: false`": (
+        "- launchApp:\n    clearState: true\n- tapOn: Open\n",
+        "- launchApp: {appId: test, clearState: true}\n",
+        "- launchApp:\n    stopApp: true\n    clearState: true  # stopApp: false\n",
+        "- runFlow:\n    commands:\n      - launchApp:\n          clearState: true\n",
+        "- launchApp:\n    clearState: true\n- launchApp:\n    stopApp: false\n",
+    ),
     "Invalid Command: lunchApp": ("- lunchApp\n",),
     "runFlow file": ("- runFlow: missing.yaml\n",),
 }
 ALLOWED = """- launchApp
+- launchApp:
+    stopApp: false
+    clearState: true
+    arguments:
+      stopApp: true
+- launchApp: {clearState: true, stopApp: false}
+- launchApp:
+    clearState: false
 - tapOn: Message, optional
 - tapOn: "Pick a point: any {index: 1}"
 - tapOn:
@@ -118,19 +135,36 @@ class MaestroLintTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("has no flows", result.stderr)
 
+    def test_a_template_flow_that_clears_the_app_does_not_stop_it_a_second_time(self):
+        launches = [
+            (flow.name, launch)
+            for flow in qa.TEMPLATES.parents[1].glob("**/.maestro/**/*.yaml")
+            for launch in re.findall(r"^- launchApp:\n(?: {4}.*\n)+", flow.read_text(), re.M)
+            if "clearState: true" in launch
+        ]
+        self.assertTrue(launches)
+        for name, launch in launches:
+            with self.subTest(flow=name):
+                self.assertIn("    stopApp: false\n", launch)
+
+    def test_the_error_check_after_a_link_finds_the_words_inside_a_longer_text(self):
+        flow = (qa.TEMPLATES / ".maestro/shared/open-screen.yaml").read_text()
+        [pattern] = re.findall(r"^- assertNotVisible: (.*)$", flow, re.M)
+        # https://github.com/mobile-dev-inc/Maestro/blob/cli-2.14.0/maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt#L1916
+        as_maestro = re.compile(pattern, re.I | re.S | re.M)
+        for text in ("Something went wrong", "Sorry.\nSomething went wrong. Try again."):
+            with self.subTest(text=text):
+                self.assertTrue(as_maestro.fullmatch(text))
+
     def test_the_template_flows_pass(self):
         templates = qa.TEMPLATES / ".maestro"
-        for auth_enabled in (True, False):
-            with self.subTest(auth_enabled=auth_enabled):
+        for backend, auth_enabled in product((True, False), repeat=2):
+            with self.subTest(backend=backend, auth_enabled=auth_enabled):
                 for template in templates.rglob("*.yaml"):
-                    source = template.read_text()
-                    if auth_enabled:
-                        source = source.replace("{% if context.auth_enabled %}", "").replace(
-                            "{% endif %}", ""
-                        )
+                    flow = qa.render(template.read_text(), backend, auth_enabled=auth_enabled)
                     target = self.mobile / ".maestro" / template.relative_to(templates)
                     target.parent.mkdir(exist_ok=True)
-                    target.write_text(qa.render(source, False))
+                    target.write_text(flow)
                 result = self.lint()
                 self.assertEqual((result.returncode, result.stderr), (0, ""))
 

@@ -1,9 +1,18 @@
 {% if context.platform %}mod platform;
 pub use platform::*;
 
+{% endif %}{% if context.auth_enabled %}mod activity;
+mod credentials;
+mod erasure;
+mod feed_scopes;
 {% endif %}mod fenced;
 
-{% if context.worker %}use baukit_jobs::{JobTrace, NewJob, PostgresJobStore};
+{% if context.auth_enabled %}pub use activity::ItemLabels;
+pub use erasure::PostgresProfileErasure;
+pub use feed_scopes::{FeedClientGrants, FeedSignIns};
+
+use baukit_auth::access::Caller;
+{% endif %}{% if context.worker %}use baukit_jobs::{JobTrace, NewJob, PostgresJobStore};
 
 {% endif %}use baukit_sync::{
     horizon::PullCursorError,
@@ -14,17 +23,19 @@ pub use platform::*;
 use sqlx::{PgPool, Postgres, Transaction, pool::PoolConnection};
 use uuid::Uuid;
 
-{% if context.worker %}use {{ context.app_crate }}_domain::ITEM_CREATED_JOB_TYPE;
-{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_domain::InternalUser;
+{% if context.auth_enabled %}use {{ context.app_crate }}_domain::InternalUser;
 {% endif %}use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_domain::ItemChange;
-{% if context.worker %}use {{ context.app_crate }}_domain::ItemCreatedJob;
-{% endif %}use {{ context.app_crate }}_domain::ItemPull;
+use {{ context.app_crate }}_domain::ItemPull;
 use {{ context.app_crate }}_domain::ItemPullPage;
 use {{ context.app_crate }}_domain::SyncCursor;
-use {{ context.app_crate }}_ports::ItemRepository;
+{% if context.worker %}use {{ context.app_crate }}_ports::ITEM_CREATED_JOB_TYPE;
+use {{ context.app_crate }}_ports::ItemCreatedJob;
+{% endif %}use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
 {% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
+use {{ context.app_crate }}_ports::activity::ItemActivity;
+use {{ context.app_crate }}_ports::permissions::{ITEMS_DELETE, ITEMS_WRITE};
 {% endif %}
 #[derive(Clone)]
 pub struct PostgresItemRepository {
@@ -228,7 +239,7 @@ impl ItemRepository for PostgresItemRepository {
     }
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
-    async fn create(&self, item: Item) -> Result<Item, RepositoryError> {
+    async fn create({% if context.auth_enabled %}&self, caller: &Caller, item: Item{% else %}&self, item: Item{% endif %}) -> Result<Item, RepositoryError> {
         let owner = sync_owner_id(&item.owner_id);
         let mut transaction = fenced::begin_write(&self.pool).await?;
         let revision = allocate_revision(&mut transaction, owner).await?;
@@ -246,7 +257,8 @@ impl ItemRepository for PostgresItemRepository {
         .map_err(create_error)?;
 {% if context.worker %}        let payload = serde_json::to_value(ItemCreatedJob {
             item_id: created.id,
-        })
+{% if context.auth_enabled %}            requested_by: credentials::requester(&mut transaction, caller, &item.owner_id).await?,
+{% endif %}        })
         .map_err(RepositoryError::unavailable)?;
         PostgresJobStore::new(self.pool.clone())
             .with_trace(&self.job_trace)
@@ -257,6 +269,15 @@ impl ItemRepository for PostgresItemRepository {
             )
             .await
             .map_err(RepositoryError::unavailable)?;
+{% endif %}{% if context.auth_enabled %}        credentials::recheck(&mut transaction, caller, &item.owner_id, &[ITEMS_WRITE]).await?;
+        self.record_activity(
+            &mut transaction,
+            caller,
+            &item.owner_id,
+            ItemActivity::Created,
+            created.id,
+        )
+        .await?;
 {% endif %}        let row = TracedRow {
             table: ITEMS_TABLE,
             id: created.id,
@@ -267,7 +288,7 @@ impl ItemRepository for PostgresItemRepository {
     }
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
-    async fn update(&self, item: Item) -> Result<Option<Item>, RepositoryError> {
+    async fn update(&self, {% if context.auth_enabled %}caller: &Caller, {% endif %}item: Item) -> Result<Option<Item>, RepositoryError> {
         let owner = sync_owner_id(&item.owner_id);
         let mut transaction = fenced::begin_write(&self.pool).await?;
         let revision = allocate_revision(&mut transaction, owner).await?;
@@ -287,7 +308,16 @@ impl ItemRepository for PostgresItemRepository {
         let Some(updated) = updated else {
             return Ok(None);
         };
-        let row = TracedRow {
+{% if context.auth_enabled %}        credentials::recheck(&mut transaction, caller, &item.owner_id, &[ITEMS_WRITE]).await?;
+        self.record_activity(
+            &mut transaction,
+            caller,
+            &item.owner_id,
+            ItemActivity::Updated,
+            updated.0,
+        )
+        .await?;
+{% endif %}        let row = TracedRow {
             table: ITEMS_TABLE,
             id: updated.0,
             live: true,
@@ -297,7 +327,12 @@ impl ItemRepository for PostgresItemRepository {
     }
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
-    async fn delete(&self, owner_id: &str, id: Uuid) -> Result<bool, RepositoryError> {
+    async fn delete({% if context.auth_enabled %}
+        &self,
+        caller: &Caller,
+        owner_id: &str,
+        id: Uuid,
+    {% else %}&self, owner_id: &str, id: Uuid{% endif %}) -> Result<bool, RepositoryError> {
         let owner = sync_owner_id(owner_id);
         let mut transaction = fenced::begin_write(&self.pool).await?;
         let revision = allocate_revision(&mut transaction, owner).await?;
@@ -311,7 +346,16 @@ impl ItemRepository for PostgresItemRepository {
         if tombstoned.rows_affected() != 1 {
             return Ok(false);
         }
-        let row = TracedRow {
+{% if context.auth_enabled %}        credentials::recheck(&mut transaction, caller, owner_id, &[ITEMS_DELETE]).await?;
+        self.record_activity(
+            &mut transaction,
+            caller,
+            owner_id,
+            ItemActivity::Deleted,
+            id,
+        )
+        .await?;
+{% endif %}        let row = TracedRow {
             table: ITEMS_TABLE,
             id,
             live: false,
@@ -418,119 +462,13 @@ impl UserRepository for PostgresUserRepository {
                     RepositoryError::unavailable(error)
                 }
             })?;
-        let (id, subject) = sqlx::query_as::<_, (Uuid, String)>(
-            "INSERT INTO user_identities (user_id, subject) VALUES ($1, $2) \
-             ON CONFLICT (subject) DO UPDATE SET subject = EXCLUDED.subject \
-             RETURNING user_id, subject",
-        )
-        .bind(Uuid::now_v7())
-        .bind(subject)
-        .fetch_one(&mut *transaction)
-        .await
-        .map_err(RepositoryError::unavailable)?;
+        let id = credentials::ensure_user_id(&mut transaction, &subject)
+            .await
+            .map_err(RepositoryError::unavailable)?;
         transaction
             .commit()
             .await
             .map_err(RepositoryError::unavailable)?;
         Ok(InternalUser { id, subject })
     }
-}{% endif %}{% if context.auth_enabled %}
-
-#[derive(Clone, Debug, Default)]
-pub struct PostgresProfileErasure {
-    sync_trace: SyncTrace,
-{% if context.platform %}    identity_domain: Option<String>,
-{% endif %}}
-
-impl PostgresProfileErasure {
-    #[must_use]
-    pub fn with_sync_trace(mut self, sync_trace: SyncTrace) -> Self {
-        self.sync_trace = sync_trace;
-        self
-    }
-{% if context.platform %}
-    /// Erases and fences the hub's subject `<identity_domain>|<subject>` together with the account.
-    #[must_use]
-    pub fn with_identity_domain(mut self, identity_domain: Option<String>) -> Self {
-        self.identity_domain = identity_domain;
-        self
-    }
-
-    fn suite_subject(&self, subject: &str) -> Option<String> {
-        self.identity_domain
-            .as_ref()
-            .map(|domain| format!("{domain}|{subject}"))
-    }
-{% endif %}}
-
-impl baukit_erasure::ProductErasure for PostgresProfileErasure {
-    #[tracing::instrument(skip_all, err(level = "warn"))]
-    async fn erase(
-        &self,
-        work: &mut baukit_erasure::PgUnitOfWork,
-        subject: &str,
-    ) -> Result<(), sqlx::Error> {
-        let connection = work.connection();
-{% if context.platform %}        let suite_subject = self.suite_subject(subject);
-        for entitled in std::iter::once(subject).chain(suite_subject.as_deref()) {
-            baukit_suite::platform::PostgresEntitlementCache::forget_in_transaction(
-                entitled, connection,
-            )
-            .await
-            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
-        }
-{% endif %}        let owner = sync_owner_id(subject);
-        sqlx::query("SELECT 1 FROM sync_revisions WHERE owner_id = $1 FOR UPDATE")
-            .bind(owner)
-            .execute(&mut *connection)
-            .await?;
-        sqlx::query("DELETE FROM items WHERE owner_id = $1")
-            .bind(owner)
-            .execute(&mut *connection)
-            .await?;
-        if let Some(revision) = retire_sync_cursors(&mut *connection, owner).await? {
-            self.sync_trace.erased(owner, revision).await;
-        }
-        baukit_auth::browser_session::erase_subject_browser_sessions(&mut *connection, subject)
-            .await?;
-        baukit_data_subject::consent::erase_consents(&mut *connection, subject).await?;
-        sqlx::query("DELETE FROM user_identities WHERE subject = $1")
-            .bind(subject)
-            .execute(connection)
-            .await?;
-        Ok(())
-    }
-{% if context.platform %}
-    #[tracing::instrument(skip_all, err(level = "warn"))]
-    async fn further_subjects(
-        &self,
-        _work: &mut baukit_erasure::PgUnitOfWork,
-        subject: &str,
-    ) -> Result<Vec<String>, sqlx::Error> {
-        Ok(self.suite_subject(subject).into_iter().collect())
-    }
-{% endif %}}
-
-/// Keeps the erased owner's counter and raises its purge horizon past every revision it handed
-/// out, so a device still holding a cursor from before the erasure gets `resync_required`
-/// instead of pulling nothing after the account comes back. Returns that revision, `None` for an
-/// owner that never wrote.
-async fn retire_sync_cursors(
-    connection: &mut sqlx::PgConnection,
-    owner: Uuid,
-) -> Result<Option<i64>, sqlx::Error> {
-    sqlx::query_scalar(
-        "WITH retired AS ( \
-             UPDATE sync_revisions SET last_revision = last_revision + 1 \
-             WHERE owner_id = $1 RETURNING owner_id, last_revision \
-         ) \
-         INSERT INTO sync_purge_horizons (owner_id, horizon_revision) \
-         SELECT owner_id, last_revision FROM retired \
-         ON CONFLICT (owner_id) DO UPDATE \
-         SET horizon_revision = EXCLUDED.horizon_revision, updated_at = now() \
-         RETURNING horizon_revision",
-    )
-    .bind(owner)
-    .fetch_optional(connection)
-    .await
 }{% endif %}

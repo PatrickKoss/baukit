@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
+### Added
+
+- `ClientGrantPolicy` wraps the authentication policy of `/mcp` and applies the stored grant of an OAuth client. A tool without the needed permission answers `grant_required` with the address of the settings page. `Principal::caller` returns the caller for `Caller::recheck`.
+
+### Changed
+
+- **Breaking:** `PolicyDenial` has the variant `GrantRequired`. A `match` without a wildcard arm needs this new arm.
+- **Breaking:** `permissions` replaces `required_scopes` on `ScopedTool`, `ScopedResource`, `ScopedResourceTemplate` and `ScopedPrompt`. Each is a `Permission` of the form `<resource>:<action>`, and its name is the OAuth scope.
+- **Breaking:** the actions of the permissions decide the hints of a tool. Only `read` is read-only, `delete` is destructive, `send` and `fetch` are open world. A `write` tool is no longer destructive unless its `annotations` say so. The router refuses `readOnlyHint` true on a tool that does more than read.
+- **Breaking:** the first `401` challenge and `scopes_supported` name the permissions marked with `Permission::on_by_default`, plus `McpConfig::required_scopes`. A server with neither names no scope.
+- A failed rate limit store writes the ERROR line `the rate limit store of MCP failed` with the cause and the SQLSTATE. Before, the client got `rate_limit_unavailable` and no log line said why.
+- `ClientGrantPolicy` writes one ERROR line when a grant cannot be read, `MCP answered as unavailable` with the cause and without values of a row.
+
+### Removed
+
+- **Breaking:** `ScopedTool::read_only` and `McpServices::with_initial_scopes`.
+
+### Fixed
+
+- The future of a tool, a resource or a prompt lives on the heap. A tool that keeps much data across an `await` no longer overflows the stack of a Tokio worker, which ended the process of a debug build.
+- The `503 rate_limit_unavailable` of `/mcp` has `Retry-After: 1`, like the other rate limits. The header was missing.
+- The `Retry-After` of a `429` from `/mcp` is rounded up to whole seconds. It was rounded down, so a client that waited exactly that long could be refused again.
+
 ## [0.52.0] - 2026-12-25
 
 ### Added

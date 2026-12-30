@@ -1,28 +1,38 @@
-import type { ReactElement } from 'react';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import type { ReactElement, RefObject } from 'react';
+import { Pressable, StyleSheet, Text, type View } from 'react-native';
 
 import { useTheme, type AppTheme } from './theme';
 
+const TOUCH_TARGET = 44;
+
 export interface ActionButtonProps {
+  readonly buttonRef?: RefObject<View | null>;
   readonly disabled?: boolean;
   readonly label: string;
   readonly onPress: () => void;
   readonly secondary?: boolean;
+  /** For a screen reader, when `label` alone does not tell what the button acts on. */
+  readonly spoken?: { readonly label: string; readonly hint: string };
 }
 
 export function ActionButton({
+  buttonRef,
   disabled = false,
   label,
   onPress,
   secondary = false,
+  spoken,
 }: ActionButtonProps): ReactElement {
   const { theme } = useTheme();
   const styles = createStyles(theme);
   return (
     <Pressable
+      accessibilityHint={spoken?.hint}
+      accessibilityLabel={spoken?.label}
       accessibilityRole="button"
       disabled={disabled}
       onPress={onPress}
+      ref={buttonRef}
       style={[
         styles.button,
         secondary ? styles.buttonSecondary : undefined,
@@ -39,6 +49,8 @@ export function ActionButton({
 function createStyles(theme: AppTheme) {
   return StyleSheet.create({
     button: {
+      justifyContent: 'center',
+      minHeight: TOUCH_TARGET,
       paddingHorizontal: theme.space.medium,
       paddingVertical: theme.space.small,
       backgroundColor: theme.color.accent,

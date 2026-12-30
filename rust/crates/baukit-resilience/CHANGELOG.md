@@ -4,6 +4,12 @@ All notable changes to `baukit-resilience` are documented here.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-29
+
+### Changed
+
+- `ErrorChain` shows a database error as its SQLSTATE, table and constraint, without values of a row, when the feature `sqlx-postgres` of `baukit-core` is on. It prints a repeated text of a source once.
+
 ## [0.52.0] - 2026-12-25
 
 ## [0.51.4] - 2026-12-23

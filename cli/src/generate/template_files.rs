@@ -34,6 +34,7 @@ const TEMPLATE_OWNED: &[&str] = &[
     // Docs that describe the owned tooling.
     "docs/quality-gate.md",
     "docs/gate-remote-hosts.md",
+    "docs/gate-shared-host.md",
     "docs/observability-lint.md",
     "docs/openapi-drift.md",
     // Baukit's make targets; the product Makefile includes them.
