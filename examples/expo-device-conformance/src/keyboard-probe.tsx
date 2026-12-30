@@ -22,8 +22,8 @@ import {
 import type { ProbeSettings } from './keyboard-probe-link';
 
 const BOTTOM_INSET = 48;
-const ABOVE_FIELDS = 700;
 const BLOCK = 96;
+const STATUS_BAR = 64;
 
 LogBox.ignoreAllLogs();
 
@@ -159,12 +159,28 @@ function MessageForm({ wrapped }: { readonly wrapped: boolean }): ReactElement {
   );
 }
 
-/** A growing field with its button, and a button outside the scroll view that adds content above both. */
-function GroupPage({ wrapped }: { readonly wrapped: boolean }): ReactElement {
-  const [blocks, setBlocks] = useState(0);
-  const Scroll = wrapped ? KeyboardAwareScrollView : ScrollView;
+const ROWS_ABOVE = Array.from({ length: 16 }, (_, index) => `row-${String(index + 1)}`);
+
+/** A row whose place on the screen tells how far the page is scrolled. */
+function Row({ id }: { readonly id: string }): ReactElement {
   return (
-    <View style={styles.fill}>
+    <View style={styles.control} testID={id}>
+      <Text>{id}</Text>
+    </View>
+  );
+}
+
+/** A button outside the scroll view, which adds content above the rows of `children`. */
+function GrowingPage({
+  children,
+  wrapped,
+}: {
+  readonly children: (added: ReactElement) => ReactNode;
+  readonly wrapped: boolean;
+}): ReactElement {
+  const [blocks, setBlocks] = useState(0);
+  return (
+    <View style={styles.growingPage}>
       <Pressable
         accessibilityRole="button"
         onPress={() => {
@@ -175,17 +191,27 @@ function GroupPage({ wrapped }: { readonly wrapped: boolean }): ReactElement {
       >
         <Text>{`Blocks above ${String(blocks)}`}</Text>
       </Pressable>
-      <Frame wrapped={wrapped}>
-        <Scroll {...keyboardAwareScrollProps} testID="scroll">
-          <View style={{ height: ABOVE_FIELDS + blocks * BLOCK }} />
-          <MessageForm wrapped={wrapped} />
-        </Scroll>
-      </Frame>
+      <Frame wrapped={wrapped}>{children(<View style={{ height: blocks * BLOCK }} />)}</Frame>
     </View>
   );
 }
 
-const LIST_ROWS = Array.from({ length: 12 }, (_, index) => `Row ${String(index + 1)}`);
+function GroupPage({ wrapped }: { readonly wrapped: boolean }): ReactElement {
+  const Scroll = wrapped ? KeyboardAwareScrollView : ScrollView;
+  return (
+    <GrowingPage wrapped={wrapped}>
+      {(added) => (
+        <Scroll {...keyboardAwareScrollProps} testID="scroll">
+          {added}
+          {ROWS_ABOVE.map((id) => (
+            <Row id={id} key={id} />
+          ))}
+          <MessageForm wrapped={wrapped} />
+        </Scroll>
+      )}
+    </GrowingPage>
+  );
+}
 
 function renderScrollView(props: ScrollViewProps): ReactElement<ScrollViewProps> {
   return <KeyboardAwareScrollView {...props} />;
@@ -193,19 +219,20 @@ function renderScrollView(props: ScrollViewProps): ReactElement<ScrollViewProps>
 
 function GroupList({ wrapped }: { readonly wrapped: boolean }): ReactElement {
   return (
-    <FlatList
-      {...keyboardAwareScrollProps}
-      {...(wrapped ? { renderScrollComponent: renderScrollView } : {})}
-      data={LIST_ROWS}
-      keyExtractor={(row) => row}
-      ListFooterComponent={<MessageForm wrapped={wrapped} />}
-      renderItem={({ item }) => (
-        <View style={styles.control}>
-          <Text>{item}</Text>
-        </View>
+    <GrowingPage wrapped={wrapped}>
+      {(added) => (
+        <FlatList
+          {...keyboardAwareScrollProps}
+          {...(wrapped ? { renderScrollComponent: renderScrollView } : {})}
+          data={ROWS_ABOVE}
+          keyExtractor={(id) => id}
+          ListFooterComponent={<MessageForm wrapped={wrapped} />}
+          ListHeaderComponent={added}
+          renderItem={({ item }) => <Row id={item} />}
+          testID="scroll"
+        />
       )}
-      testID="scroll"
-    />
+    </GrowingPage>
   );
 }
 
@@ -250,9 +277,7 @@ export function KeyboardProbe({ layout, wrapped }: ProbeSettings): ReactElement 
     case 'list':
       return (
         <TabPage>
-          <Frame wrapped={wrapped}>
-            <GroupList wrapped={wrapped} />
-          </Frame>
+          <GroupList wrapped={wrapped} />
         </TabPage>
       );
     case 'modal':
@@ -276,10 +301,11 @@ export function KeyboardProbe({ layout, wrapped }: ProbeSettings): ReactElement 
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  growingPage: { flex: 1, paddingTop: STATUS_BAR },
   control: { borderWidth: 1, height: 48, justifyContent: 'center' },
   bottomForm: { flexGrow: 1, justifyContent: 'flex-end', minHeight: 1000 },
   growing: { borderWidth: 1, minHeight: 48 },
-  aboveFields: { height: ABOVE_FIELDS },
+  aboveFields: { height: 700 },
   betweenFields: { height: 320 },
   belowFields: { height: 900 },
   backdrop: { flexGrow: 1, justifyContent: 'center', padding: 24 },
