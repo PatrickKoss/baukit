@@ -11,7 +11,9 @@ const STATE_ENTROPY_BYTES = 32;
 
 export interface ProviderSignOutConfig {
   readonly clientId: string;
-  readonly postLogoutRedirectUri: string;
+  readonly redirectUri: string;
+  /** Defaults to `redirectUri`. */
+  readonly postLogoutRedirectUri?: string;
 }
 
 /** The sign-out page of the provider, and the sign-in that starts when the page comes back from it. */
@@ -85,8 +87,9 @@ export class ProviderSignOut {
     const { endSessionEndpoint } = await this.oidc.discover();
     if (endSessionEndpoint === undefined) return undefined;
     const url = new URL(endSessionEndpoint);
-    url.searchParams.set('client_id', this.config.clientId);
-    url.searchParams.set('post_logout_redirect_uri', this.config.postLogoutRedirectUri);
+    const { clientId, redirectUri, postLogoutRedirectUri = redirectUri } = this.config;
+    url.searchParams.set('client_id', clientId);
+    url.searchParams.set('post_logout_redirect_uri', postLogoutRedirectUri);
     return url.toString();
   }
 }

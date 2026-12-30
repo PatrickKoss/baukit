@@ -6,6 +6,7 @@ import {
   readEndSessionUrl,
   type IssuedSession,
 } from './browser-session-support.js';
+import { notJson } from '@baukit/api-runtime/failure-reports';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { readReturnRoute } from './return-page.js';
 
@@ -23,9 +24,8 @@ async function readJson(response: Response): Promise<unknown> {
 
 export async function readIssuedSession(response: Response): Promise<IssuedSession> {
   const value = await readJson(response);
-  if (!isIssuedSession(value)) {
-    throw new OidcError('invalid_token_response');
-  }
+  if (value === undefined) throw new OidcError('invalid_token_response', { cause: notJson() });
+  if (!isIssuedSession(value)) throw new OidcError('invalid_token_response');
   return value;
 }
 
@@ -50,10 +50,17 @@ export async function readExchangedSession(response: Response): Promise<Exchange
   return returnRoute === undefined ? session : { ...session, returnRoute };
 }
 
-/** The sign-out page of the provider that a logout answer names. */
+/** The sign-out page of the provider that a logout answer names. A wrong answer does not stop the sign-out. */
 export async function readLogoutAnswer(
   response: Response | undefined,
+  report: (failure: unknown) => void,
 ): Promise<string | undefined> {
-  if (response === undefined || response.status === HTTP_NO_CONTENT) return undefined;
-  return readEndSessionUrl(await readJson(response));
+  if (response?.ok !== true || response.status === HTTP_NO_CONTENT) return undefined;
+  const value = await readJson(response);
+  const url = readEndSessionUrl(value);
+  if (url === undefined) {
+    const cause = value === undefined ? { cause: notJson() } : {};
+    report(new OidcError('invalid_logout_response', cause));
+  }
+  return url;
 }

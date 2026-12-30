@@ -27,6 +27,7 @@ export interface BrowserProviderClient {
   account?(): { readonly subject: string } | undefined;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: BrowserSessionEvent) => void): () => void;
+  subscribeFailure?(listener: (failure: Error) => void): () => void;
   /** Left out by the vendor SDKs, which send no erasure to other tabs. */
   onOtherProfileErased?(listener: (erased: ErasedProfile) => void): () => void;
   /** The vendor SDKs take only `onSignedOut`, WorkOS also `thenLogin` without its `entry`. */
@@ -143,19 +144,36 @@ function sessionRestorer(
   return { initialize, restore: () => restore() };
 }
 
+/** Builds the client on first use. A listener for failures may come before that. */
+function providerOnFirstUse(create: () => BrowserProviderClient) {
+  let instance: BrowserProviderClient | undefined;
+  const failureListeners = new Set<(failure: Error) => void>();
+  const open = (): BrowserProviderClient => {
+    const opened = create();
+    opened.onOtherProfileErased?.(otherErasures.report);
+    opened.subscribeFailure?.((failure) => {
+      for (const listener of failureListeners) listener(failure);
+    });
+    return opened;
+  };
+  return {
+    provider: (): BrowserProviderClient => (instance ??= open()),
+    subscribeFailure: (listener: (failure: Error) => void) => {
+      failureListeners.add(listener);
+      return () => {
+        failureListeners.delete(listener);
+      };
+    },
+  };
+}
+
 /**
  * Maps a browser client onto the app's sign-in client for the Expo web build.
  * The browser client keeps the access token in memory and leaves refresh to an
  * HttpOnly cookie or the vendor SDK, so nothing token-shaped reaches web storage.
  */
 export function browserSignInClient(create: () => BrowserProviderClient): SignInClient {
-  let instance: BrowserProviderClient | undefined;
-  const open = (): BrowserProviderClient => {
-    const opened = create();
-    opened.onOtherProfileErased?.(otherErasures.report);
-    return opened;
-  };
-  const provider = (): BrowserProviderClient => (instance ??= open());
+  const { provider, subscribeFailure } = providerOnFirstUse(create);
   const published = publishedSession(provider);
   const { current, listeners, endSession, leaveForNextAccount, accessToken } = published;
   const nextAccountListeners = new Set<(restore: SignInClient['initialize']) => void>();
@@ -184,6 +202,7 @@ export function browserSignInClient(create: () => BrowserProviderClient): SignIn
         const mapped = expiredEvent(event);
         if (mapped !== undefined) listener(mapped);
       }),
+    subscribeFailure,
     subscribeNextAccount: (listener) => {
       nextAccountListeners.add(listener);
       return () => {

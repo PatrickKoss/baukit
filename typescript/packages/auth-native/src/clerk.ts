@@ -11,7 +11,7 @@ import {
 import { ignoreFailure } from '@baukit/async';
 import { isClerkSessionRefusal, isClerkSignedOutError } from '@baukit/api-runtime/clerk-refusal';
 import { ClerkSavedSession, type ClerkSavedSessionOptions } from './clerk-saved-session.js';
-import { FailureReports } from './failure-reports.js';
+import { FailureReports } from '@baukit/api-runtime/failure-reports';
 import { withinStartWait, withProviderDeadline } from './provider-deadline.js';
 import { sessionExpiredEvent } from './session-expired-event.js';
 import { localTokenExpiry, tokenTiming } from './workos.js';
