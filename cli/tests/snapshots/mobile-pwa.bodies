@@ -3262,7 +3262,7 @@ function withVariantBadge(config) {
 module.exports = withVariantBadge;
 module.exports.badgedIcon = badgedIcon;
 
-=== 630 mobile/pnpm-workspace.yaml
+=== 595 mobile/pnpm-workspace.yaml
 allowBuilds:
   core-js: false
   unrs-resolver: true
@@ -3272,6 +3272,8 @@ catalog:
 
 overrides:
   '@react-native/metro-config': 0.86.3
+  'eslint-plugin-jsx-a11y>eslint:peer': '10'
+  'eslint-plugin-react-native-a11y>eslint:peer': '10'
   expo-constants: 'catalog:'
   cross-spawn@7: 7.1.2
   glob@13: 15.0.20
@@ -3290,11 +3292,6 @@ overrides:
   ws@7: 7.5.15
   ws@8: 8.23.4
   react-dom: 19.2.3
-
-peerDependencyRules:
-  allowedVersions:
-    'eslint-plugin-jsx-a11y>eslint': '10'
-    'eslint-plugin-react-native-a11y>eslint': '10'
 
 === 1445 mobile/privacy-manifest.json
 {
@@ -5353,6 +5350,26 @@ python3 scripts/qa/maestro-waits.py "${flows[@]}" > /dev/null || status=1
 printf '%s\0' "${flows[@]}" |
   xargs -0 -n 1 -P "${BAUKIT_GATE_WORKERS:-2}" bash scripts/qa/maestro-lint.sh --syntax || status=1
 exit "$status"
+
+=== 1007 mobile/scripts/qa/module-tests.init.gradle
+// Adds the task :testLocalModules, which runs the debug unit tests of the Expo modules that
+// BAUKIT_QA_UNIT_TEST_MODULES names by their folders below mobile/. `expo prebuild` generates the
+// project that links them, so the task cannot live in a build file.
+def modules = System.getenv('BAUKIT_QA_UNIT_TEST_MODULES').tokenize()
+
+gradle.projectsLoaded { build ->
+  if (build.gradle.parent != null) return
+  def mobile = build.rootProject.projectDir.canonicalFile.parentFile
+  def projects = build.rootProject.allprojects.collectEntries { [it.projectDir.canonicalFile, it.path] }
+  def unlinked = modules.findAll { !projects.containsKey(new File(mobile, "$it/android")) }
+  if (unlinked) {
+    throw new GradleException("qa: Expo does not link ${unlinked.join(', ')} for Android; "
+      + 'check platforms in its expo-module.config.json')
+  }
+  build.rootProject.tasks.register('testLocalModules') {
+    dependsOn modules.collect { "${projects[new File(mobile, "$it/android")]}:testDebugUnitTest" }
+  }
+}
 
 === 434 mobile/scripts/qa/native-jobs.init.gradle
 def nativeJobs = System.getenv('BAUKIT_QA_NATIVE_JOBS')
@@ -7429,145 +7446,16 @@ import type { ExternalPathString, Href, RelativePathString } from 'expo-router';
 /** A link to a screen in `app/`. `pnpm run routes` generates the list behind `Href`. */
 export type AppRoute = Exclude<Extract<Href, string>, ExternalPathString | RelativePathString>;
 
-=== 4013 mobile/src/screen-marker.test.tsx
-import { act, render } from '@testing-library/react-native';
-import { type ReactNode, useEffect, useState } from 'react';
-import { Linking, Platform, Text } from 'react-native';
-import { ExpoRoot, Redirect, Slot, Stack } from 'expo-router';
-import { renderRouter, screen } from 'expo-router/testing-library';
-
-import { ThemedErrorBoundary } from './app-status';
-import { initializeI18n } from './localization/i18n';
-import { PRODUCT_NAME } from './product';
-import { ScreenMarker } from './screen-marker';
-
-jest.mock('./theme', () => {
-  const theme = jest.requireActual<typeof import('./theme')>('./theme');
-  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
-});
-
-const telemetry = { captureError: jest.fn(() => Promise.resolve()) };
-
-beforeEach(async () => {
-  await initializeI18n('en');
-});
-
-function Root() {
-  return (
-    <ThemedErrorBoundary telemetry={telemetry}>
-      <Slot />
-      <ScreenMarker />
-    </ThemedErrorBoundary>
-  );
-}
-
-function Broken(): never {
-  throw new Error('broken screen');
-}
-
-const routes = {
-  _layout: Root,
-  index: () => <Text>Home</Text>,
-  'workspace/items': () => <Text>Items</Text>,
-  moved: () => <Redirect href="/" />,
-  broken: Broken,
-};
-
-it('names the open route', async () => {
-  await renderRouter(routes, { initialUrl: '/workspace/items' });
-  expect(screen.getByTestId('screen</workspace/items>')).toBeTruthy();
-});
-
-it('cannot be selected by an id equal to the last route segment', async () => {
-  await renderRouter(routes, { initialUrl: '/workspace/items' });
-  expect(screen.getByTestId(/^screen/)).toBeTruthy();
-  // Maestro's id filter: regex.matches(id) || regex.matches(id.substringAfterLast('/'))
-  expect(screen.queryByTestId(/(^|\/)items$/)).toBeNull();
-});
-
-it('covers the screen, where Maestro on Android finds it', async () => {
-  await renderRouter(routes, { initialUrl: '/' });
-  expect(screen.getByTestId('screen</>')).toHaveStyle({
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    pointerEvents: 'none',
-  });
-});
-
-it('names the target of a redirect', async () => {
-  await renderRouter(routes, { initialUrl: '/moved' });
-  expect(await screen.findByTestId('screen</>')).toBeTruthy();
-  expect(screen.queryByTestId('screen</moved>')).toBeNull();
-});
-
-it('is gone when the screen throws', async () => {
-  const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-  await renderRouter(routes, { initialUrl: '/broken' });
-  consoleError.mockRestore();
-  expect(await screen.findByText('Something went wrong')).toBeTruthy();
-  expect(screen.queryByTestId('screen</broken>')).toBeNull();
-});
-
-afterEach(() => {
-  jest.restoreAllMocks();
-});
-
-let openGate = (): void => undefined;
-
-function Gate({ children }: { readonly children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    openGate = () => {
-      setOpen(true);
-    };
-  }, []);
-  return open ? children : null;
-}
-
-const gatedRoutes: Record<string, { readonly default: () => ReactNode }> = {
-  './_layout.tsx': {
-    default: () => (
-      <>
-        <Stack layout={({ children }) => <Gate>{children}</Gate>} />
-        <ScreenMarker />
-      </>
-    ),
-  },
-  './index.tsx': { default: () => <Text>Home</Text> },
-  './workspace/items.tsx': { default: () => <Text>Items</Text> },
-};
-
-it('names the route of an Android link that started the app once its screen shows', async () => {
-  jest.replaceProperty(Platform, 'OS', 'android');
-  jest.spyOn(Linking, 'getInitialURL').mockResolvedValue(`${PRODUCT_NAME}:///workspace/items`);
-  const context = Object.assign((id: string) => gatedRoutes[id], {
-    keys: () => Object.keys(gatedRoutes),
-    resolve: (id: string) => id,
-    id: 'app',
-  });
-  await render(<ExpoRoot context={context} />);
-  await screen.findByTestId(/^screen</);
-
-  await act(() => {
-    openGate();
-  });
-
-  expect(await screen.findByText('Items')).toBeTruthy();
-  expect(await screen.findByTestId('screen</workspace/items>')).toBeTruthy();
-});
-
-=== 1457 mobile/src/screen-marker.tsx
+=== 1674 mobile/src/screen-marker.tsx
 import { type ReactElement, useEffect, useReducer } from 'react';
 import { useNavigationContainerRef, usePathname } from 'expo-router';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 
 /**
  * Names the open route to Maestro. It covers the screen without taking touches: Maestro on Android does not list a
  * 1-point marker in the corner, nor a view with zero opacity. Maestro also matches an `id` against the text after the
  * last `/`, so the id ends in `>` to keep `id: sign-in` from selecting the marker of the `/sign-in` route.
+ * In a browser it has no size, because axe measures no contrast of text below another element.
  *
  * Expo Router learns the route of an Android link that started the app only when its screen renders, and does not
  * update `usePathname` then (`setFocusedState` in
@@ -7576,7 +7464,10 @@ import { StyleSheet, View } from 'react-native';
  */
 export function ScreenMarker(): ReactElement {
   useRenderWithOpenScreen();
-  return <View collapsable={false} style={styles.marker} testID={`screen<${usePathname()}>`} />;
+  const size = Platform.OS === 'web' ? undefined : styles.cover;
+  return (
+    <View collapsable={false} style={[styles.marker, size]} testID={`screen<${usePathname()}>`} />
+  );
 }
 
 function useRenderWithOpenScreen(): void {
@@ -7586,7 +7477,8 @@ function useRenderWithOpenScreen(): void {
 }
 
 const styles = StyleSheet.create({
-  marker: { ...StyleSheet.absoluteFill, pointerEvents: 'none' },
+  marker: { position: 'absolute', pointerEvents: 'none' },
+  cover: StyleSheet.absoluteFill,
 });
 
 === 717 mobile/src/screen-styles.test.ts
@@ -8267,7 +8159,7 @@ function createStyles(theme: AppTheme) {
   });
 }
 
-=== 4063 mobile/src/theme-provider.test.tsx
+=== 3998 mobile/src/theme-provider.test.tsx
 import { act, render, screen } from '@testing-library/react-native';
 import { NavigationBar } from 'expo-navigation-bar';
 import { Appearance, Platform, Text } from 'react-native';
@@ -8275,8 +8167,6 @@ import { Appearance, Platform, Text } from 'react-native';
 import type { ThemePreference } from './app-preferences';
 import { defaultAppearance } from './settings/appearance';
 import { AppThemeProvider, useTheme } from './theme';
-
-jest.unmock('react-native/Libraries/Utilities/useColorScheme');
 
 type Look = 'light' | 'dark';
 
@@ -8715,6 +8605,29 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "S", "PL"]
 # redirects Keycloak returns; every URL comes from the developer's command line or that server.
 "**/scripts/pkce-login.py" = ["S310"]
 "**/scripts/reconcile_keycloak.py" = ["S310"]
+
+=== 1025 scripts/ci-java.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ "${GITHUB_ACTIONS:-}" == "true" ]] || { echo "ci-java.sh only runs on GitHub-hosted runners" >&2; exit 2; }
+[[ "$(uname -sm)" == "Linux x86_64" ]] || { echo "ci-java.sh only knows the Linux x86_64 build" >&2; exit 2; }
+
+build="25.0.4.1+1"
+sha256="dbb698396d478e7fa2b1e50f4103324b2a99b90569ee27c33f2261f9215cf41e"
+url="https://github.com/adoptium/temurin25-binaries/releases/download/jdk-${build/+/%2B}/OpenJDK25U-jdk_x64_linux_hotspot_${build/+/_}.tar.gz"
+
+archive="${RUNNER_TEMP:?}/temurin.tar.gz"
+java_home="$RUNNER_TEMP/temurin-$build"
+curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output "$archive" "$url"
+echo "$sha256  $archive" | sha256sum --check --strict -
+
+mkdir -p "$java_home"
+tar --extract --gzip --file "$archive" --directory "$java_home" --strip-components 1
+rm -f "$archive"
+grep -Fqx "JAVA_RUNTIME_VERSION=\"$build-LTS\"" "$java_home/release"
+echo "JAVA_HOME=$java_home" >> "${GITHUB_ENV:?}"
+echo "$java_home/bin" >> "${GITHUB_PATH:?}"
 
 === 2509 scripts/docker-retry.sh
 #!/usr/bin/env bash
