@@ -133,8 +133,9 @@ import {
   other, and the largest one that fits is used. A field without a group counts alone.
 - **When the page moves.** It moves when the keyboard opens, when a field gets the focus, and while the
   keyboard is open also when the field grows or the content around it changes.
-- **After a scroll by hand.** The page stays there until the focused field has a new height, a field gets
-  the focus or the keyboard opens again. Until then Android does not scroll to the cursor either.
+- **After a scroll by hand.** The page stays there until somebody types, the focused field has a new
+  height, a field gets the focus or the keyboard opens again. The first typed character brings back the
+  whole group, not only the line with the cursor.
 - **A field taller than the space above the keyboard.** The page does not follow its growth, because the
   system keeps the cursor visible. Give a field with many lines a `maxHeight`.
 

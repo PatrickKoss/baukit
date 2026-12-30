@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useImperativeHandle, useRef, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,6 +8,7 @@ type Style = CSSProperties | false | undefined | readonly Style[];
 
 interface HostProps {
   readonly children?: ReactNode;
+  readonly onChange?: (event: object) => void;
   readonly onFocus?: () => void;
   readonly onLayout?: (event: object) => void;
   readonly ref?: Ref<unknown>;
@@ -70,7 +71,7 @@ vi.mock('react-native', () => ({
       return { remove: () => listeners.delete(listener) };
     },
   },
-  View: ({ children, onFocus, ref, style, testID }: HostProps) => {
+  View: ({ children, onChange, onFocus, ref, style, testID }: HostProps) => {
     const element = useRef<HTMLDivElement>(null);
     useImperativeHandle(ref, () => {
       if (!element.current) throw new Error('the view is not mounted');
@@ -81,7 +82,13 @@ vi.mock('react-native', () => ({
       });
     });
     return (
-      <div data-testid={testID} onFocus={onFocus} ref={element} style={flatten(style)}>
+      <div
+        data-testid={testID}
+        onChange={onChange}
+        onFocus={onFocus}
+        ref={element}
+        style={flatten(style)}
+      >
         {children}
       </div>
     );
@@ -375,6 +382,20 @@ describe.each(['android', 'ios'])('a page scrolled by hand on %s', (os) => {
     changeContent({});
 
     expect(scrollOffset()).toBe(offsetAbove(GROWN_BOTTOM));
+  });
+
+  it('shows the field and its button again with the first character that somebody types', () => {
+    fireEvent.change(screen.getByTestId('field'), { target: { value: 'a' } });
+    settle();
+
+    expect(scrollOffset()).toBe(offsetAbove(GROUP_BOTTOM));
+  });
+
+  it('stays when another control than the focused field changes', () => {
+    fireEvent.change(screen.getByTestId('second'), { target: { value: 'a' } });
+    settle();
+
+    expect(scrollOffset()).toBe(BY_HAND);
   });
 
   it('follows again once a field gets the focus', () => {
