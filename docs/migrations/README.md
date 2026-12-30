@@ -50,24 +50,27 @@ binaries.
 10. Products with a Keycloak realm file: copy `scripts/keycloak_policy.py`. If the file has `userProfile`, set the realm
     attribute `userProfileEnabled` to `"true"`. Without it, keycloak-config-cli never applied the profile, so compare
     the profile with the realm before you turn it on.
-11. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
+11. Web apps with browser sessions: error reports can show new names such as `OidcError token_exchange_failed 400` or
+    `OidcError refresh_failed 403 not_json`. A test server that answers a refresh or a sign-out with 401 should send the
+    API error body with the code `session_expired` or `profile_erased`. Otherwise the app reports the 401 as a failure.
+12. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
     a damaged registry. Custom registry stores also need `setAside` and should add the optional `dropAside` so the
     damaged copy is removed on the next account deletion or `purgeSignedOutPartitions` run.
-12. Optional: web and mobile apps using `ScopedPersistenceLifecycle` can set `deleteDamagedStore` and offer
+13. Optional: web and mobile apps using `ScopedPersistenceLifecycle` can set `deleteDamagedStore` and offer
     `replaceDamaged` to recover from a damaged store. Check `state.error` first, because a failed migration or a newer
     database version also counts as damaged.
-13. Optional: web apps with a custom `Dexie` subclass can call `classifyDexieOpenFailure` in the catch of `open()` to
+14. Optional: web apps with a custom `Dexie` subclass can call `classifyDexieOpenFailure` in the catch of `open()` to
     report a full disk on WebKit as `storage_quota_exceeded`, and wrap `.upgrade()` callbacks that add a unique index
     in `reportIndexFailure`. Apps using `openDexieStore` get this without changes.
-14. Optional: apps adopting the offline request queue from `@baukit/sync-client/requests` must install the optional
+15. Optional: apps adopting the offline request queue from `@baukit/sync-client/requests` must install the optional
     peer dependencies `@baukit/api-runtime` and `@baukit/data-contracts`, use `countUnsentRequests` in
     `countUnsentChanges`, and keep `repeatForMs` below the server's receipt retention window. See
     [Offline requests](../guide/offline-requests.md).
-15. Optional: mobile apps using `@baukit/a11y-core/native` that want pages to follow a growing text field can replace
+16. Optional: mobile apps using `@baukit/a11y-core/native` that want pages to follow a growing text field can replace
     `<ScrollView {...keyboardAwareScrollProps}>` with `<KeyboardAwareScrollView>`, wrap the field and its button in
     `<KeyboardGroup>`, and remove custom scroll-to-field code. Give a multiline field its text as `value`, because on
     iOS an empty field without `value` never grows.
-16. Optional: backends tracing transactions that take several sync revisions can call `SyncTrace::commit_writes` with
+17. Optional: backends tracing transactions that take several sync revisions can call `SyncTrace::commit_writes` with
     one `RevisionWrite` per revision. Backends whose pull merges more than two tables can call
     `check_pull_conformance_with` or `assert_pull_conformance_with` with `PullConformanceOptions`.
 
