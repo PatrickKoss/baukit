@@ -139,7 +139,8 @@ boot_device() {
     --volume "$engine_dir/app:/qa/app:ro" \
     --volume "$scripts/android-apksim-flow.sh:/qa/flow.sh:ro" \
     --volume "$debug_dir:$debug_dir" "${flows[@]}"
-  bash "$scripts/android-apksim-wifi.sh" "$device" "$image" "${BAUKIT_QA_APKSIM_CGROUP_PARENT:-}"
+  bash "$scripts/android-apksim-wifi.sh" "$device" "$image" --label "$owner" \
+    ${BAUKIT_QA_APKSIM_CGROUP_PARENT:+--cgroup-parent "$BAUKIT_QA_APKSIM_CGROUP_PARENT"}
   await_relay
   echo "qa: apksim runs in $device"
 }

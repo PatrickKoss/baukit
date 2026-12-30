@@ -49,6 +49,12 @@ if action == "run" and values("--network")[0].startswith("container:"):
     if not (world / "containers" / name).exists():
         sys.exit(f"docker: no container {name}")
     (world / "wifi").write_text(json.dumps(arguments))
+    if failure == "wifi-hangs":
+        (wifi,), (label,) = values("--name"), values("--label")
+        created = {"label": label, "arguments": arguments}
+        (world / "containers" / wifi).write_text(json.dumps(created))
+        (world / "hangs").touch()
+        time.sleep(600)
 elif action == "run":
     (name,), (label,) = values("--name"), values("--label")
     container = world / "containers" / name
@@ -240,11 +246,16 @@ class ApksimEngineTests(unittest.TestCase):
                 self.assertEqual(arguments[seconds + 1 :], ports)
 
     def test_a_killed_caller_leaves_containers_that_the_next_boot_or_stop_removes(self):
-        for action in ("boot", "stop"):
-            with self.subTest(action):
+        for action, hang, count in (
+            ("boot", "hang", 1),
+            ("stop", "hang", 1),
+            ("boot", "wifi-hangs", 3),
+            ("stop", "wifi-hangs", 3),
+        ):
+            with self.subTest(action=action, hang=hang):
                 process = start_process(
                     ["bash", str(self.product.scripts / "android.sh"), "boot"],
-                    env=self.environment | {"DOCKER_FAILURE": "hang"},
+                    env=self.environment | {"DOCKER_FAILURE": hang},
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     start_new_session=True,
@@ -257,7 +268,7 @@ class ApksimEngineTests(unittest.TestCase):
                 process.wait()
                 (self.world / "hangs").unlink()
                 left = self.containers()
-                self.assertEqual(len(left), 1)
+                self.assertEqual(len(left), count)
                 self.passes(action)
                 expected = 2 if action == "boot" else 0
                 self.assertEqual(len(self.containers()), expected)

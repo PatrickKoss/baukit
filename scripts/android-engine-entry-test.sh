@@ -114,7 +114,7 @@ start_apksim() {
     --volume "$scripts:/test/scripts:ro" \
     --workdir /tmp --entrypoint sleep "$image" infinity >/dev/null
   bash "$repo/templates/mobile/mobile/scripts/qa/android-apksim-wifi.sh" \
-    "$container" "$image" "$BAUKIT_ENGINE_ENTRY_CGROUP_PARENT"
+    "$container" "$image" --cgroup-parent "$BAUKIT_ENGINE_ENTRY_CGROUP_PARENT"
 }
 
 flow_on_apksim() {
@@ -124,7 +124,7 @@ flow_on_apksim() {
 }
 
 stop_apksim() {
-  in_own_session docker rm --force --volumes "$container" >/dev/null 2>&1 || true
+  in_own_session docker rm --force --volumes "$container" "$container-wifi" >/dev/null 2>&1 || true
 }
 
 finish() {

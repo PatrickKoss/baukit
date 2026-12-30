@@ -145,7 +145,7 @@ class EngineEntryTest(unittest.TestCase):
     def assert_container_is_gone(self) -> None:
         started = self.docker_calls("run")[0]
         name = started[started.index("--name") + 1]
-        self.assertIn(["rm", "--force", "--volumes", name], self.docker_calls("rm"))
+        self.assertIn(["rm", "--force", "--volumes", name, f"{name}-wifi"], self.docker_calls("rm"))
 
     def test_apksim_passes_and_names_its_known_failure(self) -> None:
         result = self.run_script("apksim", str(self.apk), FAILS="sqlite", FAILS_WITH=BROKEN_TEXT)
