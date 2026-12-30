@@ -218,7 +218,7 @@ def user_profile_failures(realm: dict[str, Any]) -> list[str]:
     if str(enabled).lower() == "true":
         return []
     return [
-        "realm attribute userProfileEnabled must be \"true\", because keycloak-config-cli "
+        'realm attribute userProfileEnabled must be "true", because keycloak-config-cli '
         "skips userProfile without a message otherwise"
     ]
 
