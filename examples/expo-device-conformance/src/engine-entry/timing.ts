@@ -43,6 +43,12 @@ export async function runTimers(): Promise<string> {
   return (await Promise.all([...TIMEOUT_DELAYS_MS.map(timeout), interval()])).join(', ');
 }
 
+export interface AnimationTools {
+  /** A value that a mounted view shows. */
+  readonly progress: Animated.Value;
+  readonly reportStep: (step: string) => void;
+}
+
 async function frames(): Promise<string> {
   const startedAt = performance.now();
   for (let frame = 0; frame < FRAMES; frame += 1) {
@@ -55,10 +61,10 @@ async function frames(): Promise<string> {
   return checkElapsed(`${String(FRAMES)} frames`, startedAt, FASTEST_FRAMES_MS);
 }
 
-async function nativeAnimation(): Promise<string> {
+async function nativeAnimation(progress: Animated.Value): Promise<string> {
   const startedAt = performance.now();
   const finished = await new Promise<boolean>((resolve) => {
-    Animated.timing(new Animated.Value(0), {
+    Animated.timing(progress, {
       toValue: 1,
       duration: ANIMATION_MS,
       useNativeDriver: true,
@@ -70,6 +76,16 @@ async function nativeAnimation(): Promise<string> {
   return checkElapsed('native animation', startedAt, ANIMATION_MS);
 }
 
-export async function runAnimationFrames(): Promise<string> {
-  return `${await frames()}, ${await nativeAnimation()}`;
+/**
+ * React Native on Android runs the animations of the native driver only after one of them moved a mounted
+ * view, so `progress` has to belong to one.
+ */
+export async function runAnimationFrames({
+  progress,
+  reportStep,
+}: AnimationTools): Promise<string> {
+  reportStep(`waits for ${String(FRAMES)} frames`);
+  const frameTime = await frames();
+  reportStep(`${frameTime}, waits for the native animation`);
+  return `${frameTime}, ${await nativeAnimation(progress)}`;
 }
