@@ -182,6 +182,28 @@ it('erases the data of an account whose profile is gone when the app starts agai
   expect(storedRegistry()).toContain('profile-b');
 });
 
+it('erases the data when only the renewal of the session tells that the account is gone', async () => {
+  await visitAndSignOut('account-b', 'profile-b');
+  const closed = await openApp('account-a', 'profile-a');
+  closed.unmount();
+  mocks.fetch.mockReturnValueOnce(new Promise(() => undefined));
+  const app = startApp();
+  const account = unverifiedTokenAccount(tokenOf('account-a', FIRST_TOKEN));
+
+  act(() => {
+    mocks.token = undefined;
+    for (const listener of mocks.listeners) {
+      listener({ type: 'session-expired', reason: 'profile_erased', erased: { account } });
+    }
+  });
+
+  await waitFor(() => {
+    expect(storedRegistry()).not.toContain('profile-a');
+  });
+  expect(app.result.current.authenticated).toBe(false);
+  expect(storedRegistry()).toContain('profile-b');
+});
+
 it('erases an account that another tab reports while this tab finishes a sign-in', async () => {
   await visitAndSignOut('account-a', 'profile-a');
   let finishSignIn: (handled: boolean) => void = () => undefined;

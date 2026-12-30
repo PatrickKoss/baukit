@@ -209,7 +209,7 @@ returned_at = { category = "operational", personal = false }
 purpose = "account"
 retention = "until the session's absolute expiry, then purged"
 legal_basis = "Art. 6(1)(b) GDPR"
-erasure = { delete = "erase_subject_browser_sessions" }
+erasure = { delete = "erase_profile_browser_sessions" }
 export = { exempt = "encrypted credentials; returning them would hand out live tokens" }
 
 [tables.baukit_auth_browser_sessions.columns]
@@ -231,6 +231,19 @@ revoked_at = { category = "operational", personal = false }
 rotated_to = { category = "identifier", personal = false }
 grace_expires_at = { category = "operational", personal = false }
 grace_until = { category = "operational", personal = false }
+
+[tables.baukit_auth_erased_sessions]
+purpose = "account"
+retention = "until the idle or the absolute end of the erased session, whichever is first, a sign-out or the next sign-in, then purged"
+legal_basis = "Art. 6(1)(f) GDPR"
+erasure = { exempt = "written by the erasure without the subject, so that each browser learns to delete its data" }
+export = { exempt = "holds no data about a living account" }
+
+[tables.baukit_auth_erased_sessions.columns]
+id = { category = "identifier", personal = false }
+family_id = { category = "identifier", personal = false }
+secret_hash = { category = "credential", personal = true }
+expires_at = { category = "operational", personal = false }
 
 [tables.erasure_operations]
 purpose = "account"

@@ -3,7 +3,7 @@
 use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit};
 
 use super::{
-    super::store::{AnswerShare, Backend, Claim, TimedRow},
+    super::store::{AnswerShare, Backend, Claim, ErasedSession, TimedRow},
     *,
 };
 
@@ -19,6 +19,8 @@ const LATE_COMMIT: Duration = Duration::from_millis(5_500);
 /// Sessions in memory. One transaction runs at a time, which stands for the locks.
 pub(super) struct MemoryStore {
     pub(super) rows: Arc<Mutex<BTreeMap<Uuid, SessionRow>>>,
+    /// What the erasures kept, by the id of the cookie.
+    pub(super) erased: Arc<StdMutex<BTreeMap<Uuid, ErasedSession>>>,
     /// Fails that many commits of a new session row.
     pub(super) failing_commits: Arc<AtomicUsize>,
     /// Fails that many reads of the row of a cookie.
@@ -80,6 +82,7 @@ impl MemoryStore {
     ) -> Result<Self, TestError> {
         Ok(Self {
             rows,
+            erased: Arc::default(),
             failing_commits: Arc::default(),
             failing_reads: Arc::default(),
             lost_commits: Arc::default(),
@@ -112,6 +115,21 @@ impl MemoryStore {
         rows.values().filter(|row| is_reservation(row)).count()
     }
 
+    /// Ends every session as the erasure of its profile does.
+    pub(super) async fn erase_profiles(&self) -> TestResult {
+        let mut rows = self.rows.lock().await;
+        let mut erased = self.erased.lock().map_err(|_| "a test panicked")?;
+        for (id, row) in std::mem::take(&mut *rows) {
+            let kept = ErasedSession {
+                family_id: row.family_id,
+                secret_hash: row.secret_hash,
+                expires_at: row.idle_expires_at.min(row.absolute_expires_at),
+            };
+            erased.insert(id, kept);
+        }
+        Ok(())
+    }
+
     async fn connection(&self) -> Result<OwnedSemaphorePermit, sqlx::Error> {
         if self.away.load(Ordering::SeqCst) {
             return Err(sqlx::Error::PoolTimedOut);
@@ -131,6 +149,7 @@ impl MemoryStore {
         MemoryTransaction {
             working: guard.clone(),
             guard,
+            erased: Arc::clone(&self.erased),
             failing_commits: Arc::clone(&self.failing_commits),
             failing_reads: Arc::clone(&self.failing_reads),
             lost_commits: Arc::clone(&self.lost_commits),
@@ -152,6 +171,7 @@ impl MemoryStore {
 pub(super) struct MemoryTransaction {
     guard: OwnedMutexGuard<BTreeMap<Uuid, SessionRow>>,
     working: BTreeMap<Uuid, SessionRow>,
+    erased: Arc<StdMutex<BTreeMap<Uuid, ErasedSession>>>,
     failing_commits: Arc<AtomicUsize>,
     failing_reads: Arc<AtomicUsize>,
     lost_commits: Arc<AtomicUsize>,
@@ -381,11 +401,22 @@ impl SessionTransaction for MemoryTransaction {
         std::future::ready(Ok(()))
     }
 
+    fn erased_session(
+        &mut self,
+        id: Uuid,
+    ) -> impl Future<Output = Result<Option<ErasedSession>, sqlx::Error>> + Send {
+        let erased = self.erased.lock().ok();
+        std::future::ready(Ok(erased.and_then(|erased| erased.get(&id).cloned())))
+    }
+
     fn delete_family(
         &mut self,
         family_id: Uuid,
     ) -> impl Future<Output = Result<(), sqlx::Error>> + Send {
         self.working.retain(|_, row| row.family_id != family_id);
+        if let Ok(mut erased) = self.erased.lock() {
+            erased.retain(|_, row| row.family_id != family_id);
+        }
         std::future::ready(Ok(()))
     }
 

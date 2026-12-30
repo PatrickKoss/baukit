@@ -38,6 +38,9 @@ The product backend is a narrow backend-for-frontend for token issuance only. AP
   and subject as AAD. A column cannot be swapped in from another row. A managed data key seals the
   record, and a foreign key from `(ring, key_version)` keeps that key until no row uses it. Rotated and
   revoked rows drop their tokens.
+- A profile erasure deletes the rows of the subject and keeps the secret hash and the expiry of each
+  cookie in `baukit_auth_erased_sessions`, without the subject. A refresh with such a cookie returns 401
+  `profile_erased`. Any other unknown cookie gets `session_expired`.
 - Refresh locks the row, rotates it and runs in a detached task, so a dropped request cannot lose a
   token the IdP already rotated. Before it calls the IdP it commits a reservation row for the family's
   newest row, because the locks end with a transaction that fails. No other request sends the old

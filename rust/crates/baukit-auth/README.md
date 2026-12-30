@@ -1293,6 +1293,7 @@ migrations into the product, in order. Nothing migrates on startup.
 | `migrations/0004_baukit_auth_browser_session_data_keys.sql` | `POSTGRES_BROWSER_SESSION_DATA_KEYS_MIGRATION_SQL` |
 | `migrations/0005_baukit_auth_browser_session_data_keys_validate.sql` | `POSTGRES_BROWSER_SESSION_DATA_KEYS_VALIDATE_MIGRATION_SQL` |
 | `migrations/0006_baukit_auth_browser_session_data_key_index.sql` | `POSTGRES_BROWSER_SESSION_DATA_KEY_INDEX_MIGRATION_SQL` |
+| `migrations/0011_baukit_auth_erased_sessions.sql` | `POSTGRES_ERASED_SESSIONS_MIGRATION_SQL` |
 
 0004 deletes the sessions that a configured key ring sealed. Their users sign in
 again.
@@ -1305,9 +1306,10 @@ the store refuses a session while its ring has no key.
 that were revoked or expired before `cutoff`. Run it from a daily job. A family with a row
 that a request holds stays for a later call and does not count towards `limit`.
 `erase_subject_browser_sessions(executor, subject)` deletes every session of one subject,
-for erasure or "sign out everywhere". It does not revoke the tokens at the IdP. It waits
+for "sign out everywhere". `erase_profile_browser_sessions` does the same when the profile is erased,
+see [below](#after-a-profile-erasure). Neither revokes the tokens at the IdP. Both wait
 for each login of the subject that is being stored and each refresh and sign-out that is
-already running, and deletes what they stored, so it can take as long as one IdP request.
+already running, and delete what they stored, so they can take as long as one IdP request.
 A refresh that comes later waits for the erasure to commit, finds its session gone and
 answers `401`. Pass a `&PgPool`, a `&mut PgConnection` or a `&mut *transaction`. In a
 transaction that sqlx opened the erasure is a part of it, and after an error the caller rolls it
@@ -1326,6 +1328,22 @@ product's `lock_timeout` and `idle_in_transaction_session_timeout` stay in force
 neither and has no limit of its own.
 The wait uses transaction-level advisory locks, so an instance of a release without them
 still races during a rolling update.
+
+### After a profile erasure
+
+`erase_profile_browser_sessions` belongs in the transaction that erases the profile. The next refresh of
+each browser of the subject then answers `401` with the code `profile_erased` instead of
+`session_expired`, so the app there can delete its local data. It answers so again until the browser
+signs out, signs in or drops the cookie.
+
+`baukit_auth_erased_sessions` holds what this needs: two random ids, SHA-256 of the random cookie secret
+and the earlier one of the idle end and the absolute end of the session. It holds no subject and no profile id. `baukit_auth::purges`
+deletes a row after that time. Only a request with the cookie's secret learns of the erasure. A
+random or foreign cookie, one that a used newer cookie replaced, and one from before a sign-out get the
+same `session_expired` answer as before.
+
+Apply migration 0011 before the new version serves requests. Without the table a refresh with an ended
+session fails with `503`.
 
 ### Refresh rules
 

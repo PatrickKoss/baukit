@@ -100,6 +100,8 @@ pub(crate) enum SessionError {
     InvalidGrant,
     #[error("the browser session expired")]
     SessionExpired,
+    #[error("the profile of the browser session was erased")]
+    ProfileErased,
     #[error("the IdP is unavailable")]
     IdpUnavailable(#[source] IdpError),
     #[error("browser session storage failed")]
@@ -295,7 +297,9 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
                     transaction.revoke_family(previous.family_id, now).await?;
                     ended = Some((previous.family_id, previous.id));
                 }
-                Err(SessionError::SessionExpired) => {}
+                Err(SessionError::SessionExpired) => {
+                    self.forget_erased(&mut transaction, previous).await?;
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -501,7 +505,12 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
             .await?;
         let row = match locked_match(&mut transaction, credential).await {
             Ok(row) => row,
-            Err(SessionError::SessionExpired) => return Ok(None),
+            Err(SessionError::SessionExpired) => {
+                if self.forget_erased(&mut transaction, credential).await? {
+                    transaction.commit().await?;
+                }
+                return Ok(None);
+            }
             Err(error) => return Err(error),
         };
         let now = self.clock.now();
@@ -536,6 +545,46 @@ impl<S: SessionStore, P: IdentityProvider, C: Clock> SessionService<S, P, C> {
         Ok(self
             .idp
             .end_session_url(id_token.as_ref().map(|token| token.as_str())))
+    }
+
+    /// Why the session of a cookie without a live row ended. Only the holder of its secret learns
+    /// that a profile erasure ended it.
+    async fn ended(
+        &self,
+        transaction: &mut S::Transaction,
+        credential: &SessionCredential,
+    ) -> SessionError {
+        match self.erased_family(transaction, credential).await {
+            Ok(Some(_)) => SessionError::ProfileErased,
+            Ok(None) => SessionError::SessionExpired,
+            Err(error) => error.into(),
+        }
+    }
+
+    /// The family of the cookie, when a profile erasure ended it and the cookie has not expired.
+    async fn erased_family(
+        &self,
+        transaction: &mut S::Transaction,
+        credential: &SessionCredential,
+    ) -> Result<Option<Uuid>, sqlx::Error> {
+        let erased = transaction.erased_session(credential.id).await?;
+        Ok(erased
+            .filter(|erased| credential.matches(&erased.secret_hash))
+            .filter(|erased| erased.expires_at > self.clock.now())
+            .map(|erased| erased.family_id))
+    }
+
+    /// Deletes what a profile erasure kept of the cookie's family, and returns whether it did.
+    async fn forget_erased(
+        &self,
+        transaction: &mut S::Transaction,
+        credential: &SessionCredential,
+    ) -> Result<bool, SessionError> {
+        let Some(family) = self.erased_family(transaction, credential).await? else {
+            return Ok(false);
+        };
+        transaction.delete_family(family).await?;
+        Ok(true)
     }
 
     /// Opens the refresh token of a family that is about to end. Its row goes first, and its data
