@@ -12,7 +12,11 @@
 ### Changed
 
 - The error text for `account_changed` no longer claims that nothing was saved.
+{% if context.pwa and not context.web %}
+### Fixed
 
+- A link opened directly in the web build no longer also opens the start tab behind the page. The app waits for the saved session before it shows its screens. Before, both pages loaded their data. Copy `mobile/src/session-wait.tsx` and its test, and merge `mobile/app/_layout.tsx`.
+{% endif %}
 ## [0.53.0] - 2026-12-29
 {% if context.pwa and context.auth_clerk %}
 ### Fixed

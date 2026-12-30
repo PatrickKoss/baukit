@@ -16,7 +16,8 @@ import { useAccountGuard } from '../src/next-account';
 import { pageOfOneAccount } from '../src/page-of-one-account';
 import { ProfileFailure } from '../src/profile-failure';
 import { useServerProfile } from '../src/server-profile';
-import { useLinkForOneAccount, useSignInReturn } from '../src/sign-in-return';
+{% if context.pwa and not context.web %}import { SessionWait, useSessionWait } from '../src/session-wait';
+{% endif %}import { useLinkForOneAccount, useSignInReturn } from '../src/sign-in-return';
 import { useTheme } from '../src/theme';
 {% if context.pwa and not context.web %}import { useWebSignInReturn } from '../src/web-sign-in-return';
 {% endif %}
@@ -45,7 +46,8 @@ function AuthGate() {
     auth.ready,
   );
   const signedIn = auth.accessToken !== undefined;
-  const showsScreens = useAccountGuard(auth.subject) && signedIn;
+{% if context.pwa and not context.web %}  const waitsForSession = useSessionWait(auth);
+{% endif %}  const showsScreens = useAccountGuard(auth.subject) && signedIn;
   useLinkForOneAccount(signedIn ? auth.subject : undefined);
 {% if context.pwa and not context.web %}  useWebSignInReturn(showsScreens, auth);
 {% endif %}  const persistence = {
@@ -70,7 +72,8 @@ function AuthGate() {
       <AppNavigator
         signedIn={showsScreens}
         authReady={auth.ready}
-        persistence={persistence}
+{% if context.pwa and not context.web %}        waitsForSession={waitsForSession}
+{% endif %}        persistence={persistence}
         profileError={error}
         onRetryProfile={retry}
       />
@@ -81,13 +84,15 @@ function AuthGate() {
 function AppNavigator({
   signedIn,
   authReady,
-  persistence,
+{% if context.pwa and not context.web %}  waitsForSession,
+{% endif %}  persistence,
   profileError,
   onRetryProfile,
 }: {
   readonly signedIn: boolean;
   readonly authReady: boolean;
-  readonly persistence: PersistenceSession;
+{% if context.pwa and not context.web %}  readonly waitsForSession: boolean;
+{% endif %}  readonly persistence: PersistenceSession;
   readonly profileError: Error | undefined;
   readonly onRetryProfile: () => void;
 }) {
@@ -111,7 +116,14 @@ function AppNavigator({
       </>
     );
   };
-  return (
+{% if context.pwa and not context.web %}  if (waitsForSession) {
+    return (
+      <AuthenticatedLocalDataProvider {...persistence}>
+        <SessionWait />
+      </AuthenticatedLocalDataProvider>
+    );
+  }
+{% endif %}  return (
     <AuthenticatedLocalDataProvider {...persistence}>
       <Stack screenOptions={screenOptions} screenLayout={layoutWithNotice}>
         <Stack.Protected guard={!signedIn}>
