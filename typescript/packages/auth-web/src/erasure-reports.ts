@@ -3,7 +3,7 @@ import {
   readStoredJson,
   type BrowserSessionEnvironment,
 } from './browser-session-support.js';
-import { SessionListeners, type ErasedProfile } from './session-events.js';
+import { SessionListeners, tell, type ErasedProfile } from './session-events.js';
 
 /** Longer than the app needs to store which local data has to go. */
 export const HAND_OVER_MS = 30_000;
@@ -28,7 +28,7 @@ export class ErasureReports {
     const remove = this.listeners.add(listener);
     const stored = this.storage.getItem(this.key);
     const erased = readErasedProfile(readStoredJson(stored));
-    if (erased !== undefined) this.notify(erased);
+    if (erased !== undefined) tell(listener, erased);
     if (stored !== null) this.forgetLater(stored);
     return remove;
   }
@@ -44,7 +44,12 @@ export class ErasureReports {
   public keep(erased: ErasedProfile | undefined): void {
     if (erased?.account === undefined) return;
     const stored = JSON.stringify(erased);
-    this.storage.setItem(this.key, stored);
+    try {
+      this.storage.setItem(this.key, stored);
+    } catch {
+      // A full storage must not keep the erased account signed in.
+      return;
+    }
     this.forgetLater(stored);
   }
 
