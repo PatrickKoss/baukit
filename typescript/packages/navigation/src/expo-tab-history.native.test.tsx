@@ -198,8 +198,11 @@ describe('fullTabHistory on native, on a walk through several screens', () => {
   });
 });
 
+const RANDOM_END_OF_A_KEY = /-[\w-]{21}(?=")/g;
+
 /** Every entry of the tab history and every open screen, with the parameters of each. */
-const everythingHeld = () => JSON.stringify(store.navigationRef.getRootState());
+const everythingHeld = () =>
+  JSON.stringify(store.navigationRef.getRootState()).replaceAll(RANDOM_END_OF_A_KEY, '');
 
 describe('fullTabHistory on native, when another account signs in', () => {
   it('holds no screen and no parameter of the account before', async () => {
