@@ -47,6 +47,11 @@
       "import": "./dist/clerk-refusal.js",
       "default": "./dist/clerk-refusal.js"
     },
+    "./errors": {
+      "types": "./dist/errors.d.ts",
+      "import": "./dist/errors.js",
+      "default": "./dist/errors.js"
+    },
     "./failure-reports": {
       "types": "./dist/failure-reports.d.ts",
       "import": "./dist/failure-reports.js",
@@ -56,6 +61,11 @@
       "types": "./dist/oidc-error.d.ts",
       "import": "./dist/oidc-error.js",
       "default": "./dist/oidc-error.js"
+    },
+    "./token-account": {
+      "types": "./dist/token-account.d.ts",
+      "import": "./dist/token-account.js",
+      "default": "./dist/token-account.js"
     },
     "./ui-locales": {
       "types": "./dist/ui-locales.d.ts",

@@ -49,6 +49,26 @@ const extraTsconfigs = [
   },
 ];
 
+const signInBundle = {
+  files: ['packages/auth-web/src/**/*.ts'],
+  ignores: ['**/*.test.ts', '**/test-support/**'],
+  rules: {
+    '@typescript-eslint/no-restricted-imports': [
+      'error',
+      {
+        paths: [
+          {
+            name: '@baukit/api-runtime',
+            allowTypeImports: true,
+            message:
+              'The main entry loads openapi-fetch into every sign-in page. Import the value from a subpath, such as @baukit/api-runtime/errors.',
+          },
+        ],
+      },
+    ],
+  },
+};
+
 export default defineConfig(
   ...reactWeb({
     files: [...domFiles, 'packages/async/src/react.ts', 'packages/flags-core/src/react.ts'],
@@ -61,4 +81,5 @@ export default defineConfig(
   }),
   ...ownTsconfigs,
   ...extraTsconfigs,
+  signInBundle,
 );

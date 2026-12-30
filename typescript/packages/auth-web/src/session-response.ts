@@ -1,4 +1,4 @@
-import { parseApiErrorEnvelope } from '@baukit/api-runtime';
+import { parseApiErrorEnvelope } from '@baukit/api-runtime/errors';
 import { withTimeLimit } from '@baukit/async';
 
 import {

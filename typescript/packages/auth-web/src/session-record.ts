@@ -1,4 +1,4 @@
-import { unverifiedTokenAccount } from '@baukit/api-runtime';
+import { unverifiedTokenAccount } from '@baukit/api-runtime/token-account';
 
 import {
   readAccountHint,
