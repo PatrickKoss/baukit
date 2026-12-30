@@ -49,7 +49,7 @@ export function SettingsScreen(): ReactElement {
       </Text>
       {SECTIONS.map(({ id, Content }) => (
         <View key={id} style={styles.group} testID={`settings-${id}`}>
-          <Text accessibilityRole="header" style={styles.groupTitle}>
+          <Text accessibilityRole="header" aria-level={2} style={styles.groupTitle}>
             {t(`groups.${id}`)}
           </Text>
           <Content />

@@ -1,4 +1,5 @@
 import { expectReadyLocalData, openSignIn, signIn, STEP_TIMEOUT_MS } from './pages.mjs';
+import { outlineProblems } from './page-outline.mjs';
 import { FIRST, json } from './server.mjs';
 import { tapAreaProblems } from './tap-geometry.mjs';
 
@@ -117,6 +118,10 @@ async function openSwitches(page) {
   await pressKeys(page, 'switch', 'Summary');
 }
 
+/** The bar of the navigator and the page both show the title. */
+const barAndPageTitle = (title) => [`h1 ${title}`, `h1 ${title}`];
+const ACTIVITY_OUTLINE = [...barAndPageTitle('Activity'), 'h2 Filters', 'h2 Entries', 'h3 Today'];
+
 const PAGES = [
   {
     name: 'start page',
@@ -131,16 +136,45 @@ const PAGES = [
     path: '/workspace/items',
     open: (page) => page.getByText(FIRST.item, { exact: true }).waitFor(),
   },
-  { name: 'privacy', path: '/workspace/privacy', open: heading('Analytics privacy') },
-  { name: 'profile', path: '/profile', open: heading('Profile') },
+  {
+    name: 'privacy',
+    outline: ['h1 Analytics privacy'],
+    path: '/workspace/privacy',
+    open: heading('Analytics privacy'),
+  },
+  { name: 'profile', outline: ['h1 Profile'], path: '/profile', open: heading('Profile') },
   {
     name: 'settings',
+    outline: [
+      'h1 App settings',
+      'h2 Appearance',
+      'h2 Language and region',
+      'h2 Connections and access',
+      'h2 Privacy',
+      'h2 About and legal',
+    ],
     path: '/settings',
     open: (page) => page.getByTestId('settings-about').waitFor(),
   },
-  { name: 'connections', path: '/settings/permissions', open: openConnections },
+  {
+    name: 'connections',
+    outline: [
+      ...barAndPageTitle('Assistants and API tokens'),
+      'h2 Questions for you',
+      'h3 Delete an item',
+      'h2 Connected assistants',
+      `h3 ${GRANT.label}`,
+      `h3 ${REVOKED_GRANT.label}`,
+      'h2 API tokens',
+      `h3 ${TOKEN.name}`,
+    ],
+    path: '/settings/permissions',
+    open: openConnections,
+  },
   {
     name: 'dialog of one connection',
+    outline: [`h2 Change ${GRANT.label}`, 'h3 Read', 'h3 Create and change', 'h3 Limits per day'],
+    dialog: `Change ${GRANT.label}`,
     path: '/settings/permissions',
     within: DIALOG,
     async open(page) {
@@ -153,9 +187,10 @@ const PAGES = [
       await pressKeys(page, 'checkbox', 'Create and change items');
     },
   },
-  { name: 'activity', path: '/settings/activity', open: openActivity },
+  { name: 'activity', outline: ACTIVITY_OUTLINE, path: '/settings/activity', open: openActivity },
   {
     name: 'activity with filters',
+    outline: ACTIVITY_OUTLINE,
     path: '/settings/activity',
     async open(page) {
       await openActivity(page);
@@ -165,6 +200,7 @@ const PAGES = [
   },
   {
     name: 'account deletion',
+    outline: barAndPageTitle('Delete profile'),
     path: '/delete-profile',
     open: (page) => page.getByRole('button', { name: 'Continue to confirmation' }).waitFor(),
   },
@@ -253,7 +289,10 @@ async function problemsOf(page, { name, within }) {
   return [...normal, ...(await measure(LARGEST_TEXT))];
 }
 
-/** Measures every control of the app: large enough for a finger, and none on top of another. */
+/**
+ * Measures every control of the app: large enough for a finger, and none on top of another. On the way
+ * it compares the headings and the dialog of each page with what a screen reader should find.
+ */
 export async function tapAreas({ context, server, origin, step }) {
   server.answers = accountAnswers();
   step('measure the sign-in page');
@@ -269,7 +308,7 @@ export async function tapAreas({ context, server, origin, step }) {
     step(`measure ${entry.name}`);
     await page.goto(`${origin}${entry.path}`);
     await entry.open(page);
-    problems.push(...(await problemsOf(page, entry)));
+    problems.push(...(await outlineProblems(page, entry)), ...(await problemsOf(page, entry)));
   }
   step('compare the tap areas');
   if (problems.length > 0) throw new Error(`Tap areas:\n${problems.join('\n')}`);

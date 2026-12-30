@@ -62,7 +62,7 @@ function Days({
     <>
       {days.map(({ date, entries: ofDay }) => (
         <View key={date} style={styles.card}>
-          <Text accessibilityRole="header" style={styles.label}>
+          <Text accessibilityRole="header" aria-level={3} style={styles.label}>
             {texts.day(date)}
           </Text>
           {ofDay.map((entry) => (

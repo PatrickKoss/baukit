@@ -64,7 +64,7 @@ export function QuestionRow({
   const unnamed = t(action.via === 'api_token' ? 'questions.someToken' : 'questions.someAgent');
   return (
     <View style={styles.card} testID={`question-${action.id}`}>
-      <Text accessibilityRole="header" style={styles.name}>
+      <Text accessibilityRole="header" aria-level={3} style={styles.name}>
         {what ?? t('questions.unknownKind')}
       </Text>
       {what === undefined

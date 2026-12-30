@@ -12,10 +12,13 @@
 ### Changed
 
 - The error text for `account_changed` no longer claims that nothing was saved.
-{% if context.pwa and not context.web %}
+
 ### Fixed
 
-- A link opened directly in the web build no longer also opens the start tab behind the page. The app waits for the saved session before it shows its screens. Before, both pages loaded their data. Copy `mobile/src/session-wait.tsx` and its test, and merge `mobile/app/_layout.tsx`.
+{% if context.pwa and not context.web %}- A link opened directly in the web build no longer also opens the start tab behind the page. The app waits for the saved session before it shows its screens. Before, both pages loaded their data. Copy `mobile/src/session-wait.tsx` and its test, and merge `mobile/app/_layout.tsx`.
+{% endif %}- The settings page of the web build has one `h1`, and its groups are `h2`. Copy `mobile/src/settings/settings-screen.tsx`.
+{% if context.backend %}- In the web build a screen reader finds a dialog of the permissions page once, with its title as the name. Before, a dialog without a name lay around it. On iOS and Android nothing changes.
+- In the web build the sections of the permissions and activity pages and the title of a dialog are `h2`, and the entries and groups in them are `h3`. Before, every heading was an `h1`. Copy `mobile/src/permissions/` and `mobile/src/activity/`.
 {% endif %}
 ## [0.53.0] - 2026-12-29
 {% if context.pwa and context.auth_clerk %}

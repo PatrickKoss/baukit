@@ -32,7 +32,7 @@ export function AskFirstFields({
   const help = t('askFirst.help');
   return (
     <View style={styles.field}>
-      <Text accessibilityRole="header" style={styles.label}>
+      <Text accessibilityRole="header" aria-level={3} style={styles.label}>
         {t('askFirst.title')}
       </Text>
       <Text style={styles.muted}>

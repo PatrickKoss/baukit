@@ -77,7 +77,7 @@ export function CredentialRow({
   const { createdAt, lastUsedAt, permissions } = credential;
   return (
     <View style={styles.card} testID={`credential-${credential.id}`}>
-      <Text accessibilityRole="header" style={styles.name}>
+      <Text accessibilityRole="header" aria-level={3} style={styles.name}>
         {name}
       </Text>
       <Text style={styles.muted}>{detail}</Text>
@@ -147,7 +147,7 @@ export function CredentialSection<T extends { readonly id: string }, Dialog>({
   const lateFailure = dialog === undefined ? failure : undefined;
   return (
     <View style={styles.section}>
-      <Text accessibilityRole="header" ref={heading} style={styles.sectionTitle}>
+      <Text accessibilityRole="header" aria-level={2} ref={heading} style={styles.sectionTitle}>
         {title}
       </Text>
       <Text style={styles.muted}>{text}</Text>

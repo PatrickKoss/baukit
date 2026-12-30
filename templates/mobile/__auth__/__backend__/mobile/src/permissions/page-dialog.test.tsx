@@ -14,7 +14,7 @@ jest.mock('../theme', () => {
 
 const INSETS = { top: 48, bottom: 24, left: 0, right: 0 };
 
-it('scrolls between the system bars and colors the whole screen', async () => {
+beforeEach(async () => {
   await initializeI18n('en');
   await render(
     <SafeAreaInsetsContext.Provider value={INSETS}>
@@ -31,6 +31,14 @@ it('scrolls between the system bars and colors the whole screen', async () => {
       </PageDialog>
     </SafeAreaInsetsContext.Provider>,
   );
+});
+
+it('is one dialog with its title as the name', () => {
+  expect(screen.getAllByLabelText('Change')).toEqual([screen.getByTestId('dialog')]);
+  expect(screen.getByTestId('dialog')).toHaveProp('role', 'dialog');
+});
+
+it('scrolls between the system bars and colors the whole screen', () => {
   const backdrop = screen.getByTestId('dialog-backdrop');
   expect(backdrop).toHaveStyle({
     backgroundColor: createTheme('light').color.surface,

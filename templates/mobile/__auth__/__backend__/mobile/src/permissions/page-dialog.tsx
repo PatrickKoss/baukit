@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type PropsWithChildren, type ReactElement } from 'react';
-import { Modal, ScrollView, Text, View } from 'react-native';
+import { Modal, Platform, ScrollView, Text, View } from 'react-native';
 import { focusAccessibilityElement, useOverlayA11y } from '@baukit/a11y-core';
 import { keyboardAwareScrollProps, KeyboardAwareView } from '@baukit/a11y-core/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,12 +10,34 @@ import { usePermissionStyles } from './styles';
 import { useTexts, type SectionFailure } from './texts';
 import type { ButtonRef } from './use-section';
 
+/** The `Modal` of React Native for Web is the dialog there. On iOS and Android the panel is it. */
+const IS_WEB = Platform.OS === 'web';
+
 /** What a dialog needs to know about the change it asks for. */
 export interface DialogState {
   readonly saving: boolean;
   readonly failure: SectionFailure | undefined;
   readonly opener: ButtonRef;
   readonly onClose: () => void;
+}
+
+/** Moves the focus to the title when the dialog is shown, and back to its opener at the end. */
+function useDialogFocus({ opener, onClose }: Pick<DialogState, 'opener' | 'onClose'>) {
+  const [shown, setShown] = useState(false);
+  const panel = useRef<View>(null);
+  const heading = useRef<Text>(null);
+  const focusHeading = useCallback(() => {
+    focusAccessibilityElement(heading);
+    return { cancel: () => undefined };
+  }, []);
+  const { containerProps } = useOverlayA11y({
+    active: shown,
+    containerRef: panel,
+    deferFocus: focusHeading,
+    onEscape: onClose,
+    triggerRef: opener,
+  });
+  return { containerProps, heading, panel, setShown };
 }
 
 /** A dialog with the outcome of its change and the buttons to cancel and to submit. */
@@ -38,28 +60,17 @@ export function PageDialog({
   const { t, failure: failureText } = useTexts();
   const styles = usePermissionStyles();
   const insets = useSafeAreaInsets();
-  const [shown, setShown] = useState(false);
-  const panel = useRef<View>(null);
-  const heading = useRef<Text>(null);
-  const focusHeading = useCallback(() => {
-    focusAccessibilityElement(heading);
-    return { cancel: () => undefined };
-  }, []);
-  const { containerProps } = useOverlayA11y({
-    active: shown,
-    containerRef: panel,
-    deferFocus: focusHeading,
-    onEscape: onClose,
-    triggerRef: opener,
-  });
+  const { containerProps, heading, panel, setShown } = useDialogFocus({ opener, onClose });
   const edges = {
     paddingTop: insets.top,
     paddingBottom: insets.bottom,
     paddingLeft: insets.left,
     paddingRight: insets.right,
   };
+  const spoken = { 'aria-label': title };
   return (
     <Modal
+      {...(IS_WEB ? spoken : {})}
       animationType="none"
       onRequestClose={onClose}
       onShow={() => {
@@ -76,14 +87,18 @@ export function PageDialog({
         >
           <View
             {...containerProps}
+            {...(IS_WEB ? {} : { ...spoken, role: 'dialog' })}
             accessibilityViewIsModal
-            aria-label={title}
             ref={panel}
-            role="dialog"
             style={styles.dialog}
             testID="dialog"
           >
-            <Text accessibilityRole="header" ref={heading} style={styles.sectionTitle}>
+            <Text
+              accessibilityRole="header"
+              aria-level={2}
+              ref={heading}
+              style={styles.sectionTitle}
+            >
               {title}
             </Text>
             {children}

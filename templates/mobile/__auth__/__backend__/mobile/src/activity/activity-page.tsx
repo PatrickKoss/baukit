@@ -52,7 +52,7 @@ function AccountActivity(): ReactElement {
         texts={texts}
       />
       <View style={styles.section}>
-        <Text accessibilityRole="header" ref={heading} style={styles.sectionTitle}>
+        <Text accessibilityRole="header" aria-level={2} ref={heading} style={styles.sectionTitle}>
           {t('entries')}
         </Text>
         {waitsForNames ? <Text style={styles.muted}>{t('loading')}</Text> : null}
