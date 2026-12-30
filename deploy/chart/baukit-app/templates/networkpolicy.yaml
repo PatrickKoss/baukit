@@ -137,6 +137,9 @@ spec:
   policyTypes:
     - Egress
   egress:
+    {{- if eq $process "migrate" }}
+    {{- include "baukit-app.dnsEgress" $ | nindent 4 }}
+    {{- end }}
     {{- $egress | nindent 4 }}
 {{- end }}
 {{- end }}
@@ -376,6 +379,7 @@ spec:
   policyTypes:
     - Egress
   egress:
+    {{- include "baukit-app.dnsEgress" $ | nindent 4 }}
     {{- toYaml . | nindent 4 }}
 {{- end }}
 {{- end }}

@@ -66,7 +66,7 @@ baukit.dev/process: {{ .process }}
 baukit.dev/process: {{ .process }}
 {{- end }}
 
-{{/* Helm creates the egress policies of the migrate Job before the Job and deletes them after it. */}}
+{{/* Helm creates the egress policies of the migrate Job before the Job and deletes them after it. They allow DNS themselves, because the release-wide rule does not exist at a first install. */}}
 {{- define "baukit-app.migrateEgressHook" -}}
 helm.sh/hook: pre-install,pre-upgrade
 helm.sh/hook-weight: "-10"

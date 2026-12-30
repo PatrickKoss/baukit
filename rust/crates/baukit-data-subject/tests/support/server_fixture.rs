@@ -524,7 +524,9 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
         let (status, _, body) = self
             .send(self.post_request(Some(token), &[key], &body)?)
             .await?;
-        Ok((status, serde_json::from_value(body)?))
+        let operation = serde_json::from_value(body.clone())
+            .map_err(|error| format!("{status} without an operation: {body}: {error}"))?;
+        Ok((status, operation))
     }
 
     /// One worker run until none of `ids` is pending, so no job stays leased by a stopped worker.
