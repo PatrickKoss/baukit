@@ -269,7 +269,8 @@ pub use postgres_database::{
 };
 pub use pull_conformance::{
     PULL_CONFORMANCE_TABLES, PullConformanceAdapter, PullConformanceCursor, PullConformanceError,
-    PullConformancePage, PulledRow, assert_pull_conformance, check_pull_conformance,
+    PullConformanceOptions, PullConformancePage, PulledRow, assert_pull_conformance,
+    assert_pull_conformance_with, check_pull_conformance, check_pull_conformance_with,
 };
 pub use purge_horizon::{
     PullPause, PurgeHorizonAdapter, PurgeHorizonConformanceError, PurgeHorizonPage,

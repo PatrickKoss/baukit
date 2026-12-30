@@ -1,6 +1,7 @@
 import { ignoreFailure } from '@baukit/async';
 
 import type { SignedOutMessage } from './browser-session-support.js';
+import type { SessionEnd } from './session-response.js';
 
 /**
  * A message of another tab that ends this session, unless the backend says that the session stands. It
@@ -11,6 +12,12 @@ export class SessionDoubt {
 
   public current(): SignedOutMessage | undefined {
     return this.message;
+  }
+
+  /** The message, once the backend refused the session. An erasure that only the backend names counts more. */
+  public explanation(end: SessionEnd): SignedOutMessage | undefined {
+    const isUnnamed = end === 'profile_erased' && this.message?.erased === undefined;
+    return isUnnamed ? undefined : this.message;
   }
 
   public clear(): void {

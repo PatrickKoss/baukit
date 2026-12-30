@@ -324,7 +324,9 @@ Shared SSO clients must use `prompt=login` after `profile_erased`. A silent logi
 or refresh returns the old `auth_time`. Use
 `clearSession({ reason: 'profile_erased', erased })` in auth-web and auth-native so the
 next login requires fresh authentication. With a
-browser session, auth-web also has the backend delete the session cookie. `iat`
+browser session, auth-web also has the backend delete the session cookie. A browser that
+hears nothing of the erasure gets `profile_erased` at its next refresh, when the erasure ends the
+sessions with `erase_profile_browser_sessions`. `iat`
 cannot replace `auth_time` because refresh changes the token's issuance time.
 
 Clerk session tokens have no `auth_time`. A Retain-erased Clerk user stays fenced
@@ -413,6 +415,11 @@ removed:
 - backups and the point at which natural expiry removes the data;
 - the identity-provider account and sessions, removed by the identity deletion
   job in delete mode or kept in retain mode because other apps share the account.
+
+One table gains rows through the erasure. `baukit_auth_erased_sessions` keeps two random ids, the SHA-256 of the
+random secret and the expiry of each browser session that ended, and no subject. A browser learns from it
+that its local data has to go. The rows go at the next sign-out or sign-in of that browser. Otherwise the purge
+of `baukit-auth` deletes them after the idle end or the absolute end of the session, whichever is first.
 
 The confirmation UI and receipt use this inventory to make accurate claims.
 Asynchronous processors include their expected completion or retention period.

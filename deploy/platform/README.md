@@ -15,7 +15,10 @@ replace those values from measurements.
 Every pod a base renders sets `priorityClassName`. `platform-critical` goes to
 the controllers needed to recover the cluster and serve traffic: Traefik, the
 CNPG operator and the PostgreSQL instance, Kyverno admission, cert-manager and
-the hcloud CSI driver. Every other platform pod runs as `platform-standard`.
+the hcloud CSI driver. CronJobs, and the pods their scripts create, run as
+`platform-batch`: they wait for room, evict nothing, and go first when another
+pod needs their place. Every other platform pod runs as `platform-standard`,
+Jobs and Helm tests of a rollout included, because the rollout waits for them.
 The hcloud CCM keeps its chart's `system-cluster-critical`. The Flux controllers run as `system-cluster-critical` too. `flux install` sets it
 on source-, kustomize- and helm-controller, and `components/flux-lockdown` adds it to
 notification-controller, which starts before cluster-baseline creates the platform classes. A chart without a
@@ -44,8 +47,9 @@ The conventional namespaces are:
 | metrics, logs, and traces | `observability` |
 | node-level agents (node-exporter, Alloy) | `observability-agents` |
 
-`cluster-baseline` defines `platform-critical` and `platform-standard` as
-non-default PriorityClasses. Application workloads normally use neither.
+`cluster-baseline` defines `platform-critical`, `platform-standard` and
+`platform-batch` as non-default PriorityClasses. Application workloads normally
+use none of them.
 
 Every Namespace a base manages carries `app.kubernetes.io/part-of:
 baukit-platform`. Prometheus reads PrometheusRules, ServiceMonitors and

@@ -25,23 +25,30 @@ jest.mock('./theme', () => {
 });
 
 beforeEach(async () => {
+  mockRetry.mockClear();
   await initializeI18n('en');
 });
 
-it('opens local data again on request after it could not be opened', async () => {
-  mockReason = 'initialization-failed';
-  await render(<TodayScreen />);
-  expect(screen.getByText('Could not open your local data.')).toBeOnTheScreen();
+it.each(['initialization-failed', 'unfinished-erasure-failed'])(
+  'opens local data again on request after %s',
+  async (reason) => {
+    mockReason = reason;
+    await render(<TodayScreen />);
+    expect(screen.getByText('Could not open your local data.')).toBeOnTheScreen();
 
-  await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
 
-  expect(mockRetry).toHaveBeenCalledTimes(1);
-});
+    expect(mockRetry).toHaveBeenCalledTimes(1);
+  },
+);
 
-it('offers no retry for data of another account', async () => {
-  mockReason = 'identity-mismatch';
-  await render(<TodayScreen />);
+it.each(['identity-mismatch', 'account-erasure-failed'])(
+  'offers no retry after %s',
+  async (reason) => {
+    mockReason = reason;
+    await render(<TodayScreen />);
 
-  expect(screen.getByText(/Local data is blocked/u)).toBeOnTheScreen();
-  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
-});
+    expect(screen.getByText(/Local data is blocked/u)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  },
+);

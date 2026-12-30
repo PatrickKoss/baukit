@@ -70,6 +70,7 @@ function startApp(device: Device, options: Options = {}) {
   const registry: ScopedPersistenceRegistryStore = {
     read: () => device.registry.read(),
     write: (serialized) => device.change(() => device.registry.write(serialized)),
+    withLock: (operation) => operation(),
   };
   return new ScopedPersistenceLifecycle({
     namespace: NAMESPACE,
@@ -315,6 +316,7 @@ describe('a profile the server erased while it was open', () => {
         read: () => (isBroken && broken === 'read' ? fail() : device.registry.read()),
         write: (serialized) =>
           isBroken && broken === 'write' ? fail() : device.registry.write(serialized),
+        withLock: (operation) => operation(),
       };
       const app = startApp(device, { registry });
       await app.selectSubject('account-a');
@@ -343,6 +345,7 @@ describe('a profile the server erased while it was open', () => {
         read: () => (isHanging && hanging === 'read' ? never() : device.registry.read()),
         write: (serialized) =>
           isHanging && hanging === 'write' ? never() : device.registry.write(serialized),
+        withLock: (operation) => operation(),
       };
       const close = vi.fn(() => Promise.resolve());
       const app = startApp(device, { registry, open: () => Promise.resolve({ close }) });

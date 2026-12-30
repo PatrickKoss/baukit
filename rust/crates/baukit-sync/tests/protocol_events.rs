@@ -7,7 +7,7 @@ use std::{error::Error, num::NonZeroU32, num::NonZeroUsize, path::PathBuf};
 use baukit_sync::{
     pull::{PullCursor, PullWindow},
     purge::TombstoneTable,
-    trace::{PullIsolation, SyncTrace, TracedRow},
+    trace::{PullIsolation, RevisionWrite, SyncTrace, TracedRow},
 };
 use baukit_telemetry::testing::TraceCapture;
 use jiff::{SignedDuration, Timestamp};
@@ -50,6 +50,17 @@ async fn product_steps_export_counts_and_never_ids() {
         trace
             .committed_write(owner, 2, &[row(0, true), row(1, true)])
             .await;
+        let several = [
+            RevisionWrite {
+                revision: 3,
+                rows: &[row(0, true)],
+            },
+            RevisionWrite {
+                revision: 4,
+                rows: &[row(1, false)],
+            },
+        ];
+        trace.committed_writes(owner, &several).await;
         trace
             .table_read(owner, 1, LIMIT, &[(row(1, true), 2), (row(1, true), 2)])
             .await;
@@ -65,6 +76,7 @@ async fn product_steps_export_counts_and_never_ids() {
     let expected = [
         event("writer", "WriteOne", &[]),
         event("writer", "WriteSameRev", &[]),
+        event("writer", "WriteRevs", &[("revisions", "2")]),
         event(
             "client",
             "ReadTable",

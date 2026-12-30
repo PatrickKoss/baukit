@@ -634,9 +634,12 @@ def rule_image_digest(context: Context) -> Iterable[str]:
     return image_digests.problems(sources, context.digest_exemptions)
 
 
+SCHEDULED_WORK_PRIORITY_CLASS = "platform-batch"
+PRIORITY_CLASS_LINE = re.compile(r"^\s*priorityClassName:\s*[\"']?([^\s\"']+)", re.MULTILINE)
 PRIORITY_CLASSES = {
     "platform-critical",
     "platform-standard",
+    SCHEDULED_WORK_PRIORITY_CLASS,
     "system-cluster-critical",
     "system-node-critical",
 }
@@ -667,10 +670,31 @@ def pod_spec(resource: Resource) -> dict | None:
     return None
 
 
+def script_priority_classes(spec: dict) -> Iterable[str]:
+    """Classes of the manifests that the containers' scripts apply."""
+    for container in [*(spec.get("initContainers") or []), *(spec.get("containers") or [])]:
+        for text in [*(container.get("command") or []), *(container.get("args") or [])]:
+            yield from PRIORITY_CLASS_LINE.findall(str(text))
+
+
+def scheduled_work_problems(resource: Resource, spec: dict) -> Iterable[str]:
+    remedy = f"scheduled work can wait and must evict nothing, use {SCHEDULED_WORK_PRIORITY_CLASS}"
+    priority = spec.get("priorityClassName")
+    if priority != SCHEDULED_WORK_PRIORITY_CLASS:
+        yield f"{resource.ref()} has priorityClassName {priority!r}; {remedy}"
+    for created in script_priority_classes(spec):
+        if created != SCHEDULED_WORK_PRIORITY_CLASS:
+            yield f"{resource.ref()} creates pods with priorityClassName {created!r}; {remedy}"
+
+
 def rule_priority_class(context: Context) -> Iterable[str]:
     for universe, resource in all_resources(context):
         spec = pod_spec(resource)
         if spec is None:
+            continue
+        if resource.kind == "CronJob":
+            for problem in scheduled_work_problems(resource, spec):
+                yield f"{universe}: {problem}"
             continue
         priority = spec.get("priorityClassName")
         if priority not in PRIORITY_CLASSES:

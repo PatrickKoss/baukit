@@ -21,7 +21,7 @@ interleaving of a small instance.
 | M-12 | [EntitlementReconcile](EntitlementReconcile/README.md) | `rust/crates/baukit-suite/src/platform/cache.rs` | none | `entitlement_reconcile_trace.rs` |
 | M-13 | [CreditSpend](CreditSpend/README.md) | `rust/crates/baukit-suite/src/platform/credits.rs` | none | `credit_spend_trace.rs` |
 | M-14 | [JwksFlight](JwksFlight/README.md) | `rust/crates/baukit-auth/src/key_flight.rs` | F-03 | P-03, `verifier/trace_tests.rs` |
-| M-15 | [ErasedPartitionOwner](ErasedPartitionOwner/README.md) | `typescript/packages/data-contracts/src/partition-owner.ts` | F-38 | `partition-owner.test.ts`, its property test, `partition-refusal-restart.test.ts` and `partition-owner-trace.property.test.ts` |
+| M-15 | [ErasedPartitionOwner](ErasedPartitionOwner/README.md) | `typescript/packages/data-contracts/src/partition-owner.ts` | F-38 | `partition-owner.test.ts`, its property test, `partition-refusal-restart.test.ts`, `partition-owner-trace.property.test.ts`, `browser-session-lost-erasure.test.ts` and `erased_session_tests.rs` |
 | M-16 | [ProviderGrant](ProviderGrant/README.md) | `rust/crates/baukit-integrations/src/token_renewal`, `rust/crates/baukit-credential-vault/src/version.rs` | none | `token_renewal/trace.rs` |
 | M-17 | [IdempotencyLifecycle](IdempotencyLifecycle/README.md) | `typescript/packages/api-runtime/src/idempotency.ts`, `rust/crates/baukit-http/src/idempotency` | none | `idempotency-trace.property.test.ts` in `api-runtime` |
 | M-18 | [Lease](Lease/README.md) | `rust/crates/baukit-test/src/protocol.rs`, and the lease tables of products | none | `lease_trace.rs` and `lease_conformance.rs` in `baukit-test` |
@@ -32,6 +32,7 @@ interleaving of a small instance.
 | M-23 | [PendingAction](PendingAction/README.md) | `rust/crates/baukit-auth/src/client_grant/recheck.rs`, `recheck/postgres.rs`, `pending_action/postgres.rs`, `pending_action/postgres/send.rs` and `pending_action/postgres/cleanup.rs` | none | `pending_action_trace.rs` in `baukit-auth` |
 | M-24 | [ArchiveOwner](ArchiveOwner/README.md) | `rust/crates/baukit-audit/src/archive_job/ownership.rs` and `postgres_ownership.rs` | none | `archive_job/ownership_tests.rs` in `baukit-audit` |
 | M-25 | [ArchiveHoldBack](ArchiveHoldBack/README.md) | `rust/crates/baukit-audit/src/archive_job/service.rs` and `partial.rs` | none | `archive_job/service_tests.rs` in `baukit-audit` |
+| M-26 | [ClientSyncBase](ClientSyncBase/README.md) | `typescript/packages/data-contracts/src/revisioned-writes.ts` and `rust/crates/baukit-http/src/precondition.rs` | none | `revisioned-writes.test.ts` in `data-contracts` |
 
 ## Config convention
 

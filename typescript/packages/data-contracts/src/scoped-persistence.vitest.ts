@@ -153,11 +153,11 @@ function describeCorruptRegistryBlocking(
     });
 
     await expect(lifecycle.selectSubject('account-e')).rejects.toMatchObject({
-      code: 'persistence_identity_mismatch',
+      code: 'persistence_registry_damaged',
     });
     expect(opens).toBe(0);
     expect(lifecycle.current()).toBeUndefined();
-    expect(lifecycle.state).toMatchObject({ status: 'blocked', reason: 'identity-mismatch' });
+    expect(lifecycle.state).toMatchObject({ status: 'blocked', reason: 'registry-damaged' });
   });
 }
 

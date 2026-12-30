@@ -183,6 +183,11 @@ and `WorkOsWebClient` have neither `returnRoute` nor `takeReturnRoute()`.
 - `localStorage[<storageKeyPrefix>:account]` holds `{ subject, signedInAt }` and nothing else.
   `account()` reads it, so an offline reload can open the right local profile. `hasSession()` is
   true while a token is in memory or the hint exists.
+- `localStorage[<storageKeyPrefix>:token-account]` names the last token for `erased` in
+  [After an account deletion](#after-an-account-deletion): issuer, subject, issue time, the last 16 characters of
+  the signature and of `sid`. No server accepts it. It goes with the account hint.
+- `localStorage[<storageKeyPrefix>:erased]` names the account of the last `profile_erased` until a page
+  stayed open for 30 seconds after it. `onOtherProfileErased` tells it at the next start when the page closed earlier.
 - `localStorage[<storageKeyPrefix>:session-generation]` counts the sessions that any tab got or ended, and
   `localStorage[<storageKeyPrefix>:session-ended]` holds the count at which the backend last ended one.
   `localStorage[<storageKeyPrefix>:session-sign-in]` holds the count at which the last sign-in began.
@@ -277,11 +282,21 @@ running refresh and repeats a 429 or 5xx twice. It is not sent when somebody sig
 cookie of the new session stays. When the page closes first or the backend cannot be reached, the cookie
 stays until the next sign-in or until it expires. It opens no session.
 
+A browser that did not ask for the deletion, or that closed before the answer, learns of it at its next refresh.
+The backend answers `401` with the code `profile_erased`. The client reports `profile_erased` with
+`erased: { account }`, where `account` names the last token that this browser got, and
+`useSessionPersistence` of `@baukit/data-contracts` deletes the data of that account. Without an account, for
+example after an opaque token or when another tab signed in meanwhile, `erased` is empty and nothing is deleted.
+The client stores the report before it removes the account. When the page closes before the app stored which data has to
+go, `onOtherProfileErased` hears the same report at the next start, so connect it before the first render. A report that
+comes twice deletes nothing more. A backend before 0.55.0 answers `session_expired`, which is a sign-out.
+
 ### Failures and offline
 
 | Refresh outcome                               | Result                                                                                          |
 | --------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `401` (`session_expired`)                     | Clears the token and account hint in every tab, emits `refresh_rejected`, resolves `undefined`. |
+| `401` (`profile_erased`)                      | The same, but emits `profile_erased` with `erased` and deletes the cookie.                      |
 | Network error, `429`, `5xx`                   | Rejects with `OidcError('refresh_failed', { retryable: true })`. The account hint stays.        |
 | Any other status, such as `403 csrf_rejected` | Rejects with a non-retryable `refresh_failed`. The account hint stays.                          |
 
@@ -292,7 +307,7 @@ retryable error and open local data from the account hint.
 `profile_erased`, `account_changed`, or `signed_out` when another tab logged out or cleared the session. This tab's
 own `logout()` and plain `clearSession()` emit nothing. `clearSession({ reason: 'profile_erased', erased })`
 requires `erased` with the profile and account of the refused request, and the event carries it. The client
-can't add it. When the call comes late, it knows only the person who is signed in by then, and their data would
+can't add it to that call. When the call comes late, it knows only the person who is signed in by then, and their data would
 go. Other tabs report `profile_erased` only when `erased` names a profile or an account. Without a name they
 report `signed_out` and keep their local data, because a tab must not erase its own last profile for another one.
 In `onProfileErased` of `@baukit/api-runtime`, pass

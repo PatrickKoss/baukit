@@ -56,6 +56,10 @@ which is one between the commit of its reservation and `hold`, or between two at
 family ended and stores nothing (`an_erasure_between_the_reservation_and_the_idp_call_ends_the_refresh`,
 `an_erasure_or_purge_takes_the_reservation_along`).
 
+`erase_profile_browser_sessions` also keeps the secret hashes of the family until their cookies expire, so that a later
+refresh is refused with `profile_erased`. That changes the reason of a refusal, not whether a session lives, so this
+model leaves it out. `erased_session_tests.rs` checks it, and `ErasedPartitionOwner` has what the device does with it.
+
 ## Invariants
 
 - `OneLiveHead`: at most one unrotated row in a live family.

@@ -548,7 +548,6 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
     ) -> Response {
         let issued = match issued {
             Ok(issued) => issued,
-            Err(SessionError::SessionExpired) => return session_expired(),
             Err(error) => return self.error_response(error),
         };
         let body = SessionResponse {
@@ -592,6 +591,10 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
     fn error_response(&self, error: SessionError) -> Response {
         match error {
             SessionError::SessionExpired => session_expired(),
+            SessionError::ProfileErased => unauthorized(
+                "profile_erased",
+                "The profile of this browser session was erased.",
+            ),
             SessionError::InvalidGrant => problem(
                 StatusCode::BAD_REQUEST,
                 "invalid_grant",
@@ -635,13 +638,13 @@ impl<L: BrowserSessionRateLimiter, S: SessionStore, P: IdentityProvider, C: Cloc
 }
 
 fn session_expired() -> Response {
-    ApiError::new(
-        StatusCode::UNAUTHORIZED,
-        "session_expired",
-        "The browser session has expired.",
-    )
-    .with_header(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"))
-    .into_response()
+    unauthorized("session_expired", "The browser session has expired.")
+}
+
+fn unauthorized(code: &'static str, message: &'static str) -> Response {
+    ApiError::new(StatusCode::UNAUTHORIZED, code, message)
+        .with_header(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"))
+        .into_response()
 }
 
 fn idp_retry_after(error: &IdpError) -> Duration {

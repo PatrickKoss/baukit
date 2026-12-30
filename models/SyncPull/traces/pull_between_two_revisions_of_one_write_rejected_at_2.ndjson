@@ -1,0 +1,7 @@
+{"v":1,"model":"SyncPull","seq":1,"clock":1,"node":"writer","event":"WriteRevs","args":{"live":[true,true,true,false],"revs":[1,2,2,3],"rows":[2,1,4,2],"tables":[1,2,1,1]},"state":{"counter":3}}
+{"v":1,"model":"SyncPull","seq":2,"clock":2,"node":"client","event":"Begin","args":{"isolation":"RC","resync":false},"state":{"hi":2}}
+{"v":1,"model":"SyncPull","seq":3,"clock":3,"node":"client","event":"ReadTable","args":{"limit":1,"rows":1,"table":1},"state":{}}
+{"v":1,"model":"SyncPull","seq":4,"clock":4,"node":"client","event":"ReadRow","args":{"row":4,"table":1},"state":{"live":true,"rev":2}}
+{"v":1,"model":"SyncPull","seq":5,"clock":5,"node":"client","event":"ReadTable","args":{"limit":1,"rows":1,"table":2},"state":{}}
+{"v":1,"model":"SyncPull","seq":6,"clock":6,"node":"client","event":"ReadRow","args":{"row":1,"table":2},"state":{"live":true,"rev":2}}
+{"v":1,"model":"SyncPull","seq":7,"clock":7,"node":"client","event":"Finish","args":{"drained":false},"state":{"cursor_rev":2,"cursor_row":1,"pass":-1}}

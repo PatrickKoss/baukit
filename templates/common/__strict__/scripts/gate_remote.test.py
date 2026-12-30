@@ -1008,11 +1008,11 @@ class SlotReturnTests(RemoteGateCase):
         python = self.root / "hosts/builder/bin/python3"
         python.write_text(
             f'#!/bin/sh\ncase "$*" in *" release "*)\n  n=0\n'
-            f"  while ! grep -q later {self.home}/ran; do\n"
+            f"  while ! grep -q last {self.home}/ran; do\n"
             "    n=$((n+1)); [ $n -lt 500 ] || exit 9; sleep 0.1\n  done\n"
-            f'  sleep 1; echo no release >&2; exit 1 ;;\nesac\nexec {sys.executable} "$@"\n'
+            f'  echo no release >&2; exit 1 ;;\nesac\nexec {sys.executable} "$@"\n'
         )
-        self.later_steps(later="true")
+        self.later_steps(later="true", last="true")
         self.commit()
         output = self.passing_run()
         line = "gate: builder keeps the slot of this run: no release"

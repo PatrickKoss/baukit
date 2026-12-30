@@ -250,8 +250,9 @@ writes instead. Both fields exist in the CNPG 1.31.0 `Cluster` CRD pinned in
 
 ## Node drains and PodDisruptionBudgets
 
-The instance runs as `platform-critical`. The pushgateway, the restore-test
-Job and the restore cluster it creates run as `platform-standard`.
+The instance runs as `platform-critical` and the pushgateway as
+`platform-standard`. The restore-test Job and the restore cluster it creates run
+as `platform-batch`, so they evict nothing and are evicted before product pods.
 
 The base runs one instance with `enablePDB: false`. CNPG's default primary
 PodDisruptionBudget allows zero disruptions, so with one instance it blocks
@@ -431,6 +432,14 @@ quota of the provider, and the log names the volume size when the restored clust
 does not turn `Ready` within 30 minutes. A run also takes 512 MiB of memory for the
 restored cluster and 512 MiB for the job, and reading every database may take up to
 `CHECK_TIMEOUT_SECONDS` (3000).
+
+On a full node the run waits instead of evicting a pod, and a platform service that
+needs room can evict it halfway. Neither counts as a proof, because the job pushes a
+metric only after it read the data. An evicted job pod gets its second attempt, and
+CNPG recreates an evicted pod of the restored cluster. The job fails, and
+`KubeJobFailed` fires, when a second job pod is evicted, when the restored cluster is
+not `Ready` within 30 minutes, or when the run takes more than 2 hours, waiting
+included. Start it by hand then, since the schedule runs it only once a month.
 
 A small Pushgateway retains the metric in an `emptyDir` across container
 restarts; losing the pod intentionally makes the metric absent and therefore

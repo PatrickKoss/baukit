@@ -223,10 +223,21 @@ async fn a_break_stays_counted_while_the_store_does_not_answer() -> TestResult {
         fixture.store.delete(&object).await?;
     }
     assert_eq!(archive.verify_chains().await?.broken, 1);
+    sqlx::query(
+        "UPDATE baukit_audit_archive_chains SET checked_at = checked_at - interval '1 day'",
+    )
+    .execute(&fixture.base.pool)
+    .await?;
     fixture.store.set_reachable(false);
 
     let found = run_once(&fixture).await?;
 
+    let unread: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM baukit_audit_archive_chains WHERE read_failed_at IS NOT NULL",
+    )
+    .fetch_one(&fixture.base.pool)
+    .await?;
+    assert_eq!(unread, 1);
     assert_eq!(found.runs, [("failed".to_owned(), 1)]);
     assert_eq!(found.broken, Some(1.0));
     Ok(())

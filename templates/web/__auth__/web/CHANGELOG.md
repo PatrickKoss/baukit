@@ -14,10 +14,12 @@
 ### Changed
 
 - The error text for `account_changed` no longer claims that nothing was saved.
-{% if context.backend %}
+
 ### Fixed
 
-- The forms for API tokens and assistants fit a narrow window with large text.
+- The accessibility scan of the browser tests also measures text that is scrolled out of an open dialog. Before, it reported such text as not measurable. Copy `web/e2e/tests/qa.ts` and `web/e2e/tests/qa-popup-contrast.spec.ts`.
+{% if context.backend %}- The forms for API tokens and assistants fit a narrow window with large text.
+- The general browser tests pass when the Activity page offers archived entries. Copy `web/e2e/qa-activity.ts`.
 {% endif %}
 ## [0.53.0] - 2026-12-29
 {% if context.auth_clerk %}

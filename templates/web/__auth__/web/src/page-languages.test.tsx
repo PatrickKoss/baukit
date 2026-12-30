@@ -176,6 +176,12 @@ const LOCAL_DATA_STATES: readonly LocalDataState[] = [
   { status: 'initializing', subject: 'PROFILE-1' },
   { status: 'blocked', reason: 'initialization-failed', error: new Error('blocked') },
   { status: 'blocked', reason: 'identity-mismatch', error: new Error('blocked') },
+  {
+    status: 'blocked',
+    reason: 'unfinished-erasure-failed',
+    subject: 'PROFILE-1',
+    error: new Error('blocked'),
+  },
 ];
 
 it('translates the page while the local data opens and when it is blocked', async () => {

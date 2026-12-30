@@ -54,7 +54,7 @@ All policies use the Kyverno 1.20 CEL types (`ValidatingPolicy`, `ImageValidatin
 | `validate-hpa` | tenant HPAs and the workloads they target: `spec.replicas` neither server-side applied nor changed outside the scale subresource except by Flagger, `minReplicas` at least 1, no HPA on a single-instance Deployment | Deny |
 | `require-startup-probe` | tenant Pods: a liveness probe needs a startup probe and differs from the readiness probe | Deny |
 | `require-graceful-shutdown` | tenant Deployments, StatefulSets, DaemonSets: grace period covers the `preStop` sleep plus 20 s; containers with ports behind a Service sleep in `preStop` | Deny |
-| `require-priorityclass` | all Pods: a platform class, `tenant-standard`, a class from `kyverno/baukit-priority-classes`, or a system class in `kube-system` | Audit |
+| `require-priorityclass` | all Pods: `platform-critical`, `platform-standard`, `platform-batch`, `tenant-standard`, a class from `kyverno/baukit-priority-classes`, or a system class in `kube-system` | Audit |
 | `require-priorityclass-production` | Pods in production tenants: `tenant-standard` (`platform-standard` only for `tenant-metrics-proxy`) | Deny |
 | `validate-rollout` | tenant Deployments, StatefulSets, DaemonSets: `revisionHistoryLimit` at most 5, selector matches the template, RollingUpdate that never takes every pod down, or `Recreate` with at most one replica for a Deployment annotated `baukit.dev/single-instance` | Deny |
 | `validate-jobs` | tenant Jobs and CronJobs: `ttlSecondsAfterFinished`, `backoffLimit`, `startingDeadlineSeconds`, `concurrencyPolicy` Forbid or Replace | Deny |

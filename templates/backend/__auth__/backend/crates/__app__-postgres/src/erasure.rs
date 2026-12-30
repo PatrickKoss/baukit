@@ -89,7 +89,7 @@ impl PostgresProfileErasure {
         if let Some(revision) = retire_sync_cursors(&mut *connection, owner).await? {
             self.sync_trace.erased(owner, revision).await;
         }
-        baukit_auth::browser_session::erase_subject_browser_sessions(&mut *connection, subject)
+        baukit_auth::browser_session::erase_profile_browser_sessions(&mut *connection, subject)
             .await?;
         if let Some(user_id) = account {
             erase_owner_client_grants(&mut *connection, user_id).await?;

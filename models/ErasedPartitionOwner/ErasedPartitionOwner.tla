@@ -2,6 +2,8 @@
 \* M-15: which local partition a refused token erases, also after a restart.
 \* Guards: typescript/packages/data-contracts/src/partition-owner.ts
 \* Guards: typescript/packages/api-runtime/src/token-account.ts
+\* Guards: typescript/packages/auth-web/src/session-record.ts
+\* Guards: rust/crates/baukit-auth/src/browser_session/store/erased_sessions.rs
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `\/ t = o)` -> `\/ t.iat = o.iat)` with ErasedPartitionOwner_unnamed_session_fixed
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `(t.iat > o.iat` -> `(t.iat # o.iat` with ErasedPartitionOwner_unnamed_session_fixed
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `Matches(p, o, t) == ~ComparesTime \/` -> `Matches(p, o, t) == FALSE /\`
@@ -12,6 +14,7 @@
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `(IsOwnConfirmation(p, o, t) \/` -> `(`
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `mine' = Without(memory, erased)` -> `mine' = memory`
 \* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `IF StoresAtCall THEN` -> `IF FALSE THEN`
+\* Mutant: models/ErasedPartitionOwner/ErasedPartitionOwner.tla: `IF RenewalNamesErasure` -> `IF FALSE`
 \* Omits: typescript/packages/data-contracts/src/scoped-lifecycle.ts::purgeSignedOutPartitions (deletes by time without use, not by a refused token)
 \* Synced: c86a439c496dbbdd853d9a353747b10d490397a4
 (* One account on one device. It signs in several times, the server erases its
@@ -32,10 +35,11 @@ CONSTANTS
     ComparesTime,      \* the registry compares the tokens before it erases
     StoresReports,     \* the registry keeps the report about an open profile
     StoresAtCall,      \* a report is stored when it arrives, not after the running transition
+    RenewalNamesErasure, \* a refused renewal says that the profile is erased
     MemoryYields       \* the token in memory replaces the registry's only when its second is later
 
 ASSUME {OldSessionsRenew, TokensNameSession, ComparesTime, StoresReports, StoresAtCall,
-        MemoryYields} \subseteq BOOLEAN
+        RenewalNamesErasure, MemoryYields} \subseteq BOOLEAN
 
 Profiles == 1..MaxSessions
 NoToken == [id |-> 0, sid |-> 0, iat |-> 0]
@@ -197,6 +201,32 @@ SameSession(o, t) == TokensNameSession => t.sid = o.sid
 
 IsOwnConfirmation(p, o, t) == t = mine[p] /\ t.iat = o.iat
 
+\* The partitions that the refused token `t` proves to be of the erased profile.
+Proven(t) ==
+    {p \in Profiles : owner[p] # NoToken /\
+        (t = owner[p] \/ IsOwnConfirmation(p, owner[p], t) \/
+            (owner[p].sid = t.sid /\ owner[p].iat < t.iat))}
+
+\* The last token of the last sign-in, whose cookie the browser holds.
+LastToken ==
+    CHOOSE t \in tokens :
+        t.sid = Len(signedInAt) /\ \A u \in tokens : u.sid = t.sid => u.id <= t.id
+
+\* The erasure ended the session of the cookie, so the backend issues no token. Without the reason the app sees
+\* a sign-out, and nothing tells it of the erasure again.
+\* trace: not observed (the registry sees only the refusal that follows, which TakeRefusal logs)
+RefuseRenewal ==
+    /\ signedInAt # <<>>
+    /\ IsFenced(LastToken)
+    /\ IF RenewalNamesErasure
+         THEN /\ refusals' = refusals \cup {LastToken}
+              /\ UNCHANGED missed
+         ELSE /\ open = Nothing
+              /\ missed' = (missed \/ Proven(LastToken) # {})
+              /\ UNCHANGED refusals
+    /\ UNCHANGED <<server, confirms, owner, mine, open, refused, reported, badErase,
+                   leftBehind, overruled>>
+
 \* Whether the refused token `t` erases partition `p`, whose recorded owner is `o`.
 Matches(p, o, t) == ~ComparesTime \/
     (IsOwnConfirmation(p, o, t) \/ (SameSession(o, t) /\ (t.iat > o.iat \/ t = o)))
@@ -207,13 +237,11 @@ TakeRefusal(t) ==
         owners == WithMissed(owner, mine)
         reports == Due(refused, owners)
         erased == {p \in known : Matches(p, owners[p], t)} \cup reports
-        due == {p \in known : t = owner[p] \/ IsOwnConfirmation(p, owner[p], t) \/
-                                (owner[p].sid = t.sid /\ owner[p].iat < t.iat)}
     IN /\ open = Nothing
        /\ refusals' = refusals \ {t}
        /\ Judge(owners, mine, erased)
        /\ overruled' = (overruled \/ Overrules(reports, owners))
-       /\ missed' = (missed \/ ~(due \subseteq erased))
+       /\ missed' = (missed \/ ~(Proven(t) \subseteq erased))
        /\ UNCHANGED <<server, confirms, open>>
 
 \* The refusal arrives while the partition closes or another transition runs, and the app ends before it can
@@ -247,6 +275,7 @@ Next ==
     \/ \E s \in 1..Len(signedInAt) : Renew(s)
     \/ \E t \in tokens : Ask(t)
     \/ EraseOnServer
+    \/ RefuseRenewal
     \/ \E c \in confirms : TakeConfirm(c) \/ TakeConfirmElsewhere(c)
     \/ Close
     \/ Restart

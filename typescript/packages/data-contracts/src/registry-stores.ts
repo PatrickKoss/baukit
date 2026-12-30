@@ -1,27 +1,72 @@
 import { ignoreFailure } from '@baukit/async';
 
-import { PersistenceIdentityMismatchError } from './identity-error.js';
+import { PersistenceRegistryDamagedError } from './identity-error.js';
 import { withWebLock, type ScopedPersistenceRegistryStore } from './identity.js';
 import type { WebStorageLike } from './web-storage.js';
 
-/** Keeps the registry in one Web Storage item and updates it under a Web Lock. */
-export class WebStorageScopedPersistenceRegistryStore implements ScopedPersistenceRegistryStore {
-  readonly #storage: () => Pick<WebStorageLike, 'getItem' | 'setItem'>;
+/** Where `setAside` keeps a damaged registry. */
+function asideKey(key: string): string {
+  return `${key}.damaged`;
+}
+
+/** Durable text storage of a device. `get` returns `null` when nothing is stored. */
+export interface RegistryItemStorage {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string): Promise<void>;
+}
+
+/**
+ * Keeps the registry under one key of any key-value storage, such as IndexedDB, and updates it under a Web
+ * Lock, or in a queue of this process where the platform has none.
+ */
+export class KeyValueScopedPersistenceRegistryStore implements ScopedPersistenceRegistryStore {
+  readonly #storage: RegistryItemStorage;
   readonly #key: string;
 
-  /** `storage` is a function because reading `localStorage` can throw. */
-  public constructor(storage: () => Pick<WebStorageLike, 'getItem' | 'setItem'>, key: string) {
+  public constructor(storage: RegistryItemStorage, key: string) {
     this.#storage = storage;
     this.#key = key;
   }
 
-  public async read(): Promise<string | null> {
-    return Promise.resolve(this.#storage().getItem(this.#key));
+  public read(): Promise<string | null> {
+    return this.#storage.get(this.#key);
   }
 
-  public async write(serialized: string): Promise<void> {
-    this.#storage().setItem(this.#key, serialized);
-    return Promise.resolve();
+  public write(serialized: string): Promise<void> {
+    return this.#storage.set(this.#key, serialized);
+  }
+
+  public withLock<TResult>(operation: () => Promise<TResult>): Promise<TResult> {
+    return withWebLock(this.#key, operation);
+  }
+
+  public async setAside(): Promise<void> {
+    const text = await this.read();
+    if (text !== null) await this.#storage.set(asideKey(this.#key), text);
+  }
+}
+
+type WebStorageItems = Pick<WebStorageLike, 'getItem' | 'setItem'>;
+
+/** Keeps the registry in one Web Storage item and updates it under a Web Lock. */
+export class WebStorageScopedPersistenceRegistryStore extends KeyValueScopedPersistenceRegistryStore {
+  readonly #storage: () => WebStorageItems;
+  readonly #key: string;
+
+  /** `storage` is a function because reading `localStorage` can throw. */
+  public constructor(storage: () => WebStorageItems, key: string) {
+    super(
+      {
+        get: async (item) => Promise.resolve(storage().getItem(item)),
+        set: async (item, value) => {
+          storage().setItem(item, value);
+          return Promise.resolve();
+        },
+      },
+      key,
+    );
+    this.#storage = storage;
+    this.#key = key;
   }
 
   public async compareAndSet(expected: string | null, next: string): Promise<boolean> {
@@ -29,10 +74,6 @@ export class WebStorageScopedPersistenceRegistryStore implements ScopedPersisten
     if (storage.getItem(this.#key) !== expected) return Promise.resolve(false);
     storage.setItem(this.#key, next);
     return Promise.resolve(true);
-  }
-
-  public withLock<TResult>(operation: () => Promise<TResult>): Promise<TResult> {
-    return withWebLock(this.#key, operation);
   }
 }
 
@@ -45,6 +86,8 @@ export interface SecureItemStore {
 
 /** SecureStore warns above 2048 bytes per item; 500 UTF-16 units stay below it for any text. */
 const CHUNK_LENGTH = 500;
+
+const MISSING_CHUNKS_IN_A_ROW = 5;
 
 const FIRST_SLOT = 'a';
 const SECOND_SLOT = 'b';
@@ -72,11 +115,13 @@ export class SecureStoreScopedPersistenceRegistryStore implements ScopedPersiste
   public async read(): Promise<string | null> {
     const pointer = await this.#items.getItemAsync(this.#pointerKey());
     if (pointer === null) return this.#items.getItemAsync(this.#key);
-    const { slot, count } = parsePointer(pointer);
+    const stored = parsePointer(pointer);
+    if (stored === undefined) throw new PersistenceRegistryDamagedError();
+    const { slot, count } = stored;
     const chunks: string[] = [];
     for (let index = 0; index < count; index += 1) {
       const chunk = await this.#items.getItemAsync(this.#chunkKey(slot, index));
-      if (chunk === null) throw new PersistenceIdentityMismatchError();
+      if (chunk === null) throw new PersistenceRegistryDamagedError();
       chunks.push(chunk);
     }
     return chunks.join('');
@@ -84,7 +129,7 @@ export class SecureStoreScopedPersistenceRegistryStore implements ScopedPersiste
 
   public async write(serialized: string): Promise<void> {
     const pointer = await this.#items.getItemAsync(this.#pointerKey());
-    const previous = pointer === null ? undefined : parsePointer(pointer).slot;
+    const previous = pointer === null ? undefined : parsePointer(pointer)?.slot;
     const slot = previous === FIRST_SLOT ? SECOND_SLOT : FIRST_SLOT;
     const chunks = split(serialized);
     for (const [index, value] of chunks.entries()) {
@@ -95,6 +140,34 @@ export class SecureStoreScopedPersistenceRegistryStore implements ScopedPersiste
       this.#removeUnused(slot, chunks.length),
       'the new registry is complete, and the next write removes what is left',
     );
+  }
+
+  public withLock<TResult>(operation: () => Promise<TResult>): Promise<TResult> {
+    return withWebLock(this.#key, operation);
+  }
+
+  /** Keeps every item that is left, because a damaged pointer does not say which ones count. */
+  public async setAside(): Promise<void> {
+    const pointer = await this.#items.getItemAsync(this.#pointerKey());
+    const whole = await this.#items.getItemAsync(this.#key);
+    const chunks: Record<string, readonly string[]> = {};
+    for (const slot of [undefined, FIRST_SLOT, SECOND_SLOT]) {
+      chunks[slot ?? 'unnamed'] = await this.#chunksLeft(slot);
+    }
+    const aside = new SecureStoreScopedPersistenceRegistryStore(this.#items, asideKey(this.#key));
+    await aside.write(JSON.stringify({ pointer, whole, chunks }));
+  }
+
+  /** Reads past a few missing chunks, because one of them can be the damage. */
+  async #chunksLeft(slot: string | undefined): Promise<readonly string[]> {
+    const chunks: string[] = [];
+    let missing = 0;
+    for (let index = 0; missing < MISSING_CHUNKS_IN_A_ROW; index += 1) {
+      const chunk = await this.#items.getItemAsync(this.#chunkKey(slot, index));
+      missing = chunk === null ? missing + 1 : 0;
+      if (chunk !== null) chunks.push(chunk);
+    }
+    return chunks;
   }
 
   async #removeUnused(slot: string, count: number): Promise<void> {
@@ -123,9 +196,9 @@ export class SecureStoreScopedPersistenceRegistryStore implements ScopedPersiste
   }
 }
 
-function parsePointer(pointer: string): StoredChunks {
+function parsePointer(pointer: string): StoredChunks | undefined {
   const groups = POINTER_PATTERN.exec(pointer)?.groups;
-  if (groups === undefined) throw new PersistenceIdentityMismatchError();
+  if (groups === undefined) return undefined;
   return { slot: groups['slot'], count: Number(groups['count']) };
 }
 

@@ -325,7 +325,7 @@ describe('authenticated local data', () => {
     });
     await rerender({ profileId: 'profile-repeated-delete', sessionExpiredReason: undefined });
     await waitFor(() => {
-      expect(result.current.state).toMatchObject({ reason: 'initialization-failed' });
+      expect(result.current.state).toMatchObject({ reason: 'unfinished-erasure-failed' });
     });
     expect(mockDatabaseFiles).not.toContain(file);
 
@@ -524,6 +524,25 @@ describe('authenticated local data', () => {
     expect(context).toEqual({ componentName: 'local data initialization-failed' });
     expect(report?.message).toBe('Local data is blocked.');
     expect(report?.cause).toBeUndefined();
+  });
+
+  it('opens the account and reports it when the list of accounts is damaged', async () => {
+    const { rerender, result } = await renderReady('subject-before-damage');
+    for (const key of [...mockSecureStore.keys()]) {
+      if (REGISTRY_CHUNK.test(key)) mockSecureStore.set(key, 'not json');
+    }
+
+    await rerender({ profileId: 'subject-after-damage', sessionExpiredReason: undefined });
+
+    await waitFor(() => {
+      expect(result.current.state).toMatchObject({
+        status: 'ready',
+        partition: { subject: 'subject-after-damage' },
+      });
+    });
+    expect(storedRegistry()).toContain('subject-after-damage');
+    expect(mockCaptureError).toHaveBeenCalledTimes(1);
+    expect(mockCaptureError.mock.lastCall?.[1]).toEqual({ componentName: 'local data registry' });
   });
 
   it('reports nothing when the session ends', async () => {

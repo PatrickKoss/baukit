@@ -168,7 +168,9 @@ revision-only cursor converts it with `PullCursor::after_revision(n)`. `PullCurs
 full rebuild cursor.
 
 Test the pull against your own SQL with `baukit_test::check_pull_conformance`. It seeds several
-rows per revision and checks that paging returns each row once.
+rows per revision and checks that paging returns each row once. When your page merges more than two tables,
+or the endpoint has a page size of its own, call `check_pull_conformance_with` and name both in
+`PullConformanceOptions`. The check only finds a table that your pull leaves out when the adapter writes to it.
 
 ## 5. Purge old tombstones
 
@@ -225,8 +227,11 @@ boundary. The wrong account must not read another account's local data before sy
 - `deriveScopedStoreName(namespace, subject)` hashes the identity with SHA-256 into an opaque store
   name. Pass the server profile id confirmed by `/me` as `subject`, not the OIDC `sub`.
 - `resolveScopedStore` keeps the profile-to-store mapping in a `ScopedPersistenceRegistryStore`
-  outside the domain database, and throws `PersistenceIdentityMismatchError` on any malformed or
-  inconsistent entry.
+  outside the domain database, and throws `PersistenceRegistryDamagedError` when its text
+  cannot be parsed and `PersistenceIdentityMismatchError` on an inconsistent entry. Use `WebStorageScopedPersistenceRegistryStore`,
+  `SecureStoreScopedPersistenceRegistryStore` or `KeyValueScopedPersistenceRegistryStore`. They bring the
+  lock that keeps two tabs from overwriting each other's accounts. When store names derive from the
+  subject, set `repairDamagedRegistry` on the lifecycle, so a damaged text does not lock every account out.
 - `ScopedPersistenceLifecycle` closes the old store before it opens another, resets user-scoped
   memory, and publishes only a hydrated partition. `handleSessionExpired` and
   `handleProfileErased` handle the terminal cases. `handleAccountErased` erases the partition of an

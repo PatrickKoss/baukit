@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   deriveScopedStoreName,
   isPersistenceIdentityMismatchError,
+  isPersistenceRegistryDamagedError,
   removeScopedPersistenceRegistryEntry,
   resolveScopedStore,
   type ScopedPersistenceRegistryStore,
@@ -47,7 +48,7 @@ describe('C-03 registry properties', () => {
     );
   });
 
-  it('parses arbitrary JSON into a resolution or the identity error, never writing on corrupt input', async () => {
+  it('parses arbitrary JSON into a resolution or an error with a code, never writing on corrupt input', async () => {
     await fc.assert(
       fc.asyncProperty(fc.oneof(fc.json(), fc.string()), async (serialized) => {
         let writes = 0;
@@ -57,6 +58,7 @@ describe('C-03 registry properties', () => {
             writes += 1;
             return Promise.resolve();
           },
+          withLock: (operation) => operation(),
         };
         const outcome = await resolveScopedStore({
           namespace: 'ns',
@@ -65,7 +67,10 @@ describe('C-03 registry properties', () => {
           digest,
         }).then(
           () => 'resolved',
-          (cause: unknown) => [isPersistenceIdentityMismatchError(cause), writes],
+          (cause: unknown) => [
+            isPersistenceIdentityMismatchError(cause) || isPersistenceRegistryDamagedError(cause),
+            writes,
+          ],
         );
         expect(['resolved', [true, 0]]).toContainEqual(outcome);
       }),
@@ -93,6 +98,7 @@ describe('C-03 registry properties', () => {
               document = next;
               return true;
             },
+            withLock: (operation) => operation(),
           });
           const adapters = [adapter(), adapter()];
           const results = operations.map(([resolve, subject, index]) => {

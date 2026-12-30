@@ -1,5 +1,5 @@
 import type { PropsWithChildren } from 'react';
-import type { ClearSessionOptions } from '@baukit/api-runtime';
+import { unverifiedTokenAccount, type ClearSessionOptions } from '@baukit/api-runtime';
 import { fakeAccessToken } from '@baukit/api-runtime/testing';
 import { accountLeftovers } from '@baukit/data-contracts/testing';
 import { act, render, waitFor } from '@testing-library/react-native';
@@ -294,6 +294,24 @@ it('leaves nothing when the answer was lost and the next start hears of the dele
   await app.unmount();
 
   signIn(2_000);
+  const nextStart = await render(<RootLayout />);
+
+  await waitFor(async () => {
+    expect(await leftovers()).toEqual([]);
+  });
+  await nextStart.unmount();
+});
+
+it('leaves nothing when only the refused renewal of the session tells of the deletion', async () => {
+  account = { subject: 'account-d', profileId: '3e4f5a6b-1c2d-4e3f-8a9b-0c1d2e3f4a5b' };
+  const app = await fillTheApp();
+  await app.unmount();
+  const lastToken = fakeAccessToken({ sub: account.subject, iat: 1_000 });
+
+  mockChangeSignIn({
+    sessionExpiredReason: 'profile_erased',
+    erased: { account: unverifiedTokenAccount(lastToken) },
+  });
   const nextStart = await render(<RootLayout />);
 
   await waitFor(async () => {

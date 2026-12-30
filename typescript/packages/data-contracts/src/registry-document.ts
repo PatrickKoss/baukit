@@ -1,7 +1,7 @@
 import type { ScopedPersistenceRegistryStore } from './identity.js';
 import {
-  isPersistenceIdentityMismatchError,
   PersistenceIdentityMismatchError,
+  PersistenceRegistryDamagedError,
 } from './identity-error.js';
 
 const REGISTRY_VERSION = 1;
@@ -24,42 +24,65 @@ interface RegistryNamespace {
 interface PersistenceRegistry {
   readonly version: typeof REGISTRY_VERSION;
   readonly namespaces: RegistryNamespace[];
+  /** The registry replaced a damaged one, so an account without an entry can still have a partition. */
+  readonly rebuilt?: unknown;
 }
 
 function emptyRegistry(): PersistenceRegistry {
   return { version: REGISTRY_VERSION, namespaces: [] };
 }
 
-export function corruptRegistry(cause?: unknown): PersistenceIdentityMismatchError {
+/** The text of a registry that replaces a damaged one. */
+export function serializeRebuilt(namespace: string, entry: RegistryEntry | undefined): string {
+  const namespaces = entry === undefined ? [] : [{ namespace, subjects: [entry] }];
+  return JSON.stringify({ ...emptyRegistry(), rebuilt: true, namespaces });
+}
+
+export function conflictingRegistry(): PersistenceIdentityMismatchError {
   return new PersistenceIdentityMismatchError(
-    'Local account ownership metadata is invalid; local data was not opened.',
-    cause === undefined ? undefined : { cause },
+    'Local account ownership metadata is inconsistent; local data was not opened.',
   );
+}
+
+function damagedRegistry(detail: string): PersistenceRegistryDamagedError {
+  return new PersistenceRegistryDamagedError(undefined, { cause: new TypeError(detail) });
+}
+
+/** The error of `JSON.parse` quotes the text, which holds profile IDs, so it is not the cause. */
+function parseJson(serialized: string): unknown {
+  try {
+    return JSON.parse(serialized);
+  } catch {
+    throw damagedRegistry('the registry is not JSON');
+  }
+}
+
+function isNewerVersion(version: unknown): boolean {
+  return Number.isSafeInteger(version) && Number(version) > REGISTRY_VERSION;
 }
 
 export function parseRegistry(serialized: string | null): PersistenceRegistry {
   if (serialized === null) return emptyRegistry();
-  try {
-    const value: unknown = JSON.parse(serialized);
-    if (
-      typeof value !== 'object' ||
-      value === null ||
-      Reflect.get(value, 'version') !== REGISTRY_VERSION ||
-      !Array.isArray(Reflect.get(value, 'namespaces'))
-    ) {
-      throw new TypeError('invalid registry root');
-    }
-    const namespaces = Reflect.get(value, 'namespaces') as unknown[];
-    const namespaceNames = new Set<string>();
-    const storeNames = new Set<string>();
-    for (const candidate of namespaces) {
-      validateRegistryNamespace(candidate, namespaceNames, storeNames);
-    }
-    return value as PersistenceRegistry;
-  } catch (cause) {
-    if (isPersistenceIdentityMismatchError(cause)) throw cause;
-    throw corruptRegistry(cause);
+  const value = parseJson(serialized);
+  if (typeof value !== 'object' || value === null) {
+    throw damagedRegistry('invalid registry root');
   }
+  const version: unknown = Reflect.get(value, 'version');
+  if (isNewerVersion(version)) {
+    throw new PersistenceIdentityMismatchError(
+      'A newer version of the app wrote the local account ownership metadata; local data was not opened.',
+    );
+  }
+  const namespaces: unknown = Reflect.get(value, 'namespaces');
+  if (version !== REGISTRY_VERSION || !Array.isArray(namespaces)) {
+    throw damagedRegistry('invalid registry root');
+  }
+  const namespaceNames = new Set<string>();
+  const storeNames = new Set<string>();
+  for (const candidate of namespaces as unknown[]) {
+    validateRegistryNamespace(candidate, namespaceNames, storeNames);
+  }
+  return value as PersistenceRegistry;
 }
 
 function validateRegistryNamespace(
@@ -68,7 +91,7 @@ function validateRegistryNamespace(
   storeNames: Set<string>,
 ): void {
   if (typeof candidate !== 'object' || candidate === null) {
-    throw new TypeError('invalid namespace entry');
+    throw damagedRegistry('invalid namespace entry');
   }
   const namespace: unknown = Reflect.get(candidate, 'namespace');
   const subjects: unknown = Reflect.get(candidate, 'subjects');
@@ -78,7 +101,7 @@ function validateRegistryNamespace(
     names.has(namespace) ||
     !Array.isArray(subjects)
   ) {
-    throw new TypeError('invalid namespace metadata');
+    throw damagedRegistry('invalid namespace metadata');
   }
   names.add(namespace);
 
@@ -98,7 +121,7 @@ function validateRegistrySubject(
   storeNames: Set<string>,
 ): void {
   if (typeof entry !== 'object' || entry === null) {
-    throw new TypeError('invalid subject entry');
+    throw damagedRegistry('invalid subject entry');
   }
   const subject: unknown = Reflect.get(entry, 'subject');
   const storeName: unknown = Reflect.get(entry, 'storeName');
@@ -106,12 +129,11 @@ function validateRegistrySubject(
     typeof subject !== 'string' ||
     typeof storeName !== 'string' ||
     isBlank(subject) ||
-    isBlank(storeName) ||
-    subjectNames.has(subject) ||
-    storeNames.has(storeName)
+    isBlank(storeName)
   ) {
-    throw new TypeError('invalid subject metadata');
+    throw damagedRegistry('invalid subject metadata');
   }
+  if (subjectNames.has(subject) || storeNames.has(storeName)) throw conflictingRegistry();
   subjectNames.add(subject);
   storeNames.add(storeName);
 }
@@ -123,9 +145,7 @@ export function withRegistryLock<TResult>(
   operation: () => Promise<TResult>,
 ): Promise<TResult> {
   const previous = registryQueues.get(registry) ?? Promise.resolve();
-  const locked = (): Promise<TResult> =>
-    registry.withLock === undefined ? operation() : registry.withLock(operation);
-  const result = previous.then(locked);
+  const result = previous.then(() => registry.withLock(operation));
   registryQueues.set(
     registry,
     result.then(
@@ -176,6 +196,54 @@ function findRegistryEntry(
   subject: string,
 ): RegistryEntry | undefined {
   return findNamespace(registry, namespace)?.subjects.find((entry) => entry.subject === subject);
+}
+
+/** Whether a registry that replaced a damaged one does not name the account. */
+export function isMissingAfterRepair(
+  store: ScopedPersistenceRegistryStore,
+  namespaceName: string,
+  subject: string,
+): Promise<boolean> {
+  return withRegistryLock(store, () =>
+    updateRegistry(store, (document) => {
+      const isKnown = findRegistryEntry(document, namespaceName, subject) !== undefined;
+      return { result: document.rebuilt === true && !isKnown, changed: false };
+    }),
+  );
+}
+
+/** Adds `entry` to a registry that replaced a damaged one and does not name the account. */
+export function restoreRegistryEntry(
+  store: ScopedPersistenceRegistryStore,
+  namespaceName: string,
+  entry: RegistryEntry,
+): Promise<void> {
+  return withRegistryLock(store, () =>
+    updateRegistry(store, (document) => {
+      const isKnown = findRegistryEntry(document, namespaceName, entry.subject) !== undefined;
+      if (document.rebuilt !== true || isKnown) return { result: undefined, changed: false };
+      addRegistryEntry(document, namespaceName, entry);
+      return { result: undefined, changed: true };
+    }),
+  );
+}
+
+/** Rejects a store name that another account already has. */
+export function addRegistryEntry(
+  registry: PersistenceRegistry,
+  namespaceName: string,
+  entry: RegistryEntry,
+): void {
+  const isTaken = registry.namespaces.some(({ subjects }) =>
+    subjects.some(({ storeName }) => storeName === entry.storeName),
+  );
+  if (isTaken) throw conflictingRegistry();
+  const namespace = findNamespace(registry, namespaceName);
+  if (namespace === undefined) {
+    registry.namespaces.push({ namespace: namespaceName, subjects: [entry] });
+  } else {
+    namespace.subjects.push(entry);
+  }
 }
 
 interface RegistryEntryKey {
