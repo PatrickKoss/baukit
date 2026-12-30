@@ -3,10 +3,27 @@
 # snapshot that Flux pulls from the host, plus the local k3s image that
 # deploy/smoke/k3d-smoke.sh uses too.
 
+# shellcheck source=deploy/platform/pull-images.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/pull-images.sh"
+
 # Local clusters run the newest k3s release. Kubernetes 1.35 and later do not
 # support cgroup v1, so platform_require_cgroup_v2 stops on a cgroup v1 Docker engine.
 platform_k3s_image() {
   printf '%s\n' rancher/k3s:v1.37.3-k3s1@sha256:80bfd663457d6bab8f12c97a6023bd681ceca2a3e9de8279e995665a33a2b956
+}
+
+# The load balancer and tools images that the installed k3d starts beside every cluster.
+platform_k3d_images() {
+  local version
+  version=$(k3d version | sed -n 's/^k3d version v//p')
+  printf 'ghcr.io/k3d-io/%s\n' "k3d-proxy:$version" "k3d-tools:$version"
+}
+
+# Usage: platform_pull_cluster_images <k3s image>
+platform_pull_cluster_images() {
+  local images
+  mapfile -t images < <(platform_k3d_images)
+  platform_pull_missing_images "$1" "${images[@]}"
 }
 
 platform_k3s_config_dir() {
@@ -250,6 +267,7 @@ k3d_create_local_cluster() {
   local https_port=$5
   platform_require_cgroup_v2 || return 1
   platform_require_kernel_defaults || return 1
+  platform_pull_cluster_images "$image" || return 1
   local config_dir arg k3s_args=()
   config_dir=$(platform_k3s_config_dir) || return 1
   while IFS= read -r arg; do

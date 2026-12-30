@@ -18,6 +18,7 @@ import {
 import { ApiError, NetworkError } from './index.js';
 
 const TTL_MS = 1_000;
+const FASTEST_STORAGE_TURNS = 1;
 const PAYLOAD = { account: 'account-a', operation: 'createNote', body: { title: 'standup' } };
 const HEARD = {
   committed: 'ok',
@@ -159,7 +160,8 @@ class Browser {
 
   #storageDelay(): Promise<void> {
     this.#storageCalls += 1;
-    return yieldTurns(this.#delays[this.#storageCalls % this.#delays.length] ?? 0);
+    const extraTurns = this.#delays[this.#storageCalls % this.#delays.length] ?? 0;
+    return yieldTurns(FASTEST_STORAGE_TURNS + extraTurns);
   }
 
   /** A tab asks for a key or hears an answer, one after the other. */
