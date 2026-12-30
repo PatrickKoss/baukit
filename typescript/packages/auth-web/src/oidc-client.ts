@@ -5,6 +5,7 @@ import {
   type AuthorizationDemand,
 } from './authorization-demand.js';
 import { authorizationFailureReason } from '@baukit/api-runtime/authorization-failure';
+import { FailureReports } from '@baukit/api-runtime/failure-reports';
 import { isSilentRefusal } from './silent-refusal.js';
 import { isCallbackAddress, withoutCallbackParameters } from './callback-address.js';
 import { FreshLogin } from './fresh-login.js';
@@ -101,14 +102,19 @@ export class OidcClient {
   private readonly answeredElsewhereStorageKey: string;
   private readonly freshLogin: FreshLogin;
   private following: (() => Promise<void>) | undefined;
-  private readonly metadata = retryableOnce(() =>
-    discoverProvider(this.config.issuer, this.environment.fetch),
-  );
+  private readonly metadata = retryableOnce(() => this.requestMetadata());
+  /**
+   * Tells once about each distinct answer of the provider discovery that neither the network nor an outage
+   * explains. The error holds no message of the provider.
+   */
+  public readonly subscribeFailure: FailureReports['subscribe'];
 
   public constructor(
     config: OidcClientConfig,
     environment: OidcClientEnvironment = browserOidcEnvironment(),
+    private readonly failures = new FailureReports(),
   ) {
+    this.subscribeFailure = failures.subscribe;
     this.config = normalizeConfig(config);
     this.environment = environment;
     this.storageKeyPrefix = this.config.storageKeyPrefix;
@@ -123,6 +129,10 @@ export class OidcClient {
 
   public discover(): Promise<OidcProviderMetadata> {
     return this.metadata();
+  }
+
+  private requestMetadata(): Promise<OidcProviderMetadata> {
+    return this.failures.watch(discoverProvider(this.config.issuer, this.environment.fetch));
   }
 
   /**

@@ -1,3 +1,4 @@
+import { FailureReports } from '@baukit/api-runtime/failure-reports';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 import { withTimeLimit } from '@baukit/async';
 import type { AccountHint } from './browser-session-support.js';
@@ -55,7 +56,10 @@ export class VendorSession {
   private running: RunningSignOut | undefined;
   private readonly listeners = new Set<(event: SessionExpiredEvent) => void>();
 
-  public constructor(private readonly saved: VendorAccount) {
+  public constructor(
+    private readonly saved: VendorAccount,
+    private readonly report: (failure: unknown) => void,
+  ) {
     this.user = saved.read()?.subject;
     this.latest = this.user;
   }
@@ -134,7 +138,8 @@ export class VendorSession {
       if (isReplaced()) return false;
       this.endingFor = changes;
       await withTimeLimit(end(), VENDOR_TIMEOUT_MS);
-    } catch {
+    } catch (cause) {
+      this.report(cause);
       if (!isReplaced() && !ended()) throw new OidcError('logout_failed', { retryable: true });
     } finally {
       if (this.endingFor === changes) this.endingFor = undefined;
@@ -186,9 +191,16 @@ export class VendorSession {
 /** What the clients of all vendors do the same way with their local session. */
 export class VendorClient {
   protected readonly local: VendorSession;
+  protected readonly failures = new FailureReports();
+  /**
+   * Tells once about each distinct failure of the vendor SDK that the client hides behind its retries and that
+   * neither the network nor a sign-out explains. The error holds names, codes, a status and stack frames, and
+   * no message of the vendor.
+   */
+  public readonly subscribeFailure = this.failures.subscribe;
 
   public constructor(storagePrefix: string) {
-    this.local = new VendorSession(new VendorAccount(storagePrefix));
+    this.local = new VendorSession(new VendorAccount(storagePrefix), this.failures.report);
   }
 
   /**

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- An error stack in a debug session keeps the names of private methods, and a query with parentheses no longer stays in it.
+
 ## 0.54.0
 
 ### Minor Changes

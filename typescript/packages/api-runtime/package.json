@@ -47,6 +47,11 @@
       "import": "./dist/clerk-refusal.js",
       "default": "./dist/clerk-refusal.js"
     },
+    "./failure-reports": {
+      "types": "./dist/failure-reports.d.ts",
+      "import": "./dist/failure-reports.js",
+      "default": "./dist/failure-reports.js"
+    },
     "./oidc-error": {
       "types": "./dist/oidc-error.d.ts",
       "import": "./dist/oidc-error.js",

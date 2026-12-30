@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- A full disk is reported as `storage_quota_exceeded`.
+
 ## 0.54.0
 
 ### Minor Changes

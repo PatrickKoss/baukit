@@ -1,11 +1,11 @@
+import { notJson } from '@baukit/api-runtime/failure-reports';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 
 import type { NativeOidcEnvironment } from './native-oidc-types.js';
 import {
   isTerminalRefreshRejection,
   isTokenResponse,
-  notJson,
-  readProviderError,
+  readRefusal,
   type ReceivedTokenResponse,
 } from './oidc-support.js';
 import { withProviderDeadline } from './provider-deadline.js';
@@ -52,8 +52,9 @@ async function requestTokens(
   }
   const receivedAt = environment.now();
   if (!response.ok) {
-    const providerError = await readProviderError(response);
+    const { providerError, ...explained } = await readRefusal(response);
     throw new OidcError(failureCode, {
+      ...explained,
       status: response.status,
       retryable:
         failureCode === 'refresh_failed' &&

@@ -11,6 +11,7 @@ interface FakeSdk {
   readonly load: Mock<() => Promise<void>>;
   readonly getToken: Mock<() => Promise<string | null>>;
   readonly redirectToSignIn: Mock<() => Promise<void>>;
+  readonly signOut: Mock<() => Promise<void>>;
 }
 
 const sdk = vi.hoisted((): FakeSdk => ({
@@ -19,6 +20,7 @@ const sdk = vi.hoisted((): FakeSdk => ({
   load: vi.fn(),
   getToken: vi.fn(),
   redirectToSignIn: vi.fn(),
+  signOut: vi.fn(),
 }));
 vi.mock('@clerk/clerk-js', () => ({
   Clerk: class {
@@ -27,6 +29,7 @@ vi.mock('@clerk/clerk-js', () => ({
       if (sdk.user !== undefined) sdk.report?.({ user: sdk.user });
     };
     redirectToSignIn = sdk.redirectToSignIn;
+    signOut = sdk.signOut;
     get loaded() {
       return sdk.loaded;
     }
@@ -72,7 +75,9 @@ function newClient() {
   });
   const reasons: string[] = [];
   client.subscribeSessionExpired(({ reason }) => reasons.push(reason));
-  return { client, reasons };
+  const told: Error[] = [];
+  client.subscribeFailure((failure) => told.push(failure));
+  return { client, reasons, told };
 }
 
 beforeEach(() => {
@@ -150,6 +155,65 @@ it.each(REFUSALS)('is signed out when the SDK load says that %s', async (_why, c
     code: 'authorization_failed',
     retryable: false,
   });
+});
+
+const wrongShape = () => new TypeError(`Cannot read properties of token=secret`);
+
+/** Everything that error reporting could send. */
+const everything = (told: readonly Error[]) =>
+  told.map((failure) => `${String(failure)} ${failure.stack ?? ''} ${JSON.stringify(failure)}`);
+
+it.each([
+  ['load', () => sdk.load.mockImplementation(() => Promise.reject(wrongShape()))],
+  ['token request', () => sdk.getToken.mockImplementation(() => Promise.reject(wrongShape()))],
+])('tells once about a %s of the wrong shape and goes on', async (_what, fail) => {
+  const { client, told } = newClient();
+  fail();
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await expect(client.accessToken()).rejects.toMatchObject({
+      code: 'refresh_failed',
+      retryable: true,
+    });
+  }
+  expect(told.map(({ name }) => name)).toEqual(['TypeError']);
+  expect(told[0]?.stack).toContain('clerk-failure.test');
+  expect(everything(told).join()).not.toContain('secret');
+
+  sdk.load.mockReset().mockResolvedValue();
+  sdk.getToken.mockReset().mockResolvedValue('clerk-token');
+  await expect(client.accessToken()).resolves.toBe('clerk-token');
+});
+
+it('tells what Clerk refused with codes and the status', async () => {
+  const { client, told } = newClient();
+  sdk.load.mockRejectedValue(answer(400, 'host_invalid'));
+  await expect(client.handleCallback()).rejects.toMatchObject({ retryable: true });
+  expect(told.map(({ name }) => name)).toEqual(['ClerkError 400 host_invalid']);
+});
+
+it.each([
+  ...OUTAGES,
+  ['a login page answers', new SyntaxError('Unexpected token <')] as const,
+  ...REFUSALS,
+])('tells nothing when %s', async (_why, cause) => {
+  const { client, told } = newClient();
+  sdk.getToken.mockRejectedValueOnce(cause);
+  await client.accessToken().catch(() => undefined);
+  sdk.redirectToSignIn.mockRejectedValueOnce(cause);
+  await client.login().catch(() => undefined);
+  const loading = newClient();
+  sdk.load.mockRejectedValueOnce(cause);
+  await loading.client.handleCallback().catch(() => undefined);
+  expect([...told, ...loading.told]).toEqual([]);
+});
+
+it('tells about a sign-in page and a sign-out that fail for no known reason', async () => {
+  const { client, told } = newClient();
+  sdk.redirectToSignIn.mockRejectedValueOnce(new TypeError('x'));
+  await expect(client.login()).rejects.toMatchObject({ code: 'authorization_failed' });
+  sdk.signOut.mockRejectedValueOnce(new RangeError('x'));
+  await expect(client.logout()).rejects.toMatchObject({ code: 'logout_failed' });
+  expect(told.map(({ name }) => name)).toEqual(['TypeError', 'RangeError']);
 });
 
 it('reports a sign-in page that does not open', async () => {

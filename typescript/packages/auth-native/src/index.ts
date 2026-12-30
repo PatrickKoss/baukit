@@ -29,7 +29,7 @@ export { isTerminalRefreshError, normalizeIssuer } from './oidc-support.js';
 export { subscribeAccountState, type AccountState } from './account-state.js';
 export { scheduleTokenRenewal, type TokenRenewalOptions } from './token-renewal.js';
 
-import { FailureReports } from './failure-reports.js';
+import { FailureReports } from '@baukit/api-runtime/failure-reports';
 import { PendingSignIn } from './pending-sign-in.js';
 import { withinStartWait } from './provider-deadline.js';
 import { serialStorage } from './serial-storage.js';
@@ -91,10 +91,11 @@ export class NativeOidcClient {
   private sessionChanges = 0;
   private initialized = false;
   private readonly initialization = retryableOnce(() => this.initializeOnce());
-  private readonly metadata = retryableOnce(
-    () =>
+  private readonly metadata = retryableOnce(() =>
+    this.failures.watch(
       this.environment.protocol?.discover() ??
-      discoverProvider(this.config.issuer, this.environment.fetch),
+        discoverProvider(this.config.issuer, this.environment.fetch),
+    ),
   );
   private refreshPromise: Promise<string | undefined> | undefined;
 
@@ -134,7 +135,7 @@ export class NativeOidcClient {
     };
   }
 
-  /** Observes unexpected failures of a token refresh, such as an answer with a wrong shape, once each. */
+  /** Observes failures that neither the network nor a sign-out explains, such as a wrong issuer, once each. */
   public readonly subscribeFailure = this.failures.subscribe;
 
   /** Observes terminal expiry separately from explicit sign-out or manual clearing. */
@@ -181,7 +182,7 @@ export class NativeOidcClient {
     }
     assertAuthorizationSucceeded(result);
 
-    const session = await this.redeem(metadata, result);
+    const session = await this.failures.watch(this.redeem(metadata, result));
     await this.startSession(session);
     return { status: 'success', subject: session.subject };
   }
@@ -344,7 +345,7 @@ export class NativeOidcClient {
     const answer = await this.pendingSignIn.takeAnswer();
     if (answer === undefined) return;
     assertAuthorizationSucceeded(answer);
-    const session = await this.redeem(await this.discover(), answer);
+    const session = await this.failures.watch(this.redeem(await this.discover(), answer));
     if (this.sessionChanges === changesBefore) await this.startSession(session);
   }
 

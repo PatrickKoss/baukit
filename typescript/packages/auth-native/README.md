@@ -264,8 +264,8 @@ Provider clients share `initialize`, `session`, `subscribe`, `accessToken`,
 `subscribeFailure` with OIDC.
 
 The clients try again after a failed load or refresh. `subscribeFailure` tells
-about the failures that a retry will probably not cure, such as an answer of the
-wrong shape. Send them to your error reporter:
+about the failures that a retry will probably not cure, such as a wrong issuer
+or an answer of the wrong shape, also when they stop a sign-in. Send them to your error reporter:
 
 ```ts
 client.subscribeFailure((failure) => {
@@ -274,7 +274,8 @@ client.subscribeFailure((failure) => {
 ```
 
 Each distinct failure arrives once. A missing network, an outage of the provider,
-an HTML page in place of JSON and a sign-out are never told. The error holds
+a 401, 408, 425 or 429, a used code, an HTML page or an empty answer in place of
+JSON and a sign-out are never told. The error holds
 names, codes, a status and stack frames, not the message of the provider. Subscribe
 before `initialize()`, because an earlier failure is told only when it happens
 again.

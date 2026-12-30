@@ -3,6 +3,66 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.54.0 to 0.55.0
+
+Follow [Upgrading](../guide/upgrading.md) for the pins, the CLI and the files that the template owns. The steps below
+name what changes in the files that your product owns. Work on a branch and apply migrations before deploying new
+binaries.
+
+1. Backends with browser sessions: apply `baukit-auth` `0011_baukit_auth_erased_sessions.sql` (template
+   `0045_baukit_auth_erased_sessions.sql`) before the new binary serves. Without `baukit_auth_erased_sessions`, a
+   refresh with an ended session fails with HTTP 503.
+2. Backends with browser sessions: call `erase_profile_browser_sessions` instead of `erase_subject_browser_sessions`
+   in `ProductErasure`, and keep `erase_subject_browser_sessions` for "sign out everywhere". Run `baukit_auth::purges`
+   and copy the `baukit_auth_erased_sessions` entry from `templates/common/data-inventory.toml` into your
+   `data-inventory.toml`.
+3. Platform operators using `deploy/platform`: apply `cluster-baseline` before `postgres-cluster` and
+   `netpol-ipset-check`. Without the `platform-batch` PriorityClass, Kubernetes rejects their pods. If your overlay
+   defines its own CronJobs or patches the PriorityClass of these two, set `priorityClassName: platform-batch`,
+   including in manifests that their scripts apply. On a node without 1 GiB of free memory requests, the monthly
+   restore test now waits and fails instead of evicting a pod; free memory and run it by hand with
+   `kubectl -n postgres create job --from=cronjob/postgres-restore-test restore-test-manual`.
+4. Web and mobile apps with a custom `ScopedPersistenceRegistryStore`: switch to
+   `KeyValueScopedPersistenceRegistryStore` (its `RegistryItemStorage` requires `delete`), or add
+   `withLock: (op) => withWebLock(KEY, op)`. If you pass a custom storage object to
+   `WebStorageScopedPersistenceRegistryStore`, add `removeItem` to it.
+5. Web and mobile apps using `ScopedPersistenceLifecycle`: handle the three new blocked reasons `registry-damaged`
+   (replaces `identity-mismatch` for an unparseable registry), `unfinished-erasure-failed` and
+   `account-erasure-failed`. Offer a retry for `unfinished-erasure-failed`.
+6. Web apps using `@baukit/auth-web`: upgrade `@baukit/auth-web` and connect `onOtherProfileErased` before the first
+   render so a browser that missed an account deletion removes its local data at the next start.
+7. Web apps and mobile web builds with sign-in: forward hidden sign-in failures to telemetry. In a web app, copy
+   `web/src/sign-in-failure.test.ts` and `web/src/sign-in/failure.test.ts`, add `subscribeFailure` to `SignInPort` in
+   `web/src/sign-in/port.ts`, merge `web/src/sign-in/provider-client.ts`, and call `authClient.subscribeFailure` in
+   `web/src/api.ts`. In a mobile web build without a separate web app, copy `mobile/src/sign-in/browser-client.ts` and
+   `mobile/src/sign-in/browser-client-failure.test.ts`. If you map every `OidcErrorCode` in a `Record`, add
+   `invalid_logout_response`.
+8. Mobile apps with sign-in: copy `port.ts`, `qa-bootstrap.ts` and `qa-bootstrap.test.ts` from `mobile/src/sign-in/`.
+   `SignInClient` now requires the key `subscribeFailure`. A wrapper of your own passes on `base.subscribeFailure`,
+   and a typed fake may set it to `undefined`.
+9. Mobile apps with Clerk: give the fake of `useClerk` in `mobile/src/sign-in/production.test.tsx` a session with a
+   user, `session: { user: { id: 'user_clerk' }, getToken }`. The native client reads the account from the session.
+10. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
+    a damaged registry. Custom registry stores also need `setAside` and should add the optional `dropAside` so the
+    damaged copy is removed on the next account deletion or `purgeSignedOutPartitions` run.
+11. Optional: web and mobile apps using `ScopedPersistenceLifecycle` can set `deleteDamagedStore` and offer
+    `replaceDamaged` to recover from a damaged store. Check `state.error` first, because a failed migration or a newer
+    database version also counts as damaged.
+12. Optional: web apps with a custom `Dexie` subclass can call `classifyDexieOpenFailure` in the catch of `open()` to
+    report a full disk on WebKit as `storage_quota_exceeded`, and wrap `.upgrade()` callbacks that add a unique index
+    in `reportIndexFailure`. Apps using `openDexieStore` get this without changes.
+13. Optional: apps adopting the offline request queue from `@baukit/sync-client/requests` must install the optional
+    peer dependencies `@baukit/api-runtime` and `@baukit/data-contracts`, use `countUnsentRequests` in
+    `countUnsentChanges`, and keep `repeatForMs` below the server's receipt retention window. See
+    [Offline requests](../guide/offline-requests.md).
+14. Optional: mobile apps using `@baukit/a11y-core/native` that want pages to follow a growing text field can replace
+    `<ScrollView {...keyboardAwareScrollProps}>` with `<KeyboardAwareScrollView>`, wrap the field and its button in
+    `<KeyboardGroup>`, and remove custom scroll-to-field code. Give a multiline field its text as `value`, because on
+    iOS an empty field without `value` never grows.
+15. Optional: backends tracing transactions that take several sync revisions can call `SyncTrace::commit_writes` with
+    one `RevisionWrite` per revision. Backends whose pull merges more than two tables can call
+    `check_pull_conformance_with` or `assert_pull_conformance_with` with `PullConformanceOptions`.
+
 ## Upgrading 0.53.0 to 0.54.0
 
 Follow [Upgrading](../guide/upgrading.md) for the pins, the CLI and the files that the template owns. The steps below

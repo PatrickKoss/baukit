@@ -139,6 +139,7 @@ function DialogForm(): ReactElement {
 
 function MessageForm({ wrapped }: { readonly wrapped: boolean }): ReactElement {
   const Group = wrapped ? KeyboardGroup : View;
+  const [text, setText] = useState('');
   const { fieldRef, onText, submitRef } = useRecorded();
   return (
     <>
@@ -149,10 +150,14 @@ function MessageForm({ wrapped }: { readonly wrapped: boolean }): ReactElement {
           autoCorrect={false}
           disableFullscreenUI
           multiline
-          onChangeText={onText}
+          onChangeText={(next) => {
+            setText(next);
+            onText(next);
+          }}
           ref={fieldRef}
           style={styles.growing}
           testID="field"
+          value={text}
         />
         <View ref={submitRef}>
           <SubmitButton />

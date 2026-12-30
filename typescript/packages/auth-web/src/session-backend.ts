@@ -1,7 +1,8 @@
 import type { AuthorizationCallback } from './oidc-client.js';
 import type { BrowserSessionEnvironment, IssuedSession } from './browser-session-support.js';
 import { isRetryableStatus } from './logout-request.js';
-import { OidcError } from '@baukit/api-runtime/oidc-error';
+import { refusalCause } from '@baukit/api-runtime/failure-reports';
+import { OidcError, type OidcErrorCode } from '@baukit/api-runtime/oidc-error';
 import { requiredUrl } from './oidc-helpers.js';
 import type { HeldReturnPage } from './return-page.js';
 import {
@@ -29,6 +30,7 @@ export class SessionBackend {
   public constructor(
     apiBaseUrl: string,
     private readonly fetch: BrowserSessionEnvironment['fetch'],
+    private readonly report: (failure: unknown) => void,
   ) {
     this.baseUrl = `${requiredUrl(apiBaseUrl, 'API base URL').replace(/\/+$/u, '')}${BROWSER_SESSION_PATH}`;
   }
@@ -44,10 +46,8 @@ export class SessionBackend {
         throw failed();
       });
       onAnswer();
-      if (!response.ok) {
-        throw new OidcError('token_exchange_failed', { status: response.status });
-      }
-      return readSession(readExchangedSession(response), signal, failed);
+      if (!response.ok) throw await this.refused('token_exchange_failed', response);
+      return this.readSession(readExchangedSession(response), signal, failed);
     });
   }
 
@@ -60,12 +60,9 @@ export class SessionBackend {
       });
       if (response.status === HTTP_UNAUTHORIZED) return readSessionEnd(response);
       if (!response.ok) {
-        throw new OidcError('refresh_failed', {
-          status: response.status,
-          retryable: isRetryableStatus(response.status),
-        });
+        throw await this.refused('refresh_failed', response, isRetryableStatus(response.status));
       }
-      return readSession(readIssuedSession(response), signal, failed);
+      return this.readSession(readIssuedSession(response), signal, failed);
     });
   }
 
@@ -74,8 +71,38 @@ export class SessionBackend {
     return (await this.post('return', signal, page)).ok;
   }
 
-  public logout(signal: AbortSignal): Promise<Response> {
-    return this.post('logout', signal);
+  public async logout(signal: AbortSignal): Promise<Response> {
+    const response = await this.post('logout', signal);
+    if (!response.ok) await this.refused('logout_failed', response);
+    return response;
+  }
+
+  /** The error for a refused request, which the listeners hear about unless it was to be expected. */
+  private async refused(
+    code: OidcErrorCode,
+    response: Response,
+    retryable = false,
+  ): Promise<OidcError> {
+    const { status } = response;
+    const error = new OidcError(code, {
+      status,
+      retryable,
+      ...(await refusalCause(response)),
+    });
+    this.report(error);
+    return error;
+  }
+
+  private readSession<Session extends IssuedSession>(
+    session: Promise<Session>,
+    signal: AbortSignal,
+    failed: () => OidcError,
+  ): Promise<Session> {
+    return session.catch((error: unknown) => {
+      if (signal.aborted) throw failed();
+      this.report(error);
+      throw error;
+    });
   }
 
   private post(endpoint: string, signal: AbortSignal, body?: object): Promise<Response> {
@@ -91,14 +118,4 @@ export class SessionBackend {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   }
-}
-
-function readSession<Session extends IssuedSession>(
-  session: Promise<Session>,
-  signal: AbortSignal,
-  failed: () => OidcError,
-): Promise<Session> {
-  return session.catch((error: unknown) => {
-    throw signal.aborted ? failed() : error;
-  });
 }

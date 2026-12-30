@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- `@baukit/sync-client/requests` (`createRequestQueue`, `countUnsentRequests`) adds a stored queue for single requests made offline, with a conformance kit in `@baukit/sync-client/requests/conformance` (`createRequestQueueConformanceTests`).
+- `SyncStatusStore.setPendingCount` sets the pending count directly.
+
+### Fixed
+
+- `package.json` declares `@baukit/type-guards` in `dependencies`, which `transport.ts` already imported.
+
 ## 0.54.0
 
 ### Changed
