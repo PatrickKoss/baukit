@@ -26,6 +26,10 @@ interface PersistenceRegistry {
   readonly namespaces: RegistryNamespace[];
   /** The registry replaced a damaged one, so an account without an entry can still have a partition. */
   readonly rebuilt?: unknown;
+  /** Milliseconds since the epoch when a damaged registry was replaced. */
+  readonly rebuiltAt?: unknown;
+  /** The damaged copy that `setAside` wrote has been deleted. */
+  asideDropped?: unknown;
 }
 
 function emptyRegistry(): PersistenceRegistry {
@@ -33,9 +37,14 @@ function emptyRegistry(): PersistenceRegistry {
 }
 
 /** The text of a registry that replaces a damaged one. */
-export function serializeRebuilt(namespace: string, entry: RegistryEntry | undefined): string {
+export function serializeRebuilt(
+  namespace: string,
+  entry: RegistryEntry | undefined,
+  rebuiltAt?: number,
+): string {
   const namespaces = entry === undefined ? [] : [{ namespace, subjects: [entry] }];
-  return JSON.stringify({ ...emptyRegistry(), rebuilt: true, namespaces });
+  const timestamp = rebuiltAt !== undefined && Number.isFinite(rebuiltAt) ? { rebuiltAt } : {};
+  return JSON.stringify({ ...emptyRegistry(), rebuilt: true, ...timestamp, namespaces });
 }
 
 export function conflictingRegistry(): PersistenceIdentityMismatchError {
@@ -226,6 +235,17 @@ export function restoreRegistryEntry(
       return { result: undefined, changed: true };
     }),
   );
+}
+
+/** Records that the damaged copy written by `setAside` has been deleted. */
+export function markAsideDropped(store: ScopedPersistenceRegistryStore): Promise<void> {
+  return updateRegistry(store, (document) => {
+    if (document.rebuilt !== true || document.asideDropped === true) {
+      return { result: undefined, changed: false };
+    }
+    document.asideDropped = true;
+    return { result: undefined, changed: true };
+  });
 }
 
 /** Rejects a store name that another account already has. */

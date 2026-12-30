@@ -341,3 +341,151 @@ it('repairs once for two tabs that start together', async () => {
   expect(registry.aside).toBe(DAMAGED);
   expect(await left()).toEqual(['profile-a', 'profile-b']);
 });
+
+describe('removing the damaged copy', () => {
+  function keyValueDevice() {
+    const stored = new Map<string, string>([[KEY, DAMAGED]]);
+    const remove = vi.fn<(key: string) => Promise<void>>((key) => {
+      stored.delete(key);
+      return Promise.resolve();
+    });
+    const storage = {
+      get: (key: string) => Promise.resolve(stored.get(key) ?? null),
+      set: (key: string, value: string) => {
+        stored.set(key, value);
+        return Promise.resolve();
+      },
+      delete: remove,
+    };
+    const registry = new KeyValueScopedPersistenceRegistryStore(storage, KEY);
+    const { report, options } = repairing();
+    let time = DAY;
+    const disk = device();
+    const start = (more: Parameters<typeof disk.start>[0] = {}) =>
+      disk.start({
+        ...options,
+        registry,
+        now: () => time,
+        countUnsentChanges: () => Promise.resolve(0),
+        ...more,
+      });
+    return {
+      stored,
+      remove,
+      registry,
+      report,
+      start,
+      advance: (ms: number) => {
+        time += ms;
+      },
+    };
+  }
+
+  it('deletes the damaged copy after a successful account erasure and keeps it when erasure fails', async () => {
+    const { stored, start } = keyValueDevice();
+    const app = start({ erase: () => Promise.reject(new Error('busy')) });
+    await app.selectSubject('profile-a');
+    expect(stored.has(`${KEY}.damaged`)).toBe(true);
+
+    await expect(app.handleProfileErased('profile-b')).rejects.toThrow('busy');
+    expect(stored.has(`${KEY}.damaged`)).toBe(true);
+
+    await start().handleProfileErased('profile-b');
+    expect(stored.has(`${KEY}.damaged`)).toBe(false);
+  });
+
+  it('deletes the damaged copy when purgeSignedOutPartitions runs after retention', async () => {
+    const { stored, start, advance } = keyValueDevice();
+    const app = start();
+    await app.selectSubject('profile-a');
+    expect(stored.has(`${KEY}.damaged`)).toBe(true);
+
+    advance(DAY - 1);
+    await app.purgeSignedOutPartitions({ unusedForMs: DAY });
+    expect(stored.has(`${KEY}.damaged`)).toBe(true);
+
+    advance(1);
+    await app.purgeSignedOutPartitions({ unusedForMs: DAY });
+    expect(stored.has(`${KEY}.damaged`)).toBe(false);
+  });
+
+  it('deletes the damaged copy on purge when an older rebuilt registry has no timestamp', async () => {
+    const { stored, start } = keyValueDevice();
+    stored.set(KEY, JSON.stringify({ version: 1, rebuilt: true, namespaces: [] }));
+    stored.set(`${KEY}.damaged`, DAMAGED);
+    const app = start();
+
+    await app.purgeSignedOutPartitions({ unusedForMs: DAY });
+    expect(stored.has(`${KEY}.damaged`)).toBe(false);
+  });
+
+  it('reports a failed dropAside without failing erasure or purge, and retries on the next purge', async () => {
+    const { stored, remove, report, start } = keyValueDevice();
+    const app = start();
+    await app.selectSubject('profile-a');
+    report.mockClear();
+
+    remove.mockRejectedValueOnce(new Error('locked'));
+    await expect(app.handleProfileErased('profile-b')).resolves.toBeUndefined();
+    expect(stored.has(`${KEY}.damaged`)).toBe(true);
+    expect(report).toHaveBeenCalledOnce();
+    expect(report.mock.calls[0]?.[0]).toMatchObject({ code: 'persistence_registry_damaged' });
+
+    await app.purgeSignedOutPartitions({ unusedForMs: 0 });
+    expect(stored.has(`${KEY}.damaged`)).toBe(false);
+  });
+
+  it('keeps working with a custom store that has setAside but no dropAside', async () => {
+    const memory = new InMemoryScopedPersistenceRegistryStore(DAMAGED);
+    const registry: ScopedPersistenceRegistryStore = {
+      read: () => memory.read(),
+      write: (serialized) => memory.write(serialized),
+      withLock: (operation) => memory.withLock(operation),
+      setAside: () => memory.setAside(),
+    };
+    const { options } = repairing();
+    const app = device().start({
+      ...options,
+      registry,
+      countUnsentChanges: () => Promise.resolve(0),
+    });
+
+    await app.selectSubject('profile-a');
+    await expect(app.handleProfileErased('profile-b')).resolves.toBeUndefined();
+    await expect(app.purgeSignedOutPartitions({ unusedForMs: 0 })).resolves.toEqual({
+      deleted: [],
+      kept: [],
+    });
+    expect(memory.aside).toBe(DAMAGED);
+  });
+
+  it('deletes the damaged copy when tab A erases while tab B holds the lock', async () => {
+    const { stored, registry, start } = keyValueDevice();
+    const tabA = start();
+    await tabA.selectSubject('profile-a');
+    expect(stored.has(`${KEY}.damaged`)).toBe(true);
+
+    let releaseLock: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      releaseLock = resolve;
+    });
+    let lockAcquired: () => void = () => undefined;
+    const acquired = new Promise<void>((resolve) => {
+      lockAcquired = resolve;
+    });
+
+    const tabB = registry.withLock(async () => {
+      lockAcquired();
+      await held;
+    });
+    await acquired;
+
+    const erasing = tabA.handleProfileErased('profile-b');
+    await Promise.resolve();
+    expect(stored.has(`${KEY}.damaged`)).toBe(true);
+
+    releaseLock();
+    await Promise.all([tabB, erasing]);
+    expect(stored.has(`${KEY}.damaged`)).toBe(false);
+  });
+});

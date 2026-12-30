@@ -320,6 +320,8 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
       countUnsentChanges,
       erase: this.eraseClosed,
       recordUse: (subject) => this.recordUse(subject),
+      dropExpiredDamagedCopy: (unusedForMs) =>
+        this.registry.dropExpiredDamagedCopy(this.now(), unusedForMs),
       now: () => this.now(),
     };
   }
