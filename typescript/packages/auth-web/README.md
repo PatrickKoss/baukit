@@ -186,6 +186,8 @@ and `WorkOsWebClient` have neither `returnRoute` nor `takeReturnRoute()`.
 - `localStorage[<storageKeyPrefix>:token-account]` names the last token for `erased` in
   [After an account deletion](#after-an-account-deletion): issuer, subject, issue time, the last 16 characters of
   the signature and of `sid`. No server accepts it. It goes with the account hint.
+- `localStorage[<storageKeyPrefix>:erased]` names the account of the last `profile_erased` until a page
+  stayed open for 30 seconds after it. `onOtherProfileErased` tells it at the next start when the page closed earlier.
 - `localStorage[<storageKeyPrefix>:session-generation]` counts the sessions that any tab got or ended, and
   `localStorage[<storageKeyPrefix>:session-ended]` holds the count at which the backend last ended one.
   `localStorage[<storageKeyPrefix>:session-sign-in]` holds the count at which the last sign-in began.
@@ -285,7 +287,9 @@ The backend answers `401` with the code `profile_erased`. The client reports `pr
 `erased: { account }`, where `account` names the last token that this browser got, and
 `useSessionPersistence` of `@baukit/data-contracts` deletes the data of that account. Without an account, for
 example after an opaque token or when another tab signed in meanwhile, `erased` is empty and nothing is deleted.
-A backend before 0.55.0 answers `session_expired`, which is a sign-out.
+The client stores the report before it removes the account. When the page closes before the app stored which data has to
+go, `onOtherProfileErased` hears the same report at the next start, so connect it before the first render. A report that
+comes twice deletes nothing more. A backend before 0.55.0 answers `session_expired`, which is a sign-out.
 
 ### Failures and offline
 

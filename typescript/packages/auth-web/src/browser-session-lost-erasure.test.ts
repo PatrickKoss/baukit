@@ -1,7 +1,8 @@
 import { unverifiedTokenAccount } from '@baukit/api-runtime';
 import { fakeAccessToken } from '@baukit/api-runtime/testing';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { HAND_OVER_MS } from './erasure-reports.js';
 import { BrowserSessionClient, type SessionExpiredEvent } from './index.js';
 import { jsonResponse, problem, type Browser } from './test-support/browser-session.js';
 import {
@@ -94,6 +95,72 @@ describe('an erasure whose answer never reached this browser', () => {
     browser.hub.open('product:session').postMessage({ type: 'signed-out', cause: 'cleared' });
 
     await expect.poll(() => events).toEqual([erasedEvent({ account: account('account-a', 100) })]);
+  });
+});
+
+describe('a page that closes before the app stored what has to go', () => {
+  const storedIn = (browser: Browser) =>
+    storageEntries(browser.localStorage).map(([key, value]) => [key, value ?? ''] as const);
+
+  const asStored = (entries: ReturnType<typeof storedIn>) => {
+    const { browser } = setup();
+    for (const [key, value] of entries) browser.localStorage.setItem(key, value);
+    const client = new BrowserSessionClient(CONFIG, browser.tab().environment);
+    const heard: object[] = [];
+    client.onOtherProfileErased((erased) => heard.push(erased));
+    return { browser, client, heard };
+  };
+
+  async function closedAtTheEvent() {
+    const { browser, server, restart } = await signedIn();
+    const { client } = restart();
+    const atTheEvent: ReturnType<typeof storedIn>[] = [];
+    client.onSessionExpired(() => {
+      atTheEvent.push(storedIn(browser));
+    });
+    server.refresh = () => problem(401, 'profile_erased');
+    await client.restore();
+    return { browser, stored: atTheEvent[0] ?? [] };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('hears the account again at the next start, signed out', async () => {
+    const { stored } = await closedAtTheEvent();
+
+    const { client, heard } = asStored(stored);
+
+    expect(heard).toEqual([{ account: account('account-a', 100) }]);
+    expect(client.hasSession()).toBe(false);
+  });
+
+  it('hears it again until a page stayed open long enough', async () => {
+    const { stored } = await closedAtTheEvent();
+    vi.useFakeTimers();
+    const { browser } = asStored(stored);
+    vi.advanceTimersByTime(HAND_OVER_MS - 1);
+    const early = asStored(storedIn(browser));
+    expect(early.heard).toHaveLength(1);
+
+    vi.advanceTimersByTime(HAND_OVER_MS);
+
+    expect(asStored(storedIn(browser)).heard).toEqual([]);
+    expect(JSON.stringify(storageEntries(early.browser.localStorage))).not.toContain('account-a');
+  });
+
+  it('hears nothing about a profile that the app deleted itself', async () => {
+    const { browser, restart } = await signedIn();
+    restart().client.clearSession({ reason: 'profile_erased', erased: { profileId: 'profile-a' } });
+
+    const { heard } = asStored(storedIn(browser));
+
+    expect(heard).toEqual([]);
+  });
+
+  it.each(['no json', '7', '{}'])('hears nothing from a damaged record: %s', (record) => {
+    expect(asStored([['product:erased', record]]).heard).toEqual([]);
   });
 });
 

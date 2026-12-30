@@ -13,6 +13,7 @@ import {
   signedOutEvent,
   signedOutMessage,
 } from './browser-session-support.js';
+import { ErasureReports } from './erasure-reports.js';
 import {
   LOGOUT_TIMEOUT_MS,
   logoutTransport,
@@ -46,9 +47,8 @@ import { SessionTurns } from './session-turns.js';
 import { UnfinishedSignIn } from './unfinished-sign-in.js';
 
 /**
- * Browser sign-in against the product backend's `/auth/session` routes. The
- * backend holds the refresh token behind an HttpOnly cookie; the access token
- * lives only in this object's memory.
+ * Browser sign-in against the product backend's `/auth/session` routes. The backend holds the refresh token
+ * behind an HttpOnly cookie; the access token lives only in this object's memory.
  */
 export class BrowserSessionClient {
   private readonly oidc: OidcClient;
@@ -70,7 +70,7 @@ export class BrowserSessionClient {
     replaced: (subject) => this.replaced(subject),
     hasSession: () => this.hasSession(),
   });
-  private readonly otherErasures = new SessionListeners<ErasedProfile>();
+  private readonly erasures: ErasureReports;
   private token: MemoryToken | undefined;
   /** The account this tab shows. The account hint can already name the one from another tab. */
   private subject: string | undefined;
@@ -95,6 +95,7 @@ export class BrowserSessionClient {
     const prefix = this.oidc.storageKeyPrefix;
     this.record = new SessionRecord(environment.localStorage, prefix);
     this.order = new SessionOrder(this.record);
+    this.erasures = new ErasureReports(environment.localStorage, prefix);
     this.unfinished = new UnfinishedSignIn(
       environment.sessionStorage,
       `${prefix}:unfinished-sign-in`,
@@ -152,9 +153,9 @@ export class BrowserSessionClient {
    * session cookie. When that tab still did not finish, for example because the browser froze it, the
    * sign-in goes on without the wait. The exchange itself lasts 20 seconds at most.
    *
-   * Resolves `false` without a callback, and when this tab called `clearSession()` before the sign-in was
-   * done. Rejects with `token_exchange_failed` also on the first call after a reload that stopped a
-   * sign-in. The code cannot be used again then, and the account from before can still be signed in.
+   * Resolves `false` without a callback, and when this tab called `clearSession()` before the sign-in was done.
+   * Rejects with `token_exchange_failed` also on the first call after a reload that stopped a sign-in. The
+   * code cannot be used again then, and the account from before can still be signed in.
    */
   public handleCallback(): Promise<boolean> {
     this.callbackPromise ??= this.handleCallbackOnce();
@@ -213,11 +214,11 @@ export class BrowserSessionClient {
   }
 
   /**
-   * Tells which profile another tab erased when that news arrives after the next sign-in. The session of
-   * this tab goes on, so delete only the local data of the named profile.
+   * Tells which profile another tab erased when that news arrives after the next sign-in, and at the next start
+   * when the page closed right after an erasure. Delete only the local data of the named profile.
    */
   public onOtherProfileErased(listener: (erased: ErasedProfile) => void): () => void {
-    return this.otherErasures.add(listener);
+    return this.erasures.add(listener);
   }
 
   /**
@@ -232,10 +233,8 @@ export class BrowserSessionClient {
    * during a running logout gets the result of that one, and its options do not count. Once the session
    * ended, as in `onSignedOut`, a call resolves `false` at once, unless somebody signed in again.
    *
-   * It rejects also when another tab called only `clearSession()` meanwhile. The tabs then have no token,
-   * but the backend session can go on. It succeeds without its own answer only when another tab learned from
-   * the backend that the session ended.
-   *
+   * It rejects also when another tab called only `clearSession()` meanwhile. The tabs then have no token, but the
+   * backend session can go on. It succeeds without its own answer only when another tab learned that it ended.
    * When somebody signed in before the logout was done, it resolves `false` and the new session stays.
    * `onSignedOut` does not run then. For another account `account_changed` already told the listeners.
    */
@@ -427,7 +426,7 @@ export class BrowserSessionClient {
     if (message === undefined) return;
     if (this.order.isOutdated(message)) {
       if (message.type === 'signed-out' && message.erased !== undefined) {
-        this.otherErasures.notify(message.erased);
+        this.erasures.notify(message.erased);
       }
       return;
     }
@@ -467,6 +466,7 @@ export class BrowserSessionClient {
 
   private expire(reason: SignedOutReason, erased?: ErasedProfile): void {
     const isReplaced = this.replaced(this.subject);
+    if (reason === 'profile_erased') this.erasures.keep(erased);
     this.clearLocal();
     if (reason === 'profile_erased') {
       this.oidc.requireFreshLogin();

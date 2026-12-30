@@ -162,7 +162,7 @@ export function signedOutEvent({ cause, erased }: SignedOutMessage): SessionExpi
   return sessionExpiredEvent(isUnnamed ? 'signed_out' : cause);
 }
 
-function readErasedProfile(value: unknown): ErasedProfile | undefined {
+export function readErasedProfile(value: unknown): ErasedProfile | undefined {
   if (!isRecord(value)) return undefined;
   const profileId = readText(value['profileId']);
   const account = readSessionAccount(value['account']);
