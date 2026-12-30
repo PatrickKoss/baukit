@@ -115,6 +115,11 @@ interface HeldSession {
   session?: Clerk['session'];
 }
 
+function activeSession(clerk: Clerk, held: HeldSession): Clerk['session'] {
+  const session = clerk.session ?? held.session;
+  return session?.status === 'pending' ? undefined : session;
+}
+
 /**
  * The SDK shares a running token request with every later call and drops the late answer of one that left
  * its cache. So a request leaves the cache only when it gets no answer at all.
@@ -126,9 +131,9 @@ function clerkPort(
   watchToken: StuckWorkWatch,
 ): ClerkNativePort {
   return {
-    subject: () => clerk.user?.id ?? held.session?.user.id,
+    subject: () => activeSession(clerk, held)?.user.id,
     getToken: async (skipCache) => {
-      const session = clerk.session ?? held.session;
+      const session = activeSession(clerk, held);
       if (!session) return null;
       const token = session.getToken({ skipCache });
       watchToken(token, () => {
@@ -283,13 +288,14 @@ export function createClerkExpoClient(
     const clerk = useClerk();
     const { startHostedAuth } = useHostedAuth();
     const isAnswered = isLoaded && hasAnswer(getClerkInstance());
+    const isPending = clerk.session?.status === 'pending';
     const status = useClerkStatus(clerk);
     const isFailed = status === 'error' || (isLoaded && !isAnswered);
     useEffect(() => {
-      if (!isAnswered) return;
+      if (!isAnswered || isPending) return;
       reloaded.delete(getClerkInstance());
       client.bind(clerkPort(clerk, startHostedAuth, held, watchToken));
-    }, [isAnswered, clerk, startHostedAuth]);
+    }, [isAnswered, isPending, clerk, startHostedAuth]);
     useEffect(() => {
       if (isAnswered) return undefined;
       return retryLoad(() => reload(client, tokenCache), remount, isFailed ? 0 : LOAD_PATIENCE_MS);

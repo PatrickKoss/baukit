@@ -13,6 +13,7 @@ const sdk = vi.hoisted(() => ({
   answered: true,
   load: vi.fn<() => Promise<void>>(),
   active: true,
+  sessionStatus: 'active',
   remaining: [] as unknown[],
   getToken: vi.fn<() => Promise<string | null>>(),
   clearCache: vi.fn<() => void>(),
@@ -39,8 +40,10 @@ vi.mock('@clerk/expo', () => ({
       return sdk.active ? { id: 'user_123' } : undefined;
     },
     get session() {
-      const { getToken, clearCache } = sdk;
-      return sdk.active ? { user: { id: 'user_123' }, getToken, clearCache } : undefined;
+      const { getToken, clearCache, sessionStatus } = sdk;
+      return sdk.active
+        ? { status: sessionStatus, user: { id: 'user_123' }, getToken, clearCache }
+        : undefined;
     },
     get client() {
       return { signedInSessions: sdk.remaining };
@@ -74,6 +77,7 @@ afterEach(() => {
     status: 'ready',
     answered: true,
     active: true,
+    sessionStatus: 'active',
     remaining: [],
   });
 });
@@ -288,4 +292,80 @@ it('drops a token request of the SDK only when it gets no answer at all', async 
   expect(sdk.clearCache).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1_000);
   expect(sdk.clearCache).toHaveBeenCalledOnce();
+});
+
+it('does not treat a pending session as signed in and binds once it is active', async () => {
+  vi.useFakeTimers();
+  sdk.sessionStatus = 'pending';
+  const payload = btoa(JSON.stringify({ sub: 'user_123', exp: 4_000_000_000 }));
+  sdk.getToken.mockResolvedValue(`header.${payload}.signature`);
+  const { client, Provider } = createClerkExpoClient('pk_test', lockedStorage());
+  const bind = vi.spyOn(client, 'bind');
+  const changes = vi.fn();
+  client.subscribe(changes);
+
+  const view = render(createElement(Provider, {}, 'content'));
+  const init = client.initialize();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(await init).toBeUndefined();
+  expect(bind).not.toHaveBeenCalled();
+  expect(changes).not.toHaveBeenCalled();
+
+  sdk.sessionStatus = 'active';
+  view.rerender(createElement(Provider, {}, 'content'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(bind).toHaveBeenCalledTimes(1);
+  expect(client.session()?.subject).toBe('user_123');
+  expect(changes).toHaveBeenCalledWith(expect.objectContaining({ subject: 'user_123' }));
+});
+
+it('keeps a stored person signed in while the session is pending and recovers when active', async () => {
+  vi.useFakeTimers();
+  const values = new Map<string, string>();
+  const storage: SecureStoragePort = {
+    get: (key) => Promise.resolve(values.get(key) ?? null),
+    set: (key, value) => {
+      values.set(key, value);
+      return Promise.resolve();
+    },
+    delete: (key) => {
+      values.delete(key);
+      return Promise.resolve();
+    },
+  };
+  const payload = btoa(
+    JSON.stringify({
+      iss: 'https://clerk.example.test',
+      sub: 'user_123',
+      sid: 'sess_abcdefghijklmnop',
+      iat: 100,
+      exp: 4_000_000_000,
+    }),
+  ).replace(/=+$/u, '');
+  const freshToken = `header.${payload}.abcdefghijklmnopqrstuvwxyz`;
+  sdk.getToken.mockResolvedValue(freshToken);
+  const first = createClerkExpoClient('pk_test', storage);
+  const firstView = render(createElement(first.Provider, {}, 'content'));
+  await first.client.initialize();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(values.size).toBe(1);
+  firstView.unmount();
+
+  sdk.sessionStatus = 'pending';
+  const second = createClerkExpoClient('pk_test', storage);
+  const expired = vi.fn();
+  second.client.subscribeSessionExpired(expired);
+  const secondView = render(createElement(second.Provider, {}, 'content'));
+  const init = second.client.initialize();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(await init).toMatchObject({ subject: 'user_123' });
+  expect(second.client.session()?.accessToken).not.toBe(freshToken);
+  expect(expired).not.toHaveBeenCalled();
+  expect(values.size).toBe(1);
+
+  sdk.sessionStatus = 'active';
+  secondView.rerender(createElement(second.Provider, {}, 'content'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(second.client.session()?.accessToken).toBe(freshToken);
+  expect(expired).not.toHaveBeenCalled();
 });
