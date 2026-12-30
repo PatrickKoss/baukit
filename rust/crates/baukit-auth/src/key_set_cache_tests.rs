@@ -283,8 +283,13 @@ async fn lookups_are_counted_with_the_static_source_label() {
     let source = Arc::new(ScriptedSource::default());
     let clock = Arc::new(ManualClock::new());
     let cache = cache(&source, &clock);
-    source.serve(Some(&[("a", 1)]));
     let guard = metrics::set_default_local_recorder(&recorder);
+    source.serve(None);
+    for _ in 0..2 {
+        assert!(cache.key_for("a").await.is_err());
+    }
+    clock.advance(COOLDOWN);
+    source.serve(Some(&[("a", 1)]));
     cache.key_for("a").await.ok();
     cache.key_for("a").await.ok();
     drop(guard);
@@ -310,6 +315,10 @@ async fn lookups_are_counted_with_the_static_source_label() {
     assert_eq!(
         counts,
         [
+            (
+                "auth_key_cache_requests_total{source=test,result=failed}".to_owned(),
+                2
+            ),
             (
                 "auth_key_cache_requests_total{source=test,result=fetched}".to_owned(),
                 1
