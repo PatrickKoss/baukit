@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Report the breaking changes of the OpenAPI document since the last release tag.
 
-oasdiff compares `[openapi] schema` at the newest `v*` tag below HEAD with the working tree. While
-the backend version is 0.x and `[release] live` is unset, a breaking change is reported and passes.
-From 1.0, or once the product is live, it fails unless an `[openapi] breaking_waivers` entry names
-its oasdiff rule id and operation, with a reason and a date. oasdiff installs into .tools/bin on
-first use.
+oasdiff compares `[openapi] schema` at the newest `v*` tag below HEAD with the working tree.
+Without a tag it compares with the merge base with `origin/main`, or with the first parent when
+`origin/main` already has HEAD. While the backend version is 0.x and `[release] live` is unset, a
+breaking change is reported and passes. From 1.0, or once the product is live, it fails unless an
+`[openapi] breaking_waivers` entry names its oasdiff rule id and operation, with a reason and a
+date. oasdiff installs into .tools/bin on first use.
 """
 
 from __future__ import annotations
@@ -109,9 +110,25 @@ def git(*args: str) -> str:
     return run_process(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout
 
 
+def git_optional(*args: str) -> str:
+    result = run_process(["git", *args], cwd=ROOT, capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
 def last_tag() -> str:
     tags = git("tag", "--list", "v[0-9]*", "--merged", "HEAD", "--sort=-v:refname")
     return next(iter(tags.split()), "")
+
+
+def default_base() -> str:
+    tag = last_tag()
+    if tag:
+        return tag
+    head = git_optional("rev-parse", "--verify", "--quiet", "HEAD")
+    merge_base = git_optional("merge-base", "HEAD", "origin/main")
+    if merge_base and merge_base != head:
+        return merge_base
+    return git_optional("rev-parse", "--verify", "--quiet", "HEAD^")
 
 
 def oasdiff_platform() -> str:
@@ -183,22 +200,39 @@ def with_named_sides(change: str, released: Path, base: str, schema: str) -> str
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", help="release tag to compare with; defaults to the newest v* tag")
+    parser.add_argument(
+        "--base",
+        help=(
+            "git revision to compare with; defaults to the newest v* tag, "
+            "origin/main merge base, or HEAD^"
+        ),
+    )
     parser.add_argument(
         "--oasdiff", help="oasdiff binary; defaults to the pinned one in .tools/bin"
     )
     arguments = parser.parse_args(argv)
     manifest = tomllib.loads((ROOT / "baukit.toml").read_text(encoding="utf-8"))
     schema = manifest["openapi"]["schema"]
-    base = arguments.base or last_tag()
-    if not base:
-        print("contract-breaking: no v* release tag below HEAD yet; nothing to compare")
-        note("empty no release tag below HEAD to compare with")
-        return 0
     cargo = (ROOT / "backend" / "Cargo.toml").read_text(encoding="utf-8")
     version_match = VERSION.search(cargo)
     if version_match is None:
         raise SystemExit("contract-breaking: backend/Cargo.toml declares no version")
+    base = arguments.base or default_base()
+    if not base:
+        reason = enforced(manifest, version_match["version"])
+        note("empty no release tag, origin/main merge base, or parent commit to compare with")
+        if reason is None:
+            print(
+                "contract-breaking: no release tag, origin/main merge base, or parent commit "
+                "below HEAD; nothing to compare"
+            )
+            return 0
+        print(
+            "contract-breaking: cannot compare OpenAPI changes because there is no release tag, "
+            f"origin/main merge base, or parent commit below HEAD, and {reason}; "
+            "fetch the git history (e.g. fetch-depth: 0) or push a v* release tag"
+        )
+        return 1
     exists = run_process(
         ["git", "cat-file", "-e", f"{base}:{schema}"], cwd=ROOT, capture_output=True
     )

@@ -167,7 +167,7 @@ The drift test proves `backend/openapi.json` matches the code. It does not say w
 make contract-breaking
 ```
 
-A removed path, a removed response field, a new required request field, a narrowed enum or a changed type is breaking. Mobile clients stay installed for months, so prefer an additive change: a new optional field, a new route, a new enum value the client ignores. When a break is the only way, version the route and keep the old one until no supported client calls it. Name each break in the pull request. Before 1.0 the command reports a break and passes. From 1.0, or with `[release] live = true`, it fails until `[openapi] breaking_waivers` in `baukit.toml` names the break with a reason and a date. A product without a tag has nothing to compare with.
+A removed path, a removed response field, a new required request field, a narrowed enum or a changed type is breaking. Mobile clients stay installed for months, so prefer an additive change: a new optional field, a new route, a new enum value the client ignores. When a break is the only way, version the route and keep the old one until no supported client calls it. Name each break in the pull request. Before 1.0 the command reports a break and passes. From 1.0, or with `[release] live = true`, it fails until `[openapi] breaking_waivers` in `baukit.toml` names the break with a reason and a date. A product without a tag compares with the merge base with `origin/main`, or with the first parent when `origin/main` already has `HEAD`.
 
 ## Check that responses match the document
 
