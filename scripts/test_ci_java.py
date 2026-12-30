@@ -97,9 +97,10 @@ class CiJavaTest(unittest.TestCase):
         self.assertEqual(self.run_script(GITHUB_ACTIONS="").returncode, 2)
 
     def test_no_workflow_asks_the_adoptium_api(self):
-        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-            with self.subTest(workflow=path.name):
-                self.assertIsNone(re.search(r"actions/setup-java", path.read_text()))
+        for directory in (".github/workflows", "templates/common/.github/workflows"):
+            for path in sorted((ROOT / directory).glob("*.yml")):
+                with self.subTest(workflow=f"{directory}/{path.name}"):
+                    self.assertIsNone(re.search(r"actions/setup-java", path.read_text()))
 
 
 if __name__ == "__main__":
