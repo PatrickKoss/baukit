@@ -179,7 +179,7 @@ def postgres(image: str) -> Iterator[str]:
             raise SystemExit("check-migrations: postgres did not become ready")
         yield container
     finally:
-        run_to_its_end(["docker", "rm", "-f", container], capture_output=True)
+        run_to_its_end(["docker", "rm", "--force", "--volumes", container], capture_output=True)
 
 
 def psql_input(sql: str) -> tuple[list[str], str | None]:

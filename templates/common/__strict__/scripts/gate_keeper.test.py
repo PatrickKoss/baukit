@@ -29,7 +29,7 @@ DOCKER = """#!/bin/sh
 command="$1"
 case "$command" in
   ps) cd "$CONTAINERS" && grep -lx "${5#label=}" * 2>/dev/null; exit 0 ;;
-  rm) shift 2 ;;
+  rm) shift 3 ;;
 esac
 cd "$CONTAINERS" && rm "$@"
 """
@@ -167,7 +167,7 @@ class ContainerTests(KeeperTestCase):
     def test_only_containers_of_the_session_are_left_and_end(self):
         own, other = self.container("c1"), self.container("c2", "another")
         self.assertEqual(self.session.left(), ["emulator container c1"])
-        self.assertEqual(self.session.manual_stop(), "docker rm --force c1")
+        self.assertEqual(self.session.manual_stop(), "docker rm --force --volumes c1")
         self.session.end()
         self.assertEqual(self.session.left(), [])
         self.assertFalse(own.exists())

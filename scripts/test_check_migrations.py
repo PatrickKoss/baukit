@@ -20,7 +20,7 @@ case $1 in
   exec) sleep 60 ;;
   rm)
     [ ! -f "$DOCKER_STATE/second-stop" ] || kill -TERM 0
-    echo "removed $3" >> "$DOCKER_STATE/calls" ;;
+    echo "removed $4" >> "$DOCKER_STATE/calls" ;;
 esac
 """
 RELEASED = "rust/crates/baukit-jobs/migrations/0001_baukit_jobs.sql"
