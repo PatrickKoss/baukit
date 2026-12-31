@@ -30,6 +30,8 @@ fn tool(name: &str, permissions: &'static [Permission]) -> ScopedTool {
         input_schema: json!({"type":"object"}),
         output_schema: None,
         permissions,
+        asks_first: false,
+        selects: false,
         annotations: ToolAnnotations::default(),
     }
 }

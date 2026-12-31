@@ -1,0 +1,68 @@
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: example-ca
+spec:
+  acme:
+    server: https://acme.ca.example/directory
+    privateKeySecretRef:
+      name: example-ca-account
+    solvers:
+      - dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: example-dns
+              key: token
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: edge
+  namespace: edge-proxy
+spec:
+  secretName: edge-tls
+  dnsNames:
+    - orders.example
+    - billing.example
+  issuerRef:
+    kind: ClusterIssuer
+    name: example-ca
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cert-manager
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: orders
+  namespace: orders-testing
+spec:
+  secretName: orders-tls
+  dnsNames:
+    - orders.example
+  issuerRef:
+    kind: ClusterIssuer
+    name: example-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: own
+  namespace: suite-hub-testing
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: suite-hub
+  namespace: suite-hub-testing
+spec:
+  secretName: suite-hub-tls
+  dnsNames:
+    - suite-hub.suite-hub-testing.svc
+  issuerRef:
+    kind: Issuer
+    name: own

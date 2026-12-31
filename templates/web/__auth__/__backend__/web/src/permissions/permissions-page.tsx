@@ -4,6 +4,7 @@ import { LoadFailure } from '../app-panels';
 import { AccountPage, type AccountPageSession } from './account-page';
 import { AgentsSection } from './agents-section';
 import { permissionsClient } from './client';
+import { QuestionsSection } from './questions-section';
 import { useTexts } from './texts';
 import { TokensSection } from './tokens-section';
 import { useAccountLoad } from './use-account-load';
@@ -12,13 +13,16 @@ import './permissions.css';
 function AccountPermissions(): ReactElement {
   const { copy } = useTexts();
   const { latest, retry, state } = useAccountLoad(permissionsClient.permissions);
+  const agents = useAccountLoad(permissionsClient.agentGrants);
+  const tokens = useAccountLoad(permissionsClient.apiTokens);
   return (
     <>
       {state.status === 'failed' ? (
         <LoadFailure onRetry={retry}>{copy.loadFailed.permissions}</LoadFailure>
       ) : null}
-      <AgentsSection known={latest} />
-      <TokensSection known={latest} />
+      <QuestionsSection agents={agents.latest} tokens={tokens.latest} />
+      <AgentsSection known={latest} load={agents} />
+      <TokensSection known={latest} load={tokens} />
     </>
   );
 }

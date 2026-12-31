@@ -49,6 +49,7 @@ Edit it there, not here.
 - A parameter that takes any implementation is `impl Trait` or a generic `T: Trait`, never `&dyn Trait`.
 - Services are generic over their ports, with bounds on the impl blocks. A type alias names each assembled
   service, and a trait with associated types bundles many ports (`SuitePorts` in baukit-suite).
+- A test program builds the router with one test port set, and a swapped fake is an enum variant.
 - Port methods return `impl Future<Output = T> + Send`. No `#[async_trait]`, no `Pin<Box<dyn Future>>`.
 - A runtime choice between known implementations is an enum that implements the port by matching
   (`ProviderVerifier`, `SharedRateLimitStore`, `SelectedPolicy`, `EitherHandler`), not `Arc<dyn Port>`.

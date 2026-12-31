@@ -118,6 +118,10 @@ name = { category = "user-content", personal = true }
 token_hash = { category = "credential", personal = true }
 token_prefix = { category = "identifier", personal = false }
 grants = { category = "operational", personal = false }
+ask_first = { category = "operational", personal = false }
+write_limit_per_day = { category = "operational", personal = false }
+spend_limit_per_day = { category = "operational", personal = false }
+resources = { category = "operational", personal = false }
 created_at = { category = "operational", personal = false }
 expires_at = { category = "operational", personal = false }
 last_used_at = { category = "operational", personal = false }
@@ -137,12 +141,69 @@ issuer = { category = "operational", personal = false }
 client_id = { category = "identifier", personal = false }
 label = { category = "user-content", personal = true }
 permissions = { category = "operational", personal = false }
+ask_first = { category = "operational", personal = false }
 resources = { category = "operational", personal = false }
+write_limit_per_day = { category = "operational", personal = false }
+spend_limit_per_day = { category = "operational", personal = false }
 created_at = { category = "operational", personal = false }
 expires_at = { category = "operational", personal = false }
 last_used_at = { category = "operational", personal = false }
 revoked_at = { category = "operational", personal = false }
 replaced_at = { category = "operational", personal = false }
+
+[tables.pending_actions]
+purpose = "account"
+retention = "an open action expires after 24 hours; a decided one loses its content at once and is purged after 30 days by the daily maintenance run"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "erase_owner_pending_actions" }
+export = { route = "GET /me/export" }
+
+[tables.pending_actions.columns]
+id = { category = "identifier", personal = false }
+owner_id = { category = "user-id", personal = true }
+via_kind = { category = "operational", personal = false }
+credential_id = { category = "identifier", personal = false }
+kind = { category = "operational", personal = false }
+permissions = { category = "operational", personal = false }
+payload = { category = "user-content", personal = true }
+payload_hash = { category = "identifier", personal = false }
+object_hash = { category = "identifier", personal = false }
+created_at = { category = "operational", personal = false }
+expires_at = { category = "operational", personal = false }
+decided_at = { category = "operational", personal = false }
+state = { category = "operational", personal = false }
+refused_at = { category = "operational", personal = false }
+refusal = { category = "operational", personal = false }
+send_claimed_at = { category = "operational", personal = false }
+
+[tables.credential_usage]
+purpose = "account"
+retention = "30 days after the day it counts, then purged by the daily maintenance run"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "erase_owner_credential_usage" }
+export = { exempt = "daily counters of writes and spending; the export has the writes themselves in the activity feed" }
+
+[tables.credential_usage.columns]
+owner_id = { category = "user-id", personal = true }
+credential_id = { category = "identifier", personal = false }
+day = { category = "operational", personal = false }
+writes = { category = "operational", personal = false }
+spent = { category = "operational", personal = false }
+
+[tables.spend_holds]
+purpose = "account"
+retention = "30 days after the day it counts, then purged by the daily maintenance run"
+legal_basis = "Art. 6(1)(b) GDPR"
+erasure = { delete = "erase_owner_spend_holds" }
+export = { exempt = "bookkeeping of the daily spending limit; the operations are in the tables of the product" }
+
+[tables.spend_holds.columns]
+owner_id = { category = "user-id", personal = true }
+operation_id = { category = "identifier", personal = false }
+credential_id = { category = "identifier", personal = false }
+day = { category = "operational", personal = false }
+units = { category = "operational", personal = false }
+returned_at = { category = "operational", personal = false }
 
 [tables.baukit_auth_browser_sessions]
 purpose = "account"
@@ -253,6 +314,90 @@ payload_digest = { category = "operational", personal = false }
 prev_hash = { category = "operational", personal = false }
 hash = { category = "operational", personal = false }
 
+[tables.baukit_audit_archive_chains]
+purpose = "audit"
+retention = "for the life of the deployment; one row for each audit chain"
+
+[tables.baukit_audit_archive_chains.columns]
+tenant_id = { category = "operational", personal = false }
+kind = { category = "operational", personal = false }
+oldest_at = { category = "operational", personal = false }
+first_seq = { category = "operational", personal = false }
+first_prev_hash = { category = "operational", personal = false }
+not_before = { category = "operational", personal = false }
+checked_at = { category = "operational", personal = false }
+checked_to = { category = "operational", personal = false }
+check_result = { category = "operational", personal = false }
+read_failed_at = { category = "operational", personal = false }
+
+[tables.baukit_audit_archive_segments]
+purpose = "audit"
+retention = "empty until an archive for old audit entries is configured; then until the objects of the segment are deleted"
+
+[tables.baukit_audit_archive_segments.columns]
+id = { category = "identifier", personal = false }
+kind = { category = "operational", personal = false }
+tenant_id = { category = "operational", personal = false }
+status = { category = "operational", personal = false }
+stores = { category = "operational", personal = false }
+deadline = { category = "operational", personal = false }
+first_seq = { category = "operational", personal = false }
+last_seq = { category = "operational", personal = false }
+first_prev_hash = { category = "operational", personal = false }
+last_hash = { category = "operational", personal = false }
+first_at = { category = "operational", personal = false }
+last_at = { category = "operational", personal = false }
+ended_at = { category = "operational", personal = false }
+
+[tables.baukit_audit_archive_objects]
+purpose = "audit"
+retention = "as long as the object it describes"
+
+[tables.baukit_audit_archive_objects.columns]
+segment = { category = "identifier", personal = false }
+part = { category = "operational", personal = false }
+length = { category = "operational", personal = false }
+sha256 = { category = "operational", personal = false }
+last_at = { category = "operational", personal = false }
+removing = { category = "operational", personal = false }
+consents = { category = "operational", personal = false }
+checked_at = { category = "operational", personal = false }
+check_result = { category = "operational", personal = false }
+read_failed_at = { category = "operational", personal = false }
+
+[tables.baukit_audit_archived_consents]
+purpose = "audit"
+retention = "empty until an archive for old audit entries is configured; then 3 years after the consent ends"
+legal_basis = "Art. 6(1)(f) GDPR"
+erasure = { exempt = "the rows hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so they no longer link to the person" }
+export = { exempt = "pseudonymous security records; the rows hold no data the user provided" }
+
+[tables.baukit_audit_archived_consents.columns]
+tenant_id = { category = "operational", personal = false }
+seq = { category = "operational", personal = false }
+subject = { category = "pseudonymous", personal = true }
+event_type = { category = "operational", personal = false }
+data_class = { category = "operational", personal = false }
+purpose = { category = "operational", personal = true }
+change = { category = "operational", personal = true }
+occurred_at = { category = "operational", personal = true }
+ended_at = { category = "operational", personal = true }
+
+[tables.baukit_audit_archive_owners]
+purpose = "audit"
+retention = "empty until an archive for old audit entries is configured; then one row for each store"
+
+[tables.baukit_audit_archive_owners.columns]
+store = { category = "identifier", personal = false }
+owner = { category = "identifier", personal = false }
+bound = { category = "operational", personal = false }
+number = { category = "operational", personal = false }
+value = { category = "operational", personal = false }
+next_value = { category = "operational", personal = false }
+forgotten_to = { category = "operational", personal = false }
+origin = { category = "operational", personal = false }
+waits_until = { category = "operational", personal = false }
+
 [tables.baukit_activity_feeds]
 purpose = "activity"
 retention = "until the account is erased"
@@ -286,6 +431,8 @@ via_id = { category = "identifier", personal = false }
 target_kind = { category = "operational", personal = false }
 target_id = { category = "identifier", personal = false }
 item_count = { category = "operational", personal = false }
+decision = { category = "operational", personal = false }
+pending_action_id = { category = "identifier", personal = false }
 
 [tables.consent_records]
 purpose = "consent"
@@ -328,6 +475,7 @@ job_type = { category = "operational", personal = false }
 payload = { category = "user-id", personal = true }
 status = { category = "operational", personal = false }
 attempts = { category = "operational", personal = false }
+claims = { category = "operational", personal = false }
 max_attempts = { category = "operational", personal = false }
 run_after = { category = "operational", personal = false }
 locked_by = { category = "operational", personal = false }
@@ -392,17 +540,21 @@ purpose = "fetch entitlements and verify hub tickets{% if not context.auth_enabl
 location = "EU"
 data = ["user-id"]
 callers = ["api"]
-{% endif %}{% if context.backend and context.auth_enabled %}{% if context.auth_oidc %}{% set idp_name = "Keycloak" %}{% set idp_role = "own-infrastructure" %}{% set idp_location = "EU" %}{% elif context.auth_clerk %}{% set idp_name = "Clerk" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% else %}{% set idp_name = "WorkOS" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% endif %}
+config = "hub.api_url"
+{% endif %}{% if context.backend and context.auth_enabled %}{% if context.auth_oidc %}{% set idp_id = "" %}{% set idp_name = "Keycloak" %}{% set idp_role = "own-infrastructure" %}{% set idp_location = "EU" %}{% elif context.auth_clerk %}{% set idp_id = "clerk" %}{% set idp_name = "Clerk" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% else %}{% set idp_id = "workos" %}{% set idp_name = "WorkOS" %}{% set idp_role = "subprocessor" %}{% set idp_location = "US" %}{% endif %}
 [egress.oidc]
-recipient = "{{ idp_name }}"
+recipient = "{{ idp_name }}"{% if idp_id %}
+recipient_id = "{{ idp_id }}"{% endif %}
 role = "{{ idp_role }}"
 purpose = "verify sign-in tokens"
 location = "{{ idp_location }}"
 data = ["user-id"]
 callers = ["api"]
+config = "auth.issuer"
 
 [egress.idp]
-recipient = "{{ idp_name }}"
+recipient = "{{ idp_name }}"{% if idp_id %}
+recipient_id = "{{ idp_id }}"{% endif %}
 role = "{{ idp_role }}"
 purpose = "exchange and refresh browser session tokens"
 location = "{{ idp_location }}"
@@ -410,21 +562,60 @@ data = ["user-id", "credential"]
 callers = ["api"]
 
 [egress.keycloak-admin]
-recipient = "{{ idp_name }}"
+recipient = "{{ idp_name }}"{% if idp_id %}
+recipient_id = "{{ idp_id }}"{% endif %}
 role = "{{ idp_role }}"
 purpose = "delete the identity when the user erases the account"
 location = "{{ idp_location }}"
 data = ["user-id"]
 callers = ["api"]
+config = "auth.identity_admin_base_url"
 {% if context.mcp %}
 [egress.mcp-introspection]
-recipient = "{{ idp_name }}"
+recipient = "{{ idp_name }}"{% if idp_id %}
+recipient_id = "{{ idp_id }}"{% endif %}
 role = "{{ idp_role }}"
 purpose = "introspect MCP access tokens"
 location = "{{ idp_location }}"
 data = ["user-id", "credential"]
 callers = ["api"]
+{% endif %}{% endif %}{% if context.backend %}
+[egress.flagd]
+recipient = "flagd"
+role = "own-infrastructure"
+purpose = "evaluate feature flags when `flags.ofrep_url` is set"
+location = "EU"
+data = [{% if context.auth_enabled %}"user-id"{% endif %}]
+callers = ["api"]
+config = "flags.ofrep_url"
+
+[egress.readiness-probe]
+recipient = "{{ context.app_name }}"
+role = "own-infrastructure"
+purpose = "ask the API on its own host whether it is ready, for the compose healthcheck"
+location = "EU"
+callers = ["outside-chart"]
+{% endif %}{% if (context.web or context.mobile) and (context.auth_clerk or context.auth_workos) %}
+[egress.sign-in]
+recipient = "{% if context.auth_clerk %}Clerk{% else %}WorkOS{% endif %}"
+recipient_id = "{% if context.auth_clerk %}clerk{% else %}workos{% endif %}"
+role = "subprocessor"
+purpose = "sign the user in from the app"
+location = "US"
+data = ["user-id", "name", "email", "credential"]
+side = "client"
+{% if context.auth_clerk %}config = "CLERK_PUBLISHABLE_KEY"
+{% elif context.mobile %}config = "WORKOS_API_HOSTNAME"
 {% endif %}{% endif %}{% if context.mobile %}
+[egress.purchases]
+recipient = "RevenueCat"
+recipient_id = "revenuecat"
+role = "subprocessor"
+purpose = "sell and restore store purchases when the RevenueCat keys are set"
+location = "US"
+data = ["pseudonymous", "purchase"]
+side = "client"
+{% endif %}{% if context.mobile %}
 [store]
 account_deletion_url = {% if not context.auth_enabled %}{ testing = "", production = "" }{% elif context.web %}{ testing = "https://testing.example.com/?page=delete-profile (replace testing.example.com with the web app origin of testing)", production = "https://example.com/?page=delete-profile (replace example.com with the web app origin of production)" }{% elif context.pwa %}{ testing = "https://testing.example.com/delete-profile (replace testing.example.com with the PWA origin of testing)", production = "https://example.com/delete-profile (replace example.com with the PWA origin of production)" }{% else %}{ testing = "", production = "https://example.com/account/delete (replace with a page that deletes an account without the app)" }{% endif %}
 tracking = false

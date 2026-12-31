@@ -4,6 +4,7 @@ import { OidcError } from '@baukit/auth-web';
 import { describe, expect, it } from '@jest/globals';
 
 import { shouldReportRenewalError } from '../auth-feedback';
+import { heldPage } from '../held-page';
 import { refusalReason } from '../sign-in-refusal';
 import { browserSignInClient, type BrowserProviderClient } from './browser-client';
 import { SessionUnconfirmedError, SignInStoppedError, type SignInClient } from './port';
@@ -249,6 +250,22 @@ describe('browserSignInClient', () => {
       status: 'success',
       subject: 'user_1',
     });
+  });
+
+  it('forgets the page of a stopped sign-in when another page starts the next one', async () => {
+    const { provider } = fakeProvider();
+    const client = browserSignInClient(() => provider);
+
+    heldPage.request(undefined);
+    await client.signIn();
+    expect(provider.login).toHaveBeenLastCalledWith(undefined);
+
+    heldPage.request('/profile');
+    await client.signIn({ entry: 'register' });
+    expect(provider.login).toHaveBeenLastCalledWith({ entry: 'register', returnRoute: null });
+
+    await client.signIn();
+    expect(provider.login).toHaveBeenLastCalledWith(undefined);
   });
 
   it('forwards expiry the app understands and drops the session for every reason', async () => {

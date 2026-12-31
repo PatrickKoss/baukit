@@ -45,6 +45,7 @@ IMAGE_SCAN_WORKERS = 4
 RAW_ROOTS = ("deploy/platform",)
 DOCKERFILE_ROOTS = ("deploy", "templates", "examples")
 RAW_EXCLUDED = ("tests", "fixtures")
+DOCKER_RETRY = Path(__file__).resolve().parents[3] / "scripts/docker-retry.sh"
 
 
 class ScanError(Exception):
@@ -246,7 +247,12 @@ Runner = Callable[[list[str]], tuple[int, str]]
 
 def run_command(command: list[str]) -> tuple[int, str]:
     print(f"+ {' '.join(command)}\n", end="", flush=True)
-    result = process_runner.run_process(command, stdout=subprocess.PIPE, text=True)
+    pulls = command[:2] == ["trivy", "image"]
+    result = process_runner.run_process(
+        ["bash", str(DOCKER_RETRY), *command] if pulls else command,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
     return result.returncode, result.stdout
 
 

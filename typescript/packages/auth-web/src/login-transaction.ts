@@ -1,6 +1,7 @@
 import { isRecord, isString, parseJson } from '@baukit/type-guards';
 
 import type { LoginOptions } from './login-options.js';
+import { isReturnKey } from './return-page.js';
 
 /** What a tab remembers between the redirect to the provider and its answer. */
 export interface LoginTransaction {
@@ -15,14 +16,17 @@ export interface LoginTransaction {
   readonly isQuestion: boolean;
 }
 
+/** Drops everything that a tab may not store, such as the page of a caller that mixed up its options. */
 export function readLoginOptions(value: unknown): LoginOptions {
   if (!isRecord(value)) return {};
-  const { entry, stateDecoration } = value;
+  const { entry, freshLogin, returnKey, stateDecoration } = value;
   return {
     ...(entry === 'register' ? { entry } : {}),
+    ...(freshLogin === true ? { freshLogin } : {}),
     ...(Array.isArray(stateDecoration) && stateDecoration.every(isString)
       ? { stateDecoration }
       : {}),
+    ...(isReturnKey(returnKey) ? { returnKey } : {}),
   };
 }
 

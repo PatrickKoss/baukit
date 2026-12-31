@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from 'vitest';
 
 import { stopScrollRestore } from './scroll-history.js';
-import { expectScreen, openFrame, type AppFrame } from './test-support/frame.js';
+import { expectScreen, openFrame, reloadFrame, type AppFrame } from './test-support/frame.js';
 
 const POSITION = 1500;
 const HELD_MS = 500;
@@ -14,16 +14,14 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Reloads the page at `POSITION`. The page itself is tall from the start. */
 async function reloadScrolled(path: string, screen: string): Promise<void> {
-  app = openFrame(path);
+  app = await openFrame(path);
   app.element.style.height = '400px';
   await expectScreen(app, screen, '/wizard/start');
   await wait(100);
   app.window.scrollTo(0, POSITION);
   await wait(100);
   expect(scrollY()).toBe(POSITION);
-  const before = app.window.document;
-  app.window.location.reload();
-  await expect.poll(() => app.window.document !== before).toBe(true);
+  await reloadFrame(app);
   await expectScreen(app, screen, '/wizard/start');
 }
 

@@ -90,7 +90,9 @@ vectors vectors - selected -
 twin-diff vectors ts-check selected -
 platform-e2e platform-e2e - selected -
 platform-e2e-nodes platform-e2e-nodes - selected -
-trace-e2e trace-e2e fixture-ts-packages,fixture-cli selected -
+trace-suite-link trace-suite-link fixture-ts-packages,fixture-cli selected trace-e2e
+trace-web trace-web fixture-ts-packages,fixture-cli selected trace-e2e
+trace-platform trace-platform fixture-ts-packages,fixture-cli selected trace-e2e
 release-diff release-diff - selected -
 STEPS
 }
@@ -259,9 +261,20 @@ step_platform_e2e_nodes() {
   ./deploy/platform/e2e/run.sh --three-nodes
   count junit "${BAUKIT_E2E_ARTIFACTS:-.ci-gate/platform-e2e-nodes}/chainsaw-report.xml"
 }
-# The lanes run side by side, so the packages and the CLI they share are built once before them.
-step_trace_e2e() {
+step_trace_suite_link() {
   scripts/install-deploy-tools.sh --only tla2tools
+  trace_lane suite-link
+}
+step_trace_web() {
+  scripts/install-deploy-tools.sh --only tla2tools
+  trace_lane web
+}
+step_trace_platform() {
+  scripts/install-deploy-tools.sh --only tla2tools
+  trace_lane platform
+}
+# Runs one lane of the trace suite, with the packages and the CLI built once before it.
+trace_lane() {
   typescript_built fixture-ts-packages
   cli_built fixture-cli
   if [ "${BAUKIT_TYPESCRIPT_BUILT:-0}" != 1 ]; then
@@ -273,7 +286,7 @@ step_trace_e2e() {
   fi
   counted env BAUKIT_TYPESCRIPT_BUILT=1 BAUKIT_CLI="$repository_root/cli/target/debug/baukit" \
     python3 scripts/trace_e2e_suite.py --work .generated-fixture/trace-e2e --out .ci-gate/trace-e2e \
-    ${BAUKIT_TRACE_E2E_LANE:+--lane "$BAUKIT_TRACE_E2E_LANE"}
+    --lane "$1"
 }
 step_platform_images() {
   scripts/install-deploy-tools.sh --only kustomize,kubeconform,helm,flux,kyverno,trivy,pyyaml
@@ -421,7 +434,8 @@ run_proof_mutants() {
 }
 no_browsers=/nonexistent
 # Mutate the lines changed since BAUKIT_GATE_BASE, or else the merge base with origin/main, when the
-# estimate from the last full run fits 60 seconds; otherwise defer to the nightly full run.
+# estimate from the last full run fits `later` of [quality.mutants_budget_seconds]; otherwise defer to
+# the nightly full run.
 step_mutants() {
   set -- rust-diff
   [ -n "${BAUKIT_GATE_BASE:-}" ] && set -- "$@" --base "$BAUKIT_GATE_BASE"
@@ -473,7 +487,7 @@ step_models_inductive() {
 # TypeScript C-02 test and the sync conformance cases) write traces under BAUKIT_TRACE_DIR/<Model>/.
 # models/trace-check.sh checks them against models/<Model>, then checks the golden traces, with up
 # to 4 TLC worker JVMs capped at -Xmx1g each.
-trace_tests="baukit-jobs:integration/postgres_state_machine:: baukit-jobs:postgres_trace_atomic baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-sync:pull_trace_order baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:integration/protocol::link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sync:trace_lost_events baukit-trace:integration/trace_lost_output baukit-suite:lib/imp::tests baukit-sim:integration/job_lease::job_lease_holds_on_every_seed baukit-sim:integration/erasure_saga::erasure_saga_holds_on_every_seed baukit-sim:integration/key_rotation::key_rotation_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model baukit-auth:integration/grant_revoke_trace baukit-push:send_once_trace baukit-suite:entitlement_reconcile_trace baukit-suite:credit_spend_trace baukit-test:lease_trace baukit-test:trace_events_table baukit-integrations:token_renewal/trace"
+trace_tests="baukit-jobs:integration/postgres_state_machine:: baukit-jobs:postgres_trace_atomic baukit-jobs:postgres_trace_two_workers baukit-sync:pull_trace baukit-sync:pull_trace_order baukit-suite:membership_trace baukit-suite:membership_hub_trace baukit-auth:lib/trace_tests baukit-suite:integration/protocol::link_trace baukit-suite:link_trace baukit-suite:inbox_trace baukit-erasure:saga_trace baukit-erasure:saga_production_trace baukit-erasure:saga_model baukit-sync:sync_model baukit-sync:trace_lost_events baukit-trace:integration/trace_lost_output baukit-suite:lib/imp::tests baukit-sim:integration/job_lease::job_lease_holds_on_every_seed baukit-sim:integration/erasure_saga::erasure_saga_holds_on_every_seed baukit-sim:integration/key_rotation::key_rotation_holds_on_every_seed baukit-suite:inbox_model baukit-auth:lib/session_family_model baukit-auth:integration/grant_revoke_trace baukit-auth:integration/pending_action_trace baukit-push:send_once_trace baukit-suite:entitlement_reconcile_trace baukit-suite:credit_spend_trace baukit-test:lease_trace baukit-test:trace_events_table baukit-integrations:token_renewal/trace baukit-audit:lib/trace_tests baukit-data-subject:integration/server::operation_trace baukit-suite:integration/protocol::delivery_probe::delivery_trace"
 # One nextest call builds the paired test targets once into their own target dir and runs the
 # paired tests in parallel; `crate:test/filter` and `crate:lib/filter` pairs narrow it with a
 # filterset. The tests mostly wait on their PostgreSQL containers, so the thread count does not
@@ -606,16 +620,16 @@ step_fixture_cli() {
   count uncounted "builds the CLI for the fixture lanes"
 }
 step_cli_tests() {
-  counted env BAUKIT_INSTA_UNREFERENCED=reject sh scripts/cli-tests.sh -E 'not (test(policy_check_) | binary(keys_sops))' --test-threads "$workers"
+  counted env BAUKIT_INSTA_UNREFERENCED=reject sh scripts/cli-tests.sh -E 'not (test(policy_check_) | binary(keys_sops) | binary(platform_render))' --test-threads "$workers"
 }
 step_cli_image_matrix() {
   BAUKIT_FULL_IMAGE_MATRIX=1 cargo test --manifest-path cli/Cargo.toml --test dockerfile -- --include-ignored buildkit_checks_and_builds_every_binary
   count cargo-tests cli/Cargo.toml --test dockerfile buildkit_checks_and_builds_every_binary
 }
 step_cli_policy_tests() {
-  scripts/install-deploy-tools.sh --only helm,kustomize,kyverno,sops
-  cargo test --manifest-path cli/Cargo.toml --test policy_check --test keys_sops -- --include-ignored --test-threads "$workers"
-  count cargo-tests cli/Cargo.toml --test policy_check --test keys_sops
+  scripts/install-deploy-tools.sh --only helm,kustomize,kyverno,sops,flux
+  cargo test --manifest-path cli/Cargo.toml --test policy_check --test keys_sops --test platform_render -- --include-ignored --test-threads "$workers"
+  count cargo-tests cli/Cargo.toml --test policy_check --test keys_sops --test platform_render
 }
 step_cli_check() {
   RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path cli/Cargo.toml --no-deps

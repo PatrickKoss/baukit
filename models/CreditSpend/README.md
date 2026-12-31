@@ -76,6 +76,11 @@ covers both. Between them the hold can expire, and the hub answers the settle wi
 | `CreditSpend_run_first_twice_current.cfg` | violation of `OneUnpaidRun`: a second delivery runs the job again although the settle is open |
 | `residual/RunFirstExpiry.cfg` | violation of `NoRunLeftUnpaid`, not run in CI. Run it from this directory with `tlc2.TLC -deadlock -config residual/RunFirstExpiry.cfg CreditSpend.tla` |
 
+`a_replayed_key_after_release_says_that_nothing_was_charged` in `platform/credits_tests.rs` of `baukit-suite` takes the
+steps of the shared key: reserve, release, and a second reserve under the same key. The client refuses the
+released hold with `AlreadyReleased`, so the job does not run on it. The hub stores the holds, so baukit has no table to
+test here.
+
 ## Limits
 
 - The amount is fixed. A product that settles the real usage has to run first, with the unpaid run above. It

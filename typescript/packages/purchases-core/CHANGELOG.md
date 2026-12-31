@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## 0.54.0
+
+### Added
+
+- `PurchaseSession.refresh`, `PurchaseFlow.refreshEntitlement` and `refreshCreditBalance` accept `{ passNetworkHold: true }` for a user press on "Try again". `EntitlementBackend` read methods receive `PlanReadOptions`, and `useOrganizationPlan().retry` passes the hold.
+
+### Fixed
+
+- Pressing "Try again" during a running `PurchaseSession.start` no longer ends in the held request; the start retries and passes the network hold.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.54.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.54.0
+  - @baukit/type-guards@0.54.0
+
 ## 0.53.0
 
 ### Minor Changes

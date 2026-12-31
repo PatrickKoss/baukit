@@ -15,6 +15,6 @@ baukit-auth.workspace = true
 {% if context.platform %}baukit-suite = { workspace = true, features = ["platform"] }
 {% endif %}{% if context.auth_enabled %}jiff.workspace = true
 {% endif %}{{ context.app_crate }}-domain.workspace = true
-{% if context.worker %}serde.workspace = true
+{% if context.auth_enabled or context.worker %}serde.workspace = true
 {% endif %}thiserror.workspace = true
 uuid.workspace = true

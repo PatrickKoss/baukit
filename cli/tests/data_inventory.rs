@@ -1,5 +1,10 @@
 #![cfg(test)]
-use std::{collections::BTreeSet, fs, path::Path, process::Command};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+    process::Command,
+};
 
 use baukit_cli::{
     AuthProvider, Component,
@@ -325,6 +330,67 @@ fn an_unlisted_egress_destination_fails() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn backend_product(parent: &Path) -> anyhow::Result<std::path::PathBuf> {
+    let options = snapshot_flavors(parent)
+        .find(|(flavor, _)| *flavor == "backend")
+        .map(|(_, options)| options)
+        .ok_or_else(|| anyhow::anyhow!("backend flavor"))?;
+    generate_new(&options)
+}
+
+fn product_crate(root: &Path) -> anyhow::Result<std::path::PathBuf> {
+    fs::read_dir(root.join("backend/crates"))?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .find(|path| path.to_string_lossy().ends_with("-bin"))
+        .ok_or_else(|| anyhow::anyhow!("bin crate"))
+}
+
+#[test]
+fn a_client_named_through_a_helper_is_a_finding_with_file_and_line() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let root = backend_product(parent.path())?;
+    let (code, output) = check(&root)?;
+    assert_eq!(code, Some(0), "{output}");
+
+    let source = product_crate(&root)?.join("src/extra.rs");
+    fs::write(
+        &source,
+        "use baukit_egress::{EgressOptions, GuardedClient};
+
+fn named(name: &'static str) -> GuardedClient {
+    GuardedClient::new(name, EgressOptions::default()).expect(\"client\")
+}
+
+pub fn extra() -> GuardedClient {
+    named(\"extra\")
+}
+",
+    )?;
+    let (code, output) = check(&root)?;
+    assert_eq!(code, Some(1), "{output}");
+    assert!(
+        output.contains(
+            "src/extra.rs:4: the destination name of `GuardedClient::new` is not a string literal"
+        ),
+        "{output}"
+    );
+
+    fs::write(
+        &source,
+        "use baukit_egress::{EgressOptions, GuardedClient};
+
+pub fn extra() -> GuardedClient {
+    GuardedClient::new(\"extra\", EgressOptions::default()).expect(\"client\")
+}
+",
+    )?;
+    let (code, output) = check(&root)?;
+    assert_eq!(code, Some(1), "{output}");
+    assert!(output.contains("egress destination `extra`"), "{output}");
+    assert!(!output.contains("is not a string literal"), "{output}");
+    Ok(())
+}
+
 #[test]
 fn a_stale_mobile_privacy_manifest_fails() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
@@ -440,7 +506,10 @@ fn rust_files(directory: &Path) -> anyhow::Result<Vec<std::path::PathBuf>> {
 
 #[test]
 fn crate_destinations_match_the_guarded_clients_in_baukit_crates() -> anyhow::Result<()> {
-    let pattern = Regex::new(r#"GuardedClient::(?:new|with_resolver)\(\s*"([^"]+)""#)?;
+    let pattern = Regex::new(
+        r#"(?:Guarded(?:Client|Connector|GrpcChannel)|UnguardedCalls)::(?:new|with_resolver)\(\s*(?:"([^"]+)"|([A-Z_]+))"#,
+    )?;
+    let constant = Regex::new(r#"const ([A-Z_]+): &str = "([^"]+)";"#)?;
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust/crates");
     let mut found = BTreeSet::new();
     for path in rust_files(&crates)? {
@@ -460,12 +529,15 @@ fn crate_destinations_match_the_guarded_clients_in_baukit_crates() -> anyhow::Re
             .filter(|line| !line.trim_start().starts_with("//"))
             .collect::<Vec<_>>()
             .join("\n");
-        found.extend(
-            pattern
-                .captures_iter(&production)
-                .filter_map(|captures| captures.get(1))
-                .map(|name| name.as_str().to_owned()),
-        );
+        let constants: BTreeMap<&str, &str> = constant
+            .captures_iter(&production)
+            .map(|captures| captures.extract())
+            .map(|(_, [name, value])| (name, value))
+            .collect();
+        for captures in pattern.captures_iter(&production) {
+            let (_, [name]) = captures.extract();
+            found.insert((*constants.get(name).unwrap_or(&name)).to_owned());
+        }
     }
     let listed: BTreeSet<String> = CRATE_DESTINATIONS
         .iter()

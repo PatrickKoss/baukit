@@ -1,4 +1,4 @@
-use std::{error::Error, num::NonZeroU32, path::PathBuf};
+use std::{error::Error, num::NonZeroU32};
 
 use baukit_audit::{
     ActivityAction, ActivityActor, ActivityEntry, ActivityError, ActivityFilter, ActivityLog,
@@ -60,6 +60,7 @@ pub fn note(owner: FeedOwner, action: Note, target: u128) -> NewActivity<Note> {
         target: Some(Uuid::from_u128(target)),
         count: NonZeroU32::MIN,
         outcome: Outcome::Succeeded,
+        decision: None,
     }
 }
 
@@ -87,7 +88,7 @@ pub fn counts(entries: &[ActivityEntry]) -> Vec<(&str, u64)> {
 }
 
 pub async fn fixture() -> Result<(baukit_test::PostgresTestContainer, PgPool), TestError> {
-    let migrations = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let migrations = crate::migrations::migrations()?;
     let container = baukit_test::start_postgres_with_migrations(migrations).await?;
     let pool = PgPoolOptions::new()
         .max_connections(POOL_SIZE)

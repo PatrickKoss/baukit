@@ -172,7 +172,12 @@ async fn run_attempt<H: JobHandler, S: JobStore, C: Clock>(
     tokio::pin!(lease);
 
     let result = tokio::select! {
-        result = &mut future => return AttemptResult::Handled(result),
+        result = &mut future => {
+            if result.is_err() {
+                cancellation.cancel();
+            }
+            return AttemptResult::Handled(result);
+        }
         () = &mut timeout => AttemptResult::TimedOut,
         () = &mut cancellation_poll => AttemptResult::Cancelled,
         () = &mut lease => AttemptResult::LeaseLost,

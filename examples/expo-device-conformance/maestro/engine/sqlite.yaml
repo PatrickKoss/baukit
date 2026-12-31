@@ -1,0 +1,13 @@
+appId: dev.baukit.deviceconformance
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: 'starts: 1'
+    timeout: 60000
+- tapOn:
+    id: sqlite
+- extendedWaitUntil:
+    visible: sqlite (passed|failed)
+    timeout: 180000
+- assertVisible: sqlite passed

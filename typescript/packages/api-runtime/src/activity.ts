@@ -1,12 +1,9 @@
-import {
-  addCivilDays,
-  civilDateForInstant,
-  resolveZonedLocalTime,
-} from '@baukit/localization-core';
+import { addCivilDays, civilDateForInstant } from '@baukit/localization-core';
 
 import type { ActivityClient, ActivityEntry } from './activity-api.js';
 import type { ActivitySearch } from './activity-search.js';
 import type { ApiRequestInit } from './index.js';
+import { startOfDay } from './local-day.js';
 import { agentName } from './permissions.js';
 import { requestFailure, type RequestFailure } from './request-failure.js';
 
@@ -14,6 +11,7 @@ export {
   createActivityClient,
   type ActivityActor,
   type ActivityClient,
+  type ActivityDecision,
   type ActivityDoneBy,
   type ActivityEntry,
   type ActivityPage,
@@ -21,6 +19,26 @@ export {
   type ActivityTarget,
   type ActivityVia,
 } from './activity-api.js';
+export {
+  archiveRequestFailure,
+  archiveRequestState,
+  createActivityArchiveClient,
+  initialArchivePeriod,
+  isArchiveResultGone,
+  MAX_ARCHIVE_DAYS,
+  nextArchiveCheck,
+  planArchivePeriod,
+  readArchiveResult,
+  type ActivityArchiveClient,
+  type ArchivePart,
+  type ArchivePeriod,
+  type ArchivePeriodForm,
+  type ArchivePeriodPlan,
+  type ArchivePeriodProblem,
+  type ArchiveRequest,
+  type ArchiveRequestFailure,
+  type ArchiveRequestState,
+} from './activity-archive.js';
 export {
   ACTIVITY_PERIODS,
   activityCredentials,
@@ -41,18 +59,6 @@ export {
 export const ACTIVITY_RETENTION_DAYS = 400;
 
 const LONGEST_REQUEST_MS = 92 * 86_400_000;
-
-function startOfDay(civilDate: string, timeZone: string): number {
-  const start = resolveZonedLocalTime({
-    civilDate,
-    civilTime: '00:00',
-    timeZone,
-    gap: 'shiftForward',
-    fold: 'earlier',
-  });
-  if (!start.ok) throw new RangeError(`${civilDate} has no start: ${start.code}`);
-  return start.epochMilliseconds;
-}
 
 /** Where the next request goes on. Keep it for the next call of `readActivity`. */
 export interface ActivityPosition {
@@ -170,6 +176,8 @@ export interface ActivityParts {
   readonly target: string | undefined;
   readonly count: number;
   readonly denied: boolean;
+  /** What the person answered to a token or agent that had to ask first. */
+  readonly answer: 'approved' | 'rejected' | undefined;
   readonly occurredAt: string;
 }
 
@@ -209,6 +217,11 @@ function doer({ actor, via }: ActivityEntry): ActivityDoer {
   }
 }
 
+function answerOf({ decision }: ActivityEntry): ActivityParts['answer'] {
+  const answer = decision?.answer;
+  return answer === 'approved' || answer === 'rejected' ? answer : undefined;
+}
+
 export function activityParts(entry: ActivityEntry): ActivityParts {
   return {
     doer: doer(entry),
@@ -216,6 +229,7 @@ export function activityParts(entry: ActivityEntry): ActivityParts {
     target: nameOf(entry.target?.label),
     count: entry.count,
     denied: entry.outcome === 'denied',
+    answer: answerOf(entry),
     occurredAt: entry.occurredAt,
   };
 }

@@ -16,6 +16,7 @@ mod host_origin;
 mod startup_metrics;
 mod telemetry_redaction;
 mod trace_propagation;
+mod unguarded_calls;
 #[cfg(unix)]
 mod unix_socket;
 mod vendor_retry_headers;

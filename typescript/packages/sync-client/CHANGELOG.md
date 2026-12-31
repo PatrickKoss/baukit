@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.54.0
+
+### Changed
+
+- The conformance suite records the swap of a full resync in its trace so the `ClientSync` model checks it.
+- Documentation notes that `pendingCount` can be 0 while a change waits, and to count the outbox before a sign-out.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.54.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.54.0
+  - @baukit/localization-core@0.54.0
+
 ## 0.53.0
 
 ### Added

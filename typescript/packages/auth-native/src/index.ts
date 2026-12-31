@@ -29,6 +29,7 @@ export { isTerminalRefreshError, normalizeIssuer } from './oidc-support.js';
 export { subscribeAccountState, type AccountState } from './account-state.js';
 export { scheduleTokenRenewal, type TokenRenewalOptions } from './token-renewal.js';
 
+import { FailureReports } from './failure-reports.js';
 import { PendingSignIn } from './pending-sign-in.js';
 import { withinStartWait } from './provider-deadline.js';
 import { serialStorage } from './serial-storage.js';
@@ -85,6 +86,7 @@ export class NativeOidcClient {
   private readonly listeners = new Set<SessionListener>();
   private readonly sessionExpiredListeners = new Set<SessionExpiredListener>();
   private readonly pendingSignIn: PendingSignIn;
+  private readonly failures = new FailureReports();
   private currentSession: OidcSession | undefined;
   private sessionChanges = 0;
   private initialized = false;
@@ -132,6 +134,9 @@ export class NativeOidcClient {
     };
   }
 
+  /** Observes unexpected failures of a token refresh, such as an answer with a wrong shape, once each. */
+  public readonly subscribeFailure = this.failures.subscribe;
+
   /** Observes terminal expiry separately from explicit sign-out or manual clearing. */
   public subscribeSessionExpired(listener: SessionExpiredListener): () => void {
     this.sessionExpiredListeners.add(listener);
@@ -147,7 +152,7 @@ export class NativeOidcClient {
   public async signIn(options: SignInOptions = {}): Promise<SignInResult> {
     await this.initialize();
     const metadata = await this.discover();
-    const forceLogin = await this.readForceLogin();
+    const forceLogin = options.freshLogin === true || (await this.readForceLogin());
     let result: AuthorizationResult;
     try {
       result = await this.environment.browser.authorize({
@@ -409,6 +414,7 @@ export class NativeOidcClient {
         await this.expireSession('refresh_rejected');
         return undefined;
       }
+      this.failures.report(cause);
       throw transientRefreshError(cause);
     }
     if (this.currentSession !== previous) return undefined;

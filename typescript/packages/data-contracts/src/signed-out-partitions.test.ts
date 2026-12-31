@@ -5,10 +5,8 @@ import {
   listScopedPersistenceRegistryEntries,
   type ScopedPersistenceRegistryStore,
 } from './identity.js';
-import {
-  ScopedPersistenceLifecycle,
-  type ScopedPersistenceLifecycleOptions,
-} from './scoped-lifecycle.js';
+import type { ScopedPersistenceLifecycleOptions } from './scoped-lifecycle-contracts.js';
+import { ScopedPersistenceLifecycle } from './scoped-lifecycle.js';
 
 const DAY = 86_400_000;
 const START = 1_700_000_000_000;

@@ -1,6 +1,6 @@
 {
   "name": "@baukit/auth-native",
-  "version": "0.53.0",
+  "version": "0.54.0",
   "description": "Provider-neutral native OIDC authorization-code client with S256 PKCE, secure-storage and browser-flow ports, and refresh rotation.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -73,10 +73,10 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
-    "@baukit/auth-web": "^0.53.0",
-    "@baukit/data-contracts": "^0.53.0",
-    "@baukit/purchases-core": "^0.53.0",
-    "@baukit/trace-validation": "^0.53.0",
+    "@baukit/auth-web": "^0.54.0",
+    "@baukit/data-contracts": "^0.54.0",
+    "@baukit/purchases-core": "^0.54.0",
+    "@baukit/trace-validation": "^0.54.0",
     "fast-check": "catalog:",
     "expo-auth-session": "57.0.13",
     "expo-linking": "57.0.14",
@@ -110,8 +110,8 @@
     }
   },
   "dependencies": {
-    "@baukit/api-runtime": "^0.53.0",
-    "@baukit/async": "^0.53.0",
-    "@baukit/type-guards": "^0.53.0"
+    "@baukit/api-runtime": "^0.54.0",
+    "@baukit/async": "^0.54.0",
+    "@baukit/type-guards": "^0.54.0"
   }
 }

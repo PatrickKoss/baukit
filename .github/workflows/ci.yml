@@ -114,7 +114,7 @@ jobs:
           native_android = "native-android" in steps
           expo_device = "expo-device" in steps
           platform_e2e = "platform-e2e" in steps
-          trace_e2e = "trace-e2e" in steps
+          trace_e2e = bool(steps & {"trace-suite-link", "trace-web", "trace-platform"})
           platform_images = "platform-images" in steps
           platform_validate = full_gate or bool(
               steps & {"kyverno-policies", "policy-smt", "platform-images", "platform-e2e", "runbook-queries"}
@@ -702,6 +702,8 @@ jobs:
           path: .tools
           key: deploy-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deploy/tools.toml') }}
       - run: scripts/install-deploy-tools.sh
+      - name: Allow unprivileged user namespaces for tests without a network
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: scripts/ci-gate.sh --step cli-policy-tests
 
   fuzz:
@@ -715,7 +717,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: nightly
+          toolchain: nightly-2026-12-28
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.100.1"
@@ -919,11 +921,15 @@ jobs:
         run: scripts/ci-gate.sh --step ts-mutants
 
   models:
-    name: TLA+ models
+    name: TLA+ models (${{ matrix.shard }})
     needs: plan
     if: needs.plan.outputs.models == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/3", "2/3", "3/3"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -938,6 +944,7 @@ jobs:
         run: bash scripts/ci-java.sh
       - env:
           BAUKIT_GATE_WORKERS: 4
+          BAUKIT_MODELS_SHARD: ${{ matrix.shard }}
         run: scripts/ci-gate.sh --step models
 
   models-inductive:
@@ -1403,7 +1410,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [web, platform, suite-link]
+        lane: [suite-link, web, platform]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1471,9 +1478,9 @@ jobs:
       - env:
           BAUKIT_CLI_BUILT: "1"
           BAUKIT_TYPESCRIPT_BUILT: "1"
-          BAUKIT_TRACE_E2E_LANE: ${{ matrix.lane }}
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/typescript/.playwright-browsers
-        run: scripts/ci-gate.sh --step trace-e2e
+          LANE: ${{ matrix.lane }}
+        run: scripts/ci-gate.sh --step "trace-$LANE"
       - name: Upload logs and traces
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -1822,11 +1829,15 @@ jobs:
         with:
           name: generated-mobile-ios-e2e-failure
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 3
           include-hidden-files: true
           path: |
             .generated-native-fixture/fixture/mobile/.qa/ios-build.log
-            .generated-native-fixture/fixture/mobile/maestro-debug-ios/
+            .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/maestro-output-*.log
+            .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/maestro.log
+            .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/ios-log-*.txt
+            .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/screenshot-*.png
+            .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/*.ips
 
   expo-device-android-build:
     name: Expo device conformance on Android

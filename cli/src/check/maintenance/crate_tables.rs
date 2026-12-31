@@ -20,7 +20,7 @@ pub(super) struct CrateTable {
     pub(super) calls: &'static [PurgeCall],
 }
 
-pub(super) const CRATE_TABLES: [CrateTable; 13] = [
+pub(super) const CRATE_TABLES: [CrateTable; 18] = [
     CrateTable {
         table: "baukit_auth_browser_sessions",
         columns: &[
@@ -65,6 +65,55 @@ pub(super) const CRATE_TABLES: [CrateTable; 13] = [
         calls: &[
             PurgeCall::Function("baukit_auth", "purges"),
             PurgeCall::Function("baukit_auth", "purge_inactive_api_tokens"),
+        ],
+    },
+    CrateTable {
+        table: "credential_usage",
+        columns: &["owner_id", "credential_id", "day", "writes", "spent"],
+        purge: "baukit_auth::purges",
+        calls: &[
+            PurgeCall::Function("baukit_auth", "purges"),
+            PurgeCall::Function("baukit_auth", "purge_credential_usage"),
+        ],
+    },
+    CrateTable {
+        table: "spend_holds",
+        columns: &[
+            "owner_id",
+            "operation_id",
+            "credential_id",
+            "day",
+            "units",
+            "returned_at",
+        ],
+        purge: "baukit_auth::purges",
+        calls: &[
+            PurgeCall::Function("baukit_auth", "purges"),
+            PurgeCall::Function("baukit_auth", "purge_spend_holds"),
+        ],
+    },
+    CrateTable {
+        table: "pending_actions",
+        columns: &[
+            "id",
+            "owner_id",
+            "via_kind",
+            "credential_id",
+            "kind",
+            "permissions",
+            "payload",
+            "payload_hash",
+            "created_at",
+            "expires_at",
+            "decided_at",
+            "state",
+            "refused_at",
+            "refusal",
+        ],
+        purge: "baukit_auth::purges",
+        calls: &[
+            PurgeCall::Function("baukit_auth", "purges"),
+            PurgeCall::Function("baukit_auth", "purge_pending_actions"),
         ],
     },
     CrateTable {
@@ -210,6 +259,34 @@ pub(super) const CRATE_TABLES: [CrateTable; 13] = [
             PurgeCall::Function("baukit_audit", "activity_purges"),
             PurgeCall::Method("ActivityLog", "delete_expired"),
         ],
+    },
+    CrateTable {
+        table: "baukit_activity_requests",
+        columns: &[
+            "id",
+            "feed",
+            "period_start",
+            "period_end",
+            "state",
+            "created_at",
+            "result",
+            "expires_at",
+            "notified_at",
+        ],
+        purge: "baukit_audit::activity_request_purges",
+        calls: &[PurgeCall::Function(
+            "baukit_audit",
+            "activity_request_purges",
+        )],
+    },
+    CrateTable {
+        table: "baukit_activity_request_parts",
+        columns: &["request", "result", "part", "sealed"],
+        purge: "baukit_audit::activity_request_purges",
+        calls: &[PurgeCall::Function(
+            "baukit_audit",
+            "activity_request_purges",
+        )],
     },
     CrateTable {
         table: "baukit_audit_entries",

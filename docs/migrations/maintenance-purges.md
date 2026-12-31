@@ -13,6 +13,9 @@ reasons.
    | Table | Purges | A row goes |
    |---|---|---|
    | `api_tokens` | `baukit_auth::purges(pool)` | 30 days after the token expired or was revoked |
+   | `credential_usage` | `baukit_auth::purges(pool)` | 30 days after the day it counts |
+   | `spend_holds` | `baukit_auth::purges(pool)` | 30 days after the day it counts for |
+   | `pending_actions` | `baukit_auth::purges(pool)` | 30 days after the user decided or it expired. An expired action loses its payload in the next run |
    | `baukit_auth_browser_sessions` | `baukit_auth::purges(pool)` | 24 hours after the session expired or was revoked |
    | `job_outbox` | `PostgresJobStore::purges(FINISHED_JOB_RETENTION)` on a store with your retained kinds | 30 days after the job succeeded or was cancelled |
    | `data_subject_operations` | `baukit_data_subject::purges(pool)` | at its `purge_after`, never while pending |
@@ -23,6 +26,7 @@ reasons.
    | `platform_inbound_receipts` | `baukit_suite::platform::purges(pool)` | 30 days after it was received |
    | `baukit_audit_entries` | `baukit_audit::purges(log, policy)` | after 400 days, consent entries 3 years after the consent ends, billing entries 10 years after the end of their year, with `RetentionPolicy::default()` |
    | `baukit_activity_entries` | `baukit_audit::activity_purges(PostgresActivityLog::new(pool))` | after 400 days |
+   | `baukit_activity_requests`, `baukit_activity_request_parts` | `baukit_audit::activity_request_purges(pool)` | a request 30 days after it was made, its result after 7 days |
    | synced tables with tombstones | `baukit_sync::purge::tombstone_purges(pool, TABLES, retention)` | after `retention`, which the template sets to 90 days |
 
    Before you purge the tombstones of synced tables, make every client rebuild on a 409 `resync_required`, as
@@ -67,7 +71,8 @@ Three purges use more than the table they are named after:
 - `data_subject_operations` also locks and deletes the jobs of the operation, so the role needs SELECT, DELETE
   and UPDATE on one column of `job_outbox`.
 - `baukit_audit_entries` clears old payloads and moves the start of each chain. The role needs `UPDATE (payload)`
-  on `baukit_audit_entries`, and SELECT and `UPDATE (anchor_seq, anchor_prev_hash)` on `baukit_audit_heads`.
+  on `baukit_audit_entries`, and SELECT and `UPDATE (anchor_seq, anchor_prev_hash)` on `baukit_audit_heads`. With a
+  configured archive it also needs SELECT on `baukit_audit_archived_consents`.
 - The tombstones of synced tables need SELECT and UPDATE on one column of `sync_revisions`, and SELECT, INSERT
   and UPDATE on `sync_purge_horizons`.
 

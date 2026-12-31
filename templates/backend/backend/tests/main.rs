@@ -6,6 +6,7 @@
 {% endif %}mod app_role;
 {% if context.auth_enabled %}mod auth_conformance;
 mod browser_session_erasure;
+mod chosen_objects;
 {% endif %}mod composed;
 mod config_loader;
 mod conformance;
@@ -21,6 +22,7 @@ mod local_realm;
 {% if context.mcp %}mod mcp_account_scope;
 {% endif %}mod openapi_drift;
 {% if context.platform and context.auth_enabled %}mod organization_membership;
+{% endif %}{% if context.auth_enabled %}mod pending_actions;
 {% endif %}{% if context.platform %}mod platform_integration;
 {% endif %}mod postgres_integration;
 mod postgres_outage;
@@ -37,4 +39,5 @@ mod requeue_mount;
 mod worker_integration;
 mod worker_log_level_mount;
 mod worker_process;
+{% endif %}{% if context.auth_enabled %}mod write_fence;
 {% endif %}

@@ -1,0 +1,17 @@
+appId: dev.baukit.deviceconformance
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: 'starts: 1'
+    timeout: 60000
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: 'starts: 2'
+    timeout: 60000
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: 'starts: 1'
+    timeout: 60000

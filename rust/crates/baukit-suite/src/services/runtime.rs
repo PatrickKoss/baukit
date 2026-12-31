@@ -105,6 +105,7 @@ impl SuiteServiceError {
             Self::LinkInactive | Self::Store(SuiteStoreError::LinkInactive) => {
                 SuiteErrorCode::SuiteLinkInactive
             }
+            Self::Store(SuiteStoreError::Refused) => SuiteErrorCode::Forbidden,
             Self::Store(SuiteStoreError::LinkRevoked) => SuiteErrorCode::SuiteLinkRevoked,
             Self::Cipher
             | Self::Keys(_)
@@ -440,6 +441,8 @@ pub trait SuiteApi: Send + Sync + 'static {
         body: Vec<u8>,
         now: Timestamp,
     ) -> impl Future<Output = Result<IngestResult, SuiteServiceError>> + Send;
+    /// The id of the active registered peer named `source`, for metric labels.
+    fn registered_peer(&self, source: &str) -> Option<&str>;
 }
 
 pub struct SuiteModule<P: SuitePorts, A = NoSuiteApplier> {
@@ -448,6 +451,10 @@ pub struct SuiteModule<P: SuitePorts, A = NoSuiteApplier> {
     pub ingest: SuiteIngestService<P, A>,
 }
 impl<P: SuitePorts, A: SuiteEventApplier> SuiteApi for SuiteModule<P, A> {
+    fn registered_peer(&self, source: &str) -> Option<&str> {
+        let peer = self.ingest.context.registry.active_peer(source)?;
+        Some(&peer.metadata.id)
+    }
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn peers(&self, user: Uuid) -> Result<Vec<SuitePeerView>, SuiteServiceError> {
         self.links.peers(user).await

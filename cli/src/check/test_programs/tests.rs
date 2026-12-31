@@ -19,7 +19,7 @@ fn findings(root: &Path) -> Result<Vec<Finding>> {
 }
 
 /// Files of the crate `backend/crates/app`, or of a path below the repository with a leading `/`.
-fn product(manifest: &str, files: &[(&str, &str)]) -> Result<tempfile::TempDir> {
+pub(super) fn product(manifest: &str, files: &[(&str, &str)]) -> Result<tempfile::TempDir> {
     let root = tempfile::tempdir()?;
     let crate_dir = root.path().join("backend/crates/app");
     for (file, text) in files.iter().copied().chain([("Cargo.toml", manifest)]) {

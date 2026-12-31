@@ -2,6 +2,7 @@ import { createCallQueue, ignoreFailure } from '@baukit/async';
 import type {
   CreditBalanceSnapshot,
   EntitlementBackend,
+  PlanReadOptions,
   VerifiedEntitlement,
 } from './entitlement.js';
 import { parseEntitlement } from './entitlement-parse.js';
@@ -143,11 +144,12 @@ export class PurchaseFlow {
     return this.#port.offerings();
   }
 
-  async refreshEntitlement(): Promise<VerifiedEntitlement | null> {
+  /** Pass `passNetworkHold: true` when a person pressed a button for it. */
+  async refreshEntitlement(options: PlanReadOptions = {}): Promise<VerifiedEntitlement | null> {
     const identity = this.#identity();
     let entitlement: VerifiedEntitlement | null;
     try {
-      entitlement = await this.#backend.refreshEntitlement();
+      entitlement = await this.#backend.refreshEntitlement(options);
     } catch (error) {
       this.#assertGeneration(identity.generation);
       if (this.#state.entitlement === null) {
@@ -179,11 +181,12 @@ export class PurchaseFlow {
     return this.#state.entitlement;
   }
 
-  async refreshCreditBalance(): Promise<CreditBalanceSnapshot | null> {
+  /** Pass `passNetworkHold: true` when a person pressed a button for it. */
+  async refreshCreditBalance(options: PlanReadOptions = {}): Promise<CreditBalanceSnapshot | null> {
     const identity = this.#identity();
     const read = this.#backend.creditBalance?.bind(this.#backend);
     if (read === undefined) throw new PurchaseError('unavailable');
-    const balance = await read();
+    const balance = await read(options);
     this.#accept(identity, balance, 'creditBalance');
     return this.#state.creditBalance;
   }

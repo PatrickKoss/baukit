@@ -171,7 +171,8 @@ that holds `BYPASSRLS`. The conformance check fails a product whose cleanup dele
 Account erasure removes the owner's replay rows in the erasure transaction, through `ON DELETE
 CASCADE` from the owner row or an explicit delete such as `erase_owner_idempotency_receipts`. The
 delete does not see a claim that is still open. Its receipt would come back after the erasure. Open
-the handler's transaction with `baukit_erasure::begin_fenced_write`, or add a foreign key to the
+the handler's transaction with `baukit_erasure::begin_fenced_write`, which fails outside
+`with_write_fence`, or add a foreign key to the
 owner. The [baukit-http README](../../rust/crates/baukit-http/README.md#receipts-and-erasure) shows
 both. A soft delete or pseudonymization of the owner row does not fire the cascade, so products that
 erase that way delete replay rows explicitly. The replay table belongs in the product's erasure

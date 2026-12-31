@@ -1,10 +1,11 @@
 import { useRef, type ReactElement, type ReactNode } from 'react';
 import { Text, View } from 'react-native';
-import type { AgentGrant, ApiToken } from '@baukit/api-runtime/permissions';
+import type { AgentGrant, ApiToken, Permission } from '@baukit/api-runtime/permissions';
 import { useTranslation } from 'react-i18next';
 
 import { ActionButton } from '../action-button';
 import { Notice } from './notice';
+import { useObjectTexts } from './object-texts';
 import { usePermissionStyles } from './styles';
 import { useTexts } from './texts';
 import type { AccountLoad } from './use-account-load';
@@ -59,21 +60,24 @@ export function CredentialRow({
   name,
   detail,
   credential,
+  known,
   noPermissions,
   children,
 }: {
   readonly name: string;
   readonly detail: string;
   readonly credential: ApiToken | AgentGrant;
+  readonly known: readonly Permission[] | undefined;
   readonly noPermissions?: string;
   readonly children: ReactNode;
 }): ReactElement {
-  const { t, day, label, state } = useTexts();
+  const { t, asksFirst, day, label, limits, state } = useTexts();
+  const objects = useObjectTexts();
   const styles = usePermissionStyles();
   const { createdAt, lastUsedAt, permissions } = credential;
   return (
     <View style={styles.card} testID={`credential-${credential.id}`}>
-      <Text accessibilityRole="header" style={styles.name}>
+      <Text accessibilityRole="header" aria-level={3} style={styles.name}>
         {name}
       </Text>
       <Text style={styles.muted}>{detail}</Text>
@@ -82,6 +86,13 @@ export function CredentialRow({
       {permissions.map((scope) => (
         <Text key={scope} style={styles.text}>{`• ${label(scope)}`}</Text>
       ))}
+      {[...objects.chosen(credential), ...asksFirst(credential), ...limits(known, credential)].map(
+        (line) => (
+          <Text key={line} style={styles.text}>
+            {line}
+          </Text>
+        ),
+      )}
       <Text style={styles.muted}>{t('created', { date: day(createdAt) })}</Text>
       <Text style={styles.muted}>
         {lastUsedAt === undefined ? t('neverUsed') : t('lastUsed', { date: day(lastUsedAt) })}
@@ -136,7 +147,7 @@ export function CredentialSection<T extends { readonly id: string }, Dialog>({
   const lateFailure = dialog === undefined ? failure : undefined;
   return (
     <View style={styles.section}>
-      <Text accessibilityRole="header" ref={heading} style={styles.sectionTitle}>
+      <Text accessibilityRole="header" aria-level={2} ref={heading} style={styles.sectionTitle}>
         {title}
       </Text>
       <Text style={styles.muted}>{text}</Text>

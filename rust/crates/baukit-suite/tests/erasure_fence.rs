@@ -4,7 +4,7 @@ use std::{error::Error, sync::Arc, time::Duration};
 
 use baukit_erasure::{
     PostgresErasureStore, WriteFence, begin_fenced_write, test_support::started_hash_keys,
-    with_write_fence,
+    with_system_writes, with_write_fence,
 };
 use baukit_suite::{
     adapters::postgres::PostgresSuiteLinkStore,
@@ -81,6 +81,7 @@ impl World {
         for migration in [
             baukit_jobs::POSTGRES_MIGRATION_SQL,
             baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
+            baukit_jobs::POSTGRES_MIGRATION_0011_SQL,
             baukit_erasure::POSTGRES_MIGRATION_SQL,
             baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
             baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL,
@@ -90,8 +91,7 @@ impl World {
             sqlx::raw_sql(migration).execute(&pool).await?;
         }
         let erasures = PostgresErasureStore::new(pool.clone(), started_hash_keys(&pool).await?);
-        let cache =
-            PostgresEntitlementCache::new(pool.clone()).with_erasure_fence(erasures.clone());
+        let cache = PostgresEntitlementCache::new(pool.clone(), erasures.clone());
         Ok(Self {
             _database: database,
             pool,
@@ -182,7 +182,10 @@ async fn an_erased_profile_opens_no_suite_transaction() -> TestResult {
         .log_line("suite write refused for a session of an erased profile")
         .ok_or("the refusal was not logged")?;
     assert_eq!(line["level"], "INFO");
-    store.begin_transaction().await?.commit().await?;
+    with_system_writes(store.begin_transaction())
+        .await?
+        .commit()
+        .await?;
     Ok(())
 }
 

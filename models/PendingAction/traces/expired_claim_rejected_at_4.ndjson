@@ -1,0 +1,4 @@
+{"v":1,"model":"PendingAction","seq":1,"clock":1,"node":"agent","event":"Ask","args":{"grant":1,"kind":"write"},"state":{"action":1}}
+{"v":1,"model":"PendingAction","seq":2,"clock":2,"node":"owner","event":"Expire","args":{"action":1},"state":{}}
+{"v":1,"model":"PendingAction","seq":3,"clock":3,"node":"d1","event":"Approve","args":{"action":1},"state":{}}
+{"v":1,"model":"PendingAction","seq":4,"clock":4,"node":"d1","event":"Claim","args":{},"state":{"phase":"claimed"}}

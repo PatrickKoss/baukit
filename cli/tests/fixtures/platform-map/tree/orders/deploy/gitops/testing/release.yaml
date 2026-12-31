@@ -1,0 +1,27 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: charts
+spec:
+  interval: 1m
+  ref:
+    branch: main
+  url: ssh://git@git.example/acme/orders.git
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: orders
+spec:
+  interval: 5m
+  chart:
+    spec:
+      chart: ./deploy/chart
+      sourceRef:
+        kind: GitRepository
+        name: charts
+  values:
+    env:
+      ORDERS__HUB__URL: http://suite-hub.suite-hub-testing.svc:8080
+      ORDERS__MAIL__URL: https://api.mail.example/v1
+      ORDERS__REDIRECT__URL: https://billing.example/return

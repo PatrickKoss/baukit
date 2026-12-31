@@ -82,6 +82,7 @@ describe('activity client', () => {
     { actor: {} },
     { via: { kind: 'api_token', active: 'yes' } },
     { target: { kind: 'item', label: null } },
+    { decision: { answer: 'approved' } },
     { count: 0 },
     { count: 1.5 },
   ])('refuses an entry with %j', async (change) => {

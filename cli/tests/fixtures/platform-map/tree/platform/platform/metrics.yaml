@@ -1,0 +1,22 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: metrics
+  namespace: edge-proxy
+spec:
+  interval: 1h
+  url: oci://registry.example/charts/metrics
+  ref:
+    tag: 4.5.6
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: metrics
+  namespace: edge-proxy
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: metrics

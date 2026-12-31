@@ -1,6 +1,6 @@
 use baukit_auth::{
     ApiTokenAuditAccount, ApiTokenStoreError, Principal,
-    access::{Caller, Permission},
+    access::{Caller, Permission, Touches},
     client_grant::{GrantOwner, GrantOwnerError, RecheckError},
 };
 use baukit_core::clock::SystemClock;
@@ -20,6 +20,17 @@ pub(crate) async fn user_id(
 ) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar("SELECT user_id FROM user_identities WHERE subject = $1")
         .bind(subject)
+        .fetch_optional(connection)
+        .await
+}
+
+/// The subject of the account row `user_id`.
+pub(crate) async fn subject(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT subject FROM user_identities WHERE user_id = $1")
+        .bind(user_id)
         .fetch_optional(connection)
         .await
 }
@@ -54,8 +65,21 @@ async fn credential_owner(
         .ok_or(RepositoryError::PermissionDenied)
 }
 
+fn recheck_error(error: RecheckError) -> RepositoryError {
+    match error {
+        RecheckError::GrantRequired(denial) => RepositoryError::GrantRequired(denial),
+        RecheckError::InactiveToken => RepositoryError::InactiveToken,
+        RecheckError::PermissionDenied => RepositoryError::PermissionDenied,
+        RecheckError::MustAskFirst(denial) => RepositoryError::MustAskFirst(denial),
+        RecheckError::SelectionUnsupported(denial) => RepositoryError::SelectionUnsupported(denial),
+        RecheckError::OutsideSelection => RepositoryError::OutsideSelection,
+        RecheckError::LimitReached(denial) => RepositoryError::GrantLimitReached(denial),
+        error => RepositoryError::unavailable(error),
+    }
+}
+
 /// Checks that the caller still may use `needed`, and holds its token or grant until the
-/// transaction ends.
+/// transaction ends. It names no object, so it refuses a caller that the user limited to chosen ones.
 ///
 /// Call it after the statements of the write and before an audit entry. A revoke locks the
 /// credential first and the audit log second, so the other order can deadlock.
@@ -72,27 +96,47 @@ pub(crate) async fn recheck(
     caller
         .recheck(connection, user_id, needed, &SystemClock)
         .await
-        .map_err(|error| match error {
-            RecheckError::GrantRequired(denial) => RepositoryError::GrantRequired(denial),
-            RecheckError::InactiveToken => RepositoryError::InactiveToken,
-            RecheckError::PermissionDenied => RepositoryError::PermissionDenied,
-            error => RepositoryError::unavailable(error),
-        })
+        .map_err(recheck_error)
 }
 
-{% if context.worker %}/// Names the credential that a job acts for. Only a session has no `user_id`.
+/// Like [`recheck`], for a write that touched `touched`. The caller still has to reach these objects.
+pub(crate) async fn recheck_objects(
+    connection: &mut PgConnection,
+    caller: &Caller,
+    subject: &str,
+    touched: &[Touches<'_>],
+) -> Result<(), RepositoryError> {
+    if caller.is_session() {
+        return Ok(());
+    }
+    let user_id = credential_owner(&mut *connection, subject).await?;
+    caller
+        .recheck_objects(connection, user_id, touched, &SystemClock)
+        .await
+        .map_err(recheck_error)
+}
+
+{% if context.worker %}/// Names the credential that a job acts for and what its start needed. Only a session has no `user_id`.
+/// A token or a client without a matched access rule starts no job.
 pub(crate) async fn requester(
     connection: &mut PgConnection,
     caller: &Caller,
     subject: &str,
 ) -> Result<Requester, RepositoryError> {
     let via = caller.via().ok_or(RepositoryError::PermissionDenied)?;
-    let user_id = if caller.is_session() {
-        None
-    } else {
-        Some(credential_owner(connection, subject).await?)
-    };
-    Ok(Requester { user_id, via })
+    if caller.is_session() {
+        return Ok(Requester {
+            user_id: None,
+            via,
+            needed: None,
+        });
+    }
+    let needed = caller.needed().ok_or(RepositoryError::PermissionDenied)?;
+    Ok(Requester {
+        user_id: Some(credential_owner(connection, subject).await?),
+        via,
+        needed: Some(needed.clone()),
+    })
 }
 
 {% endif %}impl GrantOwner for PostgresUserRepository {
@@ -125,9 +169,7 @@ impl ApiTokenAuditAccount for PostgresUserRepository {
         let mut connection = baukit_ops::acquire(&self.pool)
             .await
             .map_err(ApiTokenStoreError::internal)?;
-        sqlx::query_scalar("SELECT subject FROM user_identities WHERE user_id = $1")
-            .bind(owner_id)
-            .fetch_optional(&mut *connection)
+        subject(&mut connection, owner_id)
             .await
             .map_err(ApiTokenStoreError::internal)?
             .ok_or_else(|| ApiTokenStoreError::internal(ErasureError::ProfileErased))

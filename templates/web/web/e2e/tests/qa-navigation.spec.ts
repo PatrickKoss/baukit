@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { qaConfig } from '../qa.config';
-import { openRoute, stubApi } from './qa';
+import { loadingText, openRoute, stubApi } from './qa';
 
 const PROBE_HASH = '#qa-link-probe';
 
@@ -83,7 +83,7 @@ test.describe('navigation', () => {
       await openRoute(page, route.path, route.authenticated);
       const heading = page.getByRole('heading', { name: route.heading, level: 1 });
       await expect(heading).toBeVisible();
-      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+      await expect(page.getByText(loadingText(), { exact: false })).toHaveCount(0);
 
       const reloading = new Set(qaConfig.reloadingLinks?.map((exception) => exception.path));
       const links = onePerPattern(await internalLinks(page));

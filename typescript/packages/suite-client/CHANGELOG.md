@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+## 0.54.0
+
+### Breaking
+
+- `SuiteErrorCode` includes `unavailable`.
+
+### Added
+
+- `SuiteConnectedAppsStore.load`, `ConnectedApps.load`, `SuiteClient.peers`, `SuiteClient.list`, `SuiteClient.preview`, `authorize`, `complete`, `SuiteAuthorizeMachine.load`, `SuiteLinkedMachine.restore` and `SuiteSession.handleRedirect` accept `{ passNetworkHold: true }`.
+- `SuiteTransport.request` receives an optional fourth `options` argument (`SuiteRequestOptions`) when provided.
+- `SuiteClient.forPress()` creates a client whose requests pass the network hold. `retry` on `useSuiteAuthorize` and `useSuiteLinked`, plus `approve`, `deny`, `connect` and `run`, pass the network hold.
+
+### Fixed
+
+- German suite messages use `EP` instead of `XP`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.54.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.54.0
+  - @baukit/integrations-client@0.54.0
+  - @baukit/localization-core@0.54.0
+  - @baukit/type-guards@0.54.0
+
 ## 0.53.0
 
 ### Added

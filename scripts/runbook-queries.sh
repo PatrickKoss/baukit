@@ -31,7 +31,7 @@ with open(sys.argv[1], "rb") as manifest:
 
 clean_up() {
   trap '' HUP INT TERM
-  in_own_session docker rm -f "$run_id-prometheus" "$run_id-loki" >/dev/null 2>&1 || true
+  in_own_session docker rm --force --volumes "$run_id-prometheus" "$run_id-loki" >/dev/null 2>&1 || true
 }
 clean_up_and_exit() {
   clean_up

@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, type ReactElement, type RefObject } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { Text, View } from 'react-native';
 import { focusAccessibilityElement } from '@baukit/a11y-core';
 import {
@@ -11,6 +18,7 @@ import { ActionButton } from '../action-button';
 import { LoadFailure } from '../permissions/credential-list';
 import { Notice } from '../permissions/notice';
 import { usePermissionStyles } from '../permissions/styles';
+import { ACTIVITY_PAGE } from './options';
 import type { ActivityTexts } from './texts';
 import { useFeed, type ActivityFeed } from './use-feed';
 
@@ -54,7 +62,7 @@ function Days({
     <>
       {days.map(({ date, entries: ofDay }) => (
         <View key={date} style={styles.card}>
-          <Text accessibilityRole="header" style={styles.label}>
+          <Text accessibilityRole="header" aria-level={3} style={styles.label}>
             {texts.day(date)}
           </Text>
           {ofDay.map((entry) => (
@@ -94,9 +102,11 @@ function ListEnd({
 /** What stands below the entries: a failure, the way to older ones, or that there are no more. */
 function FeedEnd({
   feed: { addedNothing, entries, failure, hasMore, load, loading },
+  endText,
   texts,
 }: {
   readonly feed: ActivityFeed;
+  readonly endText: string;
   readonly texts: ActivityTexts;
 }): ReactElement | null {
   const { t, failure: failureText } = texts;
@@ -113,7 +123,7 @@ function FeedEnd({
     );
   }
   return entries === undefined || entries.length === 0 ? null : (
-    <ListEnd takesFocus={addedNothing} text={t('end')} />
+    <ListEnd takesFocus={addedNothing} text={endText} />
   );
 }
 
@@ -135,6 +145,33 @@ export function NoMatch({
   );
 }
 
+/** The entries that arrived, by day, and what stands below them. */
+export function EntryList({
+  feed,
+  empty,
+  endText,
+  texts,
+  timeZone,
+}: {
+  readonly feed: ActivityFeed;
+  /** Instead of a list without entries. */
+  readonly empty: ReactNode;
+  readonly endText: string;
+  readonly texts: ActivityTexts;
+  readonly timeZone: string;
+}): ReactNode {
+  const { added, entries } = feed;
+  if (entries?.length === 0) return empty;
+  return (
+    <>
+      {entries === undefined ? null : (
+        <Days added={added} entries={entries} texts={texts} timeZone={timeZone} />
+      )}
+      <FeedEnd endText={endText} feed={feed} texts={texts} />
+    </>
+  );
+}
+
 /** The entries of one search. Render another search with another `key`. */
 export function Feed({
   search,
@@ -149,21 +186,19 @@ export function Feed({
   readonly texts: ActivityTexts;
   readonly timeZone: string;
 }): ReactElement {
-  const feed = useFeed(search, timeZone);
-  const { added, entries } = feed;
-  if (entries?.length === 0) {
-    return isFiltered ? (
-      <NoMatch onReset={onReset} texts={texts} />
-    ) : (
-      <Notice text={texts.t('empty')} tone="muted" />
-    );
-  }
+  const { t } = texts;
+  const empty = isFiltered ? (
+    <NoMatch onReset={onReset} texts={texts} />
+  ) : (
+    <Notice text={t('empty')} tone="muted" />
+  );
   return (
-    <>
-      {entries === undefined ? null : (
-        <Days added={added} entries={entries} texts={texts} timeZone={timeZone} />
-      )}
-      <FeedEnd feed={feed} texts={texts} />
-    </>
+    <EntryList
+      empty={empty}
+      endText={t(ACTIVITY_PAGE.archive ? 'archive.end' : 'end')}
+      feed={useFeed(search, timeZone)}
+      texts={texts}
+      timeZone={timeZone}
+    />
   );
 }

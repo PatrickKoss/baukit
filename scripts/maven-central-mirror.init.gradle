@@ -1,17 +1,21 @@
 // Asks Google's mirror of Maven Central before Maven Central, which answers shared runner
 // addresses with 429 Too Many Requests. An artifact the mirror lacks still comes from Maven Central,
 // except plugin markers and Gradle's toolchain plugins. Those come from the plugin portal, which
-// Gradle does not ask after a 429 from Maven Central.
+// Gradle does not ask after a 429 from Maven Central. For the same reason Maven Central is the last of
+// the plugin repositories: the code of some plugins exists only in the plugin portal.
 // https://storage-download.googleapis.com/maven-central/index.html
 def mirror = System.getenv('BAUKIT_MAVEN_CENTRAL_MIRROR')
   ?: 'https://maven-central.storage-download.googleapis.com/maven2/'
 def centralHosts = ['repo.maven.apache.org', 'repo1.maven.org']
 def mirrorName = 'MavenCentralMirror'
 
+def isCentral = { repository ->
+  repository instanceof MavenArtifactRepository && repository.url.host in centralHosts
+}
+
 def mirrorCentral = { RepositoryHandler repositories ->
   repositories.all { repository ->
-    if (!(repository instanceof MavenArtifactRepository)) return
-    if (!(repository.url.host in centralHosts) || repositories.findByName(mirrorName)) return
+    if (!isCentral(repository) || repositories.findByName(mirrorName)) return
     def added = repositories.maven {
       name = mirrorName
       url = mirror
@@ -25,13 +29,27 @@ def mirrorCentral = { RepositoryHandler repositories ->
   }
 }
 
+def askCentralLast = { RepositoryHandler repositories ->
+  repositories.all { added ->
+    def central = repositories.find(isCentral)
+    if (central == null || central.is(added) || repositories.last().is(central)) return
+    repositories.remove(central)
+    repositories.add(central)
+  }
+}
+
+def mirrorPluginRepositories = { RepositoryHandler repositories ->
+  mirrorCentral(repositories)
+  askCentralLast(repositories)
+}
+
 beforeSettings { settings ->
-  mirrorCentral(settings.pluginManagement.repositories)
-  mirrorCentral(settings.buildscript.repositories)
+  mirrorPluginRepositories(settings.pluginManagement.repositories)
+  mirrorPluginRepositories(settings.buildscript.repositories)
   mirrorCentral(settings.dependencyResolutionManagement.repositories)
 }
 
 beforeProject { project ->
-  mirrorCentral(project.buildscript.repositories)
+  mirrorPluginRepositories(project.buildscript.repositories)
   mirrorCentral(project.repositories)
 }

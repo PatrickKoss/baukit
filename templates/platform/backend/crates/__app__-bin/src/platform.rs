@@ -80,8 +80,8 @@ pub fn compose_with<S: EntitlementSource, E: PlatformEvents>(
 {% endif %}    source: Option<Arc<S>>,
     events: E,
 ) -> Result<PlatformServices<S>, Box<dyn std::error::Error>> {
-{% if context.auth_enabled %}    let cache = Arc::new(PostgresEntitlementCache::new(pool.clone()).with_erasure_fence(erasures));
-{% else %}    let cache = Arc::new(PostgresEntitlementCache::new(pool.clone()));
+{% if context.auth_enabled %}    let cache = Arc::new(PostgresEntitlementCache::new(pool.clone(), erasures));
+{% else %}    let cache = Arc::new(PostgresEntitlementCache::without_accounts(pool.clone()));
 {% endif %}    let inbox = Arc::new(PostgresPlatformInbox::new({% if context.auth_enabled %}pool{% else %}pool.clone(){% endif %}));
     let entitlements = config.platform.entitlements(
         Arc::<PostgresEntitlementCache>::clone(&cache),

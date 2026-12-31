@@ -129,7 +129,7 @@ export function Filters({
   const mustChoose = plan.status === 'several_credentials';
   return (
     <View style={styles.section}>
-      <Text accessibilityRole="header" style={styles.sectionTitle}>
+      <Text accessibilityRole="header" aria-level={2} style={styles.sectionTitle}>
         {t('filters.title')}
       </Text>
       <TextField

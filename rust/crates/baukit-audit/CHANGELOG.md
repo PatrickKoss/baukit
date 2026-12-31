@@ -4,6 +4,21 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
+### Breaking
+
+- `ActivityEntry` and `NewActivity` have the field `decision: Option<ActivityDecision>`, recording the owner's answer to an agent that had to ask first. `0003_baukit_activity_decisions.sql` adds the column.
+- `AuditAction::ApiTokenCreated` and `ChangedClientGrant` have the field `ask_first`.
+- Breaking: the audit event format is version 3 (`EVENT_VERSION`), because created tokens and changed client grants record `ask_first`. Entries of versions 1 and 2 still verify. A reader of 0.53.0 does not know the field.
+
+### Added
+
+- Feature `archive`: `ArchiveStore` stores archived entries as objects that are never overwritten, `ArchiveError` separates an absent object from an unreachable store, and `test-support` adds `MemoryArchiveStore` and `check_archive_store_conformance`.
+- Feature `archive-job`: `AuditArchive`, `AuditArchiveJob` and `ActivityArchive` move old audit chains and activity feeds into an object store, verify archived chains and delete expired segments. Each store carries a `StoreId` in `ArchiveStores` and belongs to one database. Migrations `0004_baukit_audit_archive.sql` and `0005_baukit_activity_archive.sql` add the archive tables.
+- Feature `archive-job`: `ActivityRequests`, `PostgresActivityRequests`, `ActivityRequestJob` and `activity_request_purges` let an account ask for its archived activity. Migration `0006_baukit_activity_requests.sql` adds the request tables.
+- Gauge `audit_chain_last_verified_timestamp_seconds` (`LAST_VERIFIED_METRIC`) records when a worker last set `audit_chain_broken_tenants`. The archive job exports `audit_archive_last_verified_timestamp_seconds` and `audit_archive_oldest_due_updated_timestamp_seconds` alongside its run and chain metrics.
+
 ## [0.53.0] - 2026-12-29
 
 ### Added

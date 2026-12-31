@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 
-{% if context.auth_enabled %}use baukit_auth::access::Caller;
+{% if context.auth_enabled %}use baukit_auth::access::{Caller, Selection};
 {% endif %}use baukit_sync::horizon::{% if context.auth_enabled %}{PullCursorError, check_pull_cursor}{% else %}check_pull_cursor{% endif %};
 use uuid::Uuid;
 
@@ -14,7 +14,8 @@ use {{ context.app_crate }}_domain::ItemPullPage;
 use {{ context.app_crate }}_domain::SyncCursor;
 use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
-
+{% if context.auth_enabled %}use {{ context.app_crate }}_ports::permissions::{ITEMS_DELETE, ITEMS_WRITE};
+{% endif %}
 /// An item, the order it was created in and the revision of its last write. A deleted item
 /// keeps its entry as a tombstone.
 #[derive(Clone)]
@@ -96,25 +97,53 @@ fn change(stored: &Stored) -> ItemChange {
 }
 
 impl ItemRepository for InMemoryItemRepository {
-    async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
-        let state = self.read();
+{% if context.auth_enabled %}    async fn list(
+        &self,
+        owner_id: &str,
+        selection: Selection<'_>,
+    ) -> Result<Vec<Item>, RepositoryError> {
+{% else %}    async fn list(&self, owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
+{% endif %}        let state = self.read();
         let mut live: Vec<&Stored> = state
             .owned(owner_id)
-            .filter(|stored| !stored.deleted)
+            .filter(|stored| !stored.deleted{% if context.auth_enabled %} && selection.allows(stored.item.id){% endif %})
             .collect();
         live.sort_by_key(|stored| (stored.created, stored.item.id));
         Ok(live.into_iter().map(|stored| stored.item.clone()).collect())
     }
 
-    async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
+{% if context.auth_enabled %}    async fn get(
+        &self,
+        owner_id: &str,
+        id: Uuid,
+        selection: Selection<'_>,
+    ) -> Result<Option<Item>, RepositoryError> {
+{% else %}    async fn get(&self, owner_id: &str, id: Uuid) -> Result<Option<Item>, RepositoryError> {
+{% endif %}        Ok(self
+            .read()
+            .live(owner_id, id)
+{% if context.auth_enabled %}            .filter(|_| selection.allows(id))
+{% endif %}            .map(|stored| stored.item.clone()))
+    }
+
+{% if context.auth_enabled %}    async fn revision(
+        &self,
+        owner_id: &str,
+        id: Uuid,
+        selection: Selection<'_>,
+    ) -> Result<Option<i64>, RepositoryError> {
         Ok(self
             .read()
             .live(owner_id, id)
-            .map(|stored| stored.item.clone()))
+            .filter(|_| selection.allows(id))
+            .map(|stored| stored.revision))
     }
 
-    async fn create({% if context.auth_enabled %}&self, _caller: &Caller, item: Item{% else %}&self, item: Item{% endif %}) -> Result<Item, RepositoryError> {
-        let mut state = self.write();
+{% endif %}    async fn create({% if context.auth_enabled %}&self, caller: &Caller, item: Item{% else %}&self, item: Item{% endif %}) -> Result<Item, RepositoryError> {
+{% if context.auth_enabled %}        if let Some(denial) = caller.selection_unsupported(&[ITEMS_WRITE], false) {
+            return Err(RepositoryError::SelectionUnsupported(denial));
+        }
+{% endif %}        let mut state = self.write();
         let key = (item.owner_id.clone(), item.id);
         if state.items.contains_key(&key) {
             return Err(RepositoryError::Conflict);
@@ -131,11 +160,12 @@ impl ItemRepository for InMemoryItemRepository {
         Ok(item)
     }
 
-    async fn update(&self, {% if context.auth_enabled %}_caller: &Caller, {% endif %}item: Item) -> Result<Option<Item>, RepositoryError> {
+    async fn update(&self, {% if context.auth_enabled %}caller: &Caller, {% endif %}item: Item) -> Result<Option<Item>, RepositoryError> {
         let mut state = self.write();
         let Some(created) = state
             .live(&item.owner_id, item.id)
-            .map(|stored| stored.created)
+{% if context.auth_enabled %}            .filter(|_| caller.selection(ITEMS_WRITE).allows(item.id))
+{% endif %}            .map(|stored| stored.created)
         else {
             return Ok(None);
         };
@@ -152,13 +182,15 @@ impl ItemRepository for InMemoryItemRepository {
 
     async fn delete({% if context.auth_enabled %}
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         owner_id: &str,
         id: Uuid,
     {% else %}&self, owner_id: &str, id: Uuid{% endif %}) -> Result<bool, RepositoryError> {
         let mut state = self.write();
-        if state.live(owner_id, id).is_none() {
-            return Ok(false);
+{% if context.auth_enabled %}        let reached = caller.selection(ITEMS_DELETE).allows(id);
+        if !reached || state.live(owner_id, id).is_none() {
+{% else %}        if state.live(owner_id, id).is_none() {
+{% endif %}            return Ok(false);
         }
         let revision = state.next_revision(owner_id);
         if let Some(stored) = state.items.get_mut(&(owner_id.to_owned(), id)) {
@@ -301,4 +333,39 @@ mod tests {
         assert!(matches!(negative, Err(RepositoryError::InvalidCursor)));
         Ok(())
     }
-}
+{% if context.auth_enabled %}
+    #[tokio::test]
+    async fn create_refuses_a_caller_limited_to_chosen_items()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let repository = InMemoryItemRepository::new();
+        let chosen = baukit_auth::access::ChosenObjects::new(BTreeMap::from([(
+            "item".to_owned(),
+            vec![Uuid::now_v7()],
+        )]))?;
+        let token = baukit_auth::ApiToken {
+            id: Uuid::now_v7(),
+            owner_id: Uuid::now_v7(),
+            name: "script".to_owned(),
+            display_prefix: "pat_test".to_owned(),
+            grants: std::collections::BTreeSet::from([ITEMS_WRITE.as_str().to_owned()]),
+            ask_first: std::collections::BTreeSet::new(),
+            write_limit_per_day: None,
+            spend_limit_per_day: None,
+            resources: chosen,
+            created_at: jiff::Timestamp::UNIX_EPOCH,
+            expires_at: None,
+            last_used_at: None,
+            revoked_at: None,
+        };
+        let limited = Caller::from_principal(&baukit_auth::Principal::from_api_token(OWNER, token));
+        let refused = repository
+            .create(&limited, Item::new(Uuid::now_v7(), OWNER, "blocked")?)
+            .await;
+        assert!(
+            matches!(refused, Err(RepositoryError::SelectionUnsupported(_))),
+            "{refused:?}"
+        );
+        assert!(repository.list(OWNER, Selection::EVERY).await?.is_empty());
+        Ok(())
+    }
+{% endif %}}

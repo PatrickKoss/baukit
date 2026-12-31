@@ -24,7 +24,10 @@ use baukit_suite::ports::*;
 use baukit_suite::services::*;
 use baukit_test::SeededSecretRng;
 
-use crate::ring;
+use crate::{
+    ring,
+    system_scope::{InSystemScope as _, system_scope},
+};
 
 struct TestPorts;
 impl SuitePorts for TestPorts {
@@ -361,6 +364,7 @@ async fn exchange_link(
             },
             Timestamp::now(),
         )
+        .in_system_scope()
         .await?;
     let request = ExchangeRequest {
         client: "beta".to_owned(),
@@ -676,6 +680,7 @@ async fn assert_fixture_errors(
                         start,
                         Timestamp::now()
                     )
+                    .in_system_scope()
                     .await
                     .expect_err("rejected input")
                     .code(),
@@ -744,6 +749,7 @@ async fn assert_account_hint_matching(service: &SuiteLinkService, u: &SuiteUser)
             },
             Timestamp::now(),
         )
+        .in_system_scope()
         .await?;
     let mut request = ExchangeRequest {
         client: "beta".to_owned(),
@@ -803,6 +809,7 @@ async fn assert_invalid_nonces_store_nothing(
         assert_eq!(
             service
                 .start(u.clone(), invalid, Timestamp::now())
+                .in_system_scope()
                 .await
                 .expect_err("nonce")
                 .code(),
@@ -839,6 +846,7 @@ async fn assert_start_supersedes_prepared_exchange(
             start.clone(),
             Timestamp::now(),
         )
+        .in_system_scope()
         .await?;
     let untouched_peer = service
         .start(
@@ -849,18 +857,25 @@ async fn assert_start_supersedes_prepared_exchange(
             },
             Timestamp::now(),
         )
+        .in_system_scope()
         .await?;
-    let first = service.start(u.clone(), start.clone(), now()).await?;
+    let first = service
+        .start(u.clone(), start.clone(), now())
+        .in_system_scope()
+        .await?;
     let prepared = PreparedExchange {
         link_id: Uuid::now_v7(),
         secret: seal_link_secret(pool, first.request_id, vec![9_u8; 32]).await?,
     };
-    let mut tx = c.store.begin_transaction().await?;
+    let mut tx = c.store.begin_transaction().in_system_scope().await?;
     c.store
         .prepare_exchange_in_transaction(&mut tx, first.request_id, u.id, &prepared)
         .await?;
     c.store.commit_transaction(tx).await?;
-    let second = service.start(u.clone(), start.clone(), now()).await?;
+    let second = service
+        .start(u.clone(), start.clone(), now())
+        .in_system_scope()
+        .await?;
     for untouched in [untouched_owner.request_id, untouched_peer.request_id] {
         let open: bool =
             sqlx::query_scalar("SELECT consumed_at IS NULL FROM suite_link_requests WHERE id=$1")
@@ -889,6 +904,7 @@ async fn assert_start_supersedes_prepared_exchange(
                 "code".to_owned(),
                 Timestamp::now()
             )
+            .in_system_scope()
             .await
             .expect_err("rejected input")
             .code(),
@@ -935,6 +951,7 @@ async fn assert_callbacks_and_starts_reject_bad_input(
     assert_eq!(
         service
             .start(u.clone(), bad_start, Timestamp::now())
+            .in_system_scope()
             .await
             .expect_err("rejected input")
             .code(),
@@ -945,6 +962,7 @@ async fn assert_callbacks_and_starts_reject_bad_input(
     assert_eq!(
         service
             .start(u.clone(), bad_start, Timestamp::now())
+            .in_system_scope()
             .await
             .expect_err("rejected input")
             .code(),
@@ -1011,6 +1029,7 @@ async fn link_start_state_comes_from_the_context_secret_rng() -> TestResult {
             },
             Timestamp::now(),
         )
+        .in_system_scope()
         .await?;
     let mut expected = [0_u8; 32];
     SeededSecretRng::with_seed(SEED).fill_secret(&mut expected)?;
@@ -1072,7 +1091,7 @@ async fn assert_enqueue_rolls_back_and_dedupes(
     event: &SuiteEvent,
     pool: &PgPool,
 ) -> TestResult {
-    let mut tx = c.store.begin_transaction().await?;
+    let mut tx = c.store.begin_transaction().in_system_scope().await?;
     assert_eq!(
         outbox
             .enqueue_in_transaction(&mut tx, owner, std::slice::from_ref(event))
@@ -1085,7 +1104,7 @@ async fn assert_enqueue_rolls_back_and_dedupes(
             .fetch_one(pool)
             .await?;
     assert_eq!(count, 0);
-    let mut tx = c.store.begin_transaction().await?;
+    let mut tx = c.store.begin_transaction().in_system_scope().await?;
     assert_eq!(
         outbox
             .enqueue_in_transaction(&mut tx, owner, std::slice::from_ref(event))
@@ -1120,6 +1139,7 @@ async fn assert_xp_shared_only_when_both_preferences_allow(
     {
         c.store
             .update_preferences(owner, link_id, Some(per_link), None, Timestamp::now())
+            .in_system_scope()
             .await?;
         let outbox = make_outbox(pool.clone(), &Arc::clone(c), global);
         let event = activity(2, Some(9));
@@ -1129,7 +1149,7 @@ async fn assert_xp_shared_only_when_both_preferences_allow(
             .date()
             - SignedDuration::from_hours(24 * i64::try_from(index)? + 1))
         .to_string();
-        let mut tx = c.store.begin_transaction().await?;
+        let mut tx = c.store.begin_transaction().in_system_scope().await?;
         outbox
             .enqueue_in_transaction(&mut tx, owner, &[event])
             .await?;
@@ -1263,7 +1283,7 @@ async fn outbox_rollbacks_xp_signatures_retry_and_terminal_health() -> TestResul
     let jobs = PostgresJobStore::new(db.pool.clone());
     assert_permanent_failures_disable_delivery(&c, &service, &jobs, owner, link.id, &db.pool)
         .await?;
-    let mut tx = c.store.begin_transaction().await?;
+    let mut tx = c.store.begin_transaction().in_system_scope().await?;
     assert_eq!(
         outbox
             .enqueue_in_transaction(&mut tx, owner, &[event])
@@ -1274,6 +1294,7 @@ async fn outbox_rollbacks_xp_signatures_retry_and_terminal_health() -> TestResul
     assert_eq!(
         service
             .reenable(owner, link.id, Timestamp::now())
+            .in_system_scope()
             .await?
             .consecutive_failures,
         0
@@ -1290,6 +1311,7 @@ async fn outbox_rollbacks_xp_signatures_retry_and_terminal_health() -> TestResul
     assert_eq!(
         service
             .reenable(owner, link.id, Timestamp::now())
+            .in_system_scope()
             .await
             .expect_err("rejected input")
             .code(),
@@ -1575,7 +1597,7 @@ async fn worker_retries_then_commits_delivery_and_health_with_its_lease() -> Tes
         .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .date())
     .to_string();
-    let mut tx = c.store.begin_transaction().await?;
+    let mut tx = c.store.begin_transaction().in_system_scope().await?;
     c.outbox
         .enqueue_in_transaction(&mut tx, owner, &[event])
         .await?;
@@ -1761,6 +1783,7 @@ async fn assert_corrupt_request_state_fails_completion(
             },
             Timestamp::now(),
         )
+        .in_system_scope()
         .await?;
     sqlx::query("UPDATE suite_link_requests SET state_hash='\\x01'::bytea WHERE id=$1")
         .bind(started.request_id)
@@ -1943,6 +1966,7 @@ async fn disabled_jobs_fail_permanently_and_revoked_failures_leave_link_health_u
     let (link, _) = exchange_link(&links, owner, None, None).await?;
     SuiteDeliveryService::new(Arc::clone(&context))
         .test(owner, link.id, Timestamp::now())
+        .in_system_scope()
         .await?;
     sqlx::query(
         "UPDATE suite_links SET delivery_health='disabled',consecutive_failures=20,last_failure_code='suite_unauthorized' WHERE id=$1",
@@ -1980,7 +2004,10 @@ async fn disabled_jobs_fail_permanently_and_revoked_failures_leave_link_health_u
         Some("suite_unauthorized")
     );
     assert_eq!(receiver.calls(), 0);
-    links.disconnect(owner, link.id, Timestamp::now()).await?;
+    links
+        .disconnect(owner, link.id, Timestamp::now())
+        .in_system_scope()
+        .await?;
     let before = links.get(owner, link.id).await?;
     let jobs = PostgresJobStore::new(db.pool.clone());
     for id in [link.id.to_string(), "malformed-uuid".to_owned()] {
@@ -2200,6 +2227,7 @@ mod common {
             baukit_jobs::POSTGRES_MIGRATION_0008_SQL,
             baukit_jobs::POSTGRES_MIGRATION_0009_SQL,
             baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
+            baukit_jobs::POSTGRES_MIGRATION_0011_SQL,
             SUITE_MIGRATION_SQL,
             SUITE_RUNTIME_MIGRATION_SQL,
         ] {
@@ -2236,6 +2264,7 @@ mod common {
                 suite_subject: None,
                 display_name: None,
             });
+            return system_scope(request, next).await;
         }
         next.run(request).await
     }
@@ -2623,6 +2652,7 @@ async fn seed_owner_suite_rows(
             },
             Timestamp::now(),
         )
+        .in_system_scope()
         .await?;
     Ok(())
 }
@@ -2822,21 +2852,21 @@ async fn assert_stale_delivery_attempt_cannot_complete(
         .claim(WORKER, &[KIND], later, lease_for)
         .await?
         .ok_or("reclaim")?;
-    let lease = |attempt| DeliveryLease {
+    let lease = |claim| DeliveryLease {
         job_id: job.id,
         worker_id: WORKER.to_owned(),
-        attempt,
+        claim,
     };
     assert!(
         context
             .store
-            .complete_delivery(owner, link_id, &lease(first.attempts), later)
+            .complete_delivery(owner, link_id, &lease(first.claims), later)
             .await
             .is_err()
     );
     context
         .store
-        .complete_delivery(owner, link_id, &lease(second.attempts), later)
+        .complete_delivery(owner, link_id, &lease(second.claims), later)
         .await?;
     Ok(())
 }
@@ -2943,7 +2973,10 @@ async fn in_process_peer_links_the_second_app_and_delivers_to_its_real_router() 
         &[(b_owner, RewardMode::Native, false)]
     );
     assert_stale_delivery_attempt_cannot_complete(&db.pool, &a_context, a_owner, link.id).await?;
-    a_api.disconnect(a_owner, link.id, Timestamp::now()).await?;
+    a_api
+        .disconnect(a_owner, link.id, Timestamp::now())
+        .in_system_scope()
+        .await?;
     assert_eq!(
         delivery
             .revoke(SuiteRevokeJobV1::new(link.id), Timestamp::now())
@@ -3184,6 +3217,7 @@ async fn replay_errors_peer_metadata_and_failed_exchange_budgets_match_the_contr
             last.to_zoned_datetime(jiff::tz::TimeZone::UTC).date(),
             last + SignedDuration::from_secs(1),
         )
+        .in_system_scope()
         .await
         .expect_err("cooldown");
     assert!(matches!(
@@ -3197,7 +3231,10 @@ async fn replay_errors_peer_metadata_and_failed_exchange_budgets_match_the_contr
     assert_replay_window_and_rate_limit(&app, &token, link.id, today).await?;
     assert_eq!(history.reads.load(std::sync::atomic::Ordering::SeqCst), 0);
     assert_exchange_failure_budget(&service, request, &limiter, link.id).await?;
-    service.disconnect(owner, link.id, Timestamp::now()).await?;
+    service
+        .disconnect(owner, link.id, Timestamp::now())
+        .in_system_scope()
+        .await?;
     let mut removed = (*context).clone();
     removed.registry = Arc::new(PeerRegistry::new(
         "alpha",
@@ -3207,6 +3244,7 @@ async fn replay_errors_peer_metadata_and_failed_exchange_budgets_match_the_contr
     assert!(matches!(
         SuiteDeliveryService::new(Arc::new(removed))
             .replay(owner, link.id, today, Timestamp::now())
+            .in_system_scope()
             .await,
         Err(SuiteServiceError::LinkRevoked)
     ));
@@ -3393,7 +3431,10 @@ async fn signed_http_matrix_hides_revocation_and_protocol_tests_skip_the_applier
         .fetch_one(&db.pool)
         .await?;
     assert_eq!(count, 0);
-    links.disconnect(owner, link.id, Timestamp::now()).await?;
+    links
+        .disconnect(owner, link.id, Timestamp::now())
+        .in_system_scope()
+        .await?;
     for (key, status, code) in [
         (
             &[99_u8; 32][..],
@@ -3494,6 +3535,7 @@ async fn assert_invalid_peer_responses_leave_requests_pending(
                     code.to_owned(),
                     Timestamp::now()
                 )
+                .in_system_scope()
                 .await
                 .expect_err("invalid peer response")
                 .code(),
@@ -3536,18 +3578,22 @@ async fn assert_concurrent_completes_share_one_exchange(
     let started = start_app_link(service, &principal).await?;
     let (first, second) = tokio::time::timeout(std::time::Duration::from_secs(3), async {
         tokio::join!(
-            service.complete(
-                principal.clone(),
-                started.request_id,
-                code.clone(),
-                Timestamp::now()
-            ),
-            service.complete(
-                principal.clone(),
-                started.request_id,
-                code.clone(),
-                Timestamp::now()
-            ),
+            service
+                .complete(
+                    principal.clone(),
+                    started.request_id,
+                    code.clone(),
+                    Timestamp::now()
+                )
+                .in_system_scope(),
+            service
+                .complete(
+                    principal.clone(),
+                    started.request_id,
+                    code.clone(),
+                    Timestamp::now()
+                )
+                .in_system_scope(),
         )
     })
     .await
@@ -3566,9 +3612,11 @@ async fn assert_concurrent_completes_share_one_exchange(
     assert_eq!(active, 1);
     service
         .disconnect(owner, first.id, Timestamp::now())
+        .in_system_scope()
         .await?;
     service
         .disconnect(owner, first.id, Timestamp::now())
+        .in_system_scope()
         .await?;
     let revokes: i64 = sqlx::query_scalar("SELECT count(*) FROM job_outbox WHERE payload->>'link_id'=$1 AND job_type='suite.links.revoke'")
         .bind(first.id.to_string()).fetch_one(pool).await?;
@@ -3576,6 +3624,7 @@ async fn assert_concurrent_completes_share_one_exchange(
     assert_eq!(
         service
             .complete(principal, started.request_id, code, Timestamp::now())
+            .in_system_scope()
             .await
             .expect_err("revoked completed request")
             .code(),
@@ -3598,6 +3647,7 @@ async fn start_app_link(
             },
             Timestamp::now(),
         )
+        .in_system_scope()
         .await?)
 }
 
@@ -3648,6 +3698,7 @@ async fn completion_retries_identical_sealed_credentials_outside_the_transaction
             code.clone(),
             Timestamp::now(),
         )
+        .in_system_scope()
         .await?;
     assert_eq!(completed.remote_link_id, valid.link_id);
     let exchanges = scripted.exchanges.lock().expect("exchanges").clone();
@@ -3662,23 +3713,24 @@ async fn completion_retries_identical_sealed_credentials_outside_the_transaction
     assert_eq!(
         service
             .complete(principal, start.request_id, code.clone(), Timestamp::now())
+            .in_system_scope()
             .await?,
         completed
     );
     assert_eq!(scripted.exchanges.lock().expect("exchanges").len(), 2);
     let retained: (bool,bool,bool,bool) = sqlx::query_as("SELECT initiator_link_id IS NULL,secret_ciphertext IS NULL,secret_nonce IS NULL,secret_key_version IS NULL FROM suite_link_requests WHERE id=$1").bind(start.request_id).fetch_one(&db.pool).await?;
     assert_eq!(retained, (true, true, true, true));
-    assert_invalid_peer_responses_leave_requests_pending(
+    Box::pin(assert_invalid_peer_responses_leave_requests_pending(
         &service, &scripted, &valid, &code, &db.pool,
-    )
+    ))
     .await?;
     let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM job_outbox")
         .fetch_one(&db.pool)
         .await?;
     assert_eq!(jobs, 0);
-    assert_concurrent_completes_share_one_exchange(
+    Box::pin(assert_concurrent_completes_share_one_exchange(
         &service, &scripted, &valid, owner, code, &db.pool,
-    )
+    ))
     .await?;
     Ok(())
 }
@@ -3766,6 +3818,7 @@ async fn assert_erasure_removes_pending_request(
             },
             Timestamp::now(),
         )
+        .in_system_scope()
         .await?;
     let mut erasure = pool.begin().await?;
     let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
@@ -3780,6 +3833,7 @@ async fn assert_erasure_removes_pending_request(
                 URL_SAFE_NO_PAD.encode([2u8; 32]),
                 Timestamp::now(),
             )
+            .in_system_scope()
             .await
     });
     wait_for_blocked_connection(pool, blocker).await?;
@@ -3823,6 +3877,7 @@ async fn assert_erasure_invalidates_pending_exchange(
             },
             Timestamp::now(),
         )
+        .in_system_scope()
         .await?;
     let input = ExchangeRequest {
         client: "beta".into(),
@@ -4444,6 +4499,7 @@ async fn issue_exchange_request(
             },
             now,
         )
+        .in_system_scope()
         .await?;
     Ok(ExchangeRequest {
         client: client.into(),
@@ -4455,6 +4511,51 @@ async fn issue_exchange_request(
         initiator_suite_subject: None,
         initiator_display_name: None,
     })
+}
+
+async fn revoke_jobs(pool: &PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM job_outbox WHERE job_type = $1")
+        .bind(SUITE_LINKS_REVOKE_JOB_TYPE)
+        .fetch_one(pool)
+        .await
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_second_approval_of_one_state_leaves_one_link_and_keeps_it_at_the_peer() -> TestResult {
+    let (db, context, owner) = authorizer_fixture().await?;
+    let service = SuiteLinkService::new(context);
+    let now = Timestamp::now();
+    let first = issue_exchange_request(&service, owner, "beta", now).await?;
+    let second = ExchangeRequest {
+        initiator_link_id: first.initiator_link_id,
+        ..issue_exchange_request(&service, owner, "beta", now).await?
+    };
+    assert_ne!(first.code, second.code);
+    assert!(service.list(owner).await?.is_empty());
+
+    let replaced = service
+        .exchange(first, now)
+        .in_system_scope()
+        .await?
+        .link_id;
+    let kept = service
+        .exchange(second, now)
+        .in_system_scope()
+        .await?
+        .link_id;
+    assert_eq!(
+        service.get(owner, replaced).await?.status,
+        LinkStatus::Revoked
+    );
+    assert_eq!(service.get(owner, kept).await?.status, LinkStatus::Active);
+    assert_eq!(revoke_jobs(&db.pool).await?, 0);
+
+    let reconnect = issue_exchange_request(&service, owner, "beta", now).await?;
+    service.exchange(reconnect, now).in_system_scope().await?;
+    assert_eq!(service.get(owner, kept).await?.status, LinkStatus::Revoked);
+    assert_eq!(revoke_jobs(&db.pool).await?, 1);
+    Ok(())
 }
 
 #[tokio::test]
@@ -4666,6 +4767,7 @@ async fn start_preserves_default_and_hosted_authorize_paths_and_protocol_paramet
                 },
                 Timestamp::now(),
             )
+            .in_system_scope()
             .await?;
         let url = Url::parse(&response.authorize_url)?;
         let state = query(&response.authorize_url, "state");
@@ -4818,7 +4920,7 @@ async fn link_store_writes_by_id_deny_a_second_principal() -> TestResult {
     .await?;
     let store = &context.store;
     let now = Timestamp::now();
-    let mut tx = store.begin_transaction().await?;
+    let mut tx = store.begin_transaction().in_system_scope().await?;
     assert_eq!(
         store
             .link_for_update(&mut tx, stranger, link.id)
@@ -4876,7 +4978,7 @@ async fn disabled_links_receive_events_once_the_outbox_clock_reaches_the_probe()
             .with_clock(baukit_test::SimClock::starting_at(at));
         let context = Arc::clone(&context);
         async move {
-            let mut tx = context.store.begin_transaction().await?;
+            let mut tx = context.store.begin_transaction().in_system_scope().await?;
             let count = outbox
                 .enqueue_in_transaction(&mut tx, owner, &[activity(3, None)])
                 .await?;

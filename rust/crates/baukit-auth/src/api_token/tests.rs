@@ -3,8 +3,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 use super::*;
 use crate::access::MAX_PERMISSION_LENGTH;
-use crate::{AuthState, establish_principal};
-use crate::{IdentityVerifier, Principal, VerificationError};
+use crate::{AuthState, IdentityVerifier, Principal, VerificationError, establish_principal};
 
 #[derive(Default)]
 pub(super) struct MemoryStore {
@@ -29,6 +28,10 @@ impl ApiTokenStore for MemoryStore {
             name: record.name,
             display_prefix: record.display_prefix,
             grants: record.grants,
+            ask_first: record.ask_first.clone(),
+            write_limit_per_day: record.write_limit_per_day,
+            spend_limit_per_day: record.spend_limit_per_day,
+            resources: record.resources,
             created_at: record.created_at,
             expires_at: Some(record.expires_at),
             last_used_at: None,
@@ -130,7 +133,7 @@ impl ApiTokenStore for MemoryStore {
     }
 }
 
-fn instant() -> Timestamp {
+pub(super) fn instant() -> Timestamp {
     jiff::tz::TimeZone::UTC
         .to_timestamp(jiff::civil::datetime(2026, 8, 22, 12, 0, 0, 0))
         .expect("valid test instant")
@@ -474,15 +477,12 @@ async fn missing_malformed_or_excess_permissions_are_rejected_before_storage() {
     }
     assert!(store.tokens.lock().expect("token lock").is_empty());
 
+    let largest = NewApiToken {
+        grants: permissions(MAX_API_TOKEN_GRANTS),
+        ..request("Boundary")
+    };
     service
-        .issue_at(
-            Uuid::now_v7(),
-            NewApiToken {
-                grants: permissions(MAX_API_TOKEN_GRANTS),
-                ..request("Boundary")
-            },
-            instant(),
-        )
+        .issue_at(Uuid::now_v7(), largest, instant())
         .await
         .expect("the maximum grant count is accepted");
 }
@@ -730,72 +730,6 @@ async fn a_custom_marker_is_carried_into_issued_secrets() {
     assert!(issued.secret.starts_with("acme_"));
     assert!(!service.format().claims_format("bk_something"));
     assert!(service.format().claims_format(&issued.secret));
-}
-
-#[tokio::test]
-async fn a_store_returning_a_mismatched_hash_does_not_authenticate() {
-    struct WrongHashStore;
-
-    impl ApiTokenStore for WrongHashStore {
-        async fn create(&self, _record: ApiTokenRecord) -> Result<ApiToken, ApiTokenStoreError> {
-            unreachable!("not used")
-        }
-
-        fn find_by_hash(
-            &self,
-            _secret_hash: &[u8],
-        ) -> impl Future<Output = Result<Option<StoredApiToken>, ApiTokenStoreError>> + Send
-        {
-            std::future::ready(Ok(Some(StoredApiToken {
-                token: ApiToken {
-                    id: Uuid::now_v7(),
-                    owner_id: Uuid::now_v7(),
-                    name: "Mismatched".to_owned(),
-                    display_prefix: "bk_012345".to_owned(),
-                    grants: BTreeSet::new(),
-                    created_at: instant(),
-                    expires_at: None,
-                    last_used_at: None,
-                    revoked_at: None,
-                },
-                secret_hash: vec![0_u8; 32],
-            })))
-        }
-
-        async fn touch_last_used(
-            &self,
-            _token_id: Uuid,
-            _used_at: Timestamp,
-        ) -> Result<(), ApiTokenStoreError> {
-            unreachable!("not used")
-        }
-
-        async fn revoke(
-            &self,
-            _owner_id: Uuid,
-            _token_id: Uuid,
-            _revoked_at: Timestamp,
-        ) -> Result<bool, ApiTokenStoreError> {
-            unreachable!("not used")
-        }
-
-        async fn list_for_owner(
-            &self,
-            _owner_id: Uuid,
-            _now: Timestamp,
-        ) -> Result<Vec<ApiToken>, ApiTokenStoreError> {
-            unreachable!("not used")
-        }
-    }
-
-    let service = ApiTokenService::new(Arc::new(WrongHashStore));
-
-    assert!(matches!(
-        service
-            .verify_at("bk_0123456789ABCDEFGHIJKLMNOPQRSTUV", instant())
-            .await,
-        Err(ApiTokenError::Invalid)
-    ));
 }
 
 #[derive(Default)]
@@ -1184,39 +1118,4 @@ async fn issue_and_revoke_record_one_audit_action_each() {
             },
         ]
     );
-}
-
-#[derive(Clone, Default)]
-struct RecordedPermissions(std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>);
-
-impl baukit_audit::AuditEvents for RecordedPermissions {
-    async fn record(
-        &self,
-        action: baukit_audit::AuditAction<'_>,
-        _at: Timestamp,
-    ) -> Result<(), baukit_audit::AuditError> {
-        if let baukit_audit::AuditAction::ApiTokenCreated { permissions, .. } = action {
-            let codes = permissions
-                .iter()
-                .map(|code| code.as_str().to_owned())
-                .collect();
-            self.0.lock().expect("permissions").push(codes);
-        }
-        Ok(())
-    }
-}
-
-#[tokio::test]
-async fn a_new_token_is_recorded_with_what_it_may_do() {
-    let (_store, service) = service();
-    let audit = RecordedPermissions::default();
-    let service = service.with_audit_events(audit.clone());
-    let issued = service
-        .issue_at(Uuid::now_v7(), request("Automation"), instant())
-        .await
-        .expect("issue");
-
-    let granted: Vec<String> = issued.token.grants.into_iter().collect();
-    assert!(!granted.is_empty());
-    assert_eq!(*audit.0.lock().expect("permissions"), [granted]);
 }

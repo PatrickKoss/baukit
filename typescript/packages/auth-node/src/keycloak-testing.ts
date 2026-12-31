@@ -77,6 +77,7 @@ export interface KeycloakSignInOptions {
 export const DEFAULT_KEYCLOAK_REQUEST_TIMEOUT_MS = 30_000;
 
 const HTTP_CREATED = 201;
+const HTTP_CONFLICT = 409;
 const DEFAULT_ADMIN = 'admin';
 
 /** Returns the stack from `E2E_KEYCLOAK_*` variables, falling back to the defaults. */
@@ -126,6 +127,61 @@ export async function createKeycloakTestUser(
     throw new Error('Keycloak user creation returned no user location.');
   }
   return { username, password, email, subject: decodeURIComponent(subject) };
+}
+
+/** A public client that a person signs in to, such as an AI assistant. */
+export interface KeycloakTestClient {
+  readonly clientId: string;
+  readonly redirectUri: string;
+  /** Client whose ID the access tokens carry as audience, usually the backend's. */
+  readonly audience: string;
+  /** Scopes of every access token. The realm gets the ones that it lacks. */
+  readonly scopes: readonly string[];
+}
+
+const SUBJECT_SCOPE = 'basic';
+
+/**
+ * Creates a public client that signs people in with an authorization code and S256 PKCE. A client or
+ * scope that the realm already has stays as it is.
+ */
+export async function createKeycloakTestClient(
+  stack: KeycloakStack,
+  client: KeycloakTestClient,
+  options: KeycloakRequestOptions = {},
+): Promise<void> {
+  const admin = await adminRequester(stack, options);
+  const create = async (path: string, step: string, body: unknown): Promise<void> => {
+    const { status } = await admin(path, { method: 'POST', body });
+    if (status !== HTTP_CREATED && status !== HTTP_CONFLICT) {
+      throw new Error(`Keycloak ${step} creation failed with HTTP ${String(status)}.`);
+    }
+  };
+  for (const name of client.scopes) {
+    await create('client-scopes', 'client scope', {
+      name,
+      protocol: 'openid-connect',
+      attributes: { 'include.in.token.scope': 'true' },
+    });
+  }
+  await create('clients', 'client', {
+    clientId: client.clientId,
+    protocol: 'openid-connect',
+    publicClient: true,
+    standardFlowEnabled: true,
+    directAccessGrantsEnabled: false,
+    redirectUris: [client.redirectUri],
+    attributes: { 'pkce.code.challenge.method': 'S256' },
+    defaultClientScopes: [SUBJECT_SCOPE, ...client.scopes],
+    protocolMappers: [
+      {
+        name: 'audience',
+        protocol: 'openid-connect',
+        protocolMapper: 'oidc-audience-mapper',
+        config: { 'included.client.audience': client.audience, 'access.token.claim': 'true' },
+      },
+    ],
+  });
 }
 
 /** Ends every Keycloak session of the user, so the next token refresh fails. */

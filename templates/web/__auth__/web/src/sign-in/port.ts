@@ -1,7 +1,7 @@
 import type { SignInSession } from '@baukit/api-runtime';
 import type {
+  BrowserLoginOptions,
   ClearSessionOptions,
-  LoginOptions,
   LogoutOptions,
   SessionExpiredEvent,
 } from '@baukit/auth-web';
@@ -17,8 +17,15 @@ export interface SignInPort {
   /** Whether `handleCallback` opens the registration form instead. Only while `hasCallback` is true. */
   readonly opensRegistration: () => boolean;
   readonly handleCallback: () => Promise<boolean>;
-  /** `entry: 'register'` opens the registration form. The vendor SDKs open their sign-in page for both. */
-  readonly signIn: (options?: Pick<LoginOptions, 'entry'>) => Promise<void>;
+  /**
+   * `entry: 'register'` opens the registration form. The vendor SDKs open their sign-in page for both, and
+   * they ignore `returnRoute` and `freshLogin`.
+   */
+  readonly signIn: (
+    options?: Pick<BrowserLoginOptions, 'entry' | 'freshLogin' | 'returnRoute'>,
+  ) => Promise<void>;
+  /** Returns the `returnRoute` of a finished sign-in once. Open it only through `parseHeldPage`. */
+  readonly takeReturnRoute?: () => string | undefined;
   /** Rejects while the account is still signed in. Close its local data in `onSignedOut`, not before. */
   readonly signOut: (
     options?: Pick<LogoutOptions, 'endIdpSession' | 'onSignedOut' | 'thenLogin'>,

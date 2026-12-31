@@ -60,7 +60,9 @@ INDIRECT_BUILDERS = {
 # result cache never answers for one, so a missing path delays its run and never hides a failure.
 NARROW_STEPS = {
     "apk-bundle",  # Builds one app twice for minutes; its globs name what decides the bundle.
-    "trace-e2e",  # Builds whole products for minutes; its globs name the traced code.
+    "trace-suite-link",  # Builds whole products for minutes; its globs name the traced code.
+    "trace-web",  # Builds whole products for minutes; its globs name the traced code.
+    "trace-platform",  # Builds whole products for minutes; its globs name the traced code.
 }
 
 LINKED_TABLES = ("dependencies", "build-dependencies", "workspace.dependencies")
@@ -127,11 +129,28 @@ def trace_filter_matches(crate: Path, target: str) -> bool:
         sources = [modules / f"{name}.rs"]
     for index, part in enumerate(parts):
         declared = re.compile(rf"\b(?:fn|mod) {re.escape(part)}\b")
-        if not any(source.is_file() and declared.search(source.read_text()) for source in sources):
+        declaring = [
+            source for source in sources if source.is_file() and declared.search(source.read_text())
+        ]
+        if not declaring:
             return False
         if index + 1 < len(parts) and name != "lib":
-            sources = [modules / f"{part}.rs", modules / part / "mod.rs"]
+            sources, modules = module_files(declaring[0], modules, part)
     return True
+
+
+def module_files(declared_in: Path, modules: Path, module: str) -> tuple[list[Path], Path]:
+    """Where the source of `mod module;` can lie, and the folder of the modules inside it.
+
+    A `#[path]` counts from the folder of the declaring file, and so do the modules inside:
+    https://doc.rust-lang.org/reference/items/modules.html#the-path-attribute
+    """
+    pattern = rf'#\[path = "([^"]+)"\]\s*(?:pub(?:\([^)]*\))? )?mod {re.escape(module)};'
+    if moved := re.search(pattern, declared_in.read_text()):
+        file = declared_in.parent / moved[1]
+        return [file], file.parent
+    folder = modules / module
+    return [modules / f"{module}.rs", folder / "mod.rs"], folder
 
 
 # Inputs read outside the include macros.
@@ -323,8 +342,11 @@ class TraceFilterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             crate = Path(directory)
             sources = {
-                "tests/single.rs": "mod trace;",
-                "tests/trace.rs": "fn single_case() {}",
+                "tests/single.rs": 'mod trace;\n#[path = "support/moved.rs"]\nmod probe;',
+                "tests/trace.rs": "mod inner;\nfn single_case() {}",
+                "tests/trace/inner.rs": "fn inner_case() {}",
+                "tests/support/moved.rs": "mod beside;",
+                "tests/support/beside.rs": "fn moved_case() {}",
                 "tests/folder/main.rs": "mod trace;",
                 "tests/folder/trace.rs": "fn folder_case() {}",
             }
@@ -335,6 +357,9 @@ class TraceFilterTests(unittest.TestCase):
                 ("single/trace", True),
                 ("single/trace::single_case", True),
                 ("single/trace::folder_case", False),
+                ("single/trace::inner::inner_case", True),
+                ("single/probe::beside::moved_case", True),
+                ("single/probe::beside::other_case", False),
                 ("folder/trace", True),
                 ("folder/trace::folder_case", True),
                 ("folder/trace::single_case", False),

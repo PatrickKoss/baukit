@@ -1,6 +1,6 @@
 {
   "name": "@baukit/suite-client",
-  "version": "0.53.0",
+  "version": "0.54.0",
   "description": "Headless suite linking, authorization state and connected app clients.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -70,7 +70,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "rm -f tsconfig.tsbuildinfo tsconfig.cjs.tsbuildinfo && node ../../scripts/build-dist.mjs tsconfig.json tsconfig.cjs.json && node scripts/build-cjs.mjs",
+    "build": "rm -f tsconfig.tsbuildinfo tsconfig.cjs.tsbuildinfo && node ../../scripts/build-dist.mjs tsconfig.json tsconfig.cjs.json --keep=cjs/package.json && node scripts/build-cjs.mjs",
     "prepare": "pnpm run build",
     "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts --maxWorkers=4 && node --test scripts/peers.test.cjs && node ../../scripts/test-packed-exports.mjs --load ./peers --load ./entitlements",
     "lint": "eslint . --max-warnings=0",
@@ -95,8 +95,8 @@
     "vitest": "5.0.5"
   },
   "peerDependencies": {
-    "@baukit/integrations-client": "^0.53.0",
-    "@baukit/localization-core": "^0.53.0",
+    "@baukit/integrations-client": "^0.54.0",
+    "@baukit/localization-core": "^0.54.0",
     "react": "^19.2.0"
   },
   "peerDependenciesMeta": {
@@ -105,8 +105,8 @@
     }
   },
   "dependencies": {
-    "@baukit/async": "^0.53.0",
-    "@baukit/type-guards": "^0.53.0",
+    "@baukit/async": "^0.54.0",
+    "@baukit/type-guards": "^0.54.0",
     "@noble/curves": "1.9.7"
   }
 }

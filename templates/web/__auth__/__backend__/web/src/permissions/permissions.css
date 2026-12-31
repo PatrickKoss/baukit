@@ -22,6 +22,14 @@
   margin: 0 0 8px;
 }
 
+.credential blockquote {
+  margin: 0 0 8px;
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--app-color-border);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .credential ul {
   margin: 0 0 8px;
   padding-inline-start: 24px;
@@ -47,6 +55,7 @@
 }
 
 .permission-group {
+  min-inline-size: 0;
   margin: 0;
   padding: 0;
   border: 0;
@@ -55,6 +64,12 @@
 .permission-group legend {
   padding: 0;
   font-weight: var(--bk-typography-weight-bold);
+}
+
+.limits {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
 }
 
 .permission {

@@ -1907,27 +1907,27 @@ publish = false
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
-baukit-core = "0.53.0"
-baukit-config = "0.53.0"
-baukit-egress = "0.53.0"
-baukit-flags = "0.53.0"
-baukit-http = "0.53.0"
-baukit-openapi = "0.53.0"
-baukit-ops = "0.53.0"
-baukit-ratelimit = "0.53.0"
-baukit-runtime = "0.53.0"
-baukit-sim = "0.53.0"
-baukit-sync = "0.53.0"
-baukit-telemetry = "0.53.0"
-baukit-test = "0.53.0"
-baukit-trace = "0.53.0"
-baukit-audit = "0.53.0"
-baukit-auth = "0.53.0"
-baukit-credential-vault = "0.53.0"
-baukit-data-subject = "0.53.0"
-baukit-erasure = "0.53.0"
-baukit-jobs = "0.53.0"
-baukit-mcp = "0.53.0"
+baukit-core = "0.54.0"
+baukit-config = "0.54.0"
+baukit-egress = "0.54.0"
+baukit-flags = "0.54.0"
+baukit-http = "0.54.0"
+baukit-openapi = "0.54.0"
+baukit-ops = "0.54.0"
+baukit-ratelimit = "0.54.0"
+baukit-runtime = "0.54.0"
+baukit-sim = "0.54.0"
+baukit-sync = "0.54.0"
+baukit-telemetry = "0.54.0"
+baukit-test = "0.54.0"
+baukit-trace = "0.54.0"
+baukit-audit = "0.54.0"
+baukit-auth = "0.54.0"
+baukit-credential-vault = "0.54.0"
+baukit-data-subject = "0.54.0"
+baukit-erasure = "0.54.0"
+baukit-jobs = "0.54.0"
+baukit-mcp = "0.54.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -2059,13 +2059,13 @@ FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.53.0"
+LABEL dev.baukit.version="0.54.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS purge
 WORKDIR /app
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.53.0"
+LABEL dev.baukit.version="0.54.0"
 ENTRYPOINT ["/app/purge"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2074,7 +2074,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.53.0"
+LABEL dev.baukit.version="0.54.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 413 backend/activity-actions.json
@@ -2148,12 +2148,12 @@ serde_json.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-=== 2876 backend/crates/snapshot-app-api/src/access.rs
+=== 3703 backend/crates/snapshot-app-api/src/access.rs
 //! Who may use which route. Every route of the public API needs a rule here.
 
 use axum::http::Method;
 use baukit_auth::access::{
-    Access::{self, Granted, Public, SessionOnly},
+    Access::{self, AsksFirst, Granted, Public, SessionOnly},
     AccessTable, AccessTableError, Route,
 };
 
@@ -2165,21 +2165,27 @@ use crate::openapi_document;
 
 const READ: Access = Granted(&[ITEMS_READ]);
 const WRITE: Access = Granted(&[ITEMS_WRITE]);
-const DELETE: Access = Granted(&[ITEMS_DELETE]);
+const READ_CHOSEN: Access = Granted(&[ITEMS_READ]).selects();
+const WRITE_CHOSEN: Access = Granted(&[ITEMS_WRITE]).selects();
+const DELETE_CHOSEN: Access = AsksFirst(&[ITEMS_DELETE]).selects();
 
 /// The rule of each route. A route without one answers 403 to everyone, and [`access_table`] fails
 /// when the OpenAPI document has an operation without one.
 ///
+/// `READ` and `WRITE` are closed to a credential that the user limited to chosen items: a new item is not
+/// one of them, and a pull also names deleted items. The rules that end in `_CHOSEN` open a route to it with
+/// [`selects`](Access::selects), so use them only where the handler filters by the caller's selection.
+///
 /// `Public` also marks the routes that check their caller themselves:
 ///
-/// - `/auth/session/*` checks the session cookie and the origin.
+/// - `/auth/session/*` checks the origin, and `refresh` and `logout` also the session cookie.
 /// - `/mcp` checks an access token of its own audience, and answers 405 to GET and DELETE.
 pub const ROUTES: &[Route] = &[
-    (Method::GET, "/items", READ),
+    (Method::GET, "/items", READ_CHOSEN),
     (Method::POST, "/items", WRITE),
-    (Method::GET, "/items/{id}", READ),
-    (Method::PUT, "/items/{id}", WRITE),
-    (Method::DELETE, "/items/{id}", DELETE),
+    (Method::GET, "/items/{id}", READ_CHOSEN),
+    (Method::PUT, "/items/{id}", WRITE_CHOSEN),
+    (Method::DELETE, "/items/{id}", DELETE_CHOSEN),
     (Method::GET, "/sync/items", READ),
     (Method::GET, "/me", SessionOnly),
     (Method::DELETE, "/me", SessionOnly),
@@ -2190,6 +2196,7 @@ pub const ROUTES: &[Route] = &[
     (Method::PUT, "/me/consents/{purpose}", SessionOnly),
     (Method::GET, "/me/erasures/{operationId}", SessionOnly),
     (Method::GET, "/permissions", SessionOnly),
+    (Method::GET, "/selectable/{type}", SessionOnly),
     (Method::GET, "/api-tokens", SessionOnly),
     (Method::POST, "/api-tokens", SessionOnly),
     (Method::DELETE, "/api-tokens/{id}", SessionOnly),
@@ -2197,8 +2204,12 @@ pub const ROUTES: &[Route] = &[
     (Method::PATCH, "/agent-grants/{id}", SessionOnly),
     (Method::DELETE, "/agent-grants/{id}", SessionOnly),
     (Method::POST, "/agent-grants/{id}/reconnect", SessionOnly),
+    (Method::GET, "/pending-actions", SessionOnly),
+    (Method::POST, "/pending-actions/{id}/approve", SessionOnly),
+    (Method::POST, "/pending-actions/{id}/reject", SessionOnly),
     (Method::GET, "/.well-known/security.txt", Public),
     (Method::POST, "/telemetry/v1/logs", Public),
+    (Method::POST, "/auth/session/return", Public),
     (Method::POST, "/auth/session/exchange", Public),
     (Method::POST, "/auth/session/refresh", Public),
     (Method::POST, "/auth/session/logout", Public),
@@ -2220,118 +2231,6 @@ pub const ROUTES: &[Route] = &[
 /// Returns [`AccessTableError`] when an operation has no rule or a rule cannot hold.
 pub fn access_table() -> Result<AccessTable, AccessTableError> {
     AccessTable::new(ROUTES, &openapi_document())
-}
-
-=== 3882 backend/crates/snapshot-app-api/src/export.rs
-use std::time::Duration;
-
-use axum::{Json, extract::State};
-use baukit_audit::{AuditAction, AuditEvents as _};
-use baukit_auth::Principal;
-use baukit_data_subject::{
-    PortableCategory, PortableExport, PortableExportError, consent::ConsentRecordDto,
-};
-use baukit_http::{ApiError, ErrorEnvelope};
-use jiff::Timestamp;
-use uuid::Uuid;
-
-use crate::{
-    ApiPorts, ApiState, CurrentUserDto, ItemDto,
-    credentials::{AgentGrantDto, ApiTokenDto, grant_error, token_error},
-    map_service_error,
-};
-
-const RETRY_AFTER: Duration = Duration::from_secs(5);
-
-/// Every category this product exports. Add a category here and point the table's `export`
-/// entry in `data-inventory.toml` at `GET /me/export`.
-pub const EXPORT_CATEGORIES: [&str; 6] = [
-    "profile",
-    "items",
-    "consents",
-    "api_tokens",
-    "agent_grants",
-    "activity",
-];
-
-#[utoipa::path(
-    get,
-    path = "/me/export",
-    security(("bearerAuth" = [])),
-    responses(
-        (status = 200, description = "Everything stored about the caller, in the baukit data subject export format version 1. The category activity holds the newest 10000 entries of the feed; GET /me/activity reads older ones", body = Object),
-        (status = 401, description = "Authentication required", body = ErrorEnvelope)
-    ),
-    tag = "auth"
-)]
-pub(crate) async fn export_current_user<P: ApiPorts>(
-    State(state): State<ApiState<P>>,
-    principal: Principal,
-) -> Result<Json<PortableExport>, ApiError> {
-    let exported_at = Timestamp::now();
-    let user = state
-        .users
-        .resolve_subject(principal.subject(), principal.authenticated_at())
-        .await
-        .map_err(map_service_error)?;
-    let items = state
-        .items
-        .list(principal.subject())
-        .await
-        .map_err(map_service_error)?;
-    let consents = state
-        .consent
-        .history(principal.subject())
-        .await
-        .map_err(|error| ApiError::unavailable(RETRY_AFTER).with_cause(error))?;
-    let tokens = state.credentials.tokens.list_for_owner(user.id).await;
-    let tokens = tokens
-        .map_err(token_error)?
-        .into_iter()
-        .map(|token| ApiTokenDto::new(token, exported_at))
-        .collect::<Result<Vec<_>, _>>()?;
-    let grants = state.credentials.grants.list_for_owner(user.id).await;
-    let grants = grants.map_err(grant_error)?.into_iter();
-    let entries = state.activity.export(user.id, exported_at).await;
-    let entries = entries.map_err(|error| ApiError::unavailable(RETRY_AFTER).with_cause(error))?;
-    let [profile, item, consent, api_token, agent_grant, activity] = EXPORT_CATEGORIES;
-    let document = vec![
-        PortableCategory::from_records(
-            profile,
-            [CurrentUserDto {
-                id: user.id,
-                subject: user.subject,
-            }],
-        ),
-        PortableCategory::from_records(item, items.into_iter().map(ItemDto::from)),
-        PortableCategory::from_records(consent, consents.into_iter().map(ConsentRecordDto::from)),
-        PortableCategory::from_records(api_token, tokens),
-        PortableCategory::from_records(
-            agent_grant,
-            grants.map(|grant| AgentGrantDto::new(grant, exported_at)),
-        ),
-        PortableCategory::from_records(activity, entries),
-    ]
-    .into_iter()
-    .collect::<Result<Vec<_>, _>>()
-    .and_then(|categories| PortableExport::new(exported_at, categories))
-    .map_err(export_error)?;
-    let exported = AuditAction::OwnDataExported {
-        account: principal.subject(),
-        request_id: Uuid::new_v4(),
-    };
-    state
-        .erasure
-        .service
-        .audit_events()
-        .record(exported, exported_at)
-        .await
-        .map_err(|error| ApiError::unavailable(RETRY_AFTER).with_cause(error))?;
-    Ok(Json(document))
-}
-
-fn export_error(error: PortableExportError) -> ApiError {
-    ApiError::internal(error)
 }
 
 === 2783 backend/crates/snapshot-app-bin/Cargo.toml
@@ -2740,106 +2639,6 @@ mod tests {
     }
 }
 
-=== 4025 backend/crates/snapshot-app-bin/src/credentials.rs
-use std::{error::Error, num::NonZeroU32, sync::Arc};
-
-use baukit_auth::{
-    ApiTokenFormat, ApiTokenPolicyRejection, ApiTokenService, ApiTokenStore, PostgresApiTokenStore,
-    access::Permission,
-    client_grant::{ClientGrantService, ClientGrantStore, ManageUrl, PostgresClientGrantStore},
-};
-use baukit_config::{BaukitConfig, Environment};
-use baukit_telemetry::tracing;
-
-use snapshot_app_api::CredentialApi;
-use snapshot_app_postgres::FeedClientGrants;
-use snapshot_app_postgres::PostgresUserRepository;
-
-use crate::{ProductAuditEvents, ProductConfig, audit_events, permissions::permissions};
-
-/// Every API token starts with it, so a secret scanner and the verifier know one.
-const TOKEN_MARKER: &str = "snapshotapp_";
-const MAX_ACTIVE_TOKENS: u32 = 20;
-/// The code of the answer to a token beyond [`MAX_ACTIVE_TOKENS`].
-const TOKEN_LIMIT_REACHED: &str = "api_token_limit_reached";
-
-/// Tokens in PostgreSQL. Each change commits together with its audit entry.
-pub type ProductApiTokenStore = PostgresApiTokenStore<ProductAuditEvents, PostgresUserRepository>;
-/// Client grants in PostgreSQL. Each change commits together with its audit entry.
-pub type ProductClientGrantStore =
-    FeedClientGrants<PostgresClientGrantStore<ProductAuditEvents, PostgresUserRepository>>;
-
-/// The credentials that the binary serves.
-///
-/// # Errors
-///
-/// The errors of [`credential_api`] and of the audit log.
-pub fn product_credentials(
-    pool: &sqlx::PgPool,
-    users: &PostgresUserRepository,
-) -> Result<CredentialApi<ProductApiTokenStore, ProductClientGrantStore>, Box<dyn Error>> {
-    let limit = ApiTokenPolicyRejection::new(TOKEN_LIMIT_REACHED)?
-        .with_detail("limit", MAX_ACTIVE_TOKENS)?;
-    let audit = audit_events(pool.clone())?;
-    let tokens = PostgresApiTokenStore::new(pool.clone())
-        .with_active_token_limit(NonZeroU32::try_from(MAX_ACTIVE_TOKENS)?, limit)
-        .with_audit_events(audit.clone())
-        .with_audit_account(users.clone());
-    let grants = PostgresClientGrantStore::new(pool.clone())
-        .with_audit_events(audit)
-        .with_audit_account(users.clone());
-    credential_api(tokens, FeedClientGrants::new(grants, users.clone()))
-}
-
-/// API tokens and client grants over any stores. A new OAuth client starts with the permissions that
-/// are on by default.
-///
-/// # Errors
-///
-/// Returns an error when the access rules cannot hold or a permission that is on by default does
-/// more than read.
-pub fn credential_api<T: ApiTokenStore, G: ClientGrantStore>(
-    tokens: T,
-    grants: G,
-) -> Result<CredentialApi<T, G>, Box<dyn Error>> {
-    let permissions = permissions()?;
-    let defaults: Vec<Permission> = permissions
-        .iter()
-        .copied()
-        .filter(|permission| permission.is_on_by_default())
-        .collect();
-    let format = ApiTokenFormat::new(TOKEN_MARKER)?;
-    Ok(CredentialApi {
-        tokens: ApiTokenService::with_format(Arc::new(tokens), format),
-        grants: ClientGrantService::new(Arc::new(grants), &defaults)?,
-        permissions: permissions.into(),
-    })
-}
-
-/// The page on which a person changes what an OAuth client may do: `auth.manage_url`, or the local
-/// API in the local environment.
-///
-/// # Errors
-///
-/// Returns an error for an address that is no absolute HTTP(S) URL and for a missing one outside the
-/// local environment.
-pub fn manage_url(config: &BaukitConfig<ProductConfig>) -> Result<ManageUrl, Box<dyn Error>> {
-    if let Some(address) = &config.product.auth.manage_url {
-        return ManageUrl::new(address).map_err(|error| format!("auth.manage_url: {error}").into());
-    }
-    if config.environment != Environment::Local {
-        return Err("auth.manage_url is required outside the local environment".into());
-    }
-    tracing::warn!(
-        message =
-            "auth.manage_url is not set, so a refused OAuth client names an address without a page"
-    );
-    let port = config.http.port;
-    Ok(ManageUrl::new(&format!(
-        "http://localhost:{port}/settings/permissions"
-    ))?)
-}
-
 === 2276 backend/crates/snapshot-app-bin/src/flags.rs
 use std::error::Error;
 
@@ -3051,7 +2850,7 @@ pub fn permission_list() -> Result<Value, AccessTableError> {
     Ok(permissions_schema(permissions()?))
 }
 
-=== 3172 backend/crates/snapshot-app-bin/src/probe.rs
+=== 3131 backend/crates/snapshot-app-bin/src/probe.rs
 use std::{io, net::SocketAddr, time::Duration};
 
 use axum::http::Method;
@@ -3064,7 +2863,6 @@ use url::Url;
 pub const PROBE_READINESS_FLAG: &str = "--probe-readiness";
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-const PROBE_CLIENT: &str = "readiness-probe";
 
 /// Returns whether `GET /readyz` on `address` answers 2xx.
 ///
@@ -3083,7 +2881,7 @@ pub async fn probe_readiness(address: SocketAddr) -> io::Result<bool> {
         .with_connect_timeout(PROBE_TIMEOUT)
         .and_then(|options| options.with_request_timeout(PROBE_TIMEOUT))
         .map_err(io::Error::other)?;
-    let client = GuardedClient::new(PROBE_CLIENT, options).map_err(io::Error::other)?;
+    let client = GuardedClient::new("readiness-probe", options).map_err(io::Error::other)?;
     match client.execute(EgressRequest::new(Method::GET, url)).await {
         Ok(_) => Ok(true),
         Err(EgressError::Status { .. }) => Ok(false),
@@ -3300,7 +3098,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-=== 412 backend/crates/snapshot-app-ports/Cargo.toml
+=== 435 backend/crates/snapshot-app-ports/Cargo.toml
 [package]
 name = "snapshot-app-ports"
 version.workspace = true
@@ -3317,11 +3115,14 @@ baukit-auth.workspace = true
 baukit-core.workspace = true
 jiff.workspace = true
 snapshot-app-domain.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
-=== 981 backend/crates/snapshot-app-ports/src/activity.rs
+=== 1227 backend/crates/snapshot-app-ports/src/activity.rs
 use baukit_audit::ActivityAction;
+
+use crate::pending_actions::DeleteItem;
 
 /// The kind of an item in the activity feed.
 pub const ITEM_TARGET: &str = "item";
@@ -3339,6 +3140,12 @@ pub enum ItemActivity {
 
 impl ItemActivity {
     pub const ALL: [Self; 3] = [Self::Created, Self::Updated, Self::Deleted];
+
+    /// What a pending action of `kind` does once the user approves it.
+    #[must_use]
+    pub fn asked_by(kind: &str) -> Option<Self> {
+        (kind == DeleteItem::KIND).then_some(Self::Deleted)
+    }
 }
 
 impl ActivityAction for ItemActivity {
@@ -3359,109 +3166,48 @@ impl ActivityAction for ItemActivity {
     }
 }
 
-=== 3254 backend/crates/snapshot-app-ports/src/lib.rs
-pub mod activity;
-pub mod permissions;
+=== 833 backend/crates/snapshot-app-ports/src/pending_actions.rs
+//! What an agent asks the user to approve. Add a payload here for each kind of action.
 
-use std::future::Future;
-
-use baukit_auth::{access::Caller, client_grant::GrantRequired};
-
-use snapshot_app_domain::InternalUser;
-use snapshot_app_domain::Item;
-use snapshot_app_domain::ItemPull;
-use snapshot_app_domain::ItemPullPage;
-
-use thiserror::Error;
+use baukit_auth::pending_action::PendingAction;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Time and randomness. Services read them only through these ports, so tests can pass
-/// `baukit_test::SimClock` and seeded generators; the bin crate passes the system ones.
-pub use baukit_core::clock::Clock;
-pub use baukit_core::rng::{Rng, SecretRng, SecretRngError};
-
-/// Item storage. Every read and write is scoped to the owner, so one owner never sees another's items.
-///
-/// A write checks in its own transaction that the caller still may do it, so a token or an OAuth
-/// client that the user revoked meanwhile changes nothing.
-pub trait ItemRepository: Send + Sync + 'static {
-    fn list<'a>(
-        &'a self,
-        owner_id: &'a str,
-    ) -> impl Future<Output = Result<Vec<Item>, RepositoryError>> + Send + 'a;
-    fn get<'a>(
-        &'a self,
-        owner_id: &'a str,
-        id: Uuid,
-    ) -> impl Future<Output = Result<Option<Item>, RepositoryError>> + Send + 'a;
-    fn create<'a>(
-        &'a self,
-        caller: &'a Caller,
-        item: Item,
-    ) -> impl Future<Output = Result<Item, RepositoryError>> + Send + 'a;
-    fn update<'a>(
-        &'a self,
-        caller: &'a Caller,
-        item: Item,
-    ) -> impl Future<Output = Result<Option<Item>, RepositoryError>> + Send + 'a;
-    fn delete<'a>(
-        &'a self,
-        caller: &'a Caller,
-        owner_id: &'a str,
-        id: Uuid,
-    ) -> impl Future<Output = Result<bool, RepositoryError>> + Send + 'a;
-    /// The owner's item changes after the pull's cursor, deleted items included.
-    fn pull<'a>(
-        &'a self,
-        owner_id: &'a str,
-        pull: ItemPull,
-    ) -> impl Future<Output = Result<ItemPullPage, RepositoryError>> + Send + 'a;
-    fn ready(&self) -> impl Future<Output = Result<(), RepositoryError>> + Send + '_;
+/// The deletion of the item at the revision that the user saw.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteItem {
+    pub item_id: Uuid,
+    pub revision: i64,
 }
 
-pub trait UserRepository: Send + Sync + 'static {
-    fn resolve_subject(
-        &self,
-        subject: String,
-        authenticated_at: Option<jiff::Timestamp>,
-    ) -> impl Future<Output = Result<InternalUser, RepositoryError>> + Send + '_;
-}
+impl DeleteItem {
+    pub const KIND: &str = "item.delete";
 
-#[derive(Debug, Error)]
-pub enum RepositoryError {
-    #[error("profile erased")]
-    ProfileErased,
-    /// The user has to change the grant of this OAuth client first.
-    #[error(transparent)]
-    GrantRequired(GrantRequired),
-    #[error("the API token is revoked, expired or deleted")]
-    InactiveToken,
-    #[error("the caller lacks the permission")]
-    PermissionDenied,
-    #[error("item already exists")]
-    Conflict,
-    /// The cursor is below the owner's purge horizon or above its counter; pull again from zero.
-    #[error("sync cursor needs a resync")]
-    ResyncRequired { horizon_revision: i64 },
-    #[error("sync cursor is negative")]
-    InvalidCursor,
-    #[error("repository unavailable")]
-    Unavailable(#[source] Box<dyn std::error::Error + Send + Sync>),
-}
-
-impl RepositoryError {
-    pub fn unavailable(error: impl std::error::Error + Send + Sync + 'static) -> Self {
-        Self::Unavailable(Box::new(error))
+    /// Reads the payload of `action`. A decided action has none, and one of another kind neither.
+    #[must_use]
+    pub fn from_action(action: &PendingAction) -> Option<Self> {
+        if action.kind != Self::KIND {
+            return None;
+        }
+        Self::deserialize(action.payload.as_ref()?).ok()
     }
 }
 
-=== 313 backend/crates/snapshot-app-ports/src/permissions.rs
+=== 504 backend/crates/snapshot-app-ports/src/permissions.rs
 use baukit_auth::access::Permission;
 
+use crate::activity::ITEM_TARGET;
+
 /// A new AI assistant asks for this permission first.
-pub const ITEMS_READ: Permission = Permission::new("items:read").on_by_default();
-pub const ITEMS_WRITE: Permission = Permission::new("items:write");
-pub const ITEMS_DELETE: Permission = Permission::new("items:delete");
+pub const ITEMS_READ: Permission = Permission::new("items:read")
+    .within(ITEM_TARGET)
+    .on_by_default();
+pub const ITEMS_WRITE: Permission = Permission::new("items:write").within(ITEM_TARGET);
+/// The user can keep the last word on each deletion of an agent.
+pub const ITEMS_DELETE: Permission = Permission::new("items:delete")
+    .within(ITEM_TARGET)
+    .askable();
 
 === 771 backend/crates/snapshot-app-postgres/Cargo.toml
 [package]
@@ -3490,16 +3236,17 @@ sqlx.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
-=== 3141 backend/crates/snapshot-app-postgres/src/activity.rs
+=== 4092 backend/crates/snapshot-app-postgres/src/activity.rs
 use std::num::NonZeroU32;
 
 use baukit_audit::{
-    ActivityActor, ActivityError, FeedOwner, NewActivity, Outcome, PostgresActivityLog,
-    TransactionalActivityLog as _,
+    ActivityActor, ActivityDecision, ActivityError, FeedOwner, NewActivity, Outcome,
+    PostgresActivityLog, TransactionalActivityLog as _,
 };
-use baukit_auth::access::Caller;
+use baukit_auth::{access::Caller, pending_action::PendingAction};
 use baukit_core::clock::{Clock as _, SystemClock};
 use baukit_data_subject::activity::{ActivityLabels, LabelSet, WantedLabels};
+use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -3532,11 +3279,41 @@ impl PostgresItemRepository {
             target: Some(item),
             count: NonZeroU32::MIN,
             outcome: Outcome::Succeeded,
+            decision: None,
         };
         PostgresActivityLog::new(self.pool.clone())
             .record_in(connection, activity, SystemClock.now())
             .await
             .map_err(RepositoryError::unavailable)
+    }
+
+    /// Adds what the owner answered to `asked`, in the transaction of the answer. `target` is the item
+    /// that an approval changed.
+    pub(crate) async fn record_decision(
+        &self,
+        connection: &mut PgConnection,
+        asked: &PendingAction,
+        action: ItemActivity,
+        target: Option<Uuid>,
+        at: Timestamp,
+    ) -> Result<(), ActivityError> {
+        let (decision, outcome) = match target {
+            Some(_) => (ActivityDecision::Approved(asked.id), Outcome::Succeeded),
+            None => (ActivityDecision::Rejected(asked.id), Outcome::Denied),
+        };
+        let activity = NewActivity {
+            owner: FeedOwner::Account(asked.owner_id),
+            actor: ActivityActor::Owner,
+            via: asked.via,
+            action,
+            target,
+            count: NonZeroU32::MIN,
+            outcome,
+            decision: Some(decision),
+        };
+        PostgresActivityLog::new(self.pool.clone())
+            .record_in(connection, activity, at)
+            .await
     }
 }
 
@@ -3562,12 +3339,7 @@ impl ActivityLabels for ItemLabels {
             return Ok(labels);
         }
         let mut connection = baukit_ops::acquire(&self.pool).await?;
-        let subject: Option<String> =
-            sqlx::query_scalar("SELECT subject FROM user_identities WHERE user_id = $1")
-                .bind(owner)
-                .fetch_optional(&mut *connection)
-                .await?;
-        let Some(subject) = subject else {
+        let Some(subject) = credentials::subject(&mut connection, owner).await? else {
             return Ok(labels);
         };
         let names: Vec<(Uuid, String)> = sqlx::query_as(
@@ -3585,7 +3357,7 @@ impl ActivityLabels for ItemLabels {
     }
 }
 
-=== 544 backend/crates/snapshot-app-postgres/src/fenced.rs
+=== 633 backend/crates/snapshot-app-postgres/src/fenced.rs
 use sqlx::{PgPool, Postgres, Transaction};
 
 use snapshot_app_ports::RepositoryError;
@@ -3598,6 +3370,7 @@ pub(crate) async fn begin_write(
         .await
         .map_err(|error| match error {
             baukit_erasure::ErasureError::ProfileErased => RepositoryError::ProfileErased,
+            baukit_erasure::ErasureError::NoWriteFence => RepositoryError::NoWriteFence,
             error => RepositoryError::unavailable(error),
         })
 }
@@ -4739,139 +4512,261 @@ CREATE INDEX IF NOT EXISTS baukit_activity_entries_occurred_at
 REVOKE UPDATE ON baukit_activity_feeds, baukit_activity_entries FROM snapshot_app_app;
 GRANT UPDATE (item_count) ON baukit_activity_entries TO snapshot_app_app;
 
-=== 326 backend/permissions.json
+=== 2795 backend/migrations/0036_baukit_auth_credential_limits.sql
+-- Reference schema for the daily limits of writes and spending of API tokens and connected OAuth
+-- clients, which baukit-auth's Caller::recheck and Caller::reserve_spend count and enforce.
+--
+-- Copy it after 0001_baukit_auth_api_tokens.sql and 0007_baukit_auth_client_grants.sql. It leaves out a
+-- table that the product does not have. A product that adds the second table later applies this file
+-- once more after it.
+--
+-- NULL is no limit. credential_id is the id of a row in api_tokens or client_grants. day is a day in
+-- UTC. The daily purge deletes a count and a hold after 30 days. operation_id is the product's id of
+-- the operation that spends, and returned_at is set when its units went back to the day.
+--
+-- Baukit does not own the owner table and cannot name it here. Join ownership in a product migration
+-- so erasing an owner erases their counts and holds:
+--
+--     ALTER TABLE credential_usage
+--         ADD CONSTRAINT credential_usage_owner_fk
+--         FOREIGN KEY (owner_id) REFERENCES <owner table> (id) ON DELETE CASCADE NOT VALID;
+--     ALTER TABLE credential_usage VALIDATE CONSTRAINT credential_usage_owner_fk;
+--
+-- and the same for spend_holds.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE IF EXISTS api_tokens
+    ADD COLUMN IF NOT EXISTS write_limit_per_day BIGINT
+    CHECK (write_limit_per_day BETWEEN 1 AND 4294967295),
+    ADD COLUMN IF NOT EXISTS spend_limit_per_day BIGINT
+    CHECK (spend_limit_per_day BETWEEN 1 AND 4294967295);
+
+ALTER TABLE IF EXISTS client_grants
+    ADD COLUMN IF NOT EXISTS write_limit_per_day BIGINT
+    CHECK (write_limit_per_day BETWEEN 1 AND 4294967295),
+    ADD COLUMN IF NOT EXISTS spend_limit_per_day BIGINT
+    CHECK (spend_limit_per_day BETWEEN 1 AND 4294967295);
+
+CREATE TABLE IF NOT EXISTS credential_usage (
+    owner_id UUID NOT NULL,
+    credential_id UUID NOT NULL,
+    day DATE NOT NULL,
+    writes BIGINT NOT NULL DEFAULT 0 CHECK (writes >= 0),
+    spent BIGINT NOT NULL DEFAULT 0 CHECK (spent >= 0),
+    PRIMARY KEY (owner_id, credential_id, day)
+);
+
+COMMENT ON TABLE credential_usage IS
+    'What each API token and OAuth client wrote and spent on a day, counted by baukit-auth::access::Caller';
+
+CREATE INDEX IF NOT EXISTS credential_usage_day_idx ON credential_usage (day);
+
+CREATE TABLE IF NOT EXISTS spend_holds (
+    owner_id UUID NOT NULL,
+    operation_id UUID NOT NULL,
+    credential_id UUID NOT NULL,
+    day DATE NOT NULL,
+    units BIGINT NOT NULL CHECK (units BETWEEN 1 AND 4294967295),
+    returned_at TIMESTAMPTZ,
+    PRIMARY KEY (owner_id, operation_id)
+);
+
+COMMENT ON TABLE spend_holds IS
+    'The units that one operation counted in credential_usage.spent, so they are returned at most once';
+
+CREATE INDEX IF NOT EXISTS spend_holds_day_idx ON spend_holds (day);
+
+=== 627 backend/migrations/0037_credential_usage_owner.sql
+-- The daily counts of writes and spending, and the spend holds, end with the account they belong to.
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE credential_usage
+    ADD CONSTRAINT credential_usage_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES user_identities (user_id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE credential_usage VALIDATE CONSTRAINT credential_usage_owner_fk;
+
+ALTER TABLE spend_holds
+    ADD CONSTRAINT spend_holds_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES user_identities (user_id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE spend_holds VALIDATE CONSTRAINT spend_holds_owner_fk;
+
+=== 615 backend/migrations/0039_baukit_jobs_claims.sql
+-- Count the claims of a job, so that every lease has its own number.
+--
+-- A claim adds one, and no other statement writes the column. `attempts` goes
+-- down when a release gives an attempt back and starts at zero after a requeue,
+-- so the store compares `claims` in every write that needs a lease. Copy this
+-- file after 0010_baukit_jobs_trace_seq.sql and apply it before the first worker
+-- of this version starts.
+--
+-- A constant default does not rewrite the table.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE job_outbox ADD COLUMN IF NOT EXISTS claims BIGINT NOT NULL DEFAULT 0;
+
+=== 3553 backend/migrations/0040_baukit_auth_pending_actions.sql
+-- Reference schema for the actions of API tokens and connected OAuth clients that wait until the user
+-- approves them, stored by baukit-auth's PostgresPendingActionStore.
+--
+-- Copy it after 0001_baukit_auth_api_tokens.sql and 0007_baukit_auth_client_grants.sql. It leaves out a
+-- credential table that the product does not have. A product that adds the second table later applies
+-- this file once more after it.
+--
+-- ask_first lists the permissions of the credential that need the user's approval for each use. It
+-- starts empty, so a credential from before this migration does what the user allowed it.
+--
+-- payload is what the product needs to run the action, and the statement that decides removes it. The
+-- daily purge cancels a row whose expiry has passed and deletes a decided row after 30 days.
+-- object_hash is a SHA-256 digest of the object that the action is about. A new question about it
+-- cancels the older one.
+-- send_claimed_at is set once, before the job of an approved action sends it. refused_at and refusal say
+-- that the job did not send it, and why.
+--
+-- Baukit does not own the owner table and cannot name it here. Join ownership in a product migration
+-- so erasing an owner erases their actions:
+--
+--     ALTER TABLE pending_actions
+--         ADD CONSTRAINT pending_actions_owner_fk
+--         FOREIGN KEY (owner_id) REFERENCES <owner table> (id) ON DELETE CASCADE NOT VALID;
+--     ALTER TABLE pending_actions VALIDATE CONSTRAINT pending_actions_owner_fk;
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE IF EXISTS api_tokens
+    ADD COLUMN IF NOT EXISTS ask_first TEXT[] NOT NULL DEFAULT '{}';
+
+ALTER TABLE IF EXISTS client_grants
+    ADD COLUMN IF NOT EXISTS ask_first TEXT[] NOT NULL DEFAULT '{}';
+
+CREATE TABLE IF NOT EXISTS pending_actions (
+    id UUID PRIMARY KEY,
+    owner_id UUID NOT NULL,
+    via_kind TEXT NOT NULL CHECK (via_kind IN ('oauth_client', 'api_token')),
+    credential_id UUID NOT NULL,
+    kind TEXT NOT NULL CHECK (octet_length(kind) BETWEEN 1 AND 64),
+    permissions TEXT[] NOT NULL CHECK (cardinality(permissions) BETWEEN 1 AND 64),
+    payload JSONB CHECK (octet_length(payload::text) <= 65536),
+    payload_hash BYTEA NOT NULL CHECK (octet_length(payload_hash) = 32),
+    object_hash BYTEA CHECK (octet_length(object_hash) = 32),
+    created_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    decided_at TIMESTAMPTZ,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'done', 'rejected', 'cancelled')),
+    send_claimed_at TIMESTAMPTZ,
+    refused_at TIMESTAMPTZ,
+    refusal TEXT CHECK (octet_length(refusal) BETWEEN 1 AND 64),
+    CHECK ((state = 'pending') = (decided_at IS NULL)),
+    CHECK ((state = 'pending') = (payload IS NOT NULL)),
+    CHECK ((refused_at IS NULL) = (refusal IS NULL)),
+    CHECK (send_claimed_at IS NULL OR state = 'done'),
+    CHECK (refused_at IS NULL OR send_claimed_at IS NOT NULL)
+);
+
+COMMENT ON TABLE pending_actions IS
+    'Actions of agents that wait for the approval of the user, written by baukit-auth::pending_action';
+
+CREATE UNIQUE INDEX IF NOT EXISTS pending_actions_question_idx
+    ON pending_actions (credential_id, payload_hash) WHERE state = 'pending';
+
+CREATE INDEX IF NOT EXISTS pending_actions_owner_idx
+    ON pending_actions (owner_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS pending_actions_expiry_idx
+    ON pending_actions (expires_at) WHERE state = 'pending';
+
+CREATE INDEX IF NOT EXISTS pending_actions_decided_idx
+    ON pending_actions (decided_at) WHERE decided_at IS NOT NULL;
+
+=== 361 backend/migrations/0041_pending_actions_owner.sql
+-- The questions of agents end with the account they belong to.
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE pending_actions
+    ADD CONSTRAINT pending_actions_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES user_identities (user_id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE pending_actions VALIDATE CONSTRAINT pending_actions_owner_fk;
+
+=== 1069 backend/migrations/0042_baukit_activity_decisions.sql
+-- What the owner of the feed answered when an agent had to ask first, with the id of the action.
+-- Copy this file after 0002_baukit_activity.sql.
+--
+-- A release that does not know the columns leaves both empty, which the check allows. It starts NOT
+-- VALID and holds for every new row. 0004 validates it without blocking reads or writes.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE baukit_activity_entries
+    ADD COLUMN IF NOT EXISTS decision text NULL,
+    ADD COLUMN IF NOT EXISTS pending_action_id uuid NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'baukit_activity_entries_decision_check'
+          AND conrelid = 'baukit_activity_entries'::regclass
+    ) THEN
+        ALTER TABLE baukit_activity_entries
+            ADD CONSTRAINT baukit_activity_entries_decision_check
+            CHECK (
+                (decision IS NULL OR decision IN ('approved', 'rejected'))
+                AND (decision IS NULL) = (pending_action_id IS NULL)
+            ) NOT VALID;
+    END IF;
+END
+$$;
+
+=== 815 backend/migrations/0044_baukit_auth_chosen_objects.sql
+-- Reference schema for API tokens that are limited to chosen objects, which baukit-auth's
+-- PostgresApiTokenStore reads.
+--
+-- Copy it after 0001_baukit_auth_api_tokens.sql. The table of connected OAuth clients has the column
+-- since 0007_baukit_auth_client_grants.sql.
+--
+-- resources holds the ids of the chosen objects by type, such as {"notebook": ["<uuid>"]}. {} is no
+-- limit, so a token from before this migration reaches what it reached. Write the column only as a whole:
+-- without its last type a token reaches every object again. The service refuses a token whose value has any
+-- other form.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+ALTER TABLE IF EXISTS api_tokens
+    ADD COLUMN IF NOT EXISTS resources JSONB NOT NULL DEFAULT '{}'
+    CHECK (jsonb_typeof(resources) = 'object');
+
+=== 421 backend/permissions.json
 {
   "permissions": [
     {
       "action": "delete",
+      "askable": true,
       "onByDefault": false,
-      "scope": "items:delete"
+      "scope": "items:delete",
+      "within": "item"
     },
     {
       "action": "read",
       "onByDefault": true,
-      "scope": "items:read"
+      "scope": "items:read",
+      "within": "item"
     },
     {
       "action": "write",
       "onByDefault": false,
-      "scope": "items:write"
+      "scope": "items:write",
+      "within": "item"
     }
   ],
   "version": 1
-}
-
-=== 3835 backend/tests/app_role.rs
-//! What the login of the API and the worker may do in the database, and what it may not.
-
-use std::{error::Error, path::PathBuf};
-
-use baukit_test::{PostgresMigrationOwner, PostgresTestOptions};
-use sqlx::{PgPool, postgres::PgListener};
-
-use crate::support::database::{self, APP_ROLE};
-
-const INSUFFICIENT_PRIVILEGE: &str = "42501";
-const REFUSED: &[&str] = &[
-    "CREATE TABLE extra (id bigint)",
-    "CREATE SCHEMA extra",
-    "ALTER TABLE items ADD COLUMN extra text",
-    "DROP TABLE items",
-    "TRUNCATE items",
-    "SET ROLE app",
-    "SELECT count(*) FROM _sqlx_migrations",
-    "DELETE FROM _sqlx_migrations",
-    "UPDATE baukit_audit_entries SET event_type = 'login'",
-    "DELETE FROM baukit_audit_heads",
-    "UPDATE consent_records SET decision = 'granted'",
-    "UPDATE baukit_activity_entries SET action = 'account.login'",
-    "UPDATE baukit_activity_feeds SET owner_id = feed",
-];
-
-async fn refusal(pool: &PgPool, statement: &'static str) -> Result<Option<String>, sqlx::Error> {
-    match sqlx::raw_sql(statement).execute(pool).await {
-        Ok(_) => Ok(None),
-        Err(sqlx::Error::Database(error)) => Ok(error.code().map(|code| code.into_owned())),
-        Err(error) => Err(error),
-    }
-}
-
-#[tokio::test]
-#[ignore = "requires Docker PostgreSQL"]
-async fn the_app_role_reads_and_writes_rows_but_owns_nothing() -> Result<(), Box<dyn Error>> {
-    let (_fixture, pool) = database::start().await?;
-
-    for statement in REFUSED {
-        assert_eq!(
-            refusal(&pool, statement).await?.as_deref(),
-            Some(INSUFFICIENT_PRIVILEGE),
-            "{statement}"
-        );
-    }
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires Docker PostgreSQL"]
-async fn a_table_of_a_later_migration_needs_no_grant_of_its_own() -> Result<(), Box<dyn Error>> {
-    let (fixture, pool) = database::start().await?;
-    let owner = database::owner_pool(&fixture).await?;
-    sqlx::raw_sql("CREATE TABLE later (id bigserial PRIMARY KEY, name text NOT NULL)")
-        .execute(&owner)
-        .await?;
-
-    for statement in [
-        "INSERT INTO later (name) VALUES ('first')",
-        "UPDATE later SET name = 'second'",
-        "DELETE FROM later WHERE name = 'second'",
-    ] {
-        let changed = sqlx::query(statement).execute(&pool).await?.rows_affected();
-        assert_eq!(changed, 1, "{statement}");
-    }
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires Docker PostgreSQL"]
-async fn the_app_role_listens_for_notifications() -> Result<(), Box<dyn Error>> {
-    let (_fixture, pool) = database::start().await?;
-    let mut listener = PgListener::connect_with(&pool).await?;
-    listener.listen("app_role").await?;
-
-    sqlx::query("SELECT pg_notify('app_role', 'sent')")
-        .execute(&pool)
-        .await?;
-
-    assert_eq!(listener.recv().await?.payload(), "sent");
-    Ok(())
-}
-
-/// Roles belong to the server, so a shared server may already have this one.
-#[tokio::test]
-#[ignore = "requires a reachable Docker daemon; starts a server without the app role"]
-async fn the_migrations_name_the_missing_role_and_its_repair() -> Result<(), Box<dyn Error>> {
-    let error = PostgresTestOptions::new()
-        .with_own_container()
-        .with_migration_owner(PostgresMigrationOwner::default())
-        .with_migrations(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../migrations"))
-        .start()
-        .await
-        .err()
-        .ok_or("the migrations ran without the app role")?;
-
-    let mut messages = vec![error.to_string()];
-    let mut source = error.source();
-    while let Some(cause) = source {
-        messages.push(cause.to_string());
-        source = cause.source();
-    }
-    let text = messages.join(": ");
-    assert!(
-        text.contains(&format!("role {APP_ROLE} is missing")),
-        "{text}"
-    );
-    assert!(text.contains("make db-up"), "{text}");
-    Ok(())
 }
 
 === 1221 backend/tests/browser_session_erasure.rs
@@ -5636,7 +5531,7 @@ async fn a_rotated_database_password_works_without_a_restart() -> Result<(), Box
     Ok(())
 }
 
-=== 2215 backend/tests/local_realm.rs
+=== 2270 backend/tests/local_realm.rs
 use std::{error::Error, path::PathBuf};
 
 use baukit_config::{BaukitConfig, ConfigLoader, Environment};
@@ -5662,10 +5557,11 @@ fn realm_export() -> Result<Value, Box<dyn Error>> {
 
 async fn start_product_realm() -> Result<(KeycloakTestContainer, AuthConfig), Box<dyn Error>> {
     let mut realm = realm_export()?;
-    realm
+    let settings = realm
         .as_object_mut()
-        .ok_or("realm export is not an object")?
-        .remove("loginTheme");
+        .ok_or("realm export is not an object")?;
+    settings.remove("loginTheme");
+    settings.remove("emailTheme");
     let keycloak = KeycloakTestContainer::start(PRODUCT, serde_json::to_vec(&realm)?).await?;
     let config: BaukitConfig<ProductConfig> =
         ConfigLoader::new("local-realm-test", Environment::Local)?
@@ -5701,7 +5597,7 @@ async fn the_backend_service_account_deletes_a_user_of_the_local_realm()
     Ok(())
 }
 
-=== 621 backend/tests/main.rs
+=== 679 backend/tests/main.rs
 //! The integration tests of this crate, linked into one program.
 
 mod activity;
@@ -5709,6 +5605,7 @@ mod adapter_vs_fake;
 mod app_role;
 mod auth_conformance;
 mod browser_session_erasure;
+mod chosen_objects;
 mod composed;
 mod config_loader;
 mod conformance;
@@ -5722,6 +5619,7 @@ mod local_realm;
 mod log_level_mount;
 mod mcp_account_scope;
 mod openapi_drift;
+mod pending_actions;
 mod postgres_integration;
 mod postgres_outage;
 mod profile_erasure;
@@ -5731,6 +5629,7 @@ mod signed_in_processes;
 mod simulation;
 mod subject_erasure;
 mod support;
+mod write_fence;
 
 === 546 backend/tests/openapi_drift.rs
 use snapshot_app_api::openapi_document;
@@ -6039,9 +5938,10 @@ async fn connect(url: &str) -> Result<PgPool, PostgresTestError> {
         .map_err(PostgresTestError::Connect)
 }
 
-=== 1690 backend/tests/support/erasure.rs
+=== 1835 backend/tests/support/erasure.rs
 use std::{error::Error, sync::Arc, time::Duration};
 
+use baukit_audit::NoAuditEvents;
 use baukit_erasure::{
     ErasureHashKeys, ErasureService, IdentityRetention, PostgresErasureStore,
     test_support::{started_hash_keys, test_root_key},
@@ -6049,13 +5949,14 @@ use baukit_erasure::{
 use baukit_test::{FakeIdentityAccountDeleter, PostgresTestContainer};
 use sqlx::PgPool;
 
-use crate::support::database;
+use crate::support::{database, ports::TestAuditEvents};
 
 use snapshot_app_api::ErasureApi;
 use snapshot_app_bin::profile_erasure;
 use snapshot_app_postgres::PostgresProfileErasure;
 
-pub type FixtureErasureApi = ErasureApi<Arc<FakeIdentityAccountDeleter>, PostgresProfileErasure>;
+pub type FixtureErasureApi =
+    ErasureApi<Arc<FakeIdentityAccountDeleter>, PostgresProfileErasure, TestAuditEvents>;
 
 pub struct ErasureFixture {
     pub erasure: FixtureErasureApi,
@@ -6085,12 +5986,14 @@ pub fn erasure_api(pool: PgPool) -> Result<FixtureErasureApi, Box<dyn Error>> {
                 inline_timeout: Duration::from_secs(1),
                 max_attempts: 3,
             },
-        )?,
+        )?
+        .with_audit_events(TestAuditEvents::None(NoAuditEvents)),
         product: Arc::new(profile_erasure(pool)?),
     })
 }
 
-=== 241 backend/tests/support/mod.rs
+=== 264 backend/tests/support/mod.rs
+pub mod account_ports;
 pub mod browser_sessions;
 pub mod database;
 pub mod erasure;
@@ -6202,124 +6105,7 @@ fn documented_template(document: &Value, path: &str, method: &str) -> Option<Str
         .map(|(_, template, _)| template.clone())
 }
 
-=== 3845 backend/tests/support/owner_scoping.rs
-use std::error::Error;
-
-use uuid::Uuid;
-
-use crate::support::sessions;
-
-use snapshot_app_domain::DEFAULT_PULL_LIMIT;
-use snapshot_app_domain::Item;
-use snapshot_app_domain::ItemPull;
-use snapshot_app_domain::SyncCursor;
-use snapshot_app_ports::ItemRepository;
-
-const FROM_ZERO: ItemPull = ItemPull {
-    after: SyncCursor::after_revision(0),
-    horizon_revision: None,
-    limit: DEFAULT_PULL_LIMIT,
-    device: None,
-};
-
-/// A second owner can neither read, list, update nor delete the first owner's item.
-pub async fn assert_items_are_owner_scoped(
-    repository: &impl ItemRepository,
-) -> Result<(), Box<dyn Error>> {
-    let item = repository
-        .create(
-            &sessions::caller(),
-            Item::new(Uuid::now_v7(), "first-owner", "first owner's item")?,
-        )
-        .await?;
-    assert_eq!(repository.get("second-owner", item.id).await?, None);
-    assert!(repository.list("second-owner").await?.is_empty());
-    let overwrite = Item::new(item.id, "second-owner", "overwrite")?;
-    assert_eq!(
-        repository.update(&sessions::caller(), overwrite).await?,
-        None
-    );
-    assert!(
-        !repository
-            .delete(&sessions::caller(), "second-owner", item.id)
-            .await?
-    );
-    assert_eq!(
-        repository.get("first-owner", item.id).await?,
-        Some(item.clone())
-    );
-    assert_eq!(repository.list("first-owner").await?, vec![item.clone()]);
-    assert_pulls_are_owner_scoped(repository, &item).await
-}
-
-/// Whether another owner holds an ID changes no answer: update, delete and create act as on an
-/// unused ID, and each owner keeps their own item.
-pub async fn assert_a_foreign_id_acts_like_an_unused_one(
-    repository: &impl ItemRepository,
-) -> Result<(), Box<dyn Error>> {
-    let (first, second) = ("shared-id-first", "shared-id-second");
-    let id = Uuid::now_v7();
-    let item = repository
-        .create(&sessions::caller(), Item::new(id, first, "first")?)
-        .await?;
-    for unknown in [id, Uuid::now_v7()] {
-        let update = Item::new(unknown, second, "second")?;
-        assert_eq!(repository.get(second, unknown).await?, None);
-        assert_eq!(
-            repository
-                .update(&sessions::caller(), update.clone())
-                .await?,
-            None
-        );
-        assert!(
-            !repository
-                .delete(&sessions::caller(), second, unknown)
-                .await?
-        );
-        assert_eq!(
-            repository
-                .create(&sessions::caller(), update.clone())
-                .await?,
-            update
-        );
-        assert_eq!(repository.get(second, unknown).await?, Some(update));
-    }
-    assert!(repository.delete(&sessions::caller(), second, id).await?);
-    assert_eq!(repository.get(first, id).await?, Some(item));
-    Ok(())
-}
-
-/// A second owner's pull returns none of the first owner's changes, deletions included.
-async fn assert_pulls_are_owner_scoped(
-    repository: &impl ItemRepository,
-    item: &Item,
-) -> Result<(), Box<dyn Error>> {
-    let deleted = repository
-        .create(
-            &sessions::caller(),
-            Item::new(Uuid::now_v7(), "first-owner", "deleted item")?,
-        )
-        .await?;
-    assert!(
-        repository
-            .delete(&sessions::caller(), "first-owner", deleted.id)
-            .await?
-    );
-    let first = repository.pull("first-owner", FROM_ZERO).await?;
-    let ids: Vec<Uuid> = first.changes.iter().map(|change| change.id).collect();
-    assert_eq!(ids, vec![item.id, deleted.id]);
-    assert_eq!(
-        first.changes.last().and_then(|change| change.name.as_ref()),
-        None
-    );
-    let second = repository.pull("second-owner", FROM_ZERO).await?;
-    assert!(second.changes.is_empty());
-    assert!(!second.more);
-    assert_eq!(second.next, SyncCursor::after_revision(0));
-    Ok(())
-}
-
-=== 1882 backend/tests/support/permissions.rs
+=== 2013 backend/tests/support/permissions.rs
 use baukit_test::{
     Access::{self, Allowed, NotFound, Unauthenticated},
     Caller, PermissionTable,
@@ -6350,6 +6136,7 @@ pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
         .route("put", "/items/{id}", OWNER_ONLY)
         .route("delete", "/items/{id}", OWNER_ONLY)
         .route("get", "/permissions", SIGNED_IN)
+        .route("get", "/selectable/{type}", SIGNED_IN)
         .route("get", "/api-tokens", SIGNED_IN)
         .route("post", "/api-tokens", SIGNED_IN)
         .route("delete", "/api-tokens/{id}", UNKNOWN_ID)
@@ -6357,113 +6144,18 @@ pub fn table(callers: [Caller; CALLERS]) -> PermissionTable<CALLERS> {
         .route("patch", "/agent-grants/{id}", UNKNOWN_ID)
         .route("delete", "/agent-grants/{id}", UNKNOWN_ID)
         .route("post", "/agent-grants/{id}/reconnect", UNKNOWN_ID)
+        .route("get", "/pending-actions", SIGNED_IN)
+        .route("post", "/pending-actions/{id}/approve", UNKNOWN_ID)
+        .route("post", "/pending-actions/{id}/reject", UNKNOWN_ID)
+        .route("get", "/me/activity", SIGNED_IN)
         .route("delete", "/me", SIGNED_IN)
-        .exclude(
-            "get",
-            "/me/activity",
-            "needs a period in its query; activity.rs proves who gets which entries",
-        )
 }
 
-=== 3074 backend/tests/support/ports.rs
-use std::{error::Error, sync::Arc};
-
-use baukit_audit::{ActivityError, MemoryActivityLog};
-use baukit_data_subject::activity::{ActivityLabels, LabelSet, WantedLabels};
-use baukit_test::{FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryClientGrantStore};
-
-use baukit_test::{SeededSecretRng, SimClock};
-
-use snapshot_app_api::ActivityApi;
-use snapshot_app_api::ApiPorts;
-use snapshot_app_api::CredentialApi;
-use snapshot_app_bin::InMemoryItemRepository;
-use snapshot_app_bin::InMemoryUserRepository;
-use snapshot_app_bin::credential_api;
-use snapshot_app_ports::ItemRepository;
-use snapshot_app_postgres::PostgresProfileErasure;
-use snapshot_app_services::ItemService;
-
-/// In-memory repositories and a fake identity deleter for API tests.
-pub enum InMemoryPorts {}
-
-/// Seed for the test clock and generators, so item ids repeat across runs.
-pub const TEST_SEED: u64 = 7;
-
-/// An item service on a simulated clock and a seeded generator.
-pub fn sim_item_service<R: ItemRepository>(
-    repository: std::sync::Arc<R>,
-) -> ItemService<R, SimClock, SeededSecretRng> {
-    ItemService::new(
-        repository,
-        SimClock::from_seed(TEST_SEED),
-        SeededSecretRng::with_seed(TEST_SEED),
-    )
-}
-
-impl ApiPorts for InMemoryPorts {
-    type Items = InMemoryItemRepository;
-    type Clock = SimClock;
-    type SecretRng = SeededSecretRng;
-    type Users = InMemoryUserRepository;
-    type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
-    type ProductErasure = PostgresProfileErasure;
-    type AuditEvents = baukit_audit::NoAuditEvents;
-    type Consent = baukit_data_subject::consent::InMemoryConsentStore;
-    type ApiTokens = InMemoryApiTokenStore;
-    type ClientGrants = InMemoryClientGrantStore;
-    type Activity = MemoryActivityLog;
-    type ActivityLabels = NoLabels;
-}
-
-/// Consent over an in-memory store with the default policy.
-pub fn test_consent() -> Result<
-    baukit_data_subject::consent::ConsentService<
-        baukit_data_subject::consent::InMemoryConsentStore,
-    >,
-    baukit_data_subject::consent::ConsentError,
-> {
-    Ok(baukit_data_subject::consent::ConsentService::new(
-        baukit_data_subject::consent::InMemoryConsentStore::default(),
-        snapshot_app_bin::ConsentConfig::default().policy()?,
-    ))
-}
-
-/// API tokens and client grants over in-memory stores.
-pub fn test_credentials()
--> Result<CredentialApi<InMemoryApiTokenStore, InMemoryClientGrantStore>, Box<dyn Error>> {
-    credential_api(
-        InMemoryApiTokenStore::new(),
-        InMemoryClientGrantStore::new(),
-    )
-}
-
-/// Names nothing, so every entry of a feed shows its ids only.
-#[derive(Clone, Copy, Debug)]
-pub struct NoLabels;
-
-impl ActivityLabels for NoLabels {
-    async fn labels(
-        &self,
-        _owner: uuid::Uuid,
-        _wanted: &WantedLabels,
-    ) -> Result<LabelSet, ActivityError> {
-        Ok(LabelSet::default())
-    }
-}
-
-/// An empty activity feed in memory.
-pub fn test_activity() -> ActivityApi<MemoryActivityLog, NoLabels> {
-    ActivityApi {
-        log: MemoryActivityLog::new(),
-        labels: NoLabels,
-    }
-}
-
-=== 1879 backend/tests/support/sessions.rs
+=== 2192 backend/tests/support/sessions.rs
 use std::{error::Error, time::Duration};
 
 use baukit_auth::{OidcConfig, OidcVerifier, Principal, PrincipalClaimMapping, access::Caller};
+use baukit_erasure::with_system_writes;
 use baukit_test::{MockOidcServer, MockOidcSession};
 
 pub const AUDIENCE: &str = "snapshot-app-backend";
@@ -6507,6 +6199,12 @@ pub fn session(issuer: &MockOidcServer, subject: &str) -> Result<MockOidcSession
 /// A person in the product's own app, for a repository or service call without a request.
 pub fn caller() -> Caller {
     Caller::from_principal(&Principal::new("session-caller").with_session())
+}
+
+/// Runs repository or service calls that write without a request, such as the rows a test starts
+/// from. A route opens the scope itself, so never wrap a request in this.
+pub async fn system_writes<F: Future>(work: F) -> F::Output {
+    with_system_writes(work).await
 }
 
 === 1160 backend/tests/support/telemetry.rs
@@ -6576,6 +6274,51 @@ fn registered_resources_and_prompts_match_committed_schema() {
         actual["prompts"], expected["prompts"],
         "update mcp-tools.json after reviewing prompt arguments and scopes"
     );
+}
+
+=== 1398 backend/tests/write_fence.rs
+//! An item write needs the scope that `account_layers` opens around each request.
+
+use std::sync::Arc;
+
+use axum::http::{Method, StatusCode};
+use baukit_core::{clock::SystemClock, rng::OsSecretRng};
+use serde_json::json;
+
+use crate::support::{
+    sessions,
+    world::{OWNER, TestResult, World},
+};
+
+use snapshot_app_ports::RepositoryError;
+use snapshot_app_postgres::PostgresItemRepository;
+use snapshot_app_services::{ItemService, ServiceError};
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_item_write_outside_the_account_scope_stores_nothing() -> TestResult {
+    let world = World::start().await?;
+    let repository = Arc::new(PostgresItemRepository::new(world.pool.clone()));
+    let items = ItemService::new(repository, SystemClock, OsSecretRng);
+
+    let refused = items
+        .create(&sessions::caller(), OWNER, "unscoped".to_owned())
+        .await;
+    assert!(
+        matches!(
+            refused,
+            Err(ServiceError::Repository(RepositoryError::NoWriteFence))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(world.count("items").await?, 0);
+
+    let body = json!({ "name": "scoped" });
+    let session = world.session(OWNER)?;
+    let created = world.send(&session, Method::POST, "/items", body).await?;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(world.count("items").await?, 1);
+    Ok(())
 }
 
 === 2348 baukit-check.toml
@@ -6650,7 +6393,7 @@ runbooks = "docs/runbooks"
 
 === 915 baukit.toml
 schema_version = 1
-template_version = "0.53.0"
+template_version = "0.54.0"
 
 [app]
 name = "snapshot-app"
@@ -6680,7 +6423,7 @@ runtime_binaries = [{ stage = "api", binary = "purge" }]
 
 [dependencies.baukit]
 source = "registry"
-version = "0.53.0"
+version = "0.54.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -6749,7 +6492,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.53.0
+    tag: v0.54.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -7355,11 +7098,11 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -7446,99 +7189,6 @@ Earlier decisions this one replaced, with dates.
 | Number | Title | Status |
 |---|---|---|
 | 0001 | [Enforce hexagonal backend boundaries with Cargo crates](0001-backend-boundaries.md) | Accepted |
-
-=== 3697 docs/architecture.md
-<!-- Generated by `baukit architecture`. Do not edit: change the inputs below and run `make architecture`. `baukit check architecture` fails when this file is stale. -->
-
-# Architecture of snapshot-app
-
-Rendered from baukit.toml, data-inventory.toml, deploy/values.yaml, the NetworkPolicies under deploy/gitops, backend/openapi.json and models/, plus the baukit protocol models of the capabilities the product uses.
-
-## Gaps
-
-- operator: TODO. Add `[architecture.operator]` with `name` and `location` to baukit.toml.
-
-## Context view
-
-```mermaid
-flowchart LR
-  users["Users"]
-  p_snapshot_app["snapshot-app"]
-  operator["operator: TODO"]
-  users -->|"HTTPS"| p_snapshot_app
-  operator -->|"operates"| p_snapshot_app
-  r_keycloak["Keycloak<br/>own-infrastructure, EU"]
-  p_snapshot_app -->|"delete the identity when the user erases the account<br/>exchange and refresh browser session tokens<br/>introspect MCP access tokens<br/>verify sign-in tokens"| r_keycloak
-```
-
-## Container view
-
-```mermaid
-flowchart LR
-  subgraph z_clients["Clients"]
-    c_mcp_client["MCP client"]
-  end
-  subgraph z_application_snapshot_app["Application: snapshot-app"]
-    c_api["API"]
-    c_migration_job["Migration job"]
-  end
-  subgraph z_data["Data"]
-    c_postgresql["PostgreSQL"]
-  end
-  subgraph z_external_services["External services"]
-    c_keycloak["Keycloak"]
-  end
-  c_mcp_client -->|"HTTPS, MCP<br/>OAuth bearer token"| c_api
-  c_api -->|"PostgreSQL TCP 5432<br/>app role"| c_postgresql
-  c_migration_job -->|"PostgreSQL TCP 5432<br/>owner role"| c_postgresql
-  c_api -->|"HTTPS via baukit-egress<br/>outbound allowlist"| c_keycloak
-```
-
-## Data flows
-
-| Edge | Data classes | Auth | Control |
-|---|---|---|---|
-| MCP client → API (HTTPS, MCP) | credential, operational, pseudonymous, user-content, user-id | OAuth bearer token | BK-08 |
-| API → PostgreSQL (PostgreSQL TCP 5432) | credential, operational, pseudonymous, user-content, user-id | app role | BK-09 |
-| Migration job → PostgreSQL (PostgreSQL TCP 5432) | none | owner role | BK-11 |
-| API → Keycloak (HTTPS via baukit-egress) | credential, user-id | outbound allowlist | BK-10 |
-
-## Hosts
-
-From deploy/values.yaml.
-
-| Host | Values keys |
-|---|---|
-| identity.example.com | mcp.issuer |
-| mcp.example.com | mcp.allowedHosts, mcp.resourceUrl |
-
-## Network policies
-
-From deploy/gitops.
-
-| Policy | File | Types | Ingress ports | Egress ports |
-|---|---|---|---|---|
-| snapshot-app-postgres | deploy/gitops/production/backing/postgres-dedicated/postgres.yaml | Ingress, Egress | TCP 5432, TCP 8000, TCP 9187 | TCP 443, TCP 5432, TCP 6443 |
-| snapshot-app-postgres | deploy/gitops/testing/backing/postgres-dedicated/postgres.yaml | Ingress, Egress | TCP 5432, TCP 8000, TCP 9187 | TCP 443, TCP 5432, TCP 6443 |
-
-## Interfaces
-
-From backend/openapi.json.
-
-| Tag | Auth schemes | Operations |
-|---|---|---|
-| activity | bearerAuth | `GET /me/activity` |
-| auth | bearerAuth | `DELETE /me`, `GET /me`, `GET /me/erasures/{operationId}`, `GET /me/export` |
-| consent | bearerAuth | `GET /me/consents`, `GET /me/consents/history`, `PUT /me/consents/{purpose}` |
-| items | bearerAuth | `DELETE /items/{id}`, `GET /items`, `GET /items/{id}`, `GET /sync/items`, `POST /items`, `PUT /items/{id}` |
-| permissions | bearerAuth | `DELETE /agent-grants/{id}`, `DELETE /api-tokens/{id}`, `GET /agent-grants`, `GET /api-tokens`, `GET /permissions`, `PATCH /agent-grants/{id}`, `POST /agent-grants/{id}/reconnect`, `POST /api-tokens` |
-
-## Protocols
-
-| Model | Source | Edges | Check |
-|---|---|---|---|
-| ErasureSaga | baukit | API → PostgreSQL, API → Keycloak | TLC in baukit's gate |
-| JobLease | baukit | API → PostgreSQL | TLC in baukit's gate |
 
 === 2656 docs/canary-manual-promotion.md
 # Promote a canary by hand
@@ -7728,7 +7378,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.53.0 --depth 1 \
+git clone --branch v0.54.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -7975,7 +7625,7 @@ check, and to the platform owner when Flagger events show a provider or Gateway 
   }
 }
 
-=== 972 keycloak/reconcile.json
+=== 990 keycloak/reconcile.json
 {
   "environmentClass": "development",
   "serviceAccountRoles": {"snapshot-app-backend": ["manage-users"]},
@@ -7986,6 +7636,7 @@ check, and to the platform owner when Flagger events show a provider or Gateway 
     "registrationAllowed",
     "loginWithEmailAllowed",
     "loginTheme",
+    "emailTheme",
     "passwordPolicy",
     "bruteForceProtected",
     "accessTokenLifespan",
@@ -8012,6 +7663,9 @@ check, and to the platform owner when Flagger events show a provider or Gateway 
   ],
   "users": ["test"]
 }
+
+=== 16 keycloak/themes/baukit-accessible/email/theme.properties
+parent=keycloak
 
 === 20 keycloak/themes/baukit-accessible/login/messages/messages_en.properties
 languages=Languages
@@ -8339,7 +7993,7 @@ if __name__ == "__main__":
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.53.0
+version=v0.54.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {
@@ -8626,6 +8280,18 @@ gitops_commit_and_push() {
   printf 'could not push "%s" to main\n' "$message" >&2
   return 1
 }
+
+=== 354 scripts/keycloak-theme-chromium.mjs
+import { spawnSync } from 'node:child_process';
+
+import { playwrightProgram } from './keycloak-theme-product.mjs';
+
+const program = playwrightProgram(new URL('../', import.meta.url));
+const { error, status } = spawnSync(process.execPath, [program, 'install', 'chromium'], {
+  stdio: 'inherit',
+});
+if (error) throw error;
+process.exitCode = status ?? 1;
 
 === 2138 scripts/keycloak-theme-registration.mjs
 import { requiredRegistrationFields } from './keycloak-theme-product.mjs';

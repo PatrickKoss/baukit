@@ -16,27 +16,42 @@ function visible(frame: AppFrame, selector: string): readonly Element[] {
   return [...frame.window.document.querySelectorAll(selector)].filter(isVisible);
 }
 
+const nextLoad = (element: HTMLIFrameElement): Promise<unknown> =>
+  new Promise((resolve) => {
+    element.addEventListener('load', resolve, { once: true });
+  });
+
 /**
  * Opens an app in a frame of its own. All frames share the history of the page, and a removed frame can
  * leave entries ahead. WebKit then forgets the `history.state` of the first entry of the next frame, so
  * each frame starts behind an entry of its own.
+ *
+ * The frame has loaded the scripts of the app when it returns. A cold test server takes seconds to
+ * deliver them, and that time belongs to no screen.
  */
-export function openFrame(url: string): AppFrame {
+export async function openFrame(url: string): Promise<AppFrame> {
   window.history.pushState(null, '');
   const element = document.createElement('iframe');
+  const loaded = nextLoad(element);
   element.src = url;
   document.body.append(element);
+  await loaded;
   if (element.contentWindow === null) throw new Error('The frame has no window.');
   return { element, window: element.contentWindow };
 }
 
 /** Loads a document of another site in the frame. A `data:` address has an origin of its own. */
 export async function loadOtherSite(frame: AppFrame): Promise<void> {
-  const loaded = new Promise((resolve) => {
-    frame.element.addEventListener('load', resolve, { once: true });
-  });
+  const loaded = nextLoad(frame.element);
   frame.element.src = 'data:text/html,<h1>Other site</h1>';
   await loaded;
+}
+
+/** Reloads the page and waits until the frame holds the new document. */
+export async function reloadFrame(frame: AppFrame): Promise<void> {
+  const before = frame.window.document;
+  frame.window.location.reload();
+  await expect.poll(() => frame.window.document !== before).toBe(true);
 }
 
 export const heading = (frame: AppFrame): string | null | undefined =>

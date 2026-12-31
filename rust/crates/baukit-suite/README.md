@@ -29,17 +29,29 @@ return errors. Configure the hub source and optional distinct event prefix in
 Use `EntitlementCache::forget(subject)` for erasure, or
 `PostgresEntitlementCache::forget_in_transaction(subject, connection)` within the
 product's erasure transaction. These calls also delete revision cursors. Build the
-cache with `with_erasure_fence(erasures)`: an event for a subject that was ever
+cache with `PostgresEntitlementCache::new(pool, erasures)`: an event for a subject that was ever
 erased then creates no row and counts as handled, and a read that ends after the
 erasure stores nothing. The suite subject has to be the
-erased subject or one that `ProductErasure::further_subjects` returns. Inside
-`with_write_fence`, the link services and the cache write through the fence. Do not
-call a link service while the request has a fenced write of its own open.
+erased subject or one that `ProductErasure::further_subjects` returns. A product
+without sign-in calls `PostgresEntitlementCache::without_accounts(pool)`.
+
+The middleware that inserts `SuiteUser` has to open `baukit_erasure::with_write_fence`
+around the request. The link services write through that fence, and outside it a user
+route of `PostgresSuite::router` answers 500. Calls of a peer server and the delivery
+worker need no scope. Do not call a link service while the request has a fenced write of
+its own open.
+
 A product handler that stores rows about people writes them through
 `EventWriteGuard::new(erasures, accounts)`. `lock(context, known_at, subjects)` locks all
 people of the event, and `connection_for(subject)` returns `None` for one who was erased
 and has not come back. The [receiver guide](../../../docs/platform/platform-receiver.md)
 has an example.
+`KnownSubjects` around the entitlement handler drops `entitlements.changed` for people the
+product does not know. `deliver_erasure_receipt` reports an erasure to the hub,
+`HubPreferences` reads the notification settings of an account, and `Acknowledge` handles
+events that need no further work. The same guide describes them. Hub events, peer events, and
+peer revokes count in `webhook_requests_total`.
+
 After a change that is not an erasure, use
 `EntitlementCache::require_revision(subject, product_id, revision)`. It keeps an
 expired row at that revision, so an older answer that arrives late is not stored.
@@ -87,9 +99,9 @@ Use `runtime` with a product-owned `SuitePeerClient` to omit the supplied delive
 
 ```toml
 # Domain and ports crates:
-baukit-suite = { version = "0.53", default-features = false }
+baukit-suite = { version = "0.54", default-features = false }
 # Product adapter crate:
-baukit-suite = { version = "0.53", features = ["http", "jobs", "delivery"] }
+baukit-suite = { version = "0.54", features = ["http", "jobs", "delivery"] }
 ```
 
 ## Product composition
@@ -284,6 +296,12 @@ resets. The route returns 429 `suite_quota_exceeded` with `Retry-After` and
 rolls back the applier writes. Delivery retries 429 up to ten attempts and
 honors `Retry-After` up to 300 seconds. Only a job that exhausts its attempts
 counts toward the circuit.
+
+Return `SuiteStoreError::Refused` from any port when the product refuses the call for this account, for
+example because a consent is missing. The routes answer 403 `forbidden`, and jobs do not retry. For an
+inbound event the peer reads 403 like a lost authorization. It sets its link to `needs_attention` and
+sends nothing more until the person enables the link again. Do not use `LinkRevoked` for a refusal,
+because the peer then marks its link as revoked for good.
 
 Override `SuiteEventApplier::lock_owner(&mut PgConnection, owner)` when product
 writers lock an owner row. Ingest calls this hook after its suite advisory lock

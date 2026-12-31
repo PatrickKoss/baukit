@@ -6,8 +6,8 @@ import { useTranslation } from 'react-i18next';
 
 import { useSpokenHint } from '../spoken-hint';
 import { useTheme, type AppTheme } from '../theme';
+import { TOUCH_TARGET } from '../touch-target';
 
-const TOUCH_TARGET = 44;
 const SWATCH_SIZE = 16;
 
 export interface Choice<T extends string> {
@@ -156,7 +156,7 @@ function createStyles(theme: AppTheme) {
     choices: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.small },
     choice: {
       alignItems: 'center',
-      borderColor: theme.color.border,
+      borderColor: theme.color.muted,
       borderRadius: theme.radius.button,
       borderWidth: 2,
       flexDirection: 'row',

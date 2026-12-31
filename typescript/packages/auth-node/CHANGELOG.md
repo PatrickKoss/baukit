@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.54.0
+
+### Added
+
+- `createKeycloakTestClient` adds a public PKCE client with an audience and scopes to a test realm.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.54.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.54.0
+  - @baukit/type-guards@0.54.0
+
 ## 0.53.0
 
 ### Added

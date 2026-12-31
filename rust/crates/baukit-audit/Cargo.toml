@@ -23,15 +23,32 @@ postgres = ["dep:sqlx", "dep:jiff-sqlx"]
 maintenance = ["baukit-core/sqlx-postgres", "dep:baukit-jobs", "dep:baukit-telemetry"]
 # The activity feed an account reads: `ActivityLog` and, with `postgres`, `PostgresActivityLog`.
 activity = ["baukit-core/pagination"]
+# The object storage port for archived entries: `ArchiveStore`, `ArchiveKey` and `ArchiveDigest`.
+archive = ["dep:bytes"]
+# The objects that old entries leave PostgreSQL in: `ChainSegment` and `ActivitySegment`.
+archive-job = [
+    "activity",
+    "archive",
+    "maintenance",
+    "postgres",
+    "dep:baukit-credential-vault",
+    "dep:baukit-trace",
+]
+# The trace tests of the archive job write trace lines for models/AuditArchive, ArchiveOwner and ArchiveHoldBack.
+trace-validation = ["archive-job", "dep:tokio", "baukit-trace/trace-validation"]
 # `RecordingAuditEvents`, an in-memory sink for tests of emitting services, and
 # `MemoryAuditLog`, an in-memory `AuditLog` held equal to PostgreSQL by `tests/adapter_vs_fake.rs`.
 # With `activity` also `MemoryActivityLog`, held equal by `tests/activity/adapter_vs_fake.rs`.
+# With `archive` also `MemoryArchiveStore` and `check_archive_store_conformance`.
 test-support = []
 
 [dependencies]
+baukit-credential-vault = { workspace = true, features = ["managed-keys"], optional = true }
 baukit-core.workspace = true
 baukit-jobs = { workspace = true, optional = true }
 baukit-telemetry = { workspace = true, optional = true }
+baukit-trace = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
 jiff.workspace = true
 jiff-sqlx = { workspace = true, optional = true }
 serde.workspace = true
@@ -39,17 +56,21 @@ serde_json.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, optional = true }
 thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"], optional = true }
 uuid.workspace = true
 
 [dev-dependencies]
-baukit-audit = { path = ".", features = ["activity", "test-support"] }
+baukit-config = { path = "../baukit-config" }
+baukit-audit = { path = ".", features = ["activity", "archive-job", "test-support"] }
 baukit-core = { path = "../baukit-core" }
 baukit-jobs = { path = "../baukit-jobs", features = ["test-support"] }
 baukit-runtime = { path = "../baukit-runtime" }
 baukit-test = { path = "../baukit-test", features = ["observability", "sqlx-postgres"] }
 baukit-telemetry = { path = "../baukit-telemetry", features = ["test-support"] }
+baukit-trace = { path = "../baukit-trace" }
 metrics-util.workspace = true
 proptest = "1.12.0"
+tempfile.workspace = true
 testcontainers.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 

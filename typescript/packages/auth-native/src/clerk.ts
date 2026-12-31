@@ -11,6 +11,7 @@ import {
 import { ignoreFailure } from '@baukit/async';
 import { isClerkSessionRefusal, isClerkSignedOutError } from '@baukit/api-runtime/clerk-refusal';
 import { ClerkSavedSession, type ClerkSavedSessionOptions } from './clerk-saved-session.js';
+import { FailureReports } from './failure-reports.js';
 import { withinStartWait, withProviderDeadline } from './provider-deadline.js';
 import { sessionExpiredEvent } from './session-expired-event.js';
 import { localTokenExpiry, tokenTiming } from './workos.js';
@@ -34,6 +35,7 @@ export class ClerkNativeClient {
   private signIns = 0;
   private readonly listeners = new Set<(session: OidcSession | undefined) => void>();
   private readonly expired = new Set<(event: SessionExpiredEvent) => void>();
+  private readonly failures = new FailureReports();
   private readonly saved: ClerkSavedSession | undefined;
   /** True while `current` comes from the device and Clerk has not confirmed it. */
   private isRestored = false;
@@ -69,9 +71,15 @@ export class ClerkNativeClient {
    * when Clerk itself says that the person is signed out.
    */
   public async loadFailed(cause: unknown): Promise<void> {
+    this.reportFailure(cause);
     this.isRefused = isClerkSignedOutError(cause);
     this.endWait();
     if (this.isRefused && this.isRestored) await this.expireSession('refresh_rejected');
+  }
+
+  /** Tells `subscribeFailure` about a failure that somebody else handles. */
+  public reportFailure(cause: unknown): void {
+    this.failures.report(cause);
   }
 
   /** Waits at most 5 s for Clerk. A session that arrives later reaches the subscribers. */
@@ -110,6 +118,12 @@ export class ClerkNativeClient {
       this.listeners.delete(listener);
     };
   }
+
+  /**
+   * Observes failures of a load or of a token request that neither the network nor a sign-out explains,
+   * once each. The client retries them.
+   */
+  public readonly subscribeFailure = this.failures.subscribe;
 
   public subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void {
     this.expired.add(listener);
@@ -162,6 +176,7 @@ export class ClerkNativeClient {
       return await withProviderDeadline(() => port.getToken(skipCache), refreshFailed);
     } catch (cause) {
       if (isClerkSessionRefusal(cause)) return null;
+      this.reportFailure(cause);
       throw refreshFailed();
     }
   }

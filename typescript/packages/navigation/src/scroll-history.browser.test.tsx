@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
-import { expectScreen, openFrame, type AppFrame } from './test-support/frame.js';
+import { expectScreen, openFrame, reloadFrame, type AppFrame } from './test-support/frame.js';
 
 const POSITION = 1500;
 let app: AppFrame;
@@ -42,16 +42,10 @@ function skipTime(ms: number): void {
   performance.now = () => now() + ms;
 }
 
-async function reload(): Promise<void> {
-  const before = app.window.document;
-  app.window.location.reload();
-  await expect.poll(() => app.window.document !== before).toBe(true);
-}
-
 /** Reloads the list at `POSITION` and waits until the restored position counts as settled. */
 async function reloadUntilSettled(): Promise<void> {
   await scrollTo(POSITION);
-  await reload();
+  await reloadFrame(app);
   await expectPage('/scroll/list');
   await expect.poll(scrollY).toBe(POSITION);
   await wait(500);
@@ -80,7 +74,7 @@ function showShortScreenForOneFrame(): Promise<void> {
 }
 
 beforeEach(async () => {
-  app = openFrame('/scroll/list');
+  app = await openFrame('/scroll/list');
   app.element.style.height = '400px';
   await expectPage('/scroll/list');
 });
@@ -115,9 +109,7 @@ it('returns to the position when the page was reloaded before Back', async () =>
   await scrollTo(POSITION);
   await push('/scroll/detail');
   await scrollTo(700);
-  const before = app.window.document;
-  app.window.location.reload();
-  await expect.poll(() => app.window.document !== before).toBe(true);
+  await reloadFrame(app);
   await expectPage('/scroll/detail');
   await expect.poll(scrollY).toBe(700);
 
@@ -136,9 +128,7 @@ it('returns to the position the user saw when the page reflows as it unloads', a
     },
     { capture: true },
   );
-  const before = app.window.document;
-  app.window.location.reload();
-  await expect.poll(() => app.window.document !== before).toBe(true);
+  await reloadFrame(app);
   await expectPage('/scroll/detail');
   await expect.poll(scrollY).toBe(700);
 });
@@ -146,9 +136,7 @@ it('returns to the position the user saw when the page reflows as it unloads', a
 it('keeps the position of a page that the user leaves before it scrolled back', async () => {
   await push('/scroll/detail');
   await scrollTo(700);
-  const before = app.window.document;
-  app.window.location.reload();
-  await expect.poll(() => app.window.document !== before).toBe(true);
+  await reloadFrame(app);
   await expectScreen(app, '/scroll/detail', '/scroll/detail');
   expect(isLoaded()).toBe(false);
 
@@ -227,7 +215,7 @@ it('keeps the position of a page that the user leaves during a short screen', as
   await wait(500);
 
   await showShortScreen();
-  await reload();
+  await reloadFrame(app);
   await expectPage('/scroll/list');
   await expect.poll(scrollY).toBe(POSITION);
 });
@@ -258,7 +246,7 @@ it('settles at a fractional position of a zoomed page', async () => {
   app.window.scrollTo(0, 99_999);
   await wait(100);
   const bottom = app.window.scrollY;
-  await reload();
+  await reloadFrame(app);
   app.window.document.documentElement.style.zoom = '1.1';
   await expectPage('/scroll/list');
   await expect.poll(() => Math.abs(app.window.scrollY - bottom)).toBeLessThanOrEqual(1);
@@ -271,7 +259,7 @@ it('settles at a fractional position of a zoomed page', async () => {
 
 it('returns to the position when the page takes longer than the limit to load', async () => {
   await scrollTo(POSITION);
-  await reload();
+  await reloadFrame(app);
   await expectScreen(app, '/scroll/list', '/scroll/list');
   const loading = app.window.document.createElement('style');
   loading.textContent = 'body { height: auto !important; }';

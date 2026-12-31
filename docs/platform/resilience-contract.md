@@ -199,7 +199,8 @@ Keycloak admin, `baukit-mcp/src/introspection.rs` `DEFAULT_TIMEOUT` 2 s, `baukit
 - Any HTTP response resets the count.
 
 While an origin or a route is blocked, its calls reject with `ApiUnavailableError` without sending a
-request. The error has `retryAt`, and `scope` says whether the origin or only the route is held.
+request. The error has `retryAt`, `scope` says whether the origin or only the route is held, and `reason`
+says whether a `Retry-After` or network failures hold it.
 A request with `passNetworkHold: true` goes out although network failures hold the origin, for a press on
 "Try again". Its response ends the hold and its failure does not count. No option passes a `Retry-After`.
 The cooldown lives in one runtime instance, so an app shares one runtime for all API calls.
@@ -228,6 +229,7 @@ behind a shared client does not block the others.
 | `keycloak-admin` | identity deletion | `baukit-erasure/src/egress.rs` |
 | `mcp-introspection` | MCP token introspection | `baukit-mcp/src/introspection.rs` |
 | `flagd` | feature flags over OFREP | `baukit-flags/src/ofrep.rs` |
+| `audit-archive` | archived audit entries in S3 | `baukit-archive-s3/src/store.rs` |
 
 ### Naming a new destination
 

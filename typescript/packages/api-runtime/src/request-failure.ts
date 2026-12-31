@@ -4,6 +4,8 @@ import {
   isApiUnavailableError,
   isHttpError,
   isNetworkError,
+  type ApiError,
+  type HttpError,
 } from './index.js';
 
 const HTTP_UNAUTHORIZED = 401;
@@ -26,7 +28,7 @@ export type RequestFailure =
         | 'unexpected';
     };
 
-function statusFailure(status: number): RequestFailure {
+function statusFailure({ status, retryAt }: ApiError | HttpError): RequestFailure {
   switch (status) {
     case HTTP_UNAUTHORIZED:
       return { code: 'signed_out' };
@@ -38,7 +40,7 @@ function statusFailure(status: number): RequestFailure {
     case HTTP_GATEWAY_TIMEOUT:
       return { code: 'no_answer' };
     case HTTP_UNAVAILABLE:
-      return { code: 'unavailable', retryAt: undefined };
+      return { code: 'unavailable', retryAt };
     default:
       return { code: 'unexpected' };
   }
@@ -48,7 +50,5 @@ export function requestFailure(error: unknown): RequestFailure {
   if (isAccountChangedError(error)) return { code: 'account_changed' };
   if (isApiUnavailableError(error)) return { code: 'unavailable', retryAt: error.retryAt };
   if (isNetworkError(error)) return { code: 'no_answer' };
-  return isApiError(error) || isHttpError(error)
-    ? statusFailure(error.status)
-    : { code: 'unexpected' };
+  return isApiError(error) || isHttpError(error) ? statusFailure(error) : { code: 'unexpected' };
 }

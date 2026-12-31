@@ -1,0 +1,3 @@
+{"v":1,"model":"ArchiveHoldBack","seq":1,"clock":1,"node":"job","event":"Start","args":{},"state":{}}
+{"v":1,"model":"ArchiveHoldBack","seq":2,"clock":2,"node":"job","event":"Fail","args":{"chain":1},"state":{"ends":false}}
+{"v":1,"model":"ArchiveHoldBack","seq":3,"clock":3,"node":"job","event":"Start","args":{},"state":{}}

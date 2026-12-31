@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
-import { eraseProductProfile, type ProfileErasureMarkerStore } from './erasure.js';
+import { eraseProductProfile } from './erasure.js';
+import { InMemoryProfileErasureMarkers } from './erasure-marker.js';
 import {
   InMemoryScopedPersistenceRegistryStore,
   listScopedPersistenceRegistryEntries,
 } from './identity.js';
-import {
-  ScopedPersistenceLifecycle,
-  type ClosableScopedPersistence,
-  type ScopedPersistenceLifecycleOptions,
-  type TokenAccount,
-} from './scoped-lifecycle.js';
+import type {
+  ClosableScopedPersistence,
+  ScopedPersistenceLifecycleOptions,
+  TokenAccount,
+} from './scoped-lifecycle-contracts.js';
+import { ScopedPersistenceLifecycle } from './scoped-lifecycle.js';
 
 const NAMESPACE = 'example';
 const ERASED = { status: 'blocked', reason: 'profile-erased' };
@@ -28,14 +29,10 @@ function signal() {
 /** What stays on the device between two starts of the app. */
 class Device {
   public readonly partitions = new Map<string, string>();
-  public readonly marked = new Set<string>();
+  public readonly marks = new Map<string, string>();
   public readonly registry = new InMemoryScopedPersistenceRegistryStore();
 
-  public readonly markers: ProfileErasureMarkerStore = {
-    mark: (subject) => Promise.resolve(void this.marked.add(subject)),
-    isMarked: (subject) => Promise.resolve(this.marked.has(subject)),
-    clear: (subject) => Promise.resolve(void this.marked.delete(subject)),
-  };
+  public readonly markers = new InMemoryProfileErasureMarkers(this.marks);
 
   public start(options: Options = {}) {
     return new ScopedPersistenceLifecycle({
@@ -79,7 +76,7 @@ class Device {
 
   public async expectOnlyAccountBLeft(): Promise<void> {
     expect([...this.partitions.values()]).toEqual(['account-b']);
-    expect([...this.marked]).toEqual([]);
+    expect([...this.marks]).toEqual([]);
     const { registry } = this;
     const entries = await listScopedPersistenceRegistryEntries({ namespace: NAMESPACE, registry });
     expect(entries.map(({ subject }) => subject)).toEqual(['account-b']);
@@ -197,7 +194,7 @@ describe('a profile erased before its partition is open', () => {
 
   it('is reported as failed and stays marked when the registry cannot be read', async () => {
     const device = await usedDevice();
-    device.marked.add('account-a');
+    device.marks.set('account-a', 'confirmed');
     const unreadable = () => Promise.reject(new Error('unreadable'));
     const app = device.start({
       registry: { read: unreadable, write: unreadable },
@@ -207,7 +204,7 @@ describe('a profile erased before its partition is open', () => {
 
     await expectRefused(app, 'failed');
     expect([...device.partitions.values()]).toEqual(['account-b']);
-    expect([...device.marked]).toEqual(['account-a']);
+    expect([...device.marks]).toEqual([['account-a', 'confirmed']]);
     await device.start().clear();
     await device.expectOnlyAccountBLeft();
   });

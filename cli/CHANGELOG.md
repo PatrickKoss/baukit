@@ -2,6 +2,43 @@
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
+### Breaking
+
+- The default cache probe `rustc-nightly` is removed from the gate settings check; remove `rustc-nightly` from `[quality.cache.steps]` or probe lists unless defined under `[quality.cache.probes]`.
+
+### Added
+
+- `baukit platform architecture --write|--check` maps which app calls which app, platform component and external service from a Flux GitOps repository and each app's `data-inventory.toml`. It writes `docs/platform-architecture.md`, `docs/platform-architecture.json` and `platform-map.lock`, and `--png DIR` renders diagrams.
+- `baukit platform observe` compares the platform map against calls seen by Prometheus and writes `observed.json`.
+- `baukit.toml` accepts `android_engine` under `[quality]` (`google` by default, or `apksim`).
+- `baukit check data-inventory` adds `recipient_id`, `config`, `side`, `apps` and `hosts` under `[egress.*]`, adds `[ingress.*]`, ships a catalog of 34 recipients, reads `UnguardedCalls` destination names and expects `[egress.audit-archive]` when the backend depends on `baukit-archive-s3`.
+- `baukit check patterns` scans JavaScript files and reports `skipWaiting()` calls outside a `message` listener (`js-skip-waiting`, `ts-skip-waiting`).
+- `baukit check test-programs` fails when a test program implements `ApiPorts` more than once unless listed under `[test-programs.port-sets]` with a reason.
+- `baukit check security` reports a database login that gets `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` on the audit archive tables through a grant on all tables.
+- `baukit check maintenance` knows `credential_usage`, `spend_holds`, `pending_actions` and the archived activity request tables. The metric catalog includes `webhook_requests_total`.
+- New platform products get `backend/migrations/0045_platform.sql`.
+- `baukit doctor` notes when `make keycloak-theme-browser-test` cannot run because no `package.json` of the product lists `@playwright/test`. The note does not fail doctor.
+
+### Changed
+
+- `baukit check data-inventory` fails on a vendor SDK, an allowed browser origin or a recognised vendor webhook without an entry.
+- The `rust-boxed-future` lint rule allows the return type of `HttpService::call` in `object_store`.
+- `docs/platform-architecture.json` keeps `[egress.*]` entries without an arrow on the app's node.
+- `baukit check` and `baukit doctor` accept the same rate-limited merges. `baukit check` now fails on a route added after the limiter, as in `rate_limited(x, limits).route(..)`.
+
+### Fixed
+
+- Running `baukit new` again on a later day no longer reports a `security.txt` that differs only in its `Expires` date as a conflict. The file keeps its date.
+- `baukit check data-inventory` no longer misses egress clients whose name is not a string literal or the `flagd` destination of `baukit-flags`. It ignores comments and test modules when reading egress destinations and resolves `npm:` aliases.
+- `baukit policy check` keeps `null` in the values of a `HelmRelease`, so removed chart defaults stay removed.
+- `baukit platform architecture` follows `ExternalName` services to their target and lists policies for namespaces that no manifest creates under "Gaps".
+- `baukit platform observe` rejects unsafe `destination` labels before writing edges, evidence or gaps.
+- `baukit compliance inventory init` names a Rust file it cannot read.
+- `baukit check test-programs --root .` works outside a git repository.
+- `baukit doctor` follows an MCP router function into a module of a binary below `src/bin/`, also with `#[path]`.
+
 ## [0.53.0] - 2026-12-29
 
 - `baukit check localization` compares translation catalogs in JSON when `baukit-check.toml` has `[localization]`. It reports missing and extra keys, empty values, placeholders that differ from the reference locale, and texts of several words that are the same in both languages. Plural keys need exactly the forms of their language, `_many` in Spanish for example, and a catalog file that only a translation has is a finding. A form may have the placeholders of the same form or of `_other` in the reference. Where `_one` also stands for numbers above 1, as in Russian, it needs those of `_other`. A pattern may name `{locale}` more than once.

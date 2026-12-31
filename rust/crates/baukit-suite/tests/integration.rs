@@ -4,10 +4,16 @@
 #[path = "support/ring.rs"]
 mod ring;
 
+#[cfg(feature = "http")]
+#[path = "support/system_scope.rs"]
+mod system_scope;
+
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
 mod automatic_approval;
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
 mod compose;
+#[cfg(feature = "platform")]
+mod credit_daily_limit;
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
 mod database_failure;
 #[cfg(feature = "jobs")]
@@ -36,6 +42,8 @@ mod peer_breaker;
 mod platform;
 #[cfg(feature = "platform")]
 mod platform_custom_inbox;
+#[cfg(feature = "platform")]
+mod platform_event_helpers;
 #[cfg(all(feature = "platform", feature = "postgres"))]
 mod platform_free_answers;
 #[cfg(all(feature = "platform", feature = "postgres"))]
@@ -64,3 +72,10 @@ mod platform_storage;
 mod protocol;
 #[cfg(all(feature = "http", feature = "jobs", feature = "delivery"))]
 mod span_text;
+#[cfg(all(
+    feature = "http",
+    feature = "jobs",
+    feature = "delivery",
+    feature = "platform"
+))]
+mod webhook_count;

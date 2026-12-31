@@ -521,6 +521,57 @@ class RunTests(RemoteGateCase):
         self.assertIn("rust-tests runs here, no other host takes it", output)
         self.assertIn("rust-tests", self.ran())
 
+    def wait_for_cores(self, hog):
+        """rust-tests needs every core, and the hog step of another lane has some of them. The only
+        host is taken when rust-tests starts."""
+        slot = self.root / "slot"
+        slot.mkdir()
+        self.hosts_file("builder", slots=[str(slot)])
+        text = STEPS.replace("android-boot", "hog hog install selected -\nandroid-boot", 1)
+        text = text.replace("  *) count", f"  hog) {hog}; count uncounted x ;;\n  *) count")
+        self.write("steps.sh", SlotReturnTests.GONE + text.replace("CHECKER", CHECKER))
+        self.settings(step="[quality.min_cores]\nrust-tests = 4\n")
+        self.commit()
+        self.load(QUIET)
+        return {
+            "BAUKIT_GATE_REMOTE": "prefer",
+            "BAUKIT_GATE_ADMISSION": "off",
+            "BAUKIT_GATE_REMOTE_ASK_SECONDS": "0.2",
+        }
+
+    def test_a_step_that_waits_for_cores_leaves_when_a_host_gets_free(self):
+        ran = self.root / "hosts/builder/ran"
+        environment = self.wait_for_cores(
+            "n=0; until grep -qs 'does not take' \"$BAUKIT_GATE_LOG_DIR/web.log\"; "
+            "do n=$((n+1)); [ $n -lt 500 ] || exit 8; sleep 0.1; done; "
+            f"rm -r {self.root}/slot; until grep -qs rust-tests {ran}; do n=$((n+1)); "
+            "[ $n -lt 500 ] || exit 9; sleep 0.1; done"
+        )
+        output = self.passing_run(**environment)
+        self.assertIn("rust-tests runs here, no other host takes it", output)
+        self.assertIn("rust-tests passed on builder", output)
+        self.assertNotIn("rust-tests", self.ran())
+        self.assertFalse((self.root / "slot").exists())
+
+    def test_a_step_that_got_its_cores_here_stays(self):
+        environment = self.wait_for_cores("true")
+        self.write("rust-tests.sh", f"rm -r {self.root}/slot; sleep 1; count checked 9 tests")
+        self.commit()
+        output = self.passing_run(**environment)
+        self.assertNotIn("passed on builder", output)
+        self.assertIn("rust-tests", self.ran())
+        self.assertEqual(self.ran(self.root / "hosts/builder"), [])
+
+    def test_a_step_finds_the_merge_base_with_origin_main_there(self):
+        self.write("rust-tests.sh", "git merge-base HEAD origin/main; count checked 9 tests")
+        self.commit()
+        main = (self.repository / ".git/refs/heads/main").read_text().strip()
+        self.git("update-ref", "refs/remotes/origin/main", main)
+        self.write("change", "after main")
+        self.commit()
+        self.assertIn("rust-tests passed on builder", self.passing_run())
+        self.assertIn(main, (self.repository / "logs/web.log").read_text())
+
     def test_prefer_plan_names_the_mode_and_contacts_no_host(self):
         output = self.passing_run(
             "--plan", BAUKIT_GATE_REMOTE="prefer", BAUKIT_GATE_ADMISSION="off"
@@ -886,7 +937,7 @@ class StopTests(RemoteGateCase):
 class SlotReturnTests(RemoteGateCase):
     """When a run gives a host's slot back."""
 
-    GONE = 'until_gone() { n=0; while [ -e "$1" ]; do n=$((n+1)); [ $n -lt 100 ] || exit 9; sleep 0.1; done; }\n'
+    GONE = 'until_gone() { n=0; while [ -e "$1" ]; do n=$((n+1)); [ $n -lt 500 ] || exit 9; sleep 0.1; done; }\n'
 
     def setUp(self):
         super().setUp()
@@ -975,7 +1026,8 @@ class SlotReturnTests(RemoteGateCase):
         returns = remote.SlotReturns(remote.Remote(steps, (host,)), logs)
         remote.claim_file(logs, "first").parent.mkdir(parents=True)
         remote.claim_file(logs, "first").write_text('["builder"]')
-        returns.sent.update(steps)
+        for name in steps:
+            returns.goes_to_a_host(name)
         started = []
 
         def return_unused():
@@ -993,6 +1045,60 @@ class SlotReturnTests(RemoteGateCase):
         remote.ended_file(logs, "second").write_text('["builder"]')
         self.assertEqual(return_unused(), ["builder"])
         self.assertEqual(return_unused(), ["builder"], "one return is enough")
+
+
+class HostQuestionTests(unittest.TestCase):
+    """Asks for a free host while a step waits, with a clock that only the pause moves."""
+
+    def ask(self, answers, pauses):
+        asked, news = [], []
+        waits = iter(pauses)
+
+        def pause(seconds):
+            asked.append(seconds)
+            return next(waits)
+
+        question = remote.HostQuestion(
+            lambda: answers.pop(0), lambda: news.append("free"), 60, pause=pause
+        )
+        question.ask_until_ended()
+        return question.host_is_free(), asked, news
+
+    def test_it_asks_again_each_time_until_a_host_is_free(self):
+        self.assertEqual(
+            self.ask([False, False, True], [False] * 3), (True, [60, 60, 60], ["free"])
+        )
+
+    def test_it_stops_when_the_step_starts_here(self):
+        self.assertEqual(self.ask([False], [False, True]), (False, [60, 60], []))
+
+    def test_a_step_that_leaves_later_gives_a_slot_back_that_was_returned_before(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        logs = Path(directory.name)
+        steps = {name: remote.RemoteStep(name, 1) for name in ("first", "second")}
+        host = remote.Host("builder", "builder", slots=("/slot",))
+        returns = remote.SlotReturns(remote.Remote(steps, (host,)), logs)
+        remote.claim_file(logs, "first").parent.mkdir(parents=True)
+        for file in (remote.claim_file, remote.ended_file):
+            file(logs, "first").write_text('["builder"]')
+        returns.goes_to_a_host("first")
+        returns.stays_here("second")
+        given = []
+
+        def return_unused():
+            with unittest.mock.patch.object(returns, "give_back", given.append):
+                returns.return_unused(lambda name: name == "second")
+                for thread in returns.returns.values():
+                    thread.join()
+            return len(given)
+
+        self.assertEqual(return_unused(), 1, "second waits for cores here")
+        returns.goes_to_a_host("second")
+        self.assertEqual(return_unused(), 1, "second asks the hosts")
+        for file in (remote.claim_file, remote.ended_file):
+            file(logs, "second").write_text('["builder"]')
+        self.assertEqual(return_unused(), 2)
 
 
 class SecondRunTests(RemoteGateCase):

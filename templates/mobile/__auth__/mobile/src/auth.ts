@@ -191,11 +191,12 @@ export interface ProductAuth {
   readonly session?: SignInSession;
   /**
    * Passes the app's theme to the login page so it opens in the same mode. The entry `register`
-   * opens the registration form.
+   * opens the registration form. `freshLogin` asks a signed-in person for the password again.
    */
   readonly signIn: (
     appearance?: ThemePreference,
     entry?: SignInEntry,
+    request?: Pick<SignInOptions, 'freshLogin'>,
   ) => Promise<SignInOutcome | undefined>;
   /** Resolves `undefined` when the account is still signed in or an earlier call still runs. */
   readonly signOut: () => Promise<SignOutOutcome | undefined>;
@@ -371,8 +372,13 @@ function useAuthState(): ProductAuth {
     [forgetEnd, setNotice],
   );
   const signIn = useCallback(
-    (appearance?: ThemePreference, entry?: SignInEntry) =>
+    (
+      appearance?: ThemePreference,
+      entry?: SignInEntry,
+      request?: Pick<SignInOptions, 'freshLogin'>,
+    ) =>
       startSignIn({
+        ...request,
         ...(appearance === undefined
           ? {}
           : { stateDecoration: appearanceStateDecoration({ mode: appearance }) }),

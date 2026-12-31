@@ -32,8 +32,9 @@ import time
 import tomllib
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import TypeVar
 
 from gate_admission import (
     Admission,
@@ -82,6 +83,8 @@ from gate_locks import (
     parse_capacities,
     resource_map,
     resources_for,
+    slot_group_of,
+    slot_groups_error,
     unknown_resource_members,
 )
 from gate_main_branch import MainState, check_main
@@ -93,10 +96,13 @@ from gate_remote import (
     SWITCH_PREFER,
     SWITCH_VARIABLE,
     GateFacts,
+    HostQuestion,
+    NoQuestion,
     OpenRequest,
     Remote,
     SlotReturns,
     claimed_hosts,
+    host_question,
     local_pins_error,
     open_remote,
     remote_error,
@@ -125,10 +131,12 @@ from gate_results import (
 from gate_results import settings_error as cache_settings_error
 from gate_sched import (
     JOBSERVER_JOBS_VARIABLE,
+    SHORT_STEP_SECONDS,
     Priority,
     StartOrder,
     StepCost,
     add_run,
+    is_short,
     jobserver,
     jobserver_enabled,
     jobserver_environment,
@@ -139,6 +147,7 @@ from gate_sched import (
     ramping_memory,
     remaining_seconds,
     render_history,
+    seconds_before,
     step_costs,
     step_costs_error,
 )
@@ -161,12 +170,8 @@ DEFAULT_BUDGET_MINUTES = {"full": 10, "affected": 5}
 DEFAULT_WORKER_MEMORY_MB = 1024
 DEFAULT_ANDROID_EMULATORS = 2
 CORES_PER_EMULATOR = 2
-DEFAULT_MAX_CORES = {
-    "android-boot": 4,
-    "android-e2e": 8,
-    "playwright": 8,
-    "webkit-repeats": 8,
-}
+CORES_PER_BROWSER_WORKER = 2
+DEFAULT_MAX_CORES = {"android-boot": 4, "android-e2e": 8}
 BROWSER_STEPS = frozenset({"playwright", "webkit-repeats"})
 # Cores the gate granted an emulator step; android-env.sh trusts them over host load at boot.
 EMULATOR_GRANT_VARIABLE = "BAUKIT_GATE_EMULATOR_CORES_GRANTED"
@@ -176,6 +181,14 @@ HOST_LOCK_FALLBACK = "fallback"
 HOST_LOCK_REQUEST_SUFFIX = ".needs-host-lock"
 RUN_ID_VARIABLE = "BAUKIT_GATE_RUN_ID"
 EMULATOR_STEPS = frozenset({"android-boot", "android-e2e"})
+AnyRule = TypeVar("AnyRule", ResourceRule, CountedRule)
+EMULATOR_RESOURCES = frozenset({EMULATOR_RESOURCE, "emulator-browser"})
+ANDROID_ENGINE_VARIABLE = "BAUKIT_QA_ANDROID_ENGINE"
+DEFAULT_ANDROID_ENGINE = "google"
+GOOGLE_ONLY_TAG = "google-only"
+NO_FLOW_EXIT = 1
+FLOW_FOLDER = Path("mobile/.maestro")
+FLOW_TAGS_SCRIPT = Path("mobile/scripts/qa/maestro-tags.py")
 EMULATOR_WAITS = ("rust-clippy", "rust-tests", "fuzz", "kani", "playwright", "webkit-repeats")
 DEFAULT_WAITS_FOR = {"android-boot": EMULATOR_WAITS, "android-e2e": EMULATOR_WAITS}
 INTERRUPTED_EXIT = 130
@@ -280,8 +293,16 @@ class HostSharing:
     sampler: HostSampler | None = None
     leases: SlotLeases | None = None
     counted: list[CountedRule] = field(default_factory=list)
+    slot_groups: dict[str, str] = field(default_factory=dict)
     admission: Admission | None = None
     emulator_span: EmulatorSpan | None = None
+
+    def counted_by(self, step: Step) -> list[CountedRule]:
+        """The counted resources the step leases a slot of, alone or with its slot group."""
+        group = self.slot_groups.get(step.name)
+        return [
+            replace(rule, group=group) for rule in counted_for({step.name, step.lane}, self.counted)
+        ]
 
 
 @dataclass
@@ -678,10 +699,13 @@ class EmulatorReserve:
 
 class Holds(enum.Enum):
     """The held-back cores a waiting step leaves alone: emulator steps take the reserve held
-    for them, steps with a minimum skip each other's holds."""
+    for them, steps with a minimum skip each other's holds. The ASKED members are for a short
+    step: it leaves only the cores alone that a step already asked for."""
 
     ALL = "all"
+    ASKED = "asked"
     RESERVE = "reserve"
+    ASKED_RESERVE = "asked reserve"
     NONE = "none"
 
 
@@ -704,9 +728,12 @@ class CoreBudget:
         self.emulator_cores = min(self.cores, max(1, emulators.cores))
         self.emulator_steps = emulators.steps
         self.reserved = 0
+        self.reserve_asked = 0
         self.minimums: dict[str, int] = {}
         self.maximums: dict[str, int] = {}
         self.held_for_minimums = 0
+        self.minimums_asked = 0
+        self.asked: set[str] = set()
         self.debt = 0
         self.order = StartOrder()
         self.condition = threading.Condition()
@@ -717,10 +744,12 @@ class CoreBudget:
             self.cancelled.set()
             self.condition.notify_all()
 
-    def reserve(self, cores: int) -> None:
-        """Hold cores back from other steps while an emulator step waits for its reserve."""
+    def reserve(self, cores: int, *, asked: bool = True) -> None:
+        """Hold cores back from other steps while an emulator step waits for its reserve. Steps
+        that borrow may use them until it has `asked`."""
         with self.condition:
             self.reserved = min(self.cores - 1, max(0, cores))
+            self.reserve_asked = self.reserved if asked else 0
             self.condition.notify_all()
 
     def require_minimums(self, minimums: dict[str, int]) -> None:
@@ -734,16 +763,20 @@ class CoreBudget:
     def capped(self, name: str, cores: int) -> int:
         return min(cores, self.maximums.get(name, cores))
 
-    def hold_for_minimums(self, cores: int) -> None:
-        """Hold cores back from other steps while steps with a minimum wait for it."""
+    def hold_for_minimums(self, cores: int, asked: int | None = None) -> None:
+        """Hold cores back from other steps while steps with a minimum wait for it. Steps that
+        borrow leave only the `asked` ones alone, by default all."""
         with self.condition:
             self.held_for_minimums = max(0, cores)
+            self.minimums_asked = self.held_for_minimums if asked is None else max(0, asked)
             self.condition.notify_all()
 
     def held_back(self, holds: Holds) -> int:
         held = {
             Holds.ALL: self.reserved + self.held_for_minimums,
+            Holds.ASKED: self.reserve_asked + self.minimums_asked,
             Holds.RESERVE: self.reserved,
+            Holds.ASKED_RESERVE: self.reserve_asked,
             Holds.NONE: 0,
         }[holds]
         return min(self.cores - 1, held)
@@ -786,16 +819,21 @@ class CoreBudget:
         def fits() -> bool:
             return usable() >= minimum
 
+        def only_held() -> bool:
+            return usable() < minimum <= self.free
+
         local = self.pool is None
-        ticket = self.order.join(priority or Priority(), fits if local else None)
+        checks = (fits, only_held) if local else ()
+        ticket = self.order.join(priority or Priority(), *checks)
         try:
             if not local:
-                return self.acquire_from_pool(want, minimum, holds is not Holds.ALL, ticket, debt)
+                held_back = functools.partial(self.held_back, holds)
+                return self.acquire_from_pool(want, minimum, held_back, ticket, debt)
             with self.condition:
                 self.condition.wait_for(
-                    lambda: (fits() and self.order.turn(ticket)) or self.cancelled.is_set()
+                    lambda: (fits() and self.order.turn(ticket)) or self.stops(ticket)
                 )
-                granted = max(0, min(want, usable()))
+                granted = max(0, min(want, usable())) if fits() else 0
                 if granted == 0:
                     return 0
                 self.free -= granted + debt
@@ -805,25 +843,36 @@ class CoreBudget:
             with self.condition:
                 self.condition.notify_all()
 
+    def stops(self, ticket: int) -> bool:
+        """Whether the step waits for cores no longer."""
+        return self.cancelled.is_set() or self.order.left(ticket)
+
+    def wake(self) -> None:
+        with self.condition:
+            self.condition.notify_all()
+
     def acquire_from_pool(
-        self, want: int, minimum: int, exempt: bool, ticket: int, debt: int = 0
+        self, want: int, minimum: int, held_back: Callable[[], int], ticket: int, debt: int = 0
     ) -> int:
-        """Leave the cores held for waiting minimums in the shared pool; the emulator
-        reserve stays local to this gate, as before. The pool has no negative count, so
-        this gate keeps the debt and its other steps see the pool that much smaller."""
+        """Leave the cores held back for other steps of this gate in the shared pool, where another
+        gate may take them. The pool has no negative count, so this gate keeps the debt and its
+        other steps see the pool that much smaller."""
         pool = self.pool
         if pool is None:
             return 0
-        while not self.cancelled.is_set():
+        while not self.stops(ticket):
             with self.condition:
-                held = 0 if exempt else min(self.cores - 1, self.held_for_minimums)
-                usable = pool.available() - self.debt - held
-                self.order.report(ticket, usable >= minimum)
+                held = held_back()
+                free = pool.available() - self.debt
+                usable = free - held
+                self.order.report(ticket, usable >= minimum, held=usable < minimum <= free)
                 if usable >= minimum and self.order.turn(ticket):
                     if held or self.debt:
                         want = min(want, usable)
                     break
                 self.condition.wait(POOL_POLL_SECONDS)
+        else:
+            return 0
         granted = pool.acquire(want, minimum)
         if granted == 0:
             return 0
@@ -1015,24 +1064,23 @@ class CoreCaps:
 def core_caps(settings: dict, names: Iterable[str], environment: dict[str, str]) -> CoreCaps:
     """The product's own caps, and the defaults of the named steps it does not cap.
 
-    A default steps aside for whatever else asks for more cores: the step's minimum, the cores its
-    emulators need, and a browser worker count the product raised.
+    A default steps aside for whatever else asks for more cores: the step's minimum and the cores
+    its emulators need. A browser step gets the cores its most browser workers use.
     """
     configured = max_cores(settings)
     minimums = min_cores(settings)
-    browser_workers = worker_caps(settings).get("E2E_WORKERS", 1)
+    browsers = CORES_PER_BROWSER_WORKER * most_browser_workers(settings)
     emulators = max(
         emulator_cores(settings, environment),
         CORES_PER_EMULATOR * emulator_count(settings, environment),
     )
     defaults = {
         name: max(
-            DEFAULT_MAX_CORES[name],
             minimums.get(name, 1),
-            browser_workers if name in BROWSER_STEPS else emulators,
+            browsers if name in BROWSER_STEPS else max(DEFAULT_MAX_CORES[name], emulators),
         )
         for name in names
-        if name in DEFAULT_MAX_CORES and name not in configured
+        if name in BROWSER_STEPS | DEFAULT_MAX_CORES.keys() and name not in configured
     }
     return CoreCaps(configured | defaults, frozenset(defaults))
 
@@ -1075,6 +1123,37 @@ def local_emulator_steps(settings: dict) -> frozenset[str]:
     return EMULATOR_STEPS | frozenset(settings.get("quality", {}).get("emulator_steps", []))
 
 
+def uses_local_emulators(settings: dict, environment: Mapping[str, str]) -> bool:
+    """Whether the Android steps start Google's emulator, as in android.sh."""
+    configured = settings.get("quality", {}).get("android_engine", DEFAULT_ANDROID_ENGINE)
+    engine = environment.get(ANDROID_ENGINE_VARIABLE) or configured
+    return engine == DEFAULT_ANDROID_ENGINE or has_google_only_flows()
+
+
+def has_google_only_flows() -> bool:
+    """Whether run-maestro.sh sends a flow to Google's emulator on every engine. A flow file that
+    nobody can read counts as one, so that the lock is held."""
+    flows = [path for path in FLOW_FOLDER.rglob("*") if path.suffix in {".yaml", ".yml"}]
+    if not flows or not FLOW_TAGS_SCRIPT.is_file():
+        return False
+    command = [sys.executable, FLOW_TAGS_SCRIPT, *flows, "--", "--include-tags", GOOGLE_ONLY_TAG]
+    return run_process(command, capture_output=True, check=False).returncode != NO_FLOW_EXIT
+
+
+def without_android_steps(
+    rules: list[AnyRule], settings: dict, environment: Mapping[str, str]
+) -> list[AnyRule]:
+    """The rules. When no emulator runs, the emulator resources leave out the Android steps."""
+    if uses_local_emulators(settings, environment):
+        return rules
+    return [
+        replace(rule, members=rule.members - EMULATOR_STEPS)
+        if rule.name in EMULATOR_RESOURCES
+        else rule
+        for rule in rules
+    ]
+
+
 def steps_with_emulators(steps: list[Step], settings: dict) -> frozenset[str]:
     members = set(local_emulator_steps(settings))
     for rule in resource_map(settings):
@@ -1104,6 +1183,10 @@ def emulator_span(
     if lock is None:
         return None
     needed = steps_with_emulators(steps, settings)
+    if not uses_local_emulators(settings, environment):
+        needed -= EMULATOR_STEPS
+    if not needed:
+        return None
     stop = (*command, STOP_STEP) if EMULATOR_STEPS & {step.name for step in steps} else ()
     teardown = Teardown(lock.project, log_directory / TEARDOWN_LOG, stop)
 
@@ -1212,7 +1295,7 @@ class Runner:
         self.waits = sharing.waits
         self.sampler = sharing.sampler
         self.leases = sharing.leases
-        self.counted = sharing.counted
+        self.counted_by = sharing.counted_by
         self.admission = sharing.admission
         self.span = sharing.emulator_span
         self.queued: dict[str, int] = {}
@@ -1319,18 +1402,42 @@ class Runner:
         return bool(claimed_hosts(self.log_directory, name))
 
     def update_reserve(self) -> None:
-        """Reserve emulator cores once an emulator step's dependencies passed, before
-        the steps that waited on the same dependencies wake up and drain the pool."""
-        ready = any(self.step_ready(name) for name in self.emulators_waiting)
-        waiting = ready and self.emulators_running == 0
-        self.budget.reserve(self.budget.emulator_cores if waiting else 0)
-        self.budget.hold_for_minimums(
-            sum(
-                self.budget.minimums[name]
-                for name in self.minimums_waiting
-                if self.step_ready(name)
-            )
+        """Hold the cores of the emulator steps and of the steps with a minimum that are ready or
+        start soon, before the steps that waited on the same dependencies drain the pool."""
+        emulators = {name for name in self.emulators_waiting if self.needs_hold(name)}
+        waiting = bool(emulators) and self.emulators_running == 0
+        self.budget.reserve(
+            self.budget.emulator_cores if waiting else 0,
+            asked=bool(emulators & self.budget.asked),
         )
+        minimums = {
+            name: self.budget.minimums[name]
+            for name in self.minimums_waiting
+            if self.needs_hold(name)
+        }
+        self.budget.hold_for_minimums(
+            sum(minimums.values()),
+            sum(cores for name, cores in minimums.items() if name in self.budget.asked),
+        )
+
+    def needs_hold(self, name: str) -> bool:
+        return self.step_ready(name) or self.starts_soon(name)
+
+    def starts_soon(self, name: str) -> bool:
+        """Whether only short steps are left before the step. A light step without history counts
+        as short."""
+        if (self.span and name in self.span.waiting) or not self.can_run(name):
+            return False
+        lightly = {item.step.name: 0 for item in self.planned if is_light(item.step, self.light)}
+        done = self.status.keys() | self.cached.keys()
+        seconds = seconds_before(name, self.before, lightly | self.expected, done)
+        return seconds is not None and seconds <= SHORT_STEP_SECONDS
+
+    def ask_for_cores(self, name: str) -> None:
+        """Take the cores held for the step back from the steps that may borrow them."""
+        with self.lock:
+            self.budget.asked.add(name)
+            self.update_reserve()
 
     def save_history(self, name: str, seconds: int) -> None:
         earlier = self.history.get(name, [])
@@ -1494,7 +1601,22 @@ class Runner:
         seconds = remaining_seconds(step.name, self.before, self.expected)
         return Priority(seconds, list(self.lanes()).index(step.lane))
 
-    def cores_for(self, step: Step) -> tuple[int, bool]:
+    def host_question(self, step: Step) -> HostQuestion:
+        """Asks the hosts of a preferred remote step again while it waits for cores here."""
+        remote = self.context.remote
+        asks = (
+            remote.prefer
+            and remote.gate is not None
+            and step.name in remote.steps
+            and step.name not in self.budget.emulator_steps
+            and not is_light(step, self.light)
+        )
+        if not asks:
+            return NoQuestion()
+        request = request_file(self.log_directory, step.name)
+        return host_question(request, self.budget.wake, self.environment)
+
+    def cores_for(self, step: Step, left: Callable[[], bool] = never) -> tuple[int, bool]:
         """Return the step's cores, its cost included, and whether they came out of the
         shared budget."""
         with self.lock:
@@ -1502,9 +1624,10 @@ class Runner:
         if is_light(step, self.light):
             return share, False
         extra = self.context.costs.get(step.name, StepCost()).cores
-        priority = self.priority(step)
+        priority = replace(self.priority(step), left=left)
         if step.name in self.budget.emulator_steps:
             reserve = self.budget.emulator_cores
+            self.ask_for_cores(step.name)
             cores = self.budget.acquire(
                 self.budget.capped(step.name, max(share, reserve)),
                 reserve,
@@ -1519,34 +1642,45 @@ class Runner:
             return cores, True
         minimum = self.budget.minimums.get(step.name)
         if minimum is not None:
-            return self.minimum_cores(step, share, minimum, extra), True
-        return self.budget.acquire(share, debt=extra, priority=priority), True
+            return self.minimum_cores(step, max(share, minimum), extra, priority), True
+        least = 1
+        if step.name in BROWSER_STEPS:
+            least = self.budget.capped(step.name, CORES_PER_BROWSER_WORKER)
+        cores = self.budget.acquire(
+            max(share, least),
+            least,
+            debt=extra,
+            priority=priority,
+            holds=Holds.ASKED if is_short(step.name, self.expected) else Holds.ALL,
+        )
+        return cores, True
 
     def workers(self, step: Step, cores: int) -> int:
         """The cores left for the step's own workers once its external work is charged."""
         return max(1, cores - self.context.costs.get(step.name, StepCost()).cores)
 
-    def minimum_cores(self, step: Step, share: int, minimum: int, debt: int) -> int:
+    def minimum_cores(self, step: Step, want: int, debt: int, priority: Priority) -> int:
+        self.ask_for_cores(step.name)
         cores = self.budget.acquire(
-            max(share, minimum),
-            minimum,
+            want,
+            self.budget.minimums[step.name],
             debt=debt,
-            holds=Holds.RESERVE,
-            priority=self.priority(step),
+            holds=Holds.ASKED_RESERVE if is_short(step.name, self.expected) else Holds.RESERVE,
+            priority=priority,
         )
-        with self.lock:
-            self.minimums_waiting.discard(step.name)
-            self.update_reserve()
+        if cores or not priority.left():
+            with self.lock:
+                self.minimums_waiting.discard(step.name)
+                self.update_reserve()
         return cores
 
     def release_cores(self, step: Step, cores: int) -> None:
         debt = self.context.costs.get(step.name, StepCost()).cores if cores else 0
+        if step.name in self.budget.emulator_steps:
+            with self.lock:
+                self.emulators_running -= 1
+                self.update_reserve()
         self.budget.release(cores, debt)
-        if step.name not in self.budget.emulator_steps:
-            return
-        with self.lock:
-            self.emulators_running -= 1
-            self.update_reserve()
 
     def grant_detail(self, asked: float) -> str:
         now = time.monotonic()
@@ -1559,7 +1693,7 @@ class Runner:
     def step_counted(self, step: Step) -> list[CountedRule]:
         if self.leases is None or is_light(step, self.light):
             return []
-        return counted_for({step.name, step.lane}, self.counted)
+        return self.counted_by(step)
 
     def reserved_memory(self, step: Step) -> int:
         with self.lock:
@@ -1598,13 +1732,23 @@ class Runner:
             return False
 
     def run_somewhere(self, lane: str, step: Step, log: Path) -> bool:
-        passed = self.run_elsewhere(lane, step, log)
-        if passed is not None:
-            return passed
-        self.context.slot_returns.stayed.add(step.name)
+        while True:
+            passed = self.run_elsewhere(lane, step, log)
+            if passed is not None:
+                return passed
+            self.context.slot_returns.stays_here(step.name)
+            passed = self.run_here(lane, step, log)
+            if passed is not None:
+                return passed
+            with self.lock:
+                self.pending.add(step.name)
+            print(f"gate: [{lane}] {step.name} waits for cores, and a host is free", flush=True)
+
+    def run_here(self, lane: str, step: Step, log: Path) -> bool | None:
+        """Run the step on this host; None when it left while it waited for cores."""
         if self.span is None or step.name not in self.span.steps:
             self.boots_outside_span.update({step.name} & TEARDOWNS.keys())
-            return bool(self.run_admitted(lane, step, log, []))
+            return self.run_admitted(lane, step, log, [])
         if self.leases_devices(step):
             self.boots_outside_span.update({step.name} & TEARDOWNS.keys())
             request = self.log_directory / f"{step.name}{HOST_LOCK_REQUEST_SUFFIX}"
@@ -1813,7 +1957,7 @@ class Runner:
 
     def run_admitted(self, lane: str, step: Step, log: Path, waits: list) -> bool | None:
         """Run the step under its slot, locks and cores; None when it asked for the emulator
-        host lock instead."""
+        host lock instead, or when another host got free before its cores."""
         self.records[step.name].admission_wait_s = round(self.admit(lane, step))
         counted = self.step_counted(step)
         if self.leases is None or not counted:
@@ -1868,7 +2012,7 @@ class Runner:
         started = time.monotonic()
         started_at = time.time()
         command = [sys.executable, str(REMOTE_RUNNER), "run", str(request)]
-        self.context.slot_returns.sent.add(step.name)
+        self.context.slot_returns.goes_to_a_host(step.name)
         returncode = self.run_step_process(step, self.environment, log, "another host", command)
         seconds = round(time.monotonic() - started)
         if returncode == NO_HOST_EXIT:
@@ -1896,7 +2040,10 @@ class Runner:
 
     def run_held_step(self, lane: str, step: Step, log: Path, waits: list) -> bool | None:
         asked = time.monotonic()
-        cores, drawn = self.cores_for(step)
+        with self.host_question(step) as question:
+            cores, drawn = self.cores_for(step, question.host_is_free)
+        if not cores and question.host_is_free() and not self.cancelled.is_set():
+            return None
         environment = self.environment_of(step, held_environment(self.environment, waits))
         mode = self.span.modes.get(step.name) if self.span else None
         if mode is not None:
@@ -2285,6 +2432,10 @@ def worker_caps(settings: dict) -> dict[str, int]:
     return dict(caps) if isinstance(caps, dict) else {}
 
 
+def most_browser_workers(settings: dict) -> int:
+    return (DEFAULT_WORKER_CAPS | worker_caps(settings))["E2E_WORKERS"]
+
+
 def worker_caps_error(settings: dict) -> str | None:
     gate = settings.get("gate", {})
     if not isinstance(gate, dict) or not isinstance(gate.get("worker-caps", {}), dict):
@@ -2314,10 +2465,17 @@ def worker_environment(
     caps: dict[str, int] | None = None,
     nextest: int = DEFAULT_NEXTEST_THREADS,
 ) -> None:
-    """Give every tool the step's worker cores, and nextest its own thread count."""
+    """Give every tool the step's worker cores, and nextest its own thread count.
+
+    A browser worker uses more than one core, so the step starts fewer of them than it has cores.
+    """
     caps = DEFAULT_WORKER_CAPS | (caps or {})
+    counts = {
+        NEXTEST_THREADS_VARIABLE: nextest,
+        "E2E_WORKERS": workers // CORES_PER_BROWSER_WORKER,
+    }
     for name in WORKER_VARIABLES:
-        wanted = nextest if name == NEXTEST_THREADS_VARIABLE else workers
+        wanted = counts.get(name, workers)
         environment[name] = str(max(1, min(wanted, caps.get(name, wanted))))
 
 
@@ -2405,7 +2563,8 @@ def worker_budget(
     extras.append(
         f"workers: lanes share {budget.cores} cores; a finished lane frees its share; "
         f"{', '.join(sorted(budget.emulator_steps))} keeps {budget.emulator_cores} "
-        "for the emulators; "
+        f"for the emulators, held once only steps of up to {SHORT_STEP_SECONDS} s are left before "
+        "them; "
         f"light: {', '.join(sorted(LIGHT_LANES | light))}"
     )
     if budget.minimums:
@@ -2417,7 +2576,24 @@ def worker_budget(
             for name, cores in sorted(budget.maximums.items())
         )
         extras.append(f"workers: most cores a step gets, step costs on top: {maximums}")
+    extras.extend(browser_lines(planned, budget, settings))
     return budget
+
+
+def browser_lines(planned: list[PlannedStep], budget: CoreBudget, settings: dict) -> list[str]:
+    """How many browser workers each browser step starts at most, and the cores they take."""
+    most = most_browser_workers(settings)
+    counts = []
+    for name in sorted(BROWSER_STEPS & {item.step.name for item in planned}):
+        cores = budget.capped(name, budget.cores)
+        workers = max(1, min(most, cores // CORES_PER_BROWSER_WORKER))
+        counts.append(f"{name} {workers}")
+    if not counts:
+        return []
+    return [
+        f"workers: a browser worker takes {CORES_PER_BROWSER_WORKER} cores, "
+        f"most browser workers a step starts: {', '.join(counts)}"
+    ]
 
 
 def unknown_names_error(settings: dict, light: frozenset[str], steps: list[Step]) -> str | None:
@@ -2504,10 +2680,12 @@ def lease_lines(
     for item in planned:
         if is_light(item.step, light):
             continue
-        for rule in counted_for({item.step.name, item.step.lane}, sharing.counted):
+        for rule in sharing.counted_by(item.step):
+            shared = f", shared in {rule.group}" if rule.group else ""
             held = " (held by the caller)" if rule.name in sharing.leases.held else ""
             lines.append(
-                f"leases: {item.step.name} takes one {rule.name} slot of {rule.capacity}{held}"
+                f"leases: {item.step.name} takes one {rule.name} slot of "
+                f"{rule.capacity}{shared}{held}"
             )
     return lines
 
@@ -2543,11 +2721,12 @@ def host_sharing(
 ) -> HostSharing:
     return HostSharing(
         ResourceLocks.from_environment(environment),
-        resource_map(settings),
+        without_android_steps(resource_map(settings), settings, environment),
         step_waits([item.step for item in planned], waits_for_settings(settings)),
         HostSampler.from_environment(environment, log_directory / HOST_LOG),
         SlotLeases.from_environment(environment),
-        counted_map(settings, environment),
+        without_android_steps(counted_map(settings, environment), settings, environment),
+        slot_group_of(settings),
         Admission.from_environment(
             environment, admission_limits(settings), log_directory, quiet_steps(settings)
         ),
@@ -2568,7 +2747,8 @@ def sharing_lines(planned: list[PlannedStep], sharing: HostSharing, settings: di
 
 def gate_machinery(arguments: argparse.Namespace) -> Machinery:
     files = [Path(part) for part in shlex.split(arguments.script) if Path(part).is_file()]
-    files.extend(Path(__file__).resolve().parent.glob("*.py"))
+    modules = Path(__file__).resolve().parent.glob("*.py")
+    files.extend(path for path in modules if not path.name.endswith(".test.py"))
     runner_module = sys.modules[run_process.__module__].__file__
     if runner_module:
         files.append(Path(runner_module))
@@ -2922,6 +3102,7 @@ def validate_gate_settings(
         or replacing_globs_error(settings)
         or fast_lane_wait_error(steps, resource_map(settings))
         or waits_for_error(steps, settings)
+        or slot_groups_error(settings, {step.name for step in steps})
         or worker_caps_error(settings)
         or remote_error(
             settings,

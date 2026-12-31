@@ -10,9 +10,11 @@ timing they measured and print how many are left. Files whose survivors fail the
 run go first. .ci-gate/mutants/progress.json records what was tested, so the next run continues with
 the rest. The budgets come from `[quality.mutants_budget_seconds]` in scripts/ci-gate.toml:
 `first_run` until one mutant was tested, `later` after that. `rust-diff` first builds the unmutated
-tests for up to `build` seconds. The next run goes on with a build that took longer. A run that
-tests no mutant counts as `untested` for the gate, and the second one in a row fails. The nightly
-full run covers the lines no branch changed.
+tests for up to `build` seconds. The next run goes on with a build that took longer. The budget of
+`rust-diff` starts once the first cargo-mutants call has run the tests without a mutant. They too
+may take up to `build` seconds. In later calls they count against the budget. A run that tests no
+mutant counts as `untested` for the gate, and the second one in a row fails. The nightly full run
+covers the lines no branch changed.
 
 The checkouts on a host share the copy and the build of `rust-diff`, see
 templates/backend/scripts/mutants_build.py. While another checkout uses them, or without room on
@@ -244,6 +246,45 @@ class Candidate:
 
 
 @dataclass
+class Budget:
+    """The time a run may take: `seconds`, which count from `start`.
+
+    A budget with a `limit` starts once the first mutant can be tested. Until then the shared server
+    has `limit` seconds to be ready, and after `wait_again` the tests without a mutant have as many.
+    """
+
+    seconds: float
+    limit: float | None = None
+    started: bool = field(init=False)
+    since: float = field(init=False)
+    late: str = ""
+
+    def __post_init__(self) -> None:
+        self.started = self.limit is None
+        self.since = time.monotonic()
+
+    @property
+    def ends(self) -> float:
+        return self.since + (self.seconds if self.started else self.limit)
+
+    @property
+    def spent(self) -> float:
+        return time.monotonic() - self.since
+
+    def wait_again(self) -> None:
+        if not self.started:
+            self.since = time.monotonic()
+
+    def start(self) -> None:
+        self.started = True
+        self.since = time.monotonic()
+
+
+def end_of(budget: Budget | None) -> float | None:
+    return budget.ends if budget else None
+
+
+@dataclass
 class Batch:
     """What a batch left behind. `status` is None when the deadline stopped it.
 
@@ -295,6 +336,10 @@ def full_timing(timing: dict) -> dict:
 
 def budget_seconds() -> dict[str, int]:
     return tomllib.loads((ROOT / SETTINGS).read_text())["quality"][BUDGET_KEY]
+
+
+def build_limit() -> int:
+    return budget_seconds().get("build", DEFAULT_BUILD_SECONDS)
 
 
 def estimate(mutants: float, timing: dict) -> Estimate:
@@ -410,7 +455,7 @@ def report_untested(names: Iterable[str]) -> None:
 
 @dataclass
 class BudgetedRun:
-    """Tests candidates batch by batch until a deadline and records each batch as it ends.
+    """Tests candidates batch by batch until the budget ends and records each batch as it ends.
 
     A mutant that its own package misses goes to the end of the queue, for the tests of the whole
     workspace.
@@ -418,7 +463,7 @@ class BudgetedRun:
 
     language: str
     pending: list[Candidate]
-    run_batch: Callable[[list[Candidate], int, float, Callable[[Batch], None]], None]
+    run_batch: Callable[[list[Candidate], int, Budget, Callable[[Batch], None]], None]
     command: str
     unit: str
     kept: Build
@@ -432,7 +477,7 @@ class BudgetedRun:
     policy: list[str] = field(default_factory=list)
     done: set[str] = field(default_factory=set)
 
-    def run(self, started: float, override: float | None) -> int:
+    def run(self, override: float | None) -> int:
         state = ROOT / STATE
         stored = load_progress(state).get(self.language, {})
         self.done = set(stored.get("tested", [])) & {item.key for item in self.pending}
@@ -447,21 +492,24 @@ class BudgetedRun:
         ]
         self.pending.sort(key=lambda item: (item.missed_by_package, not item.blocks))
         timed = self.language in load_timing(state) and self.kept.empty_runs == 0
-        budget = override or budget_seconds()["later" if timed else "first_run"]
+        seconds = override or budget_seconds()["later" if timed else "first_run"]
+        limit, first = None, ""
         if self.build:
             if (status := self.build_in_time()) is not None:
                 return status
-            started = time.monotonic()
+            limit = build_limit()
+            first = f", after the tests without a mutant, which may take up to {limit:.0f} s"
         print(
             f"{self.language} mutants: no timing from a full run yet; testing for up to "
-            f"{budget:.0f} s"
+            f"{seconds:.0f} s{first}"
         )
-        self.run_until(started + budget)
-        return self.report(time.monotonic() - started)
+        budget = Budget(seconds, limit)
+        self.run_until(budget)
+        return self.report(budget)
 
     def build_in_time(self) -> int | None:
         """Build the tests of the first batch, so the budget is for mutants. The status, or None."""
-        started, seconds = time.monotonic(), budget_seconds().get("build", DEFAULT_BUILD_SECONDS)
+        started, seconds = time.monotonic(), build_limit()
         print(f"{self.language} mutants: building the tests for up to {seconds:.0f} s")
         status, finished = self.build(self.next_batch(), started + seconds - lost_seconds())
         if status is None and finished:
@@ -479,11 +527,11 @@ class BudgetedRun:
         print(f"{self.language} mutants: built the tests in {time.monotonic() - started:.0f} s")
         return 1 if status else None
 
-    def run_until(self, deadline: float) -> None:
+    def run_until(self, budget: Budget) -> None:
         number = 0
-        while self.pending and not self.failed and time.monotonic() < deadline:
+        while self.pending and not self.failed and time.monotonic() < budget.ends:
             number += 1
-            self.run_batch(self.next_batch(), number, deadline, self.record)
+            self.run_batch(self.next_batch(), number, budget, self.record)
 
     def next_batch(self) -> list[Candidate]:
         first = self.pending[0]
@@ -536,13 +584,16 @@ class BudgetedRun:
         staged.write_text(json.dumps(progress, indent=2, sort_keys=True) + "\n")
         staged.replace(state / PROGRESS)
 
-    def report(self, seconds: float) -> int:
+    def report(self, budget: Budget) -> int:
+        seconds = budget.spent
         status = survivors(self.policy) if self.policy else 0
         if self.failed:
             return 1
         waiting = [item.name for item in self.pending if item.missed_by_package]
         if not self.tested and self.settled == self.uncompiled and len(self.pending) > len(waiting):
             broken = f"; {self.uncompiled} mutants did not compile" if self.uncompiled else ""
+            if budget.late:
+                return self.end_empty_run(budget.late, "build")
             return self.end_empty_run(
                 f"no mutant got a verdict in {seconds:.0f} s{broken}", "first_run"
             )
@@ -561,7 +612,7 @@ class BudgetedRun:
         if tested := max(self.tested, self.tested_against_workspace):
             note(f"checked {tested} mutants")
         else:
-            note("untested the budget ended before the next batch finished")
+            note(f"untested {budget.late or 'the budget ended before the next batch finished'}")
         note(f"skipped {len(self.pending)} {self.unit} left for the next run")
         return status
 
@@ -714,8 +765,8 @@ def pull_test_images(package: str | None, deadline: float | None) -> None:
 
 
 def policy_tools() -> dict[str, str]:
-    """Install the deploy tools policy_check and keys_sops run (the copy has no .tools)."""
-    install = ["scripts/install-deploy-tools.sh", "--only", "helm,kustomize,kyverno,sops"]
+    """Install the deploy tools the CLI tests run (the copy has no .tools)."""
+    install = ["scripts/install-deploy-tools.sh", "--only", "helm,kustomize,kyverno,sops,flux"]
     run_process(["bash", *install], cwd=ROOT, check=True)
     return {"BAUKIT_TOOLS_DIR": os.environ.get("BAUKIT_TOOLS_DIR", str(ROOT / ".tools"))}
 
@@ -798,8 +849,39 @@ def build_tests(
     return status, finished_units(cargo_target_dir(run), since)
 
 
+def baseline_ended(outcomes: Path) -> bool:
+    """Whether cargo-mutants has recorded its run without a mutant. It may be writing the file."""
+    try:
+        found = json.loads(outcomes.read_text())["outcomes"]
+    except (FileNotFoundError, json.JSONDecodeError):
+        return False
+    return any(outcome.get("scenario") == "Baseline" for outcome in found)
+
+
+def wait_for_mutants(
+    process: subprocess.Popen, budget: Budget | None, outcomes: Path, stopped: Event
+) -> int | None:
+    """The exit status, or None at the end of the budget, which starts after the first baseline."""
+    if budget is None or budget.started:
+        return wait_until(process, end_of(budget), stopped)
+    budget.wait_again()
+    status = wait_until(
+        process, budget.ends, stopped, lambda _: None, partial(baseline_ended, outcomes)
+    )
+    if baseline_ended(outcomes):
+        spent = budget.spent
+        budget.start()
+        print(f"rust mutants: the tests without a mutant took {spent:.0f} s", flush=True)
+    elif status is None:
+        budget.late = f"the tests without a mutant took longer than {budget.limit:.0f} s"
+        interrupt(process)
+    if status is not None or not budget.started:
+        return status
+    return wait_until(process, budget.ends, stopped)
+
+
 def run_cargo_mutants(
-    database: SharedPostgres, run: CargoRun, deadline: float | None = None
+    database: SharedPostgres, run: CargoRun, budget: Budget | None = None
 ) -> int | None:
     workspace, copy = run.workspace, run.copy
     sync_copy(copy)
@@ -807,12 +889,14 @@ def run_cargo_mutants(
     run.output.parent.mkdir(parents=True, exist_ok=True)
     environment = cargo_environment(run)
     if workspace == DATABASE_WORKSPACE:
-        address = database.url(deadline)
+        address = database.url(end_of(budget))
         if address is None:
+            if not budget.started:
+                budget.late = f"the shared PostgreSQL server was not ready in {budget.limit:.0f} s"
             print("mutants: the shared PostgreSQL server was not ready in time", file=sys.stderr)
             return None
         environment[URL_VARIABLE] = address
-        pull_test_images(run.package, deadline)
+        pull_test_images(run.package, end_of(budget))
     if workspace == POLICY_WORKSPACE:
         environment.update(policy_tools())
     if run.package is None:
@@ -837,11 +921,11 @@ def run_cargo_mutants(
             running_process(command, interrupt, cwd=copy / workspace, env=environment) as process,
             recorded(run, process, run.output),
         ):
-            status = wait_until(process, deadline, run.stopped)
+            status = wait_for_mutants(process, budget, outcomes, run.stopped)
         if status is not None and status not in CARGO_FINISHED:
             tests = run.package or "the workspace"
             print(f"mutants: cargo mutants for {tests} exited {status}", file=sys.stderr)
-        ends = math.inf if deadline is None else deadline
+        ends = budget.ends if budget else math.inf
         grace = max(ends, time.monotonic() + UNMUTATED_GRACE_SECONDS)
         without_mutants = confirm_caught(
             outcomes,
@@ -982,10 +1066,10 @@ def replace_outcomes(path: Path, names: set[str], second: Path) -> None:
 
 
 def run_with_every_feature(
-    database: SharedPostgres, run: CargoRun, deadline: float | None = None
+    database: SharedPostgres, run: CargoRun, budget: Budget | None = None
 ) -> int | None:
     """Run cargo-mutants, then test survivors in code behind left-out features with these on."""
-    status = run_cargo_mutants(database, run, deadline)
+    status = run_cargo_mutants(database, run, budget)
     hidden = survivors_behind_left_out_features(run)
     if not hidden:
         return status
@@ -1002,7 +1086,7 @@ def run_with_every_feature(
             f"mutants: the {len(hidden)} missed above may be code that was not compiled; "
             f"testing again with {features}, and that result counts"
         )
-        again = run_cargo_mutants(database, second, deadline)
+        again = run_cargo_mutants(database, second, budget)
         status = status if again in CARGO_FINISHED else again
     replace_outcomes(cargo_outcomes(run.output), set(hidden), cargo_outcomes(second.output))
     return status
@@ -1015,7 +1099,7 @@ def workspace_run(workspace: str, label: str, output: Path, mutants: dict[str, s
 def test_missed_against_workspace(
     database: SharedPostgres,
     runs: list[CargoRun],
-    deadline: float | None = None,
+    budget: Budget | None = None,
     *,
     blocking_only: bool = False,
 ) -> int | None:
@@ -1046,8 +1130,8 @@ def test_missed_against_workspace(
         shared=runs[0].shared,
     )
     shutil.rmtree(output, ignore_errors=True)
-    in_time = deadline is None or time.monotonic() < deadline
-    status = run_cargo_mutants(database, second, deadline) if in_time else None
+    in_time = budget is None or time.monotonic() < budget.ends
+    status = run_cargo_mutants(database, second, budget) if in_time else None
     for run, found in missed:
         if not found:
             continue
@@ -1126,7 +1210,7 @@ def rust_batch(
     uses: DiffRuns,
     candidates: list[Candidate],
     number: int,
-    deadline: float,
+    budget: Budget,
     record: Callable[[Batch], None],
 ) -> None:
     workspace, package = candidates[0].group, candidates[0].package
@@ -1143,7 +1227,7 @@ def rust_batch(
     run = replace(run, shared=uses.shared)
     status = None
     try:
-        status = test(uses.database, run, deadline)
+        status = test(uses.database, run, budget)
     finally:
         missed: set[str] = set()
         if not second and has_other_packages(workspace):
@@ -1246,7 +1330,7 @@ def budgeted_rust_diff(
         shared or Build(state, state),
         partial(build_tests, shared),
     )
-    return run.run(time.monotonic(), override)
+    return run.run(override)
 
 
 def complete_rust_diff(
@@ -1323,7 +1407,7 @@ class ShardRun:
     def covered(self) -> bool:
         return self.finished and CARGO_FINISHED.issuperset(self.statuses)
 
-    def test(self, database: SharedPostgres, deadline: float | None, stopped: Event) -> None:
+    def test(self, database: SharedPostgres, budget: Budget | None, stopped: Event) -> None:
         workspaces = by_workspace(self.runs)
         for workspace_runs in workspaces:
             completed: list[CargoRun] = []
@@ -1331,7 +1415,7 @@ class ShardRun:
                 for run in workspace_runs:
                     if stopped.is_set():
                         return
-                    status = run_with_every_feature(database, run, deadline)
+                    status = run_with_every_feature(database, run, budget)
                     self.statuses.append(status)
                     completed.append(run)
                     if status is None:
@@ -1341,7 +1425,7 @@ class ShardRun:
                 if completed:
                     self.statuses.append(
                         test_missed_against_workspace(
-                            database, completed, deadline, blocking_only=True
+                            database, completed, budget, blocking_only=True
                         )
                     )
                 if stopped.is_set():
@@ -1528,7 +1612,7 @@ def rust_full(arguments: argparse.Namespace) -> int:
         else (NIGHT_LIMIT_SECONDS if arguments.nightly_job else None)
     )
     limit = arguments.time_limit or default_limit
-    deadline = started + limit if limit else None
+    budget = Budget(limit) if limit else None
     shards = selected_shards(arguments)
     stopped = Event()
     if arguments.blocking_only:
@@ -1591,7 +1675,7 @@ def rust_full(arguments: argparse.Namespace) -> int:
             ThreadPoolExecutor(max_workers=len(shards)) as pool,
         ):
             try:
-                list(pool.map(lambda run: run.test(database, deadline, stopped), shard_runs))
+                list(pool.map(lambda run: run.test(database, budget, stopped), shard_runs))
             finally:
                 stopped.set()
     finally:
@@ -1710,13 +1794,13 @@ def ts_candidates(changes: Ranges) -> list[Candidate]:
 
 
 def ts_batch(
-    candidates: list[Candidate], number: int, deadline: float, record: Callable[[Batch], None]
+    candidates: list[Candidate], number: int, budget: Budget, record: Callable[[Batch], None]
 ) -> None:
     (candidate,) = candidates
     report = stryker_report(candidate.group)
     report.unlink(missing_ok=True)
     started = time.monotonic()
-    status = run_turbo_mutate([candidate.group], ["--mutate", candidate.name], deadline)
+    status = run_turbo_mutate([candidate.group], ["--mutate", candidate.name], budget.ends)
     record(ts_results(candidate, number, status, time.monotonic() - started))
 
 
@@ -1765,7 +1849,7 @@ def ts_diff(arguments: argparse.Namespace) -> int:
             candidates = ts_candidates(changes)
             kept = Build(ROOT / STATE / "ts", ROOT / STRYKER_SANDBOXES)
             run = BudgetedRun("ts", candidates, ts_batch, "make ts-mutants-diff", "files", kept)
-            return run.run(started, arguments.budget)
+            return run.run(arguments.budget)
         if not found.fits(budget):
             defer("ts", found, budget, "make ts-mutants-diff")
             return 0

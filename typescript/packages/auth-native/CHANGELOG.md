@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+## 0.54.0
+
+### Added
+
+- `freshLogin` on login options asks the identity provider for a new sign-in even when a session is open.
+- `subscribeFailure(listener)` on the OIDC, WorkOS and Clerk clients tells about failures that the client hides behind its retries, such as a discovery document with missing fields or a `TypeError` in the Clerk SDK. It tells each distinct failure once and stays silent about the network, outages of the provider and sign-outs. The error holds names, codes, a status and stack frames, never a message, a token or an address.
+- `ClerkNativeClient.reportFailure(cause)` sends a failure that your own provider handles to the same listeners.
+
+### Fixed
+
+- Clerk: a client of the SDK without `signedInSessions` counts as a failed load that the provider tries again. Before, the render of the provider threw a `TypeError`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.54.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/api-runtime@0.54.0
+  - @baukit/async@0.54.0
+  - @baukit/type-guards@0.54.0
+
 ## 0.53.0
 
 ### Fixed

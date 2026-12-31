@@ -53,6 +53,15 @@ impl AuditChain {
         }
     }
 
+    /// The tenant in a `key` of this chain, or `None` for the key of another one.
+    #[cfg(feature = "archive-job")]
+    pub(crate) fn tenant_of(self, key: &str) -> Option<&str> {
+        match self {
+            Self::Main => (!Self::is_side_key(key)).then_some(key),
+            Self::Consent | Self::Billing => key.strip_suffix(self.suffix()),
+        }
+    }
+
     /// Whether `key` names a chain other than the main one. No [`TenantId`] does.
     pub(crate) fn is_side_key(key: &str) -> bool {
         [Self::Consent, Self::Billing]
@@ -82,6 +91,19 @@ mod tests {
         assert!(keys.iter().all(|key| key.len() <= COLUMN_LENGTH));
         for refused in ["a#consent", "a#billing", "#billing", &"t".repeat(121)] {
             assert!(TenantId::new(refused).is_err(), "{refused}");
+        }
+    }
+
+    #[cfg(feature = "archive-job")]
+    #[test]
+    fn only_the_chain_of_a_key_finds_its_tenant() {
+        let tenant = TenantId::new("a#").expect("tenant");
+        for written in AuditChain::ALL {
+            for read in AuditChain::ALL {
+                let found = read.tenant_of(&written.key(&tenant)).map(str::to_owned);
+                let expected = (read == written).then(|| tenant.as_str().to_owned());
+                assert_eq!(found, expected);
+            }
         }
     }
 }

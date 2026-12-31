@@ -48,10 +48,20 @@ Add a `ScopedTool` to `tool_definitions` with its input and output schemas and
 its permissions. Add its dispatch in `call`.
 The HTTP layer requires all declared permissions before execution. The user grants them to each client under
 `/agent-grants`, and a call without them answers `grant_required` with the address of the settings page.
+The user can also limit the writes per day. A write above the limit answers `grant_limit_reached`, and only a
+write method that calls the recheck of the `Caller` counts.
+When the user wants to approve each use of a permission, a tool with `asks_first: false` answers
+`must_ask_first` and does not run. Keep the `ClientGrantPolicy` in `compose.rs`: without
+it, every tool answers `must_ask_first` to an API token that has to ask. A tool with `asks_first: true` stores the action and returns
+`ApprovalRequired`. When the user said no to the same question in the last 24 hours, the tool returns
+`action_rejected`, and the agent should stop.
+A user can limit a client to chosen objects. A tool with `selects: false` is then closed and answers
+`selection_unsupported`. Say `selects: true` only when each query of the tool filters with `Principal::selection`,
+as `list_items` does.
 Pass the `Caller` to every write method, which checks the grant again before it commits. Begin the write with
 `baukit_erasure::begin_fenced_write`. `AccountTools` runs each call in the scope of its account, so a write
-during an erasure stores nothing. Work that a tool spawns on another task has no such scope. `tools/list`
-omits tools the principal cannot call. Product authorization still belongs
+during an erasure stores nothing. Work that a tool spawns on another task has no such scope, and its
+`begin_fenced_write` fails. `tools/list` omits tools the principal cannot call. Product authorization still belongs
 in the service. Add the scope to Keycloak and test the service and HTTP call.
 
 Name the tool and its arguments in `tool_labels`, in every language of the app. A client that asks a

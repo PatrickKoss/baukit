@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     future::Future,
+    num::NonZeroU32,
     sync::Arc,
 };
 
@@ -14,7 +15,9 @@ use baukit_core::clock::{Clock, SystemClock};
 use baukit_core::error_text::error_without_values;
 use baukit_core::limits::check_no_nul;
 
-use crate::access::action_of;
+use crate::access::{ChosenObjects, Permission, action_of};
+use crate::ask_first::{ASK_FIRST_DEFAULTS, Askable};
+use crate::chosen_objects::{CheckedObjects, InvalidResources, Narrowable};
 use crate::constant_time_eq;
 
 mod audit;
@@ -68,6 +71,14 @@ pub struct ApiToken {
     pub display_prefix: String,
     /// Permissions stored with the token.
     pub grants: BTreeSet<String>,
+    /// Those of `grants` for which the token has to ask the user before each use.
+    pub ask_first: BTreeSet<String>,
+    /// Most writes on one day in UTC, or `None` for no limit.
+    pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most units to spend on one day in UTC, or `None` for no limit.
+    pub spend_limit_per_day: Option<NonZeroU32>,
+    /// The objects that the user chose for the token.
+    pub resources: ChosenObjects,
     /// When the token was issued.
     pub created_at: Timestamp,
     /// When the token stops being accepted. The service issues no token without it, but the column
@@ -99,6 +110,16 @@ pub struct NewApiToken {
     /// A token carries 1 to 64, each `<resource>:<action>` as
     /// [`Permission`](crate::access::Permission) describes.
     pub grants: BTreeSet<String>,
+    /// Those of `grants` for which the token has to ask the user before each use, or `None` for what
+    /// [`ASK_FIRST_DEFAULTS`] says. [`ApiTokenService::with_ask_first`] names those that it accepts.
+    pub ask_first: Option<BTreeSet<String>>,
+    /// Most writes on one day in UTC, or `None` for no limit.
+    pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most units to spend on one day in UTC, or `None` for no limit.
+    pub spend_limit_per_day: Option<NonZeroU32>,
+    /// The objects that the token may reach, or `None` for every object.
+    /// [`ApiTokenService::with_chosen_objects`] names the permissions that they can limit.
+    pub resources: Option<CheckedObjects>,
 }
 
 impl NewApiToken {
@@ -113,7 +134,43 @@ impl NewApiToken {
             name: name.into(),
             expires_at,
             grants: permissions.into_iter().map(Into::into).collect(),
+            ask_first: None,
+            write_limit_per_day: None,
+            spend_limit_per_day: None,
+            resources: None,
         }
+    }
+
+    /// Limits the token to these objects.
+    #[must_use]
+    pub fn with_resources(mut self, objects: CheckedObjects) -> Self {
+        self.resources = Some(objects);
+        self
+    }
+
+    /// Makes the token ask the user before each use of exactly these of its permissions.
+    #[must_use]
+    pub fn with_ask_first<I, T>(mut self, permissions: I) -> Self
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<String>,
+    {
+        self.ask_first = Some(permissions.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Limits how many writes the token may make on one day in UTC.
+    #[must_use]
+    pub const fn with_write_limit_per_day(mut self, limit: NonZeroU32) -> Self {
+        self.write_limit_per_day = Some(limit);
+        self
+    }
+
+    /// Limits how much the token may spend on one day in UTC.
+    #[must_use]
+    pub const fn with_spend_limit_per_day(mut self, limit: NonZeroU32) -> Self {
+        self.spend_limit_per_day = Some(limit);
+        self
     }
 }
 
@@ -136,6 +193,14 @@ pub struct ApiTokenRecord {
     pub display_prefix: String,
     /// Validated grants to store in the same write as the digest.
     pub grants: BTreeSet<String>,
+    /// Those of `grants` for which the token has to ask the user before each use.
+    pub ask_first: BTreeSet<String>,
+    /// Most writes on one day in UTC, or `None` for no limit.
+    pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most units to spend on one day in UTC, or `None` for no limit.
+    pub spend_limit_per_day: Option<NonZeroU32>,
+    /// The objects that the user chose for the token.
+    pub resources: ChosenObjects,
     /// When the token was issued.
     pub created_at: Timestamp,
     /// When the token stops being accepted.
@@ -180,6 +245,9 @@ impl PreparedApiToken {
             record.expires_at,
             record.created_at,
         )?;
+        if !record.ask_first.is_subset(&record.grants) {
+            return Err(ApiTokenError::InvalidGrants);
+        }
         Ok(Self { record })
     }
 }
@@ -404,9 +472,14 @@ pub enum ApiTokenError {
     /// The requested expiry was not in the future or more than 365 days away.
     #[error("API token expiry must be in the future and at most 365 days away")]
     InvalidExpiry,
-    /// There was no permission, there were more than 64, or one was not `<resource>:<action>`.
+    /// There was no permission, there were more than 64, or one was not `<resource>:<action>`. Or the
+    /// token should ask first for a permission that it lacks or that
+    /// [`ApiTokenService::with_ask_first`] does not name.
     #[error("API token needs 1 to 64 permissions of the form <resource>:<action>")]
     InvalidGrants,
+    /// The token cannot have the chosen objects.
+    #[error(transparent)]
+    InvalidResources(#[from] InvalidResources),
     /// No token with that id belongs to the owner.
     #[error("API token was not found")]
     NotFound,
@@ -490,6 +563,8 @@ pub struct ApiTokenService<S, A = NoAuditEvents, K = OwnerIdIsSubject, C = Syste
     store: Arc<S>,
     format: ApiTokenFormat,
     audit: TokenAudit<A, K>,
+    askable: Askable,
+    narrowable: Narrowable,
     clock: C,
 }
 
@@ -499,6 +574,8 @@ impl<S, A: Clone, K: Clone, C: Clone> Clone for ApiTokenService<S, A, K, C> {
             store: Arc::clone(&self.store),
             format: self.format.clone(),
             audit: self.audit.clone(),
+            askable: self.askable.clone(),
+            narrowable: self.narrowable.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -513,8 +590,29 @@ impl<S, A, K, C> ApiTokenService<S, A, K, C> {
             store: self.store,
             format: self.format,
             audit: self.audit,
+            askable: self.askable,
+            narrowable: self.narrowable,
             clock,
         }
+    }
+
+    /// Names the permissions for which the user can make a token ask before each use.
+    ///
+    /// It ignores a permission without the mark of [`Permission::askable`]. Without this call no token
+    /// asks.
+    #[must_use]
+    pub fn with_ask_first(mut self, permissions: &[Permission]) -> Self {
+        self.askable = Askable::new(permissions);
+        self
+    }
+
+    /// Names the permissions that the user can limit to [chosen objects](crate::chosen_objects).
+    ///
+    /// It ignores a permission without [`Permission::within`]. Without this call no token can be limited.
+    #[must_use]
+    pub fn with_chosen_objects(mut self, permissions: &[Permission]) -> Self {
+        self.narrowable = Narrowable::new(permissions);
+        self
     }
 
     /// Records token creation and revocation through `audit`. A failed audit write fails the
@@ -530,6 +628,8 @@ impl<S, A, K, C> ApiTokenService<S, A, K, C> {
                 events: audit,
                 account: self.audit.account,
             },
+            askable: self.askable,
+            narrowable: self.narrowable,
             clock: self.clock,
         }
     }
@@ -548,6 +648,8 @@ impl<S, A, K, C> ApiTokenService<S, A, K, C> {
                 events: self.audit.events,
                 account,
             },
+            askable: self.askable,
+            narrowable: self.narrowable,
             clock: self.clock,
         }
     }
@@ -579,6 +681,8 @@ impl<S: ApiTokenStore> ApiTokenService<S> {
                 events: NoAuditEvents,
                 account: OwnerIdIsSubject,
             },
+            askable: Askable::default(),
+            narrowable: Narrowable::default(),
             clock: SystemClock,
         }
     }
@@ -626,7 +730,7 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount, C: Clock>
             .await
             .map_err(map_store_error)?;
         self.audit
-            .record(TokenChange::Created(&token.grants), owner_id, token.id, now)
+            .record(TokenChange::Created(&token), owner_id, token.id, now)
             .await?;
         Ok(IssuedApiToken {
             token,
@@ -661,6 +765,7 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount, C: Clock>
     /// [`ApiTokenError::InvalidExpiry`] when `expires_at` is not after `now`
     /// or more than [`MAX_API_TOKEN_LIFETIME`] after it,
     /// [`ApiTokenError::InvalidGrants`] for an empty or invalid permission set,
+    /// [`ApiTokenError::InvalidResources`] for objects that the token cannot be limited to,
     /// and [`ApiTokenError::Storage`] when the system CSPRNG fails.
     pub fn prepare_at(
         &self,
@@ -670,6 +775,10 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount, C: Clock>
     ) -> Result<(PreparedApiToken, GeneratedApiToken), ApiTokenError> {
         let name = request.name.trim();
         validate_token_fields(name, &request.grants, request.expires_at, now)?;
+        let ask_first = self.asks_first(request.ask_first, &request.grants)?;
+        let resources = self
+            .narrowable
+            .chosen_for(request.resources, &request.grants)?;
 
         let generated = self.format.generate_secret()?;
         Ok((
@@ -681,12 +790,33 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount, C: Clock>
                     secret_hash: generated.secret_hash().to_vec(),
                     display_prefix: generated.display_prefix().to_owned(),
                     grants: request.grants,
+                    ask_first,
+                    write_limit_per_day: request.write_limit_per_day,
+                    spend_limit_per_day: request.spend_limit_per_day,
+                    resources,
                     created_at: now,
                     expires_at: request.expires_at,
                 },
             },
             generated,
         ))
+    }
+
+    fn asks_first(
+        &self,
+        chosen: Option<BTreeSet<String>>,
+        permissions: &BTreeSet<String>,
+    ) -> Result<BTreeSet<String>, ApiTokenError> {
+        let Some(chosen) = chosen else {
+            return Ok(self
+                .askable
+                .started(ASK_FIRST_DEFAULTS.api_tokens, permissions));
+        };
+        if self.askable.allow(&chosen, permissions) {
+            Ok(chosen)
+        } else {
+            Err(ApiTokenError::InvalidGrants)
+        }
     }
 
     /// Lists at most [`MAX_LISTED_API_TOKENS`] tokens of one owner, active ones first, then newest
@@ -796,5 +926,7 @@ impl<S: ApiTokenStore, A: AuditEvents, K: ApiTokenAuditAccount, C: Clock>
 
 #[cfg(test)]
 mod clock_tests;
+#[cfg(test)]
+mod mismatched_hash_tests;
 #[cfg(test)]
 mod tests;

@@ -4,8 +4,8 @@ use axum::http::{Method, StatusCode, header};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-{% if context.mcp and context.auth_oidc %}use crate::support::sessions;
-use crate::support::world::{
+use crate::support::sessions::{self, AUDIENCE};
+{% if context.mcp and context.auth_oidc %}use crate::support::world::{
     AGENT, MANAGE_URL, MCP_RESOURCE, OWNER, STRANGER, TestResult, World, change, send,
 };
 {% else %}use crate::support::world::{MANAGE_URL, OWNER, STRANGER, TestResult, World, change, send};
@@ -15,6 +15,7 @@ fn credential_requests(id: &str) -> Vec<(Method, String, Value)> {
     let token = json!({ "name": "more", "permissions": ["items:read"], "expiresInDays": 1 });
     let mut requests = vec![
         (Method::GET, "/permissions".to_owned(), Value::Null),
+        (Method::GET, "/selectable/item".to_owned(), Value::Null),
         (Method::GET, "/api-tokens".to_owned(), Value::Null),
         (Method::POST, "/api-tokens".to_owned(), token),
         (Method::GET, "/agent-grants".to_owned(), Value::Null),
@@ -128,6 +129,27 @@ async fn an_oauth_client_does_what_its_grant_allows_until_it_is_revoked() -> Tes
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
+async fn an_own_app_that_is_not_listed_keeps_its_token_and_is_refused() -> TestResult {
+    let world = World::start().await?;
+    let unlisted = "{{ context.app_name }}-unlisted";
+    let scopes = "openid profile";
+    let token = sessions::agent_token(&world.issuer, OWNER, unlisted, AUDIENCE, scopes)?;
+    let item = json!({ "name": "from the own app" });
+    for (method, path, body, code) in [
+        (Method::GET, "/me", Value::Null, "permission_denied"),
+        (Method::GET, "/items", Value::Null, "grant_required"),
+        (Method::POST, "/items", item, "grant_required"),
+    ] {
+        let answer = world.send(&token, method, path, body).await?;
+        answer.assert(StatusCode::FORBIDDEN, code);
+        assert!(!answer.headers.contains_key(header::WWW_AUTHENTICATE));
+    }
+    world.account(OWNER).await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
 async fn credentials_of_another_account_answer_like_an_unused_id() -> TestResult {
     let world = World::start().await?;
     let (token, _) = world.api_token(&["items:read"]).await?;
@@ -228,6 +250,68 @@ async fn a_write_that_waits_for_a_revoke_changes_nothing() -> TestResult {
 
 #[tokio::test]
 #[ignore = "requires Docker PostgreSQL"]
+async fn a_client_at_its_daily_limit_reads_on_and_writes_nothing() -> TestResult {
+    let world = World::start().await?;
+    let session = world.session(OWNER)?;
+    let agent = world.agent()?;
+    let grant = world.connect().await?;
+    let path = format!("/agent-grants/{grant}");
+    let mut limited = change(&["items:read", "items:write"]);
+    limited["writeLimitPerDay"] = json!(0);
+    let refused = world
+        .send(&session, Method::PATCH, &path, limited.clone())
+        .await?;
+    assert!(refused.status.is_client_error(), "{}", refused.body);
+    limited["writeLimitPerDay"] = json!(1);
+    limited["spendLimitPerDay"] = json!(50);
+    let changed = world.send(&session, Method::PATCH, &path, limited).await?;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    let listed = world.get(&session, "/agent-grants").await?;
+    assert_eq!(listed.body[0]["writeLimitPerDay"], 1);
+    let unaware = change(&["items:read", "items:write"]);
+    let kept = world
+        .send(&session, Method::PATCH, &path, unaware.clone())
+        .await?;
+    assert_eq!(kept.body["writeLimitPerDay"], 1, "{}", kept.body);
+    assert_eq!(kept.body["spendLimitPerDay"], 50, "{}", kept.body);
+
+    let item = json!({ "name": "from the agent" });
+    let first = world
+        .send(&agent, Method::POST, "/items", item.clone())
+        .await?;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+    let also_after_midnight = "INSERT INTO credential_usage (owner_id, credential_id, day, writes) \
+         SELECT owner_id, credential_id, day + 1, writes FROM credential_usage";
+    sqlx::query(also_after_midnight)
+        .execute(&world.pool)
+        .await?;
+    let second = world.send(&agent, Method::POST, "/items", item).await?;
+    second.assert(StatusCode::TOO_MANY_REQUESTS, "grant_limit_reached");
+    let details = &second.body["error"]["details"];
+    assert_eq!(details["limit"], 1);
+    assert_eq!(details["manageUrl"], MANAGE_URL);
+    assert!(details["resetsAt"].is_string(), "{details}");
+    assert!(second.headers.get(header::RETRY_AFTER).is_none());
+    assert_eq!(world.count("items").await?, 1);
+    assert_eq!(world.get(&agent, "/items").await?.status, StatusCode::OK);
+
+    let mut unlimited = unaware;
+    unlimited["writeLimitPerDay"] = Value::Null;
+    unlimited["spendLimitPerDay"] = Value::Null;
+    let removed = world
+        .send(&session, Method::PATCH, &path, unlimited)
+        .await?;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    assert!(removed.body.get("writeLimitPerDay").is_none());
+    assert!(removed.body.get("spendLimitPerDay").is_none());
+    let item = json!({ "name": "after the limit" });
+    let third = world.send(&agent, Method::POST, "/items", item).await?;
+    assert_eq!(third.status, StatusCode::CREATED, "{}", third.body);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
 async fn an_erasure_during_a_write_finishes_and_leaves_no_credential() -> TestResult {
     let world = World::start().await?;
     let (_, secret) = world.api_token(&["items:read", "items:write"]).await?;
@@ -269,6 +353,9 @@ async fn an_erasure_during_a_write_finishes_and_leaves_no_credential() -> TestRe
         "items",
         "api_tokens",
         "client_grants",
+        "pending_actions",
+        "credential_usage",
+        "spend_holds",
         "baukit_activity_feeds",
         "baukit_activity_entries",
         "user_identities",
@@ -280,5 +367,44 @@ async fn an_erasure_during_a_write_finishes_and_leaves_no_credential() -> TestRe
     let agent = world.get(&world.agent()?, "/items").await?;
     assert!(agent.status.is_client_error(), "{}", agent.body);
     assert_eq!(world.count("client_grants").await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn a_credential_without_chosen_objects_reaches_everything() -> TestResult {
+    let world = World::start().await?;
+    let session = world.session(OWNER)?;
+    let item = json!({ "name": "Shopping" });
+    let item = world.send(&session, Method::POST, "/items", item).await?;
+    world.api_token(&["items:read"]).await?;
+    let grant = world.connect().await?;
+    for path in ["/api-tokens", "/agent-grants"] {
+        let listed = world.get(&session, path).await?;
+        assert_eq!(listed.body[0]["resources"], Value::Null, "{path}");
+    }
+
+    let objects = [
+        json!({}),
+        json!({ "item": [] }),
+        json!({ "folder": [item.body["id"]] }),
+        json!({ "item": [Uuid::now_v7()] }),
+    ];
+    for objects in objects {
+        let mut token =
+            json!({ "name": "script", "permissions": ["items:read"], "expiresInDays": 1 });
+        token["resources"] = objects.clone();
+        let refused = world
+            .send(&session, Method::POST, "/api-tokens", token)
+            .await?;
+        refused.assert(StatusCode::BAD_REQUEST, "invalid_resources");
+        let mut narrowed = change(&["items:read"]);
+        narrowed["resources"] = objects;
+        let path = format!("/agent-grants/{grant}");
+        let refused = world.send(&session, Method::PATCH, &path, narrowed).await?;
+        refused.assert(StatusCode::BAD_REQUEST, "invalid_resources");
+    }
+    let unknown = world.get(&session, "/selectable/folder").await?;
+    unknown.assert(StatusCode::NOT_FOUND, "object_type_not_found");
     Ok(())
 }

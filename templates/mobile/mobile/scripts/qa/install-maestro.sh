@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs the pinned Maestro for this user. `install-maestro.sh version` prints the pin.
+# Installs the pinned Maestro for this user. `version` and `sha256` print the pin.
 set -euo pipefail
 
 maestro_version=2.14.0
@@ -11,9 +11,13 @@ case "${1:-install}" in
     echo "$maestro_version"
     exit 0
     ;;
+  sha256)
+    echo "$maestro_sha256"
+    exit 0
+    ;;
   install) ;;
   *)
-    echo "usage: $0 [install|version]" >&2
+    echo "usage: $0 [install|version|sha256]" >&2
     exit 2
     ;;
 esac

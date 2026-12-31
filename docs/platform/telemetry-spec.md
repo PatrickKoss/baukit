@@ -139,9 +139,9 @@ outcomes `allowed` or `limited`.
 | `egress_circuit_transitions_total` | counter | `destination`, `to` (`closed`, `half_open`, `open`) |
 | `egress_destination_info` | gauge | `destination`, `server_address` (a configured host or wildcard, `user-chosen`, `other`), always `1` |
 
-`destination` is the name passed to `GuardedClient::new` (`oidc`, `idp`, `hub`, `suite-peer`, `expo`, `keycloak-admin`, `mcp-introspection`, or a product provider name), never a host. `status` is the numeric response status, or `none` when no response arrived. `GuardedClient` construction registers `egress_requests_total{destination}` at `0` and an empty `egress_request_duration_seconds{destination}`, so both families are in a scrape before the first request; that zero series has no `status` or `outcome`. Each call to `execute` or `execute_stream` adds one `egress_requests_total` sample, including calls refused by an open circuit or a full in-flight cap. Each `GuardedConnector::connect_tunnel` adds one too, always with `status="none"`, and no duration. Each call through a `GuardedGrpcChannel` adds one when it ends: `status` is the HTTP status, `outcome` follows the gRPC status, and `canceled` marks a call the caller dropped before the first message. `egress_request_duration_seconds` measures the time to the response headers of requests that were sent and uses the HTTP buckets from 2.1. `egress_circuit_state` is the worst state across the `(scheme, host, port)` breakers of one destination. A breaker reports open until the next call moves it to half-open, so a destination nobody calls keeps reporting open.
+`destination` is the name passed to `GuardedClient::new` or `UnguardedCalls::new` (`oidc`, `idp`, `hub`, `suite-peer`, `expo`, `keycloak-admin`, `mcp-introspection`, or a product provider name), never a host. `status` is the numeric response status, or `none` when no response arrived. `GuardedClient` construction registers `egress_requests_total{destination}` at `0` and an empty `egress_request_duration_seconds{destination}`, so both families are in a scrape before the first request; that zero series has no `status` or `outcome`. Each call to `execute` or `execute_stream` adds one `egress_requests_total` sample, including calls refused by an open circuit or a full in-flight cap. Each `GuardedConnector::connect_tunnel` adds one too, always with `status="none"`, and no duration. Each call through `UnguardedCalls::count`, for a library that opens its own connection such as an SMTP client, adds one with `status="none"` and no duration, and `canceled` marks a call the caller dropped. Each call through a `GuardedGrpcChannel` adds one when it ends: `status` is the HTTP status, `outcome` follows the gRPC status, and `canceled` marks a call the caller dropped before the first message. `egress_request_duration_seconds` measures the time to the response headers of requests that were sent and uses the HTTP buckets from 2.1. `egress_circuit_state` is the worst state across the `(scheme, host, port)` breakers of one destination. A breaker reports open until the next call moves it to half-open, so a destination nobody calls keeps reporting open.
 
-`egress_destination_info` is set when a client is built. `server_address` is the host of an operator's `AllowedEndpoint` an entry of the client's `with_host_allowlist`, with a wildcard entry as written, or a host given to `with_named_host`. An IPv6 address has no brackets. A client without any of them, or with a tenant's endpoint, reports one series with `user-chosen`. A client lists at most 20 hosts and then `other`. The `egress.request` span follows the same rule: `server.address` is the configured host or wildcard, otherwise `user-chosen`, and `server.port` is present only next to a configured host. No other egress metric carries a host.
+`egress_destination_info` is set when a client is built. `server_address` is the host of an operator's `AllowedEndpoint` an entry of the client's `with_host_allowlist`, with a wildcard entry as written, or a host given to `with_named_host` or `UnguardedCalls::new`. An IPv6 address has no brackets. A client without any of them, or with a tenant's endpoint, reports one series with `user-chosen`. A client lists at most 20 hosts and then `other`. The `egress.request` span follows the same rule: `server.address` is the configured host or wildcard, otherwise `user-chosen`, and `server.port` is present only next to a configured host. No other egress metric carries a host.
 
 ### 2.10 Push (owned by `baukit-push`)
 
@@ -260,9 +260,22 @@ one, is older than three intervals plus five minutes. A failed iteration logs `b
 |---|---|---|
 | `audit_chain_verifications_total` | counter | `outcome` (`intact`, `broken`, `error`) |
 | `audit_chain_broken_tenants` | gauge | none |
+| `audit_chain_last_verified_timestamp_seconds` | gauge, Unix time at which this process last set `audit_chain_broken_tenants` | none |
+| `audit_archive_runs_total` | counter | `result` (`completed`, `incomplete`, `waiting`, `failed`) |
+| `audit_archive_oldest_due_age_seconds` | gauge | none |
+| `audit_archive_oldest_due_updated_timestamp_seconds` | gauge, Unix time at which this process last set `audit_archive_oldest_due_age_seconds` | none |
+| `audit_archive_broken_chains` | gauge | none |
+| `audit_archive_last_verified_timestamp_seconds` | gauge, Unix time at which this process last set `audit_archive_broken_chains` | none |
+| `audit_archive_oldest_held_age_seconds` | gauge, longest time that an archived object stayed after it could have been deleted | none |
+| `audit_archive_oldest_held_updated_timestamp_seconds` | gauge, Unix time at which this process last set `audit_archive_oldest_held_age_seconds` | none |
+| `audit_archive_refused_timestamp_seconds` | gauge, Unix time at which this process last stopped because a store does not belong to its database | none |
+| `audit_archive_claimed_timestamp_seconds` | gauge, Unix time at which this process last claimed its stores | none |
 
-`ChainVerification::verify_all` adds one sample per tenant and then sets the gauge to the number of
-broken chains. If it could not read a chain, it returns an error and does not set the gauge to zero. A break logs `audit chain broken` at `error` with the reason and the first failing
+`ChainVerification::verify_all` adds one sample per tenant and then sets
+`audit_chain_broken_tenants` to the number of tenants with a broken chain, and the timestamp with it. If it
+could not read a chain, it returns an error, and it sets the two gauges only when it found a break. The pass
+runs once a day in one of the workers, so each worker keeps the result of its own last pass. The result that
+counts is the one with the newest timestamp. A break logs `audit chain broken` at `error` with the reason and the first failing
 `seq`; the tenant id goes to `debug`. Tenant ids are never labels.
 
 ### 2.19 Runtime assertions (owned by `baukit-trace`)
@@ -360,6 +373,22 @@ Neither the metric nor the line has the text of the panic, because it can hold u
 counter appears with its first panic; `baukit:panics:increase15m` counts that first sample too. A process
 that ends before the next scrape leaves only the log line.
 
+### 2.26 Incoming webhooks (owned by `baukit-http`)
+
+| Metric | Type | Labels |
+|---|---|---|
+| `webhook_requests_total` | counter | `sender`, `status` (`none` without an answer), `outcome` (`success`, `unavailable`, `timeout`, `rate_limited`, `revoked`, `permanent`, `canceled`) |
+
+A route counts when it carries the layer of `count_webhooks` or `count_webhooks_by`. `sender` is a name from code
+or operator config, the same as the route's `[ingress.<name>]` entry in `data-inventory.toml`, and never a value
+of the request. `count_webhooks` registers its sender at `0`, without `status` and `outcome`.
+`baukit-suite` counts `/platform/inbound` under the configured hub source, and `/suite/inbound/{linkId}` and
+`/suite/links/{remoteLinkId}/revoke` under the registered peer. A peer that is not registered is `unknown`.
+
+`outcome` follows the response status with the words of `egress_requests_total`. A bad signature answered with
+`401` is `revoked`, an unusable event answered with `422` is `permanent`. `canceled` marks a call that ended
+before the route answered. Anyone can call these routes, so only `success` shows that the sender itself called.
+
 ## 3. Logs
 
 - JSON to stdout in deployed environments; human-readable format in local development. The switch follows `deployment.environment.name`.
@@ -375,6 +404,8 @@ that ends before the next scrape leaves only the log line.
   `baukit_telemetry::current_request_id` reads.
 - `baukit-egress` injects `traceparent` and `tracestate` for its `egress.request` client span on every
   outbound request, replacing any the caller set.
+- The `http.request` span has kind `server` and the `egress.request` span kind `client`. All other spans,
+  jobs included, have kind `internal`.
 - Work that runs later keeps the trace through a span link, not a parent, so a retry hours later
   starts its own trace instead of stretching the request's:
   - `NewJob::new` captures `traceparent`, `tracestate` and `request_id` into
@@ -383,6 +414,8 @@ that ends before the next scrape leaves only the log line.
   - The event envelope carries an optional `traceparent`. `baukit-suite` sets it to the delivery span
     when it sends an event, and the receiver's `suite ingest` span links to it. An envelope without
     the field parses as before.
+- The collector pairs these two kinds into `traces_service_graph_request_total` before it samples. See the
+  [observability stack](../../deploy/platform/observability-stack/README.md#service-graph).
 - HTTP server spans are named `{METHOD} {route template}`.
 - Explicit flush on shutdown, completed before the drain deadline.
 - Sampling: 100% while traffic is low. Introduce tail-based, error/latency-biased sampling in the collector (not in applications) only when volume forces it.

@@ -765,7 +765,7 @@ if (result.status === 'unsent-changes' && (await personAgrees(result.count))) {
 - The selected account is never listed or deleted. Another browser tab can still use an account that
   this tab signed out of, so keep `unusedForMs` at days, not minutes.
 - With an `erasureMarker`, the first transition after a start deletes the partitions of accounts whose
-  deletion stopped halfway. This is the only deletion that does not ask about unsent changes. When the marker
+  deletion the server confirmed and the device did not finish. This is the only deletion that does not ask about unsent changes. When the marker
   cannot be read, or the store does not answer within 5 seconds, `selectSubject` rejects and opens nothing.
 - Partitions named by a custom `resolveStore` are not in the registry. The product cleans them up.
 
@@ -845,6 +845,30 @@ session. Retry an ambiguous request with the persisted idempotency key.
 Before-server hook failures remain safe diagnostic warnings. Local failures
 still attempt sign-out and report both failures; a sign-out failure stays
 visible. Neither cleanup failure should trigger a new server deletion.
+
+### When the answer is missing
+
+Pass the same `erasureMarker` to `eraseProductProfile` and to the lifecycle. It keeps one stage per account
+on the device. `StoredProfileErasureMarkers` keeps them in a key-value storage such as `localStorage`, and
+`InMemoryProfileErasureMarkers` is for tests.
+
+- `asked` is stored before the request. Nobody knows yet whether the server deleted the profile, so the
+  partition stays, also when the app ends here. A definite refusal takes the mark back, unless an earlier
+  request already left one.
+- `confirmed` is stored after a valid receipt. The next start deletes the partition before it opens one.
+
+A stored value without a stage, such as one from an older version, reads as `asked`.
+
+After a start with `asked`, the partition opens for its account as usual. The next answer decides: a 401
+`profile_erased` deletes the partition, and an answer that names the profile takes the mark back. For the
+second, pass `profileConfirmed: true` to `useSessionPersistence` once the server named the profile of this
+start, or call `lifecycle.confirmProfileExists(subject)`. A profile that the app only remembers is no answer.
+
+When nobody can sign in to that account any more, no answer comes. `hasUnansweredErasure` of
+`useSessionPersistence` is true while such a partition is on the device and closed. Show it on the
+signed-out page and let the person delete the data with `deleteUnansweredErasures()`. The lifecycle has the
+same as `unansweredErasures` and `deleteUnansweredErasures()`. Nothing deletes these partitions after a time
+limit.
 
 ### Testing what stays on the device
 

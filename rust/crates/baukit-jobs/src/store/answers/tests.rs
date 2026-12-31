@@ -69,11 +69,7 @@ impl Fixture {
     async fn claimed(&self) -> JobLease {
         self.enqueue().await;
         let job = claim(&self.store).await.expect("claim").expect("a job");
-        JobLease {
-            job_id: job.id,
-            worker_id: WORKER.to_owned(),
-            attempt: job.attempts,
-        }
+        JobLease::of(&job, WORKER)
     }
 }
 

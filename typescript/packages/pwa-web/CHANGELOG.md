@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.54.0
+
+### Added
+
+- `createBuildCache` caches all scripts and stylesheets of a build on service worker install and deletes old build caches when no tab uses them, so open tabs from before a deployment still load lazy chunks.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.54.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.54.0
+
 ## 0.53.0
 
 ### Fixed

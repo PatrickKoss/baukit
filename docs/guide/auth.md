@@ -50,8 +50,10 @@ let _app: Router = Router::new().route("/me", get(me)).with_state(auth);
 # }
 ```
 
-A handler that takes `Principal` never runs for an unauthenticated request. A generated backend
-loads its settings from `[auth]` in `config/local.toml` and from `<PREFIX>__AUTH__*` environment
+A handler that takes `Principal` never runs for an unauthenticated request. Axum clones the router
+state on every request, so put any large value in your application state behind an `Arc`.
+
+A generated backend loads its settings from `[auth]` in `config/local.toml` and from `<PREFIX>__AUTH__*` environment
 variables, where `<PREFIX>` is the product's upper-case environment prefix.
 
 ### Restrict the clients with `authorized_parties`
@@ -100,7 +102,13 @@ access token in memory.
 
 The routes live under `/auth/session`:
 
-- `POST /auth/session/exchange` redeems the code.
+- `POST /auth/session/return` keeps the page with a one-time code that the person signs in from. It puts the route into
+  an encrypted `HttpOnly` cookie for 30 minutes and stores nothing. The browser client calls it before it leaves for
+  the provider and waits at most 2 seconds.
+  [Navigation](navigation.md#a-page-with-a-one-time-code-that-opens-after-the-sign-in) shows how a page uses it. Clerk
+  and WorkOS don't.
+- `POST /auth/session/exchange` redeems the code. It returns the kept route as `returnRoute` to the tab that has the
+  key of the cookie, and deletes the cookie.
 - `POST /auth/session/refresh` returns a new access token and rotates the cookie. A rotated cookie
   presented more than 10 seconds later revokes the whole session family once a newer cookie was used.
   A request that arrived before the newer cookie was used, and was held up in the backend, gets `503` instead.
@@ -109,7 +117,7 @@ The routes live under `/auth/session`:
   refreshes in time. A laptop that sleeps or stays offline longer right after a lost response has to
   sign in again. A `401` leaves the cookie alone, because a sign-in in another tab may have replaced it.
 - `POST /auth/session/logout` revokes the refresh token at the IdP and returns its end-session URL
-  when it has one, and deletes the cookie. Every cookie of the session ends it, also one that a newer
+  when it has one, and deletes the cookie and a kept page. Every cookie of the session ends it, also one that a newer
   cookie replaced. If that old cookie could not refresh any more, the answer is `204` without the URL. The browser
   client signs out its tabs only after this answer. When the route keeps failing, the app stays signed in and
   says so. After an account deletion the browser client calls this route too, in the background, so
@@ -481,7 +489,9 @@ gets 403 `permission_denied` on `/me` or 403 `grant_required` on other routes, c
 its token with this list. Clerk and WorkOS session tokens carry a `sid` claim and need no list.
 
 In a test, `baukit_test::assert_access_table(&router, &table, &document)` calls every route of the
-table without the right it needs. It names each handler that sits outside the layer. The
+table without the right it needs. It names each handler that sits outside the layer. If the app
+limits the writes of each account, use `assert_access_table_with_callers`, which takes a new account
+for each request. The
 [permissions section](../../rust/crates/baukit-auth/README.md#permissions) of the README has
 the table, the layer order and the rules for each provider.
 
@@ -499,12 +509,37 @@ Three places use the grant:
    entry. Without it, a request that waited can still write after the revoke. It also covers a revoked
    API token. With a token table of your own, use `Caller::recheck_own_token`.
 
+The same recheck counts the writes of a client and of an API token against `write_limit_per_day`. A
+write above it gets 429 `grant_limit_reached` with `limit`, `resetsAt` and `manageUrl`, and the count
+starts again at midnight UTC. Without a limit the user sets, there is none. **A write method that does
+not call the recheck is neither counted nor limited.** The
+[baukit-auth README](../../rust/crates/baukit-auth/README.md#daily-write-limit) has the details.
+
+A method that spends credits calls `Caller::reserve_spend` instead of the recheck. It also counts the
+units against `spend_limit_per_day`, before the hub reserves them. The
+[order of the steps](../platform/platform-receiver.md#a-daily-spending-limit) covers a refusal and a crash.
+
+The user can also say "ask me first" for a permission that deletes, sends or spends. The agent then gets 202
+`approval_required`, and the action waits for the user. Only a session of that user can approve it. The
+[baukit-auth README](../../rust/crates/baukit-auth/README.md#ask-the-user-first) has the rules.
+
+The user can limit a client or an API token to chosen objects, for example one notebook. A route takes part once it
+carries `Access::selects` and all its queries filter by `Caller::selection`. Every other route answers 403
+`selection_unsupported` to such a credential, and an object that is not chosen is a 404. The
+[baukit-auth README](../../rust/crates/baukit-auth/README.md#limit-a-credential-to-chosen-objects) has the steps.
+
 A client without the needed grant gets `grant_required` with the address of the settings page, and does
 not sign in again.
 
 A generated backend has the table, the three places and the routes: `GET /agent-grants`, `PATCH` and
 `DELETE /agent-grants/{id}` and `POST /agent-grants/{id}/reconnect`, for sessions only.
-`GET /permissions` lists what a grant can name. Every write method takes the `Caller` first and
+`GET /permissions` lists what a grant can name, and `within` names the object type that can limit a permission.
+`resources` in the same two requests chooses the objects, and `GET /selectable/{type}` lists what the user can choose.
+The item permissions are `within` the type `item`: get, list, update and delete reach only the chosen items, and create
+and sync answer `selection_unsupported`. `writeLimitPerDay` and `spendLimitPerDay` in
+`PATCH /agent-grants/{id}` and in `POST /api-tokens` set the limits. A `PATCH` without one keeps that
+limit, and `null` removes it. The settings pages for web and phone show and change both limits. They ask for a
+spending limit as soon as somebody allows a permission with the action `spend`. Every write method takes the `Caller` first and
 calls `credentials::recheck` in its transaction. `backend/tests/credentials.rs` shows the rules on
 PostgreSQL.
 

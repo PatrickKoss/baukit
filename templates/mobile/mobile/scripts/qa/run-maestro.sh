@@ -4,11 +4,17 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 mobile_dir="$root/mobile"
 platform="${1:-}"
+android_engine=""
+google_only_tag=google-only
+google_shard_in_split=1
+engine_tags=()
+first_shard=0
+split_results="${BAUKIT_QA_SPLIT_RESULTS:-}"
 state_dir="${BAUKIT_QA_STATE_DIR:-$mobile_dir/.qa}"
 api_port="${BAUKIT_QA_API_PORT:-{{ context.qa_ports.api }}}"
 {% if context.auth_enabled %}keycloak_port="${BAUKIT_QA_KEYCLOAK_PORT:-{{ context.qa_ports.keycloak }}}"
-{% endif %}maestro_bin="$(command -v maestro || true)"
-[[ -n "$maestro_bin" ]] || {
+{% endif %}android="$mobile_dir/scripts/qa/android.sh"
+[[ "$platform" != ios ]] || command -v maestro >/dev/null || {
   echo "qa: Maestro is required; install it from https://docs.maestro.dev/getting-started/installing-maestro" >&2
   exit 1
 }
@@ -18,7 +24,7 @@ qa_maestro_shards=()
 qa_maestro_left_out=()
 qa_maestro_env() { :; }
 qa_maestro_flows() { :; }
-qa_warm_keyboard() { python3 "$mobile_dir/scripts/qa/android-adb.py" --warm-keyboard "$adb" "$1"; }
+qa_warm_keyboard() { bash "$android" keyboard "$1"; }
 qa_ios_bundle_id="${BAUKIT_QA_IOS_BUNDLE_ID:-dev.baukit.{{ context.app_name }}}"
 qa_app_id="${BAUKIT_QA_APP_ID:-dev.baukit.{{ context.app_crate }}}"
 local_hooks="$mobile_dir/scripts/qa/local.sh"
@@ -42,9 +48,21 @@ export BAUKIT_QA_API_PORT="$api_port"
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Xmx768m -XX:ActiveProcessorCount=2"
 case "$platform" in
   android)
-    state_file="$state_dir/android-serial"
     app_id="$qa_app_id"
     debug_dir="$mobile_dir/maestro-debug"
+    BAUKIT_QA_ANDROID_ENGINE="$(bash "$android" engine)"
+    export BAUKIT_QA_ANDROID_ENGINE
+    android_engine="$(bash "$android" version)"
+    echo "$android_engine"
+    if [[ -n "$split_results" ]]; then
+      debug_dir="$debug_dir/split/$BAUKIT_QA_ANDROID_ENGINE"
+      if [[ "$BAUKIT_QA_ANDROID_ENGINE" == google ]]; then
+        engine_tags=(--include-tags "$google_only_tag")
+        first_shard=$google_shard_in_split
+      else
+        engine_tags=(--exclude-tags "$google_only_tag")
+      fi
+    fi
     ;;
   ios)
     state_file="$state_dir/ios-udid"
@@ -62,6 +80,11 @@ stall_seconds="${BAUKIT_QA_MAESTRO_STALL_SECONDS:-300}"
   echo "qa: BAUKIT_QA_MAESTRO_STALL_SECONDS must be a positive integer" >&2
   exit 2
 }
+if [[ "$platform" == ios ]]; then
+  # Maestro gives its driver 2 minutes, and a hosted Mac has needed more. This is 90 percent of the
+  # stall window in milliseconds, so Maestro names a dead driver before the stall check stops it.
+  export MAESTRO_DRIVER_STARTUP_TIMEOUT="${MAESTRO_DRIVER_STARTUP_TIMEOUT:-$((stall_seconds * 900))}"
+fi
 # Covers the last hierarchy poll of a timed-out wait and the poll interval; the longest gap
 # between two Maestro log lines at host load 15 to 30 was 7 s.
 declared_wait_margin_seconds=60
@@ -86,29 +109,28 @@ deadline_seconds="${BAUKIT_QA_MAESTRO_DEADLINE_SECONDS:-}"
 qa_session_source=none
 {% endif %}qa_bootstrap_args=()
 
-[[ -f "$state_file" ]] || { echo "qa: no live $platform QA environment; start it first" >&2; exit 1; }
-mapfile -t devices < <(grep -v '^$' "$state_file")
-[[ -n "${devices[*]:-}" ]] || { echo "qa: $state_file names no device" >&2; exit 1; }
 if [[ "$platform" == android ]]; then
-  sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-  if [[ -z "$sdk_root" && -f "$state_dir/android-home" ]]; then
-    sdk_root="$(<"$state_dir/android-home")"
-  fi
-  [[ -n "$sdk_root" ]] || { echo "qa: Android SDK location is missing" >&2; exit 1; }
-  adb="$sdk_root/platform-tools/adb"
-  for device in "${devices[@]}"; do
-    python3 "$mobile_dir/scripts/qa/android-adb.py" --check-health "$adb" "$device" "$state_dir/android-health.log"
-  done
+  running_devices="$(bash "$android" devices)"
+  mapfile -t devices <<<"$running_devices"
 else
-  devices=("${devices[0]}")
+  [[ -f "$state_file" ]] || { echo "qa: no live ios QA environment; start it first" >&2; exit 1; }
+  devices=("$(grep -m1 -v '^$' "$state_file" || true)")
+  [[ -n "${devices[0]}" ]] || { echo "qa: $state_file names no device" >&2; exit 1; }
 fi
 cd "$mobile_dir"
 
 count() { echo "$#"; }
 
 # Maestro 2.8.0 ignores --include-tags and --exclude-tags for a single flow file.
+filter_flows() { python3 "$mobile_dir/scripts/qa/maestro-tags.py" "$@"; }
+
 select_tagged_flows() {
-  python3 "$mobile_dir/scripts/qa/maestro-tags.py" "$@" -- "${qa_maestro_args[@]}"
+  local selected
+  local -a admitted
+  selected="$(filter_flows "$@" -- "${qa_maestro_args[@]}")" || return
+  [[ -n "${engine_tags[*]:-}" ]] || { echo "$selected"; return 0; }
+  mapfile -t admitted <<<"$selected"
+  filter_flows "${admitted[@]}" -- "${engine_tags[@]}"
 }
 
 hooked_flows() {
@@ -146,9 +168,28 @@ planned_flows() {
 
 check_left_out_flows() {
   local -a running options=()
+  [[ -z "$split_results" ]] || return 0
   mapfile -t running <<<"$1"
   [[ "${BAUKIT_QA_MAESTRO_PARTIAL:-0}" != 1 || -n "${BAUKIT_GATE_STEP:-}" ]] || options=(--partial)
   python3 "$mobile_dir/scripts/qa/maestro-left-out.py" "${options[@]}" "${running[@]}" -- "${qa_maestro_left_out[@]}"
+}
+
+split_over_engines() {
+  local tagged untagged="" status=0
+  local -a google_flows other_flows=()
+  [[ "$platform" == android && "$BAUKIT_QA_ANDROID_ENGINE" != google && -z "$split_results" ]] || return 0
+  tagged="$(filter_flows "$@" -- --include-tags "$google_only_tag" 2>/dev/null)" || status=$?
+  ((status != no_tagged_flow_status)) || return 0
+  ((status == 0)) || { filter_flows "$@" -- --include-tags "$google_only_tag" >/dev/null; exit "$status"; }
+  [[ -z "${qa_maestro_shards[*]:-}" ]] || {
+    echo "qa: qa_maestro_shards cannot run flows with the tag $google_only_tag beside $BAUKIT_QA_ANDROID_ENGINE; name the flows in qa_maestro_flows" >&2
+    exit 2
+  }
+  untagged="$(filter_flows "$@" -- --exclude-tags "$google_only_tag" 2>/dev/null)" || true
+  mapfile -t google_flows <<<"$tagged"
+  [[ -z "$untagged" ]] || mapfile -t other_flows <<<"$untagged"
+  exec bash "$mobile_dir/scripts/qa/run-maestro-split.sh" \
+    "$BAUKIT_QA_ANDROID_ENGINE" "${other_flows[@]}" -- "${google_flows[@]}"
 }
 
 mapfile -t hooked < <(hooked_flows | grep -v '^$')
@@ -159,6 +200,8 @@ mapfile -t flows < <(find .maestro -maxdepth 1 -type f \( -name '*.yaml' -o -nam
 }
 planned="$(planned_flows)" || exit
 check_left_out_flows "$planned" || exit
+mapfile -t planned_list <<<"$planned"
+split_over_engines "${planned_list[@]}"
 
 evidence_dir=""
 logcat_start_seconds=10
@@ -167,6 +210,7 @@ ios_run_started="$state_dir/ios-run-started"
 ios_crash_reports="$HOME/Library/Logs/DiagnosticReports"
 # macOS writes a crash report after the app has exited.
 ios_crash_report_seconds="${BAUKIT_QA_IOS_CRASH_REPORT_SECONDS:-45}"
+ios_log_seconds="${BAUKIT_QA_IOS_LOG_SECONDS:-120}"
 
 fail_device() {
   mark_device_failed "$1"
@@ -183,21 +227,17 @@ start_device_evidence() {
   fi
   evidence_dir="$(mktemp -d "$state_dir/logcat.XXXXXX")"
   for device in "${devices[@]}"; do
-    python3 "$mobile_dir/scripts/qa/android-adb.py" "$adb" -s "$device" shell dumpsys package com.android.chrome \
-      2>&1 | awk -v device="$device" '/versionName=/ {print "chrome " $0; found=1; exit} END {if (!found) print "chrome versionName not found on " device}' \
-      > "$evidence_dir/$device.chrome" || true
-    python3 "$mobile_dir/scripts/qa/android-adb.py" "$adb" -s "$device" logcat -c || true
+    bash "$android" open-log "$device" > "$evidence_dir/$device.chrome" || true
     : > "$evidence_dir/$device.logcat"
-    "$adb" -s "$device" logcat -v threadtime >> "$evidence_dir/$device.logcat" 2>&1 &
-    await_logcat "$device"
-    python3 "$mobile_dir/scripts/qa/android-adb.py" "$adb" -s "$device" shell pidof "$app_id" \
-      > "$evidence_dir/$device.pids" || true
+    bash "$android" follow-log "$device" >> "$evidence_dir/$device.logcat" 2>&1 &
+    await_logcat "$device" "$!"
+    bash "$android" processes "$device" "$app_id" > "$evidence_dir/$device.pids" || true
   done
 }
 
 await_logcat() {
   local deadline=$((SECONDS + logcat_start_seconds))
-  until [[ -s "$evidence_dir/$1.logcat" ]] || ((SECONDS >= deadline)); do sleep 0.1; done
+  until [[ -s "$evidence_dir/$1.logcat" ]] || ((SECONDS >= deadline)) || ! kill -0 "$2" 2>/dev/null; do sleep 0.1; done
 }
 
 mark_devices_used() {
@@ -212,8 +252,7 @@ check_app_logs() {
   for device in "${devices[@]}"; do
     [[ -f "$evidence_dir/$device.used" ]] || continue
     read -ra running < "$evidence_dir/$device.pids" || true
-    python3 "$mobile_dir/scripts/qa/android-app-log.py" \
-      "$evidence_dir/$device.logcat" "$app_id" "${running[@]}" && continue
+    bash "$android" check-log "$device" "$evidence_dir/$device.logcat" "$app_id" "${running[@]}" && continue
     mark_device_failed "$device"
     status=1
   done
@@ -290,7 +329,19 @@ finish_run() {
   finish_device_evidence "$status" || status=$?
   trap - EXIT HUP INT TERM
   check_ios_crashes || ((status != 0)) || status=1
+  [[ -z "$android_engine" ]] || echo "$android_engine"
   exit "$status"
+}
+
+report_android_engine() {
+  local directory
+  [[ -n "$android_engine" ]] || return 0
+  for directory in "$debug_dir" "${BAUKIT_GATE_TEST_REPORT_DIR:-}"; do
+    [[ -n "$directory" ]] || continue
+    [[ -z "$split_results" || "$directory" == "$debug_dir" ]] || continue
+    mkdir -p "$directory"
+    echo "$android_engine" >"$directory/android-engine.txt"
+  done
 }
 
 warm_keyboards() {
@@ -306,6 +357,8 @@ trap 'finish_run 129' HUP
 trap 'finish_run 130' INT
 trap 'finish_run 143' TERM
 rm -f "$debug_dir"/maestro-output*.log* "$debug_dir"/shard-*/maestro-output*.log*
+[[ -n "$split_results" ]] || rm -rf "$debug_dir/split" "$debug_dir/maestro-summary.txt"
+report_android_engine
 start_device_evidence
 warm_keyboards
 
@@ -317,7 +370,7 @@ all_attached() {
   local index device
   for index in "$@"; do
     device="$index"
-    if python3 "$mobile_dir/scripts/qa/android-adb.py" --attached "$adb" "$device"; then
+    if bash "$android" attached "$device"; then
       detached_since["$device"]=""
       continue
     fi
@@ -329,25 +382,11 @@ all_attached() {
   done
 }
 
-direct_port_targets() {
-  local serial
-  [[ "$platform" == android && $# -gt 0 ]] || return 1
-  for serial in "$@"; do
-    [[ "$serial" =~ ^emulator-[0-9]+$ ]] || return 1
-  done
-  return 0
-}
-
 await_maestro_devices() {
   local label="$1" status=0
-  local -a extra=()
   shift
   [[ "$platform" == android ]] || return 0
-  if direct_port_targets "$@"; then
-    extra=(--own-only)
-  fi
-  python3 "$mobile_dir/scripts/qa/android-adb.py" --await-devices "${extra[@]}" "$adb" "$detach_grace_seconds" "$@" ||
-    status=$?
+  bash "$android" await "$detach_grace_seconds" "$@" || status=$?
   ((status != 0)) || return 0
   if ((status == foreign_unready_status)); then
     echo "qa: $label did not start; adb is not ready for Maestro" >&2
@@ -359,14 +398,14 @@ await_maestro_devices() {
 
 report_unready_devices() {
   [[ "$platform" == android ]] || return 0
-  python3 "$mobile_dir/scripts/qa/android-adb.py" --report-unready "$adb" "$@"
+  bash "$android" unready "$@"
 }
 
 prepare_flow_device() {
   local device="$1" flow="$2"
   if [[ "$platform" == android ]]; then
     await_maestro_devices "$flow" "$device" || return 1
-    bash "$mobile_dir/scripts/qa/android-env.sh" reverse "$device" || return 1
+    bash "$android" connect "$device" || return 1
   fi
 {% if context.auth_enabled %}  renew_qa_session_bootstrap "$flow"
 {% endif %}}
@@ -456,8 +495,12 @@ start_maestro() {
   exec > >(log_output "$1") 2>&1
   until [[ -e "$maestro_log.ready" ]]; do sleep 0.01; done
   rm -f "$maestro_log.ready"
-  exec "$maestro_bin" "${maestro_command[@]}"
+  exec "${maestro_command[@]}"
 }
+
+# An uncaught error skips the exitProcess that ends Maestro, and a scheduler thread keeps it alive:
+# https://github.com/mobile-dev-inc/Maestro/blob/cli-2.14.0/maestro-cli/src/main/java/maestro/cli/App.kt
+main_thread_died() { grep -qF 'Exception in thread "main"' "$maestro_log"; }
 
 run_maestro_once() {
   local label="$1" check="$2" window="$3" last="" now since=$SECONDS started=$SECONDS pid status=0
@@ -480,6 +523,11 @@ run_maestro_once() {
       stop_maestro "$pid"
       return "$stalled_status"
     fi
+    if main_thread_died; then
+      echo "qa: Maestro failed in $label but did not exit; stopped it" >&2
+      stop_maestro "$pid"
+      return 1
+    fi
     now="$(progress)"
     if [[ "$now" != "$last" ]]; then
       last="$now"
@@ -494,6 +542,7 @@ run_maestro_once() {
   wait "$pid" || status=$?
   ((status == 0)) || {
     await_maestro_group "$pid"
+    [[ "$platform" != ios ]] || stop_maestro "$pid"
     report_unready_devices "${targets[@]}"
   }
   return "$status"
@@ -516,11 +565,92 @@ foreign_offline_at_session() {
   ' "$maestro_log"
 }
 
+maestro_session() {
+  local -a sessions=("$debug_dir"/.maestro/tests/*/)
+  [[ ! -d "${sessions[-1]}" ]] || echo "${sessions[-1]}"
+}
+
+lost_driver() {
+  local session
+  session="$(maestro_session)"
+  [[ -n "$session" && "$session" != "$1" ]] || return 1
+  python3 "$mobile_dir/scripts/qa/maestro-dead-driver.py" "$session" || return 1
+  memory_pressure -Q >&2 2>/dev/null || true
+}
+
+# An app that iOS or macOS ends leaves no crash report, only log lines that name who ended it.
+show_ios_logs() {
+  xcrun simctl spawn "${devices[0]}" log show --style compact --last "$1" --predicate \
+    "eventMessage CONTAINS '$app_id' OR processImagePath CONTAINS '/Containers/Bundle/Application/'"
+  log show --style compact --last "$1" --predicate \
+    "process == 'kernel' AND eventMessage CONTAINS 'memorystatus'"
+}
+
+keep_ios_logs() {
+  local kept pid deadline=$((SECONDS + ios_log_seconds))
+  kept="${maestro_log%/*}/ios-log-${maestro_log##*/maestro-output-}"
+  kept="${kept%.log}.txt"
+  set -m
+  show_ios_logs "$1" > "$kept" 2>&1 &
+  pid=$!
+  set +m
+  while kill -0 "$pid" 2>/dev/null && ((SECONDS < deadline)); do pause 1; done
+  if kill -0 "$pid" 2>/dev/null; then
+    stop_maestro "$pid"
+    echo "qa: stopped reading the iOS log after $ios_log_seconds s" >&2
+  fi
+  wait "$pid" 2>/dev/null || true
+  echo "qa: kept $kept" >&2
+}
+
+# XCTest attaches to the app that runs when Maestro's driver starts. It can miss that clearState replaced
+# this process, and then reports the new app as ended.
+run_maestro_without_app() {
+  xcrun simctl terminate "${devices[0]}" "$app_id" >/dev/null 2>&1 || true
+  run_maestro_once "$@"
+}
+
+run_ios_flow() {
+  local status=0 earlier state
+  earlier="$(maestro_session)"
+  run_maestro_without_app "$@" || status=$?
+  ((status != 0)) || return 0
+  state="$(lost_driver "$earlier")" || return "$status"
+  case "$state" in
+    fresh) echo "qa: $1 had not launched the app yet; REPEATING it once with a new driver" >&2 ;;
+    started) echo "qa: $1 had run a step or launched the app, so it is not repeated" >&2 ;;
+    *) echo "qa: the logs do not prove that the driver ended, so $1 is not repeated" >&2 ;;
+  esac
+  [[ "$state" == fresh ]] || return "$status"
+  mv "$maestro_log" "$maestro_log.dead-driver"
+  earlier="$(maestro_session)"
+  status=0
+  run_maestro_without_app "$@" || status=$?
+  ((status != 0)) || return 0
+  if lost_driver "$earlier" >/dev/null; then
+    echo "qa: Maestro lost its driver again, so $1 failed" >&2
+  fi
+  return "$status"
+}
+
 run_maestro() {
+  local status=0
+  run_flow "$@" || status=$?
+  [[ -z "$split_results" ]] || printf '%s\t%s\n' "$status" "${!#}" >>"$split_results"
+  return "$status"
+}
+
+run_flow() {
   local status=0 serial state maestro_log
   local -a maestro_command
   maestro_log="$(flow_log "$1")"
   set_maestro_command "${@:5}"
+  if [[ "$platform" == ios ]]; then
+    local started=$SECONDS
+    run_ios_flow "$@" || status=$?
+    ((status == 0)) || keep_ios_logs "$((SECONDS - started + 1))"
+    return "$status"
+  fi
   run_maestro_once "$@" || status=$?
   ((status != 0)) || return 0
   read -r serial state < <(foreign_offline_at_session "$4") || return "$status"
@@ -540,28 +670,24 @@ run_maestro() {
   return "$status"
 }
 
-maestro_driver_host_port() {
-  if [[ "$1" =~ ^emulator-([0-9]+)$ ]]; then
-    echo $((7001 + (BASH_REMATCH[1] - 5554) / 2))
-  else
-    python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
-  fi
+free_port() {
+  python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
 }
 
-maestro_target() {
-  local driver_port
-  driver_port="$(maestro_driver_host_port "$1")"
-  if [[ "$platform" == android && "$1" =~ ^emulator-([0-9]+)$ ]]; then
-    target=(--host localhost --port "$((BASH_REMATCH[1] + 1))" --driver-host-port "$driver_port")
+set_maestro_on() {
+  if [[ "$platform" == android ]]; then
+    maestro_on=(bash "$android" maestro "$1")
   else
-    target=(--device "$1" --driver-host-port "$driver_port")
+    maestro_on=(maestro --device "$1" --driver-host-port "$(free_port)")
   fi
 }
 
 # Maestro sets MAESTRO_SHARD_ID to 1 and drops a value from --env unless it shards the run itself:
 # https://github.com/mobile-dev-inc/Maestro/blob/cli-2.13.0/maestro-orchestra-models/src/main/java/maestro/orchestra/util/Env.kt
-set_shard_env() {
-  shard_env=(--env "BAUKIT_QA_SHARD_ID=$(($1 + 1))" --env "BAUKIT_QA_SHARD_INDEX=$1")
+use_shard() {
+  local shard=$(($1 + first_shard))
+  shard_env=(--env "BAUKIT_QA_SHARD_ID=$((shard + 1))" --env "BAUKIT_QA_SHARD_INDEX=$shard")
+  qa_maestro_env "$shard"
 }
 
 # Tells the gate how many flows ran. Outside a gate step it does nothing.
@@ -811,14 +937,13 @@ renew_qa_session_bootstrap() {
 {% endif %}
 run_declared_shard() {
   local index="$1" debug_dir="$2/shard-$1" window
-  set_shard_env "$index"
-  qa_maestro_env "$index"
+  use_shard "$index"
   mkdir -p "$debug_dir"
   window="$(stall_window "${qa_maestro_shards[index]}" "${qa_maestro_shards[index]}")" ||
     fail_device "${devices[index]}" "$?"
   prepare_flow_device "${devices[index]}" "${qa_maestro_shards[index]}" || fail_device "${devices[index]}" "$?"
-  maestro_target "${devices[index]}"
-  run_maestro "${qa_maestro_shards[index]}" "" "$window" "${devices[index]}" "${target[@]}" test \
+  set_maestro_on "${devices[index]}"
+  run_maestro "${qa_maestro_shards[index]}" "" "$window" "${devices[index]}" "${maestro_on[@]}" test \
     --platform "$platform" \
     --env "APP_ID=$app_id" \
     "${shard_env[@]}" \
@@ -853,14 +978,13 @@ run_device_flows() {
     ((status == 0)) || fail_device "${devices[index]}" "$status"
     mapfile -t device_flows <<<"$selected"
   fi
-  set_shard_env "$index"
-  qa_maestro_env "$index"
+  use_shard "$index"
   mkdir -p "$debug_dir"
   for flow in "${device_flows[@]}"; do
     window="$(stall_window "$flow" "$flow")" || fail_device "${devices[index]}" "$?"
     prepare_flow_device "${devices[index]}" "$flow" || fail_device "${devices[index]}" "$?"
-    maestro_target "${devices[index]}"
-    run_maestro "$flow" "" "$window" "${devices[index]}" "${target[@]}" test \
+    set_maestro_on "${devices[index]}"
+    run_maestro "$flow" "" "$window" "${devices[index]}" "${maestro_on[@]}" test \
       --platform "$platform" \
       --env "APP_ID=$app_id" \
       "${shard_env[@]}" \
@@ -893,8 +1017,7 @@ if [[ -n "${qa_maestro_shards[*]:-}" ]]; then
   run_declared_shards
   exit $?
 fi
-set_shard_env 0
-qa_maestro_env 0
+use_shard 0
 mkdir -p "$debug_dir"
 cd "$mobile_dir"
 selected="$(select_tagged_flows "${flows[@]}")" || exit
@@ -913,9 +1036,9 @@ run_flows() {
   for flow in "$@"; do
     window="$(stall_window "${flow#.maestro/}" "$flow")" || return
     prepare_flow_device "$device" "${flow#.maestro/}" || return 1
-    maestro_target "$device"
+    set_maestro_on "$device"
     flow_status=0
-    run_maestro "${flow#.maestro/}" "$check" "$window" "$device" "${target[@]}" test \
+    run_maestro "${flow#.maestro/}" "$check" "$window" "$device" "${maestro_on[@]}" test \
       --platform "$platform" \
       --env "APP_ID=$app_id" \
       "${shard_env[@]}" \
@@ -947,8 +1070,7 @@ run_round_robin_shard() {
   for ((flow_index = index; flow_index < flow_count; flow_index += shards)); do
     shard_flows+=("${flows[flow_index]}")
   done
-  set_shard_env "$index"
-  qa_maestro_env "$index"
+  use_shard "$index"
   mkdir -p "$debug_dir/shard-$index"
   run_flows "$device" "during the sharded run" "$debug_dir/shard-$index" "${shard_flows[@]}" ||
     fail_device "$device" "$?"

@@ -188,9 +188,10 @@ impl Rows for PostgresJobStore {
             Option<SqlTimestamp>,
             i32,
             SqlTimestamp,
+            i64,
         );
         let rows: Vec<Columns> = sqlx::query_as(
-            "SELECT id, status, attempts, run_after, locked_by, locked_until, last_error, failure_reason, cancel_requested_at, deferrals, updated_at FROM job_outbox ORDER BY id",
+            "SELECT id, status, attempts, run_after, locked_by, locked_until, last_error, failure_reason, cancel_requested_at, deferrals, updated_at, claims FROM job_outbox ORDER BY id",
         )
         .fetch_all(self.pool())
         .await
@@ -201,6 +202,7 @@ impl Rows for PostgresJobStore {
                 id: row.0,
                 status: row.1,
                 attempts: i64::from(row.2),
+                claims: u64::try_from(row.11).unwrap_or(u64::MAX),
                 run_after: row.3.to_jiff(),
                 locked_by: row.4,
                 locked_until: row.5.map(SqlTimestamp::to_jiff),
@@ -228,6 +230,7 @@ struct RowView {
     id: Uuid,
     status: String,
     attempts: i64,
+    claims: u64,
     run_after: Timestamp,
     locked_by: Option<String>,
     locked_until: Option<Timestamp>,
@@ -247,6 +250,7 @@ impl RowView {
                 .and_then(|value| value.as_str().map(str::to_owned))
                 .unwrap_or_default(),
             attempts: i64::from(job.attempts),
+            claims: job.claims,
             run_after: job.run_after,
             locked_by: job.locked_by.clone(),
             locked_until: job.locked_until,

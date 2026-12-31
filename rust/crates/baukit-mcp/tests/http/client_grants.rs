@@ -1,13 +1,19 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use baukit_auth::{
     access::Caller,
+    ask_first::AskFirstChange,
+    chosen_objects::{CheckedObjects, ResourcesChange},
     client_grant::{
         ClientGrant, ClientGrantChange, ClientGrantService, ClientGrantStoreError, GrantCheck,
-        GrantOwner, GrantOwnerError, GrantRequired, ManageUrl,
+        GrantOwner, GrantOwnerError, GrantRequired, LimitChange, ManageUrl,
     },
+    pending_action::{ApprovalRequired, NewPendingAction},
 };
-use baukit_mcp::{AuthenticationPolicy, ClientGrantPolicy};
+use baukit_mcp::{AuthenticationPolicy, CancellationToken, ClientGrantPolicy};
 use baukit_test::{
-    InMemoryClientGrantStore, TraceCapture, assert_failure_logged_once, rejected_value_error,
+    InMemoryClientGrantStore, InMemorySelectableObjects, TraceCapture, assert_failure_logged_once,
+    rejected_value_error,
 };
 use uuid::Uuid;
 
@@ -101,6 +107,10 @@ impl World {
                 .map(|permission| permission.as_str().to_owned())
                 .collect(),
             expires_at: grant.expires_at,
+            ask_first: AskFirstChange::keep(),
+            write_limit_per_day: LimitChange::Keep,
+            spend_limit_per_day: LimitChange::Keep,
+            resources: ResourcesChange::keep(),
         };
         self.grants()
             .change(self.owner_id, grant.id, change)
@@ -322,5 +332,324 @@ async fn a_handler_gets_the_caller_and_can_answer_with_its_denial() -> Result<()
         .ok_or("the user did not allow it")?;
     assert_eq!(denial.missing(), ["account:read"]);
     assert_eq!(ToolError::from(denial).code, "grant_required");
+    Ok(())
+}
+
+const ITEMS_DELETE: Permission = Permission::new("items:delete").askable();
+
+struct DeleteTools;
+
+impl ToolService for DeleteTools {
+    fn tools(&self) -> Vec<ScopedTool> {
+        [("ask_to_delete", true), ("delete_now", false)]
+            .map(|(name, asks_first)| ScopedTool {
+                name: name.to_owned(),
+                description: "Delete an item".to_owned(),
+                input_schema: json!({"type":"object","additionalProperties":false}),
+                output_schema: None,
+                permissions: &[ITEMS_DELETE],
+                asks_first,
+                selects: false,
+                annotations: Default::default(),
+            })
+            .into()
+    }
+
+    async fn call(
+        &self,
+        principal: &Principal,
+        _name: &str,
+        _arguments: Value,
+        _cancellation: CancellationToken,
+    ) -> Result<Value, ToolError> {
+        let caller = principal
+            .caller()
+            .ok_or_else(|| ToolError::new("internal", "no caller"))?;
+        if !caller.asks_first(ITEMS_DELETE) {
+            return Ok(json!({"deleted": true, "needed": caller.needed()}));
+        }
+        let action = NewPendingAction::new(
+            Uuid::nil(),
+            caller,
+            "item.delete",
+            &[ITEMS_DELETE],
+            json!({"itemId": "a"}),
+        )
+        .map_err(|error| ToolError::new("internal", error.to_string()))?
+        .into_action(Uuid::from_u128(5), jiff::Timestamp::UNIX_EPOCH);
+        Err(ApprovalRequired::new(&action, caller).into())
+    }
+}
+
+#[tokio::test]
+async fn a_tool_asks_the_user_first_or_refuses() -> Result<(), Box<dyn Error>> {
+    let world = World::new().await?;
+    let config = config(&world.issuer);
+    let app = router(
+        config.clone(),
+        verifier(&config).await?,
+        McpServices::new(Arc::new(DeleteTools)),
+        Arc::new(InMemoryRateLimitStore::default()),
+        Arc::new(world.policy(JwtOnlyPolicy, Ok(Some(world.owner_id)))),
+    )
+    .await?;
+    let token = world.token("items:delete", Some("assistant"))?;
+    send(&app, Some(&token), list()).await?;
+    let grant = world.grant().await?.ok_or("the client has a grant")?;
+    let change = |ask_first| ClientGrantChange {
+        label: None,
+        permissions: BTreeSet::from(["items:delete".to_owned()]),
+        expires_at: grant.expires_at,
+        ask_first,
+        write_limit_per_day: LimitChange::Keep,
+        spend_limit_per_day: LimitChange::Keep,
+        resources: ResourcesChange::keep(),
+    };
+    let grants = world.grants().with_ask_first(&[ITEMS_DELETE]);
+    let run = |name: &str| request("tools/call", &json!({"name": name, "arguments": {}}));
+
+    let asking = AskFirstChange::set(["items:delete"]);
+    grants
+        .change(world.owner_id, grant.id, change(asking))
+        .await?;
+    let (_, _, body) = send(&app, Some(&token), run("ask_to_delete")).await?;
+    assert_eq!(body["result"]["isError"], true);
+    let answer = &body["result"]["structuredContent"];
+    assert_eq!(answer["code"], "approval_required");
+    assert_eq!(answer["actionId"], json!(Uuid::from_u128(5)));
+    assert_eq!(answer["expiresAt"], "1970-01-02T00:00:00Z");
+    assert_eq!(answer["manageUrl"], MANAGE);
+    let (_, _, body) = send(&app, Some(&token), run("delete_now")).await?;
+    let refused = &body["result"]["structuredContent"];
+    assert_eq!(refused["code"], "must_ask_first");
+    assert_eq!(refused["manageUrl"], MANAGE);
+
+    let trusted = AskFirstChange::set(Vec::<String>::new());
+    grants
+        .change(world.owner_id, grant.id, change(trusted))
+        .await?;
+    for name in ["ask_to_delete", "delete_now"] {
+        let (_, _, body) = send(&app, Some(&token), run(name)).await?;
+        assert_eq!(
+            body["result"]["structuredContent"],
+            json!({"deleted": true, "needed": ["items:delete"]})
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_api_token_that_must_ask_runs_no_tool_without_a_grant_check()
+-> Result<(), Box<dyn Error>> {
+    use baukit_auth::{ApiTokenService, ApiTokenVerifier};
+
+    let issuer = MockOidcServer::start().await?;
+    let config = config(&issuer);
+    let tokens = ApiTokenService::new(Arc::new(InMemoryApiTokenStore::new()))
+        .with_ask_first(&[ITEMS_DELETE]);
+    let app = router(
+        config.clone(),
+        Arc::new(ApiTokenVerifier::new(
+            tokens.clone(),
+            verifier(&config).await?,
+        )),
+        McpServices::new(Arc::new(DeleteTools)),
+        Arc::new(InMemoryRateLimitStore::default()),
+        Arc::new(JwtOnlyPolicy),
+    )
+    .await?;
+    let owner = API_TOKEN_OWNER.parse()?;
+    let request = api_token_request("script", &["items:delete"]);
+    let asking = request.clone().with_ask_first(["items:delete"]);
+    let asking = tokens.issue(owner, asking).await?.secret;
+    let trusted = request.with_ask_first(Vec::<String>::new());
+    let trusted = tokens.issue(owner, trusted).await?.secret;
+    for name in ["ask_to_delete", "delete_now"] {
+        let run = request_tool(name);
+        let (_, _, body) = send(&app, Some(&asking), run.clone()).await?;
+        assert_eq!(
+            body["result"]["structuredContent"]["code"],
+            "must_ask_first"
+        );
+        let (_, _, body) = send(&app, Some(&trusted), run).await?;
+        assert_eq!(body["result"]["structuredContent"]["code"], "internal");
+    }
+    Ok(())
+}
+
+fn request_tool(name: &str) -> Value {
+    request("tools/call", &json!({"name": name, "arguments": {}}))
+}
+
+const NOTES_READ: Permission = Permission::new("notes:read").within("notebook");
+
+struct NoteTools {
+    notebooks: Vec<Uuid>,
+}
+
+impl ToolService for NoteTools {
+    fn tools(&self) -> Vec<ScopedTool> {
+        [("notes_list", true), ("notes_count", false)]
+            .map(|(name, selects)| ScopedTool {
+                name: name.to_owned(),
+                description: "Read notes".to_owned(),
+                input_schema: json!({"type":"object","additionalProperties":false}),
+                output_schema: None,
+                permissions: &[NOTES_READ],
+                asks_first: false,
+                selects,
+                annotations: Default::default(),
+            })
+            .into()
+    }
+
+    async fn call(
+        &self,
+        principal: &Principal,
+        _name: &str,
+        _arguments: Value,
+        _cancellation: CancellationToken,
+    ) -> Result<Value, ToolError> {
+        let selection = principal.selection(NOTES_READ);
+        let notebooks: Vec<_> = self
+            .notebooks
+            .iter()
+            .filter(|notebook| selection.allows(**notebook))
+            .collect();
+        Ok(json!({ "notebooks": notebooks }))
+    }
+}
+
+async fn run_note_tool(app: &Router, token: &str, name: &str) -> Result<Value, Box<dyn Error>> {
+    let call = request("tools/call", &json!({"name": name, "arguments": {}}));
+    let (_, _, body) = send(app, Some(token), call).await?;
+    Ok(body["result"]["structuredContent"].clone())
+}
+
+async fn note_app(
+    world: &World,
+    notebooks: Vec<Uuid>,
+    policy: impl AuthenticationPolicy,
+) -> Result<Router, Box<dyn Error>> {
+    let config = config(&world.issuer);
+    Ok(router(
+        config.clone(),
+        verifier(&config).await?,
+        McpServices::new(Arc::new(NoteTools { notebooks })),
+        Arc::new(InMemoryRateLimitStore::default()),
+        Arc::new(policy),
+    )
+    .await?)
+}
+
+async fn chosen_notebook(owner_id: Uuid) -> Result<(Uuid, CheckedObjects), Box<dyn Error>> {
+    let notebooks = InMemorySelectableObjects::new();
+    let id = notebooks.insert(owner_id, "notebook", "Work");
+    let wanted = BTreeMap::from([("notebook".to_owned(), vec![id])]);
+    let checked = CheckedObjects::check(&notebooks, owner_id, wanted).await?;
+    Ok((id, checked))
+}
+
+#[tokio::test]
+async fn a_client_with_a_chosen_notebook_uses_only_the_tools_that_select()
+-> Result<(), Box<dyn Error>> {
+    let world = World::new().await?;
+    let (work, checked) = chosen_notebook(world.owner_id).await?;
+    let diary = Uuid::now_v7();
+    let app = note_app(
+        &world,
+        vec![work, diary],
+        world.policy(JwtOnlyPolicy, Ok(Some(world.owner_id))),
+    )
+    .await?;
+    let token = world.token("notes:read", Some("assistant"))?;
+    send(&app, Some(&token), list()).await?;
+    let grant = world.grant().await?.ok_or("the client has a grant")?;
+    let change = |resources| ClientGrantChange {
+        label: None,
+        permissions: BTreeSet::from(["notes:read".to_owned()]),
+        expires_at: grant.expires_at,
+        ask_first: AskFirstChange::keep(),
+        write_limit_per_day: LimitChange::Keep,
+        spend_limit_per_day: LimitChange::Keep,
+        resources,
+    };
+    let grants = world.grants().with_chosen_objects(&[NOTES_READ]);
+
+    grants
+        .change(world.owner_id, grant.id, change(ResourcesChange::every()))
+        .await?;
+    let (_, _, listed) = send(&app, Some(&token), list()).await?;
+    assert_eq!(tool_names(&listed)?, ["notes_list", "notes_count"]);
+    for name in ["notes_list", "notes_count"] {
+        assert_eq!(
+            run_note_tool(&app, &token, name).await?,
+            json!({"notebooks": [work, diary]})
+        );
+    }
+
+    let only_work = ResourcesChange::set(checked);
+    grants
+        .change(world.owner_id, grant.id, change(only_work))
+        .await?;
+    let (_, _, listed) = send(&app, Some(&token), list()).await?;
+    assert_eq!(tool_names(&listed)?, ["notes_list"]);
+    assert_eq!(
+        run_note_tool(&app, &token, "notes_list").await?,
+        json!({"notebooks": [work]})
+    );
+    let refused = run_note_tool(&app, &token, "notes_count").await?;
+    assert_eq!(refused["code"], "selection_unsupported");
+    assert_eq!(refused["permissions"], json!(["notes:read"]));
+    assert_eq!(refused["manageUrl"], MANAGE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn resources_and_prompts_are_closed_to_a_client_with_chosen_objects()
+-> Result<(), Box<dyn Error>> {
+    let world = World::new().await?;
+    let app = world.own_app().await?;
+    let token = world.token(EVERY_SCOPE, Some("assistant"))?;
+    send(&app, Some(&token), list()).await?;
+    let grant = world.grant().await?.ok_or("the client has a grant")?;
+    let (_, checked) = chosen_notebook(world.owner_id).await?;
+    let allowed = ["notes:read", "items:read", "learning:read"];
+    let change = ClientGrantChange {
+        label: None,
+        permissions: allowed.map(str::to_owned).into(),
+        expires_at: grant.expires_at,
+        ask_first: AskFirstChange::keep(),
+        write_limit_per_day: LimitChange::Keep,
+        spend_limit_per_day: LimitChange::Keep,
+        resources: ResourcesChange::set(checked),
+    };
+    world
+        .grants()
+        .with_chosen_objects(&[NOTES_READ])
+        .change(world.owner_id, grant.id, change)
+        .await?;
+    for (method, listed, params) in [
+        (
+            "resources/read",
+            "resources",
+            json!({"uri":"product://items/42"}),
+        ),
+        (
+            "prompts/get",
+            "prompts",
+            json!({"name":"next-steps","arguments":{"language":"de"}}),
+        ),
+    ] {
+        let (_, _, body) = send(&app, Some(&token), request(method, &params)).await?;
+        assert_eq!(
+            body["error"]["message"], "selection_unsupported",
+            "{method}"
+        );
+        assert_eq!(body["error"]["data"]["manageUrl"], MANAGE);
+        let list = request(&format!("{listed}/list"), &json!({}));
+        let (_, _, body) = send(&app, Some(&token), list).await?;
+        assert_eq!(body["result"][listed], json!([]));
+    }
     Ok(())
 }

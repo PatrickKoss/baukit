@@ -12,7 +12,8 @@ Never put an API key in a web or mobile environment file.
 ## The page for connected clients
 
 `auth.manage_url` is the page on which a user changes what a connected client may do. A client that lacks a
-permission gets 403 `grant_required` with this address and shows it to the user. Without the setting,
+permission gets 403 `grant_required` with this address and shows it to the user. A client or an API token that
+used up its writes of the day gets 429 `grant_limit_reached` with the same address. Without the setting,
 `local` uses {% if context.web or context.pwa %}`/settings/permissions` of the local web app{% else %}an address of the API without a page and logs a warning{% endif %}. In every other environment the API does not start
 until `{{ context.app_env }}__AUTH__MANAGE_URL` is set.
 
@@ -62,6 +63,25 @@ Their tokens are the user's session. Any other client is an agent with the scope
 
 A new agent gets the permissions that `GET /permissions` marks with `onByDefault`, for 90 days. The user
 changes, revokes and reconnects it under `/agent-grants`, see [the settings page](#the-page-for-connected-clients).
+
+A permission that `GET /permissions` marks with `askable`, such as `items:delete`, starts with "ask me first"
+when the user allows it to an agent. The agent's request then answers 202 `approval_required`, and the action
+waits under `GET /pending-actions` for up to 24 hours. Only the user's session can approve or reject it. In the
+list, `outdated` marks an action whose item changed after the question. After a no, the same question answers 409
+`action_rejected` for 24 hours. The activity feed shows both answers with the id of the action. An API
+token asks only when its `askFirst` names the permission. The forms of agents and API tokens offer the choice for each
+permission with `askable`, and the list names the permissions that ask. To let another action wait, give its
+route the rule `AsksFirst`, store the question as `ask_to_delete` does, and run its write in
+`ProductActionRunner`. Name what it does in `ItemActivity::asked_by`, or a rejection leaves no entry in the feed.
+
+The user can limit an API token or an AI assistant to chosen items. `GET /permissions` lists the item permissions with
+`"within": "item"`, and `POST /api-tokens` and `PATCH /agent-grants/{id}` take the choice as `"resources": {"item": ["<id>"]}`,
+with 1 to 100 ids per type. In the `PATCH`, `null` means all items, and without the field the choice stays.
+`GET /selectable/item` lists the items for the form. A limited credential gets 404 for every other item and 403
+`selection_unsupported` from each route without `Access::selects`, such as `POST /items` and `GET /sync/items`.
+To let another type limit a permission, mark the permission with `Permission::within`, name the objects in
+`SelectableItems`, mark each route that filters by `Caller::selection` with `Access::selects`, and end each write with
+`Caller::recheck_objects`.
 
 The web `BAUKIT_WEB_OIDC_AUDIENCE`, `BAUKIT_WEB_OIDC_RESOURCE` and space-separated
 `BAUKIT_WEB_OIDC_SCOPES` configure authorization requests. Mobile uses the matching

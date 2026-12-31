@@ -3,14 +3,19 @@ use std::{error::Error, num::NonZeroU32, sync::Arc};
 use baukit_auth::{
     ApiTokenFormat, ApiTokenPolicyRejection, ApiTokenService, ApiTokenStore, PostgresApiTokenStore,
     access::Permission,
+    chosen_objects::SelectableObjects,
     client_grant::{ClientGrantService, ClientGrantStore, ManageUrl, PostgresClientGrantStore},
+    pending_action::PostgresPendingActionStore,
 };
 use baukit_config::{BaukitConfig, Environment};
 {% if not (context.web or context.pwa) %}use baukit_telemetry::tracing;
 {% endif %}
-use {{ context.app_crate }}_api::CredentialApi;
+use {{ context.app_crate }}_api::{CredentialApi, PendingActionApi};
 use {{ context.app_crate }}_postgres::FeedClientGrants;
+use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_postgres::PostgresUserRepository;
+use {{ context.app_crate }}_postgres::ProductActionRunner;
+use {{ context.app_crate }}_postgres::SelectableItems;
 
 use crate::{ProductAuditEvents, ProductConfig, audit_events, permissions::permissions};
 
@@ -25,6 +30,29 @@ pub type ProductApiTokenStore = PostgresApiTokenStore<ProductAuditEvents, Postgr
 /// Client grants in PostgreSQL. Each change commits together with its audit entry.
 pub type ProductClientGrantStore =
     FeedClientGrants<PostgresClientGrantStore<ProductAuditEvents, PostgresUserRepository>>;
+/// What a credential can be limited to. Add the objects of another type to its adapter.
+pub type ProductSelectableObjects = SelectableItems;
+/// The credentials of the binary.
+pub type ProductCredentials =
+    CredentialApi<ProductApiTokenStore, ProductClientGrantStore, ProductSelectableObjects>;
+/// The questions of agents in PostgreSQL. An approval runs the action in its own transaction.
+pub type ProductPendingActionStore = PostgresPendingActionStore<ProductActionRunner>;
+
+/// The pending actions that the binary serves. An approved write goes through `items`.
+#[must_use]
+pub fn product_pending_actions(
+    items: PostgresItemRepository,
+    manage_url: ManageUrl,
+) -> PendingActionApi<ProductPendingActionStore> {
+    let pool = items.pool().clone();
+    PendingActionApi {
+        store: Arc::new(PostgresPendingActionStore::new(
+            pool,
+            ProductActionRunner::new(items),
+        )),
+        manage_url,
+    }
+}
 
 /// The credentials that the binary serves.
 ///
@@ -34,7 +62,20 @@ pub type ProductClientGrantStore =
 pub fn product_credentials(
     pool: &sqlx::PgPool,
     users: &PostgresUserRepository,
-) -> Result<CredentialApi<ProductApiTokenStore, ProductClientGrantStore>, Box<dyn Error>> {
+) -> Result<ProductCredentials, Box<dyn Error>> {
+    let (tokens, grants) = product_credential_stores(pool, users)?;
+    credential_api(tokens, grants, SelectableItems::new(pool.clone()))
+}
+
+/// The stores of [`product_credentials`].
+///
+/// # Errors
+///
+/// The errors of the audit log.
+pub fn product_credential_stores(
+    pool: &sqlx::PgPool,
+    users: &PostgresUserRepository,
+) -> Result<(ProductApiTokenStore, ProductClientGrantStore), Box<dyn Error>> {
     let limit = ApiTokenPolicyRejection::new(TOKEN_LIMIT_REACHED)?
         .with_detail("limit", MAX_ACTIVE_TOKENS)?;
     let audit = audit_events(pool.clone())?;
@@ -45,20 +86,22 @@ pub fn product_credentials(
     let grants = PostgresClientGrantStore::new(pool.clone())
         .with_audit_events(audit)
         .with_audit_account(users.clone());
-    credential_api(tokens, FeedClientGrants::new(grants, users.clone()))
+    Ok((tokens, FeedClientGrants::new(grants, users.clone())))
 }
 
 /// API tokens and client grants over any stores. A new OAuth client starts with the permissions that
-/// are on by default.
+/// are on by default. `ASK_FIRST_DEFAULTS` of baukit-auth decides whether the user approves each use
+/// of an askable permission until they choose otherwise.
 ///
 /// # Errors
 ///
 /// Returns an error when the access rules cannot hold or a permission that is on by default does
 /// more than read.
-pub fn credential_api<T: ApiTokenStore, G: ClientGrantStore>(
+pub fn credential_api<T: ApiTokenStore, G: ClientGrantStore, O: SelectableObjects>(
     tokens: T,
     grants: G,
-) -> Result<CredentialApi<T, G>, Box<dyn Error>> {
+    objects: O,
+) -> Result<CredentialApi<T, G, O>, Box<dyn Error>> {
     let permissions = permissions()?;
     let defaults: Vec<Permission> = permissions
         .iter()
@@ -67,8 +110,13 @@ pub fn credential_api<T: ApiTokenStore, G: ClientGrantStore>(
         .collect();
     let format = ApiTokenFormat::new(TOKEN_MARKER)?;
     Ok(CredentialApi {
-        tokens: ApiTokenService::with_format(Arc::new(tokens), format),
-        grants: ClientGrantService::new(Arc::new(grants), &defaults)?,
+        tokens: ApiTokenService::with_format(Arc::new(tokens), format)
+            .with_ask_first(&permissions)
+            .with_chosen_objects(&permissions),
+        grants: ClientGrantService::new(Arc::new(grants), &defaults)?
+            .with_ask_first(&permissions)
+            .with_chosen_objects(&permissions),
+        objects: Arc::new(objects),
         permissions: permissions.into(),
     })
 }

@@ -1,15 +1,19 @@
 import { useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Platform, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useRouteHeadingFocus } from '@baukit/a11y-core';
+import { keyboardAwareScrollProps, KeyboardAwareView } from '@baukit/a11y-core/native';
 import { useGoUp } from '@baukit/navigation/expo-router';
 import { useTranslation } from 'react-i18next';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionButton } from '../action-button';
 import { useApiSessionSubject } from '../api-session';
 import { useAuth } from '../auth';
 import { usePermissionStyles } from './styles';
 import { useTexts } from './texts';
+
+const routeHeadingFocusProps = Platform.OS === 'web' ? { tabIndex: -1 } : {};
 
 /**
  * Waits until the server confirmed the account. A renewed token of the same account needs a new
@@ -49,17 +53,29 @@ export function AccountPage({
   readonly children: ReactNode;
 }): ReactElement {
   const styles = usePermissionStyles();
+  const { bottom } = useSafeAreaInsets();
   const { subject } = useAuth();
   const heading = useRef<Text>(null);
   useFocusEffect(useRouteHeadingFocus(heading, true));
   return (
-    <ScrollView contentContainerStyle={styles.page} style={styles.screen}>
-      <Text accessibilityRole="header" ref={heading} style={styles.title}>
-        {title}
-      </Text>
-      <Text style={styles.text}>{intro}</Text>
-      <SettingsButton />
-      <ConfirmedAccount key={subject}>{children}</ConfirmedAccount>
-    </ScrollView>
+    <KeyboardAwareView style={[styles.screen, { paddingBottom: bottom }]} testID="account-page">
+      <ScrollView
+        {...keyboardAwareScrollProps}
+        contentContainerStyle={styles.page}
+        testID="account-page-scroll"
+      >
+        <Text
+          accessibilityRole="header"
+          ref={heading}
+          style={styles.title}
+          {...routeHeadingFocusProps}
+        >
+          {title}
+        </Text>
+        <Text style={styles.text}>{intro}</Text>
+        <SettingsButton />
+        <ConfirmedAccount key={subject}>{children}</ConfirmedAccount>
+      </ScrollView>
+    </KeyboardAwareView>
   );
 }

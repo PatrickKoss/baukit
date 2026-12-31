@@ -6,33 +6,40 @@
 //! `GrantRevokeTrace.tla`.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
     time::Instant,
 };
 
 use baukit_audit::Via;
 use baukit_auth::{
-    access::Caller,
+    access::{Caller, Permission, Touches},
+    ask_first::AskFirstChange,
+    chosen_objects::{CheckedObjects, ResourcesChange},
     client_grant::{
-        ClientGrantChange, ClientGrantError, ClientGrantService, PostgresClientGrantStore,
-        RecheckError, recheck_credential,
+        ClientGrantChange, ClientGrantError, ClientGrantService, LimitChange,
+        PostgresClientGrantStore, RecheckError, recheck_credential_objects,
     },
 };
 use baukit_core::clock::Clock;
-use baukit_test::DifferentialRng;
+use baukit_test::{DifferentialRng, InMemorySelectableObjects};
 use baukit_trace::{SelectedTraceSink, TraceRun, TraceSink as _, trace_event};
 use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::credential_recheck::{
-    NOTES_READ, NOTES_WRITE, TestError, assistant, client_id_of, fixture, insert_note, instant,
-    note_count, owner,
+    TestError, assistant, client_id_of, fixture, insert_note, instant, note_count, owner,
 };
 
 const MODEL: &str = "GrantRevoke";
 const USER_NODE: &str = "owner";
+const NOTEBOOK: &str = "notebook";
+const NOTES_READ: Permission = Permission::new("notes:read").within(NOTEBOOK);
+const NOTES_WRITE: Permission = Permission::new("notes:write").within(NOTEBOOK);
+/// The names of the notebooks in the log. A set of them is a bit mask.
+const OBJECTS: [&str; 2] = ["o1", "o2"];
+const EVERY: usize = 3;
 const SEEDS: u64 = 24;
 const STEPS: usize = 60;
 
@@ -64,9 +71,35 @@ fn if_allowed<T>(outcome: Result<T, ClientGrantError>) -> Result<Option<T>, Clie
     }
 }
 
-enum Request {
+enum Stage {
     Admitted(Caller),
     Queued(Via),
+}
+
+struct Request {
+    name: String,
+    /// The notebooks that it writes to.
+    touches: usize,
+    stage: Stage,
+}
+
+fn named(objects: usize) -> Vec<&'static str> {
+    picked(OBJECTS, objects)
+}
+
+fn picked<T>(all: [T; 2], objects: usize) -> Vec<T> {
+    all.into_iter()
+        .enumerate()
+        .filter(|(index, _)| objects >> index & 1 == 1)
+        .map(|(_, object)| object)
+        .collect()
+}
+
+fn may_write(caller: &Caller, notebooks: &[Uuid]) -> bool {
+    let selection = caller.selection(NOTES_WRITE);
+    caller.may(NOTES_WRITE)
+        && caller.selection_unsupported(&[NOTES_WRITE], true).is_none()
+        && notebooks.iter().all(|notebook| selection.allows(*notebook))
 }
 
 struct World {
@@ -76,10 +109,15 @@ struct World {
     grants: ClientGrantService<PostgresClientGrantStore, MovedClock>,
     current: Uuid,
     numbers: HashMap<Uuid, u32>,
-    requests: Vec<(String, Request)>,
+    notebooks: [Uuid; 2],
+    objects: InMemorySelectableObjects,
+    allowed: bool,
+    chosen: usize,
+    requests: Vec<Request>,
     named: usize,
     written: i64,
     refused_writes: usize,
+    outside_writes: usize,
     rng: DifferentialRng,
     sink: SelectedTraceSink,
 }
@@ -89,7 +127,11 @@ impl World {
         let owner_id = owner(&pool).await?;
         let clock = MovedClock(Arc::new(Mutex::new(instant())));
         let store = Arc::new(PostgresClientGrantStore::new(pool.clone()));
-        let grants = ClientGrantService::new(store, &[NOTES_READ])?.with_clock(clock.clone());
+        let grants = ClientGrantService::new(store, &[NOTES_READ])?
+            .with_chosen_objects(&[NOTES_READ, NOTES_WRITE])
+            .with_clock(clock.clone());
+        let objects = InMemorySelectableObjects::new();
+        let notebooks = OBJECTS.map(|name| objects.insert(owner_id, NOTEBOOK, name));
         let current = client_id_of(&grants.caller(owner_id, &assistant()).await?);
         Ok(Self {
             pool,
@@ -98,10 +140,15 @@ impl World {
             grants,
             current,
             numbers: HashMap::from([(current, 1)]),
+            notebooks,
+            objects,
+            allowed: false,
+            chosen: EVERY,
             requests: Vec::new(),
             named: 0,
             written: 0,
             refused_writes: 0,
+            outside_writes: 0,
             rng: DifferentialRng::new(seed),
             sink,
         })
@@ -110,23 +157,28 @@ impl World {
     async fn check(&mut self) -> Result<(), TestError> {
         self.named += 1;
         let name = format!("r{}", self.named);
+        let touches = self.some_objects()?;
         let caller = match self.grants.caller(self.owner_id, &assistant()).await {
             Ok(caller) => Some(caller),
             Err(ClientGrantError::Revoked | ClientGrantError::Expired) => None,
             Err(error) => return Err(error.into()),
         };
         let used = caller.as_ref().map_or(self.current, client_id_of);
-        let admitted = caller.filter(|caller| caller.may(NOTES_WRITE));
+        let admitted = caller.filter(|caller| may_write(caller, &picked(self.notebooks, touches)));
         let phase = if admitted.is_some() {
             "admitted"
         } else {
             "refused"
         };
         trace_event!(self.sink, model: MODEL, node: &name, event: "Check",
-            args: { request: name.as_str() },
+            args: { request: name.as_str(), objects: named(touches) },
             state: { grant: self.numbers[&used], phase: phase });
         if let Some(caller) = admitted {
-            self.requests.push((name, Request::Admitted(caller)));
+            self.requests.push(Request {
+                name,
+                touches,
+                stage: Stage::Admitted(caller),
+            });
         }
         Ok(())
     }
@@ -135,26 +187,32 @@ impl World {
         if self.requests.is_empty() {
             return self.check().await;
         }
-        let picked = self.rng.below(u64::try_from(self.requests.len())?);
-        let (name, request) = self.requests.swap_remove(usize::try_from(picked)?);
+        let index = self.rng.below(u64::try_from(self.requests.len())?);
+        let Request {
+            name,
+            touches,
+            stage,
+        } = self.requests.swap_remove(usize::try_from(index)?);
+        let notebooks = picked(self.notebooks, touches);
+        let touched = [Touches::new(NOTES_WRITE, &notebooks)];
         let mut transaction = self.pool.begin().await?;
         insert_note(&mut transaction, self.owner_id).await?;
-        let (event, rechecked, done, refused) = match &request {
-            Request::Admitted(caller) => (
+        let (event, rechecked, done, refused) = match &stage {
+            Stage::Admitted(caller) => (
                 "Commit",
                 caller
-                    .recheck(&mut transaction, self.owner_id, &[NOTES_WRITE], &self.clock)
+                    .recheck_objects(&mut transaction, self.owner_id, &touched, &self.clock)
                     .await,
                 "queued",
                 "refused",
             ),
-            Request::Queued(via) => (
+            Stage::Queued(via) => (
                 "RunJob",
-                recheck_credential(
+                recheck_credential_objects(
                     &mut transaction,
                     self.owner_id,
                     *via,
-                    &[NOTES_WRITE],
+                    &touched,
                     &self.clock,
                 )
                 .await,
@@ -169,9 +227,12 @@ impl World {
                 self.written += 1;
                 done
             }
-            Err(RecheckError::GrantRequired(_)) => {
+            Err(error @ (RecheckError::GrantRequired(_) | RecheckError::OutsideSelection)) => {
                 transaction.rollback().await?;
                 self.refused_writes += 1;
+                if matches!(error, RecheckError::OutsideSelection) {
+                    self.outside_writes += 1;
+                }
                 refused
             }
             Err(error) => return Err(error.into()),
@@ -179,15 +240,57 @@ impl World {
         trace_event!(self.sink, model: MODEL, node: &name, event: event,
             args: { request: name.as_str() }, state: { phase: phase });
         assert_eq!(note_count(&self.pool, self.owner_id).await?, self.written);
-        if is_written && let Request::Admitted(caller) = request {
+        if is_written && let Stage::Admitted(caller) = stage {
             let via = caller.via().ok_or("a client has a grant")?;
-            self.requests.push((name, Request::Queued(via)));
+            self.requests.push(Request {
+                name,
+                touches,
+                stage: Stage::Queued(via),
+            });
         }
         Ok(())
     }
 
     async fn change(&mut self) -> Result<(), TestError> {
         let allowed = self.rng.below(3) != 0;
+        if self.store(allowed, ResourcesChange::keep()).await? {
+            self.allowed = allowed;
+            trace_event!(self.sink, model: MODEL, node: USER_NODE, event: "Change",
+                args: { allowed: allowed }, state: {});
+        }
+        Ok(())
+    }
+
+    fn some_objects(&mut self) -> Result<usize, TestError> {
+        Ok(usize::try_from(self.rng.below(3))? + 1)
+    }
+
+    /// Makes the selection smaller or larger. All notebooks are chosen by name or by no selection.
+    async fn select(&mut self) -> Result<(), TestError> {
+        let wanted = self.some_objects()?;
+        let event = match wanted {
+            wanted if wanted == self.chosen => return Ok(()),
+            wanted if wanted & self.chosen == wanted => "Narrow",
+            wanted if wanted & self.chosen == self.chosen => "Widen",
+            _ => return Ok(()),
+        };
+        let resources = if wanted == EVERY && self.rng.below(2) == 0 {
+            ResourcesChange::every()
+        } else {
+            let ids = picked(self.notebooks, wanted);
+            let ids = BTreeMap::from([(NOTEBOOK.to_owned(), ids)]);
+            let checked = CheckedObjects::check(&self.objects, self.owner_id, ids).await?;
+            ResourcesChange::set(checked)
+        };
+        if self.store(self.allowed, resources).await? {
+            self.chosen = wanted;
+            trace_event!(self.sink, model: MODEL, node: USER_NODE, event: event,
+                args: { objects: named(wanted) }, state: {});
+        }
+        Ok(())
+    }
+
+    async fn store(&self, allowed: bool, resources: ResourcesChange) -> Result<bool, TestError> {
         let mut permissions = vec![NOTES_READ];
         if allowed {
             permissions.push(NOTES_WRITE);
@@ -199,16 +302,16 @@ impl World {
                 .map(|permission| permission.as_str().to_owned())
                 .collect(),
             expires_at: self.clock.now() + SignedDuration::from_hours(1),
+            ask_first: AskFirstChange::keep(),
+            write_limit_per_day: LimitChange::Keep,
+            spend_limit_per_day: LimitChange::Keep,
+            resources,
         };
         let changed = self
             .grants
             .change(self.owner_id, self.current, change)
             .await;
-        if if_allowed(changed)?.is_some() {
-            trace_event!(self.sink, model: MODEL, node: USER_NODE, event: "Change",
-                args: { allowed: allowed }, state: {});
-        }
-        Ok(())
+        Ok(if_allowed(changed)?.is_some())
     }
 
     async fn revoke(&self) -> Result<(), TestError> {
@@ -237,6 +340,8 @@ impl World {
             let number = self.numbers[&self.current] + 1;
             self.numbers.insert(grant.id, number);
             self.current = grant.id;
+            self.allowed = false;
+            self.chosen = EVERY;
             trace_event!(self.sink, model: MODEL, node: USER_NODE, event: "Reconnect",
                 args: {}, state: { grant: number });
         }
@@ -244,12 +349,13 @@ impl World {
     }
 
     async fn step(&mut self) -> Result<(), TestError> {
-        match self.rng.below(16) {
+        match self.rng.below(19) {
             0..=4 => self.check().await?,
             5..=9 => self.advance().await?,
             10..=12 => self.change().await?,
             13 => self.revoke().await?,
             14 => self.expire().await?,
+            15..=17 => self.select().await?,
             _ => self.reconnect().await?,
         }
         Ok(())
@@ -260,7 +366,7 @@ impl World {
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn grant_revoke_trace_matches_the_model() -> Result<(), TestError> {
     let (_container, pool) = fixture().await?;
-    let (mut written, mut refused) = (0, 0);
+    let (mut written, mut refused, mut outside) = (0, 0, 0);
     for seed in 0..SEEDS {
         let run = TraceRun::new("grant_revoke_trace_matches_the_model", seed)?;
         let sink = SelectedTraceSink::from_env(run);
@@ -271,8 +377,13 @@ async fn grant_revoke_trace_matches_the_model() -> Result<(), TestError> {
         world.sink.finish().await?;
         written += world.written;
         refused += world.refused_writes;
+        outside += world.outside_writes;
     }
     assert!(written > 0, "no seed wrote");
     assert!(refused > 0, "no seed had a change between check and write");
+    assert!(
+        outside > 0,
+        "no seed had a narrowing between check and write"
+    );
     Ok(())
 }

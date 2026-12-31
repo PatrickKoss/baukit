@@ -79,6 +79,7 @@ const JOBS_MIGRATION_COPIES: &[(&str, &str)] = &[
         "0017_baukit_jobs_trace_seq.sql",
         "0010_baukit_jobs_trace_seq.sql",
     ),
+    ("0039_baukit_jobs_claims.sql", "0011_baukit_jobs_claims.sql"),
 ];
 
 #[test]
@@ -140,18 +141,40 @@ fn auth_template_audit_migration_matches_the_crate_sql() -> Result<()> {
     Ok(())
 }
 
-/// The copy ends with the rights of the app role, which only the template knows.
 #[test]
-fn auth_template_activity_migration_starts_with_the_crate_sql() -> Result<()> {
-    let copy =
-        fs::read_to_string(repository_path(TEMPLATE_MIGRATIONS).join("0035_baukit_activity.sql"))?;
+fn auth_template_activity_decisions_migration_matches_the_crate_sql() -> Result<()> {
+    let copy = fs::read_to_string(
+        repository_path(TEMPLATE_MIGRATIONS).join("0042_baukit_activity_decisions.sql"),
+    )?;
     let original = fs::read_to_string(repository_path(
-        "../rust/crates/baukit-audit/migrations/0002_baukit_activity.sql",
+        "../rust/crates/baukit-audit/migrations/0003_baukit_activity_decisions.sql",
     ))?;
     ensure!(
-        copy.starts_with(&original),
-        "0035_baukit_activity.sql drifted from baukit-audit"
+        copy == original,
+        "0042_baukit_activity_decisions.sql drifted from baukit-audit"
     );
+    Ok(())
+}
+
+/// The copies end with the rights of the app role, which only the template knows.
+#[test]
+fn auth_template_audit_migrations_with_grants_start_with_the_crate_sql() -> Result<()> {
+    for (template, source) in [
+        ("0035_baukit_activity.sql", "0002_baukit_activity.sql"),
+        (
+            "0043_baukit_audit_archive.sql",
+            "0004_baukit_audit_archive.sql",
+        ),
+    ] {
+        let copy = fs::read_to_string(repository_path(TEMPLATE_MIGRATIONS).join(template))?;
+        let original = fs::read_to_string(
+            repository_path("../rust/crates/baukit-audit/migrations").join(source),
+        )?;
+        ensure!(
+            copy.starts_with(&original),
+            "{template} drifted from baukit-audit"
+        );
+    }
     Ok(())
 }
 
@@ -180,6 +203,18 @@ fn auth_template_credential_migrations_match_the_crate_sql() -> Result<()> {
         (
             "0033_baukit_auth_client_grants.sql",
             "0007_baukit_auth_client_grants.sql",
+        ),
+        (
+            "0036_baukit_auth_credential_limits.sql",
+            "0008_baukit_auth_credential_limits.sql",
+        ),
+        (
+            "0040_baukit_auth_pending_actions.sql",
+            "0009_baukit_auth_pending_actions.sql",
+        ),
+        (
+            "0044_baukit_auth_chosen_objects.sql",
+            "0010_baukit_auth_chosen_objects.sql",
         ),
     ] {
         let copy = fs::read_to_string(repository_path(TEMPLATE_MIGRATIONS).join(template))?;

@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 import time
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -93,7 +94,7 @@ class RustDiffBudgetTest(unittest.TestCase):
         write_budget(self.root, 300, 60)
         self.counts = {"rust": 10, "cli": 0}
 
-    def fake_run(self, _database: object, run: mutants.CargoRun, _deadline: float | None) -> int:
+    def fake_run(self, _database: object, run: mutants.CargoRun, _budget: object) -> int:
         self.ran.append(run.workspace)
         return 0
 
@@ -146,7 +147,7 @@ class RustDiffBudgetTest(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertNotIn("deferred", output)
         budgeted.assert_called_once()
-        self.assertEqual(budgeted.call_args[0][1], 50.0)
+        self.assertEqual(budgeted.call_args[0][0], 50.0)
 
 
 class BudgetedStepTest(unittest.TestCase):
@@ -165,6 +166,7 @@ class BudgetedStepTest(unittest.TestCase):
         self.caught_by_the_workspace: set[str] = set()
         self.workspace_seconds = 0.0
         self.mutant_seconds = 0.0
+        self.unmutated_seconds = 0.0
         self.summaries = {"a": "CaughtMutant", "b": "CaughtMutant", "guarded": "CaughtMutant"}
         policy = mutants.survivor_policy()
         for target, name, value in (
@@ -221,10 +223,16 @@ class BudgetedStepTest(unittest.TestCase):
         status = 0 if self.in_time(self.build_seconds, ends) else None
         return status, self.finished_crates
 
-    def run_cargo(self, _database: object, run: mutants.CargoRun, deadline: float) -> int | None:
+    def run_cargo(
+        self, _database: object, run: mutants.CargoRun, budget: mutants.Budget
+    ) -> int | None:
+        if not self.in_time(self.unmutated_seconds, budget.ends):
+            return None
+        if not budget.started:
+            budget.start()
         whole_workspace = run.package is None
         seconds = self.workspace_seconds if whole_workspace else self.mutant_seconds
-        if not self.in_time(seconds, deadline):
+        if not self.in_time(seconds, budget.ends):
             return None
         outcomes = [{"scenario": "Baseline", "summary": "Success"}]
         for flag, pattern in zip(run.filters[::2], run.filters[1::2], strict=True):
@@ -343,6 +351,13 @@ class BudgetedStepTest(unittest.TestCase):
         self.assertEqual(self.step()[0], 0)
         self.assertEqual((self.build_limits, self.tested), ([BUILD_LIMIT_SECONDS], ["guarded"]))
 
+    def test_a_budget_shorter_than_the_unmutated_tests_still_tests_a_mutant(self) -> None:
+        self.unmutated_seconds = 163
+        self.mutant_seconds = 30
+        status, output = self.step()
+        self.assertEqual((status, self.tested), (0, ["guarded"]), output)
+        self.assertIn("tested 1 in 30 s", output)
+
     def miss_in_their_package(self, *names: str) -> None:
         self.packages = [{"name": name, "features": {}} for name in ("demo", "caller")]
         self.summaries |= dict.fromkeys(names, "MissedMutant")
@@ -414,6 +429,15 @@ class BudgetedStepTest(unittest.TestCase):
             self.assertIn("1 files left in changed lines", output)
         self.tested_before_the_cut = 0
         self.assertIn("0 mutants tested", self.step("ts-diff")[1])
+
+
+class RemoteSettingsTest(unittest.TestCase):
+    def test_every_setting_of_the_step_goes_with_it_to_another_host(self) -> None:
+        gate = (mutants.ROOT / "scripts/ci-gate.sh").read_text()
+        step = gate.partition("\nstep_mutants() {\n")[2].partition("\n}\n")[0]
+        read = set(re.findall(r"BAUKIT_MUTANTS_\w+", step))
+        settings = tomllib.loads((mutants.ROOT / mutants.SETTINGS).read_text())
+        self.assertEqual(set(settings["gate"]["remote"]["mutants"]["environment"]), read)
 
 
 class StrykerSandboxTest(unittest.TestCase):

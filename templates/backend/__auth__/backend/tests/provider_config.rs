@@ -469,7 +469,6 @@ async fn configured_provider_authenticates_the_product_route_with_the_same_ident
         http::{Request, StatusCode, header},
     };
     use baukit_auth::AuthState;
-    use std::sync::Arc;
     use tower::ServiceExt as _;
 
     use crate::support::{erasure, ports};
@@ -477,14 +476,11 @@ async fn configured_provider_authenticates_the_product_route_with_the_same_ident
     use {{ context.app_crate }}_api::ApiState;
     use {{ context.app_crate }}_api::access::access_table;
     use {{ context.app_crate }}_api::router;
-    use {{ context.app_crate }}_bin::InMemoryItemRepository;
-    use {{ context.app_crate }}_bin::InMemoryUserRepository;
-    use {{ context.app_crate }}_services::UserService;
 
     let fixture = erasure::erasure_fixture().await?;
     let server = baukit_test::MockOidcServer::start().await?;
     let issuer = "https://external.example/tenant/";
-    let users = UserService::new(Arc::new(InMemoryUserRepository::new()));
+    let users = ports::test_users();
     let mut user_id = None;
     for provider in ["oidc", "clerk", "workos"] {
         let config = load_auth_config(&format!(
@@ -493,13 +489,14 @@ async fn configured_provider_authenticates_the_product_route_with_the_same_ident
         ))?;
         let verifier = auth_verifier(&config.product.auth, STARTUP_BUDGET).await?;
         let app = router(
-            ApiState::<ports::InMemoryPorts> {
-                items: ports::sim_item_service(Arc::new(InMemoryItemRepository::new())),
+            ApiState::<ports::TestPorts> {
+                items: ports::test_items(),
                 users: users.clone(),
                 auth: AuthState::from_shared(verifier),
                 erasure: fixture.erasure.clone(),
                 consent: ports::test_consent()?,
                 credentials: ports::test_credentials()?,
+                pending_actions: ports::test_pending_actions()?,
                 activity: crate::support::ports::test_activity(),
             },
             access_table()?,

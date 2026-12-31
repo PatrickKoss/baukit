@@ -194,7 +194,8 @@ pub enum GrantDenial {
     /// again.
     #[error(transparent)]
     GrantRequired(GrantRequired),
-    /// The product has no account for the principal.
+    /// The product has no account for the principal, so the client gets the 401 of a dead token. The answer
+    /// does not say whether an account was erased.
     #[error("the principal has no account")]
     UnknownAccount,
     /// The account or the grant could not be read, so nobody knows whether the client may go on.
@@ -206,7 +207,7 @@ impl IntoResponse for GrantDenial {
     fn into_response(self) -> Response {
         match self {
             Self::GrantRequired(denial) => denial.into_response(),
-            Self::UnknownAccount => AuthRejection::PermissionDenied.into_response(),
+            Self::UnknownAccount => AuthRejection::InvalidToken.into_response(),
             Self::Unavailable(error) => identity_unavailable().with_cause(error).into_response(),
         }
     }

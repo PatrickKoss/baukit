@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
+### Fixed
+
+- The policies that Helm creates before the migrate Job now allow DNS. They select the Job's pods and so blocked every other egress, and the DNS rule of the release does not exist at a first install, so the Job could not resolve its database there.
+
 ## [0.53.0] - 2026-12-29
 
 ## [0.52.0] - 2026-12-25

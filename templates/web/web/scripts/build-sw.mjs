@@ -1,10 +1,14 @@
 #!/usr/bin/env node
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const WORKER_FILE = 'baukit-pwa-worker.js';
+const PRODUCT_WORKER_FILE = 'sw.js';
+const BUILD_LINE_START = 'globalThis.BaukitPwaBuild = ';
+const HASHED_FILE = /^(?:assets|_expo\/static)\/.+\.(?:css|m?js)$/u;
 
 function pwaEnabled(manifest) {
   let inCapabilities = false;
@@ -30,6 +34,49 @@ async function readIfPresent(path) {
     }
     throw error;
   }
+}
+
+async function buildLine(siteDirectory, startPage) {
+  const entries = await readdir(siteDirectory, { recursive: true });
+  const files = entries
+    .map((entry) => entry.replaceAll('\\', '/'))
+    .filter((entry) => HASHED_FILE.test(entry))
+    .sort()
+    .map((entry) => `/${entry}`);
+  const hash = createHash('sha256').update(JSON.stringify(files)).update(startPage).digest('hex');
+  return `${BUILD_LINE_START}${JSON.stringify({ id: hash.slice(0, 16), files })};\n`;
+}
+
+/**
+ * Writes the scripts and stylesheets of a finished build into the first line of its `sw.js`. It reads
+ * only the build, because the image build has no `baukit.toml`.
+ */
+export async function listBuildFiles({ webDirectory, outputDirectory, check }) {
+  const siteDirectory = join(webDirectory, outputDirectory);
+  if ((await readIfPresent(join(siteDirectory, WORKER_FILE))) === null) {
+    return `${outputDirectory} has no ${WORKER_FILE}; no build files are listed.`;
+  }
+  const workerPath = join(siteDirectory, PRODUCT_WORKER_FILE);
+  const worker = await readIfPresent(workerPath);
+  if (worker === null) {
+    return `${outputDirectory} has no ${PRODUCT_WORKER_FILE}; no build files are listed.`;
+  }
+  const startPage = await readFile(join(siteDirectory, 'index.html'));
+  const source = worker.toString('utf8');
+  const withoutList = source.startsWith(BUILD_LINE_START)
+    ? source.slice(source.indexOf('\n') + 1)
+    : source;
+  const expected = (await buildLine(siteDirectory, startPage)) + withoutList;
+  if (check) {
+    if (source !== expected) {
+      throw new Error(
+        `${join(outputDirectory, PRODUCT_WORKER_FILE)} lists the files of another build. Run: corepack pnpm run build:sw`,
+      );
+    }
+    return `${join(outputDirectory, PRODUCT_WORKER_FILE)} lists the files of this build.`;
+  }
+  await writeFile(workerPath, expected);
+  return `Listed the files of this build in ${join(outputDirectory, PRODUCT_WORKER_FILE)}.`;
 }
 
 export async function buildWorker({
@@ -86,15 +133,17 @@ if (invokedPath === import.meta.url) {
       options: {
         check: { type: 'boolean', default: false },
         'output-dir': { type: 'string', default: 'public' },
+        'list-files': { type: 'string' },
       },
     });
-    console.log(
-      await buildWorker({
-        webDirectory,
-        outputDirectory: values['output-dir'],
-        check: values.check,
-      }),
-    );
+    const { check, 'output-dir': outputDirectory, 'list-files': builtDirectory } = values;
+    if (builtDirectory === undefined) {
+      console.log(await buildWorker({ webDirectory, outputDirectory, check }));
+    }
+    const siteDirectory = builtDirectory ?? outputDirectory;
+    if (siteDirectory !== 'public') {
+      console.log(await listBuildFiles({ webDirectory, outputDirectory: siteDirectory, check }));
+    }
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;

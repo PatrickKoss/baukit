@@ -8,7 +8,7 @@ add [consent records](#consent-records) and the [activity feed](#activity) of a 
 
 ```toml
 [dependencies]
-baukit-data-subject = { version = "0.53", default-features = false }
+baukit-data-subject = { version = "0.54", default-features = false }
 serde_json = "1"
 ```
 
@@ -339,6 +339,11 @@ connection, the policy, the purpose and every account name of one person, and th
 them counts. `consent_permitted_subjects` does the same for many people in one query. A withdrawal that
 commits after the check does not stop the transaction that already passed it.
 
+To keep the decisions of an account still until your transaction ends, call `lock_consents` before you read
+them. `PostgresConsentStore::record` and `withdraw_and_erase_consents` take the same lock, so they wait.
+`try_lock_consents` returns `false` instead of waiting. Use it when your transaction already holds a row that
+a consent write may need.
+
 The routes and the middleware record decisions at the system time. To run them on another clock, such as
 `baukit_test::SimClock` in a test, build the service with `ConsentService::with_clock` and mount
 `consent_routes_with_clock` and `record_global_privacy_control_with_clock`.
@@ -437,12 +442,52 @@ A period that begins before the oldest entry returns the entries there are.
 }
 ```
 
+When an agent had to ask first, the entry has a `decision`: `{"answer": "approved", "pendingActionId": "..."}` or
+`"rejected"`. Only the user's own session can answer, so a client shows it as "approved by you". A rejected
+action has the outcome `denied`.
+
 A field without a value is left out, except `nextCursor`. `actor.kind` is `self`, `member`, `former_member`,
 `support` or `system`. Only an entry of the caller has a `via`, so the credential of another person never shows. The
 answer has no id of a member or of support staff.
 
 A bad parameter gives `400 validation_failed` with the parameter in `details`. A missing, unknown or unreadable one
 is under `query`. A feed or a name that cannot be read gives `503 unavailable`.
+
+### Archived activity
+
+With the [archive of the activity log](../baukit-audit/README.md#the-archive-of-the-activity-log) the feed ends
+after 92 days. `activity_archive_routes` lets the user ask for what is older. Mount them only when the product
+archives the feeds, and merge `ActivityArchiveOpenApi` too. `ActivityArchiveService::new` takes
+`PostgresActivityRequests` and the labels and accounts of `ActivityService`.
+
+| Route | Answer |
+|---|---|
+| `POST /me/activity/archive-requests` with `{"from", "to"}` | 202 and the request. The period has at most 400 days |
+| `GET /me/activity/archive-requests` | the requests of the last 30 days, newest first |
+| `GET /me/activity/archive-requests/{id}/result?cursor=` | one page of the result, in the format of `GET /me/activity`. A page can be empty and still have a `nextCursor` |
+
+```json
+{
+  "id": "5b0c5f0e-6a10-4c55-9c5b-0d6b0a3b7c11",
+  "from": "2026-01-01T00:00:00Z",
+  "to": "2026-06-01T00:00:00Z",
+  "createdAt": "2026-12-20T18:04:11Z",
+  "state": "ready",
+  "expiresAt": "2026-12-27T18:05:02Z"
+}
+```
+
+`state` is `queued`, `ready`, `failed` or `expired`. Only `ready` has an `expiresAt`, 7 days after the result was made.
+
+All three are `Access::SessionOnly` in the access table, and the handlers answer 403 to an API token and an agent too.
+Do not offer them as MCP tools. These answers have a code of their own:
+
+| Status | Code | Meaning |
+|---|---|---|
+| 403 | `recent_sign_in_required` | the sign-in is older than 15 minutes. Only the `POST` asks for it. The client signs in again with `prompt=login` |
+| 404 | `not_found` | the account has no feed, or no result of the caller opens under this id |
+| 409 | `activity_request_open` | another request is not finished |
+| 429 | `activity_request_limit` | three requests in 30 days, with `Retry-After`. A failed request does not count |
 
 ## Metrics
 

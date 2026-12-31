@@ -1,4 +1,4 @@
-import type { SuiteClient } from './api.js';
+import type { SuiteClient, SuiteRequestOptions } from './api.js';
 import type { SuiteLink, SuitePeer } from './api.js';
 import { suiteFailure, type SuiteFailure } from './failure.js';
 import type { SuiteConnectOptions, SuiteSession } from './session.js';
@@ -34,10 +34,14 @@ export class ConnectedApps {
   public get state(): ConnectedAppsState {
     return this.#state;
   }
-  public async load(): Promise<ConnectedAppsState> {
+  /** Pass `passNetworkHold: true` when a person pressed a button for it. */
+  public async load(options?: SuiteRequestOptions): Promise<ConnectedAppsState> {
     this.#state = { type: 'loading' };
     try {
-      const [peers, links] = await Promise.all([this.client.peers(), this.client.list()]);
+      const [peers, links] = await Promise.all([
+        this.client.peers(options),
+        this.client.list(options),
+      ]);
       this.#state = { type: 'ready', peers, links };
     } catch (error) {
       this.#state = { type: 'failed', ...suiteFailure(error) };
@@ -46,7 +50,8 @@ export class ConnectedApps {
   }
   /**
    * Connecting an already linked peer uses the same flow and replaces both links. A dropped connect
-   * puts the state back.
+   * puts the state back. It counts as a press, as `SuiteSession.connect` does. The load after it does
+   * not.
    */
   public async connect(
     peerApp: string,

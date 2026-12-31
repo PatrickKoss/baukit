@@ -352,7 +352,8 @@ it, because a preflight request has no rule. A rule may name a route that is not
 assistant for these permissions first. `AccessTable::new` refuses the mark on any other action.
 
 `baukit_test::check_access_table` calls every route of the table without its right and names each
-handler that sits outside the layer. `AccessTable::rules` lists the rules for a check of your own.
+handler that sits outside the layer. `AccessTable::rules` lists the rules for a check of your own, and
+`AccessTable::rule` finds the one of a method and a matched path. It returns `None` for an unknown route.
 
 `document_access` writes the rules into the OpenAPI document: `x-access` on every operation, and the
 permissions of a granted one as the scopes of its bearer scheme. `permissions_schema` turns
@@ -449,6 +450,9 @@ ALTER TABLE client_grants
 ALTER TABLE client_grants VALIDATE CONSTRAINT client_grants_owner_fk;
 ```
 
+The store also needs the columns of [the daily write limit](#daily-write-limit) and of
+[the actions that ask first](#ask-the-user-first).
+
 `erase_owner_client_grants` deletes the grants of one account when the owner row stays. Never purge a
 revoked or expired grant that has no `replaced_at`. Without its row the client counts as new and gets
 the default permissions again.
@@ -515,7 +519,7 @@ fn protect<V: IdentityVerifier>(
 | The grant is revoked or expired, or the token names no client | 403 `grant_required` on every route |
 | The grant lacks a permission of the route | 403 `grant_required` with the permission in `missing` |
 | Only the token lacks the permission, or the route is for sessions | 403 `permission_denied` |
-| The product has no account for the principal, or erased it while the grant was read | 403 `permission_denied` |
+| The product has no account for the principal, or erased it while the grant was read | 401 `unauthenticated` with the challenge `invalid_token`, as for a dead token. It does not say that an account was erased |
 | The account or the grant cannot be read | 503 `unavailable` with `Retry-After` |
 
 ```json
@@ -582,23 +586,276 @@ async fn delete_note(
   `Caller::recheck_own_token`, or to `recheck_own_token` in a job. The docs of the method have the
   code.
 - An account erasure takes its locks in the order of the writes, or the two can deadlock:
-  1. the row that the product's writes lock first, such as the sync counter of the owner, with
-     `SELECT ... FOR UPDATE`
+  1. `erase_owner_pending_actions`, then the row that the product's writes lock first, such as the
+     sync counter of the owner, with `SELECT ... FOR UPDATE`
   2. the product's own rows
   3. `erase_owner_client_grants` and `erase_owner_api_tokens`
-  4. the audit entries and the row that the foreign keys of grants and tokens point at
+  4. `erase_owner_spend_holds`, then `erase_owner_credential_usage`
+  5. the audit entries and the row that the foreign keys of grants, tokens and counts point at
 
-  When the writes lock the row of step 4 first, the erasure does too. An insert into a table with a
-  foreign key to that row locks it. A reconnect holds its grant and then waits for that row, so each
-  change of a grant then has to run in the security feed of `baukit-erasure`, whose store takes the
-  subject lock of the erasure before its first row. Without such a scope, keep the row in step 4.
+  When the writes lock the row of step 5 first, the erasure does too. An insert into a table with a
+  foreign key to that row locks it, and so does the first counted write of a day. A reconnect holds its
+  grant and then waits for that row, so each change of a grant then has to run in the security feed of
+  `baukit-erasure`, whose store takes the subject lock of the erasure before its first row. Without
+  such a scope, keep the row in step 5. A counted write then holds its credential and waits for the row.
   A cascade from the owner row does not keep that order, so delete the product's rows first.
 - `RecheckError` is an answer: 403 `grant_required`, 401 for an API token that ended, 403
-  `permission_denied`, or 503 when the row cannot be read.
-- A job stores `Caller::via` in its payload and calls `recheck_credential` in the transaction that does
-  its work. End the job as cancelled when that fails with anything but `RecheckError::Database`.
+  `permission_denied` or `selection_unsupported`, 404 for an object that is not chosen, 409
+  `operation_id_reused` (`RecheckError::OperationReused`), 429 `grant_limit_reached`, or 503 when
+  the row cannot be read.
+- `Principal::with_subject` gives a verified principal another subject while keeping its credential.
+- A job stores the account id, `Caller::via` and `Caller::needed` in its payload and calls
+  `recheck_started_job` in the transaction that does its work. `needed` has the permissions of the matched
+  access rule or MCP tool. A job without that list is checked against the permissions that the job kind
+  declares. It also takes the containers that the job touches, see
+  [chosen objects](#limit-a-credential-to-chosen-objects). End the job as cancelled when that fails with anything but `RecheckError::Database` and
+  `RecheckError::LimitReached`. After `LimitReached`, run the job again from `resets_at`.
 - For a mail or a call to another service, check in the transaction that claims the send. A revoke
   stops new actions at once. It does not undo what was sent.
+
+### Ask the user first
+
+The user can let an agent delete, send or spend and still approve each time. `ask_first` on a
+`ClientGrant` and an `ApiToken` names those permissions. The agent's request is then stored as a
+pending action, and the user approves or rejects it in the app.
+
+1. Mark the permission with `Permission::askable`. Only the actions `delete`, `send` and `spend` can
+   carry the mark.
+2. Give each route that needs it the rule `Access::AsksFirst` and let the handler store the question.
+   Every other route refuses such an agent with 403 `must_ask_first`. `assert_access_table` of
+   `baukit-test` fails for such a route whose handler does not ask.
+3. Pass the permissions to `ClientGrantService::with_ask_first` and `ApiTokenService::with_ask_first`.
+4. Write an `ActionRunner`, which runs an approved action, and build a `PostgresPendingActionStore`
+   with it. Its docs have an example.
+5. Add routes for the list, the approval and the rejection, all with `Access::SessionOnly`. Pass the
+   `Caller` of the request to the store. It refuses everything but a session, and it refuses an approval
+   of a user who may not do the action themselves.
+
+```rust
+use axum::response::{IntoResponse, Response};
+use baukit_auth::{
+    access::{Caller, Permission},
+    pending_action::{ApprovalRequired, NewPendingAction, PendingActionError, PendingActionStore},
+};
+use serde_json::json;
+use uuid::Uuid;
+
+const NOTES_DELETE: Permission = Permission::new("notes:delete").askable();
+
+/// `version` is the version of the note that the account has now. Answer 404 before when it has none.
+async fn ask_to_delete(
+    actions: &impl PendingActionStore,
+    caller: &Caller,
+    owner_id: Uuid,
+    note_id: Uuid,
+    version: i64,
+) -> Result<Option<Response>, PendingActionError> {
+    if !caller.asks_first(NOTES_DELETE) {
+        return Ok(None);
+    }
+    let payload = json!({ "noteId": note_id, "version": version });
+    let question =
+        NewPendingAction::new(owner_id, caller, "note.delete", &[NOTES_DELETE], payload)?
+            .about(&note_id.to_string());
+    let action = actions.ask(question).await?;
+    Ok(Some(ApprovalRequired::new(&action, caller).into_response()))
+}
+```
+
+The agent gets 202 with the code `approval_required`, the id of the action and the address of the
+settings page. The same question again gives the same action. A question about the same object with
+another payload, such as a newer version, cancels the older one of that credential when both name the
+object with `about`. An MCP tool returns the `ApprovalRequired` as its error.
+
+| Case | Answer |
+|---|---|
+| The user rejected the same question in the last 24 hours | 409 `action_rejected`. The agent should stop |
+| The credential has 20 open actions | 429 `too_many_pending_actions` |
+| Another device decided first, or the action expired after 24 hours | 409 `action_decided` with the state |
+| The object changed since the question | 409 `action_outdated`. Nothing runs |
+| The credential reached its daily limit | 429 `grant_limit_reached`. The action still waits |
+| The approving user no longer has the permission | 403 `permission_denied`. The action still waits |
+| The user revoked the credential | 409 `action_decided` with `cancelled`. A reconnect does not bring the action back |
+| The account has no such action | 404 |
+
+- A connected client starts with "ask me first" on each askable permission that the user allows. An API
+  token starts without it, because a script has nobody waiting. `ASK_FIRST_DEFAULTS` holds both.
+  Existing credentials and the grants of `with_own_clients` start without it.
+- `Caller::recheck` refuses a write of an agent that has to ask with `must_ask_first`, also when the
+  user set that after the request passed the door.
+- `ask_first` needs the tables of this crate. An approval reads the credential again, so an API token has
+  to have its row in `api_tokens`. `ApiTokenVerifier` marks its principals so. For a token that another
+  verifier read from that table, use `Principal::from_stored_api_token`. A token from a table of the
+  product comes with `Principal::from_api_token`. It cannot ask, and `NewPendingAction::new` refuses it
+  with `OwnTokenTable`. `recheck_own_token` in a job does not look at `ask_first` at all.
+- `ActionRunner::record_in` and `record_rejection_in` write the entry of the answer into the feed of the
+  account. Store the id of the action and the answer, such as `ActivityDecision::Approved` in
+  `baukit-audit`. A rejection has no payload any more, so name only the agent, the kind and the id.
+- A spend calls `Caller::reserve_spend` last in `run_in`, with the id of the action as the operation ID,
+  and returns `ActionRun::Refused` with its error. The reservation does not ask again and stays inside the
+  daily spend limit. The approval counts one write.
+- A mail or a call to another service does not belong into `run_in`. Enqueue a job there with the id of
+  the action as its key. In the job, first call `claim_approved_send`. It commits the claim and hands out a
+  `SendClaim` once per action. Then call `recheck_approved_send` with the claim right before the send.
+  When it or the provider refuses, pass the claim to `record_refused_send`, so the app can show
+  "not sent".
+- A retry gets no claim, because the worker before it may have sent. End the job then, and record nothing.
+  A worker that dies between the claim and the send loses that send. If the provider drops a repeated
+  idempotency key, send the id of the action as that key. Then a retry may go on with
+  `repeat_approved_send`.
+- The export of the account uses `export_for_owner`. It returns every stored action with its payload, also
+  those that the list hides.
+- The payload goes when the user decides. Text in it that the agent wrote is a quote. Show it as such,
+  and describe the action from the product's own data.
+- Call `erase_owner_pending_actions` first in an erasure, because an approval locks its action first.
+
+Copy `POSTGRES_PENDING_ACTIONS_MIGRATION_SQL` (`migrations/0009_baukit_auth_pending_actions.sql`)
+after the other migrations of this crate and add the owner key:
+
+```sql
+ALTER TABLE pending_actions
+    ADD CONSTRAINT pending_actions_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE pending_actions VALIDATE CONSTRAINT pending_actions_owner_fk;
+```
+
+`purges` calls `purge_pending_actions`, which cancels an expired action, drops its payload, and deletes a decided one after 30 days.
+
+### Limit a credential to chosen objects
+
+The user can say "this agent may see only this notebook". `resources` on a `ClientGrant` and an `ApiToken`
+holds the ids of the chosen objects by type. `{}` is no limit, and a product that marks no permission
+never stores one.
+
+1. Name the container in the permission: `Permission::new("notes:write").within("notebook")`. Pass these
+   permissions to `ClientGrantService::with_chosen_objects` and `ApiTokenService::with_chosen_objects`.
+2. Implement `SelectableObjects` over the containers of the account. `CheckedObjects::check` asks it
+   whether the account owns what the user chose. Then set the choice with `NewApiToken::with_resources` or
+   `ClientGrantChange::resources`.
+3. Mark a route with `Access::selects` once **every** query behind it takes the selection. Every other route
+   answers 403 `selection_unsupported` to a limited credential. Leave sync, exports, statistics and bulk
+   routes unmarked.
+4. End its writes with `Caller::recheck_objects`. A job passes the containers that it touches to
+   `recheck_started_job`.
+
+```rust
+use axum::http::Method;
+use baukit_auth::access::{Access, Caller, Permission, Route};
+
+const NOTES_READ: Permission = Permission::new("notes:read").within("notebook");
+
+const ROUTES: &[Route] = &[(
+    Method::GET,
+    "/v1/notes",
+    Access::Granted(&[NOTES_READ]).selects(),
+)];
+
+const LIST: &str = "SELECT id, title FROM notes
+    WHERE owner_id = $1 AND ($2::uuid[] IS NULL OR notebook_id = ANY($2))
+    ORDER BY id DESC LIMIT 50";
+
+fn second_parameter(caller: &Caller) -> Option<&[uuid::Uuid]> {
+    caller.selection(NOTES_READ).as_sql()
+}
+```
+
+- Filter in SQL. A filter after the `LIMIT`, or a total without it, tells how many hidden notes there are.
+- An object outside the selection is the same 404 as a missing one. Load it with the filter in the `WHERE`
+  clause, so both take the same way through the code. A list with nothing allowed is empty, not an error.
+- The user chooses the container of a new object, never the object itself. A limited credential cannot create
+  an object without a container.
+- `recheck_objects` takes the containers that the write touched, both of them for a move. It compares them with
+  the locked row, so a selection that the user made smaller during the request stops the write with
+  `RecheckError::OutsideSelection`. Answer it like a missing object.
+- `recheck`, `recheck_credential` and `reserve_spend` name no object. They refuse a limited credential with
+  `RecheckError::SelectionUnsupported`. So does `recheck_started_job` when `touched` leaves out a permission that
+  the start needed.
+- An action that waits for the user keeps no selection. `ActionRunner::touched` names its containers, and the
+  approval compares them with the selection of that moment. Without that method nobody can approve an action
+  of a limited credential. `recheck_approved_send` takes the containers too.
+- One type holds at most 100 objects. With a chosen type, the permissions of other types and those without a type
+  are closed. A change that leaves a type without any permission fails with `invalid_resources`.
+- A deleted object may stay in the choice and matches nothing.
+- **Write the column only as a whole.** A JSON operator that removes the last type leaves `{}`, which is no limit.
+  A stored value that cannot be read ends the credential.
+
+Copy `POSTGRES_CHOSEN_OBJECTS_MIGRATION_SQL` (`migrations/0010_baukit_auth_chosen_objects.sql`) after the
+migrations of the tokens and grants.
+
+### Daily write limit
+
+`write_limit_per_day` on a `ClientGrant` and an `ApiToken` limits how many writes the credential makes
+on one day in UTC. `None` is no limit, and new credentials have none. Set it with
+`NewApiToken::with_write_limit_per_day` or with `ClientGrantChange`, only for the user's own session.
+There `LimitChange::Keep` leaves the stored limit, so an app that does not know the field takes no
+limit away. A reconnect keeps the
+limit and starts again at zero writes.
+
+Both limits of a credential need the tables of this crate, `client_grants` and `api_tokens`. A
+product that keeps API tokens in a table of its own has neither limit for them.
+
+`Caller::recheck` and `recheck_credential` count one write when `needed` has an action other than
+`read`, in the transaction of the write. A rollback takes the count back. **A write that never calls
+them is not counted and has no limit.** One transaction that calls them twice counts two writes. A
+session is never counted.
+
+At the limit the write gets 429 with the code `grant_limit_reached`:
+
+```json
+{
+  "error": {
+    "code": "grant_limit_reached",
+    "message": "The daily limit of 20 writes is reached. The next write is possible at 2027-01-01T00:00:00Z.",
+    "details": {
+      "limit": 20,
+      "resetsAt": "2027-01-01T00:00:00Z",
+      "manageUrl": "https://app.example/settings/agents"
+    }
+  }
+}
+```
+
+The answer has no `Retry-After` header, so a client that waits and repeats on its own does not try
+again. Reads go on. The rate limiter answers another code.
+
+On PostgreSQL, copy `POSTGRES_CREDENTIAL_LIMITS_MIGRATION_SQL`
+(`migrations/0008_baukit_auth_credential_limits.sql`) after the migrations of the tokens and the
+grants, and add the owner key:
+
+```sql
+ALTER TABLE credential_usage
+    ADD CONSTRAINT credential_usage_owner_fk
+    FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE NOT VALID;
+ALTER TABLE credential_usage VALIDATE CONSTRAINT credential_usage_owner_fk;
+```
+
+Add the same key to `spend_holds`.
+
+`erase_owner_credential_usage` deletes the counts of one account when the owner row stays. `purges`
+calls `purge_credential_usage` to delete a count 30 days after its day.
+
+### Daily spending limit
+
+`spend_limit_per_day` limits what the credential spends on one day in UTC, in credits or another unit of the
+product. `None` is no limit. Set it like the write limit.
+
+Call `Caller::reserve_spend` instead of `Caller::recheck` in the transaction that writes the operation. It checks
+the permissions, counts one write and adds the units under the limit. **A spend that never calls it has no limit.**
+
+- `Spend::operation_id` is the product's ID of the operation, the same in every retry. A repeat answers
+  `SpendHold::Repeated` and counts nothing. The ID of another spend or of a returned one gets 409
+  `operation_id_reused`.
+- Above the limit the call answers `grant_limit_reached` like a write. Roll the transaction back.
+- `return_spend` gives the units back to the day on which they were counted, at most once. Call it when the
+  operation spends nothing in the end.
+- Count the units that you reserve, not the ones that you settle.
+
+The reservation at the credit service is a call to another server, so it comes after the commit. The
+[platform guide](../../../docs/platform/platform-receiver.md#a-daily-spending-limit) has the order and what a crash
+leaves behind.
+
+`erase_owner_spend_holds` deletes the holds of one account. Call it before `erase_owner_credential_usage`, because a
+spend locks its hold before the count. `purges` calls `purge_spend_holds` to delete a hold 30 days after its day.
 
 The model [GrantRevoke](../../../models/GrantRevoke/README.md) covers the order of a check, a write, a
 job, a revoke and a reconnect.
@@ -767,6 +1024,8 @@ Without this key, a token created by a request that ends after the erasure stays
 Without the key, call `insert_api_token` on the connection of a `baukit_erasure::begin_fenced_write`
 transaction.
 
+The store also needs the columns of [the daily write limit](#daily-write-limit).
+
 A product that wants the database to reject unknown grants adds its own `CHECK` on `grants`.
 
 ```rust,no_run
@@ -930,11 +1189,12 @@ code and verifier to the backend, and keeps only the short-lived access token
 in memory. Setup in a generated backend is in the
 [auth guide](../../../docs/guide/auth.md).
 
-`router(state)` builds three routes under `BROWSER_SESSION_PATH_PREFIX`
+`router(state)` builds four routes under `BROWSER_SESSION_PATH_PREFIX`
 (`/auth/session`):
 
 | Route | Does |
 |---|---|
+| `POST /auth/session/return` | Keeps the page `route`, whose address holds a one-time code, for the tab with `returnKey` in an encrypted cookie for 30 minutes. It needs no session. An exchange with the same `returnKey` answers it as `returnRoute`. |
 | `POST /auth/session/exchange` | Redeems `code`, `codeVerifier` and `redirectUri` at the IdP, stores the session and sets the cookie. |
 | `POST /auth/session/refresh` | Rotates the cookie and returns a new access token. A `401` leaves the cookie as it is, because a sign-in in another tab may have replaced it by the time the answer arrives. |
 | `POST /auth/session/logout` | Deletes the family, revokes the refresh token at the IdP, clears the cookie, and returns `endSessionUrl` when the IdP has one, or `204` otherwise. A replaced cookie that a refresh would treat as reuse revokes the family and answers `204`. |

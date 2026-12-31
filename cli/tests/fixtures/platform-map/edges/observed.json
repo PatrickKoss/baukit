@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "source": "observed",
+  "scope": "example",
+  "nodes": [],
+  "edges": [
+    {
+      "from": "app/orders",
+      "to": "external/example-mail",
+      "kind": "http",
+      "protocol": "https",
+      "port": 443,
+      "level": "observed",
+      "from_components": [
+        "worker"
+      ],
+      "external": {
+        "direction": "outbound",
+        "service": "mail",
+        "personal_data": "unknown",
+        "active": "yes"
+      },
+      "evidence": [
+        {
+          "type": "metric",
+          "object": "Metric/egress_requests_total",
+          "detail": "mail"
+        }
+      ]
+    },
+    {
+      "from": "app/billing",
+      "to": "external/unknown:rates",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "observed",
+      "external": {
+        "direction": "outbound",
+        "service": "rates",
+        "personal_data": "unknown",
+        "active": "yes"
+      },
+      "evidence": [
+        {
+          "type": "metric",
+          "object": "Metric/egress_requests_total",
+          "detail": "rates"
+        }
+      ]
+    },
+    {
+      "from": "app/billing",
+      "to": "external/unresolved-identity-provider",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "observed",
+      "external": {
+        "direction": "outbound",
+        "service": "oidc",
+        "personal_data": "unknown",
+        "active": "yes"
+      },
+      "evidence": [
+        {
+          "type": "metric",
+          "object": "Metric/egress_requests_total",
+          "detail": "oidc"
+        }
+      ]
+    },
+    {
+      "from": "app/orders",
+      "to": "app/billing",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "observed",
+      "from_components": [
+        "api"
+      ],
+      "to_components": [
+        "api"
+      ],
+      "evidence": [
+        {
+          "type": "trace",
+          "object": "Service/billing-testing/billing-api"
+        }
+      ]
+    }
+  ],
+  "gaps": [
+    "nothing checks for unknown connections"
+  ]
+}

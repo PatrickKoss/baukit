@@ -1877,20 +1877,20 @@ publish = false
 [workspace.dependencies]
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
-baukit-core = "0.53.0"
-baukit-config = "0.53.0"
-baukit-egress = "0.53.0"
-baukit-flags = "0.53.0"
-baukit-http = "0.53.0"
-baukit-openapi = "0.53.0"
-baukit-ops = "0.53.0"
-baukit-ratelimit = "0.53.0"
-baukit-runtime = "0.53.0"
-baukit-sim = "0.53.0"
-baukit-sync = "0.53.0"
-baukit-telemetry = "0.53.0"
-baukit-test = "0.53.0"
-baukit-trace = "0.53.0"
+baukit-core = "0.54.0"
+baukit-config = "0.54.0"
+baukit-egress = "0.54.0"
+baukit-flags = "0.54.0"
+baukit-http = "0.54.0"
+baukit-openapi = "0.54.0"
+baukit-ops = "0.54.0"
+baukit-ratelimit = "0.54.0"
+baukit-runtime = "0.54.0"
+baukit-sim = "0.54.0"
+baukit-sync = "0.54.0"
+baukit-telemetry = "0.54.0"
+baukit-test = "0.54.0"
+baukit-trace = "0.54.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -2021,13 +2021,13 @@ FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.53.0"
+LABEL dev.baukit.version="0.54.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS purge
 WORKDIR /app
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.53.0"
+LABEL dev.baukit.version="0.54.0"
 ENTRYPOINT ["/app/purge"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2036,7 +2036,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.53.0"
+LABEL dev.baukit.version="0.54.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 918 backend/clippy.toml
@@ -2516,7 +2516,7 @@ pub fn purges(pool: &PgPool) -> Purges {
     baukit_sync::purge::tombstone_purges(pool, SYNCED_TABLES, TOMBSTONE_RETENTION)
 }
 
-=== 3172 backend/crates/snapshot-app-bin/src/probe.rs
+=== 3131 backend/crates/snapshot-app-bin/src/probe.rs
 use std::{io, net::SocketAddr, time::Duration};
 
 use axum::http::Method;
@@ -2529,7 +2529,6 @@ use url::Url;
 pub const PROBE_READINESS_FLAG: &str = "--probe-readiness";
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-const PROBE_CLIENT: &str = "readiness-probe";
 
 /// Returns whether `GET /readyz` on `address` answers 2xx.
 ///
@@ -2548,7 +2547,7 @@ pub async fn probe_readiness(address: SocketAddr) -> io::Result<bool> {
         .with_connect_timeout(PROBE_TIMEOUT)
         .and_then(|options| options.with_request_timeout(PROBE_TIMEOUT))
         .map_err(io::Error::other)?;
-    let client = GuardedClient::new(PROBE_CLIENT, options).map_err(io::Error::other)?;
+    let client = GuardedClient::new("readiness-probe", options).map_err(io::Error::other)?;
     match client.execute(EgressRequest::new(Method::GET, url)).await {
         Ok(_) => Ok(true),
         Err(EgressError::Status { .. }) => Ok(false),
@@ -4114,24 +4113,14 @@ async fn connect(url: &str) -> Result<PgPool, PostgresTestError> {
         .map_err(PostgresTestError::Connect)
 }
 
-=== 1671 backend/tests/support/failing.rs
+=== 1374 backend/tests/support/failing.rs
 use uuid::Uuid;
 
-use snapshot_app_api::ApiPorts;
 use snapshot_app_domain::Item;
 use snapshot_app_domain::ItemPull;
 use snapshot_app_domain::ItemPullPage;
 use snapshot_app_ports::ItemRepository;
 use snapshot_app_ports::RepositoryError;
-
-/// Repositories that fail every call, for forcing a 5xx on each route.
-pub enum FailingPorts {}
-
-impl ApiPorts for FailingPorts {
-    type Items = FailingItemRepository;
-    type Clock = baukit_test::SimClock;
-    type SecretRng = baukit_test::SeededSecretRng;
-}
 
 fn outage() -> RepositoryError {
     RepositoryError::unavailable(std::io::Error::other("forced outage in the test wiring"))
@@ -4368,37 +4357,6 @@ async fn assert_pulls_are_owner_scoped(
     Ok(())
 }
 
-=== 855 backend/tests/support/ports.rs
-use baukit_test::{SeededSecretRng, SimClock};
-
-use snapshot_app_api::ApiPorts;
-use snapshot_app_bin::InMemoryItemRepository;
-use snapshot_app_ports::ItemRepository;
-use snapshot_app_services::ItemService;
-
-/// In-memory repositories for API tests.
-pub enum InMemoryPorts {}
-
-/// Seed for the test clock and generators, so item ids repeat across runs.
-pub const TEST_SEED: u64 = 7;
-
-/// An item service on a simulated clock and a seeded generator.
-pub fn sim_item_service<R: ItemRepository>(
-    repository: std::sync::Arc<R>,
-) -> ItemService<R, SimClock, SeededSecretRng> {
-    ItemService::new(
-        repository,
-        SimClock::from_seed(TEST_SEED),
-        SeededSecretRng::with_seed(TEST_SEED),
-    )
-}
-
-impl ApiPorts for InMemoryPorts {
-    type Items = InMemoryItemRepository;
-    type Clock = SimClock;
-    type SecretRng = SeededSecretRng;
-}
-
 === 1160 backend/tests/support/telemetry.rs
 use std::{error::Error, sync::LazyLock};
 
@@ -4503,7 +4461,7 @@ runbooks = "docs/runbooks"
 
 === 890 baukit.toml
 schema_version = 1
-template_version = "0.53.0"
+template_version = "0.54.0"
 
 [app]
 name = "snapshot-app"
@@ -4531,7 +4489,7 @@ runtime_binaries = [{ stage = "api", binary = "purge" }]
 
 [dependencies.baukit]
 source = "registry"
-version = "0.53.0"
+version = "0.54.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -4560,7 +4518,7 @@ rpo = "15m"
 # enforced_by = [{ file = "deploy/backup.yaml" }]
 # mappings = { gdpr = ["Art. 32(1)(c)"], iso27001 = ["8.13"] }
 
-=== 2469 data-inventory.toml
+=== 2883 data-inventory.toml
 # Data inventory: every column the migrations create, classified. `baukit check data-inventory`
 # fails on an unclassified or stale column, a personal table without erasure and export
 # coverage, or an egress destination missing from [egress]. `baukit compliance render` turns this
@@ -4614,6 +4572,22 @@ owner_id = { category = "operational", personal = false }
 horizon_revision = { category = "operational", personal = false }
 updated_at = { category = "operational", personal = false }
 
+[egress.flagd]
+recipient = "flagd"
+role = "own-infrastructure"
+purpose = "evaluate feature flags when `flags.ofrep_url` is set"
+location = "EU"
+data = []
+callers = ["api"]
+config = "flags.ofrep_url"
+
+[egress.readiness-probe]
+recipient = "snapshot-app"
+role = "own-infrastructure"
+purpose = "ask the API on its own host whether it is ready, for the compose healthcheck"
+location = "EU"
+callers = ["outside-chart"]
+
 === 107 deploy/cosign-signing-config.json
 {"mediaType":"application/vnd.dev.sigstore.signingconfig.v0.2+json", "rekorTlogConfig":{}, "tsaConfig":{}}
 
@@ -4639,7 +4613,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.53.0
+    tag: v0.54.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -5168,11 +5142,11 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -5260,7 +5234,7 @@ Earlier decisions this one replaced, with dates.
 |---|---|---|
 | 0001 | [Enforce hexagonal backend boundaries with Cargo crates](0001-backend-boundaries.md) | Accepted |
 
-=== 2127 docs/architecture.md
+=== 2487 docs/architecture.md
 <!-- Generated by `baukit architecture`. Do not edit: change the inputs below and run `make architecture`. `baukit check architecture` fails when this file is stale. -->
 
 # Architecture of snapshot-app
@@ -5280,6 +5254,8 @@ flowchart LR
   operator["operator: TODO"]
   users -->|"HTTPS"| p_snapshot_app
   operator -->|"operates"| p_snapshot_app
+  r_flagd["flagd<br/>own-infrastructure, EU"]
+  p_snapshot_app -->|"evaluate feature flags when `flags.ofrep_url` is set"| r_flagd
 ```
 
 ## Container view
@@ -5293,8 +5269,12 @@ flowchart LR
   subgraph z_data["Data"]
     c_postgresql["PostgreSQL"]
   end
+  subgraph z_external_services["External services"]
+    c_flagd["flagd"]
+  end
   c_api -->|"PostgreSQL TCP 5432<br/>app role"| c_postgresql
   c_migration_job -->|"PostgreSQL TCP 5432<br/>owner role"| c_postgresql
+  c_api -->|"HTTPS via baukit-egress<br/>outbound allowlist"| c_flagd
 ```
 
 ## Data flows
@@ -5303,6 +5283,7 @@ flowchart LR
 |---|---|---|---|
 | API → PostgreSQL (PostgreSQL TCP 5432) | user-content | app role | BK-09 |
 | Migration job → PostgreSQL (PostgreSQL TCP 5432) | none | owner role | BK-11 |
+| API → flagd (HTTPS via baukit-egress) | none | outbound allowlist | BK-10 |
 
 ## Hosts
 
@@ -5519,7 +5500,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.53.0 --depth 1 \
+git clone --branch v0.54.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -5965,7 +5946,7 @@ if __name__ == "__main__":
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.53.0
+version=v0.54.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {

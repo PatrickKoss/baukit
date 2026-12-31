@@ -12,6 +12,7 @@ import {
   isPersistenceIdentityMismatchError,
   recheckServerSubjectBeforeSyncAdoption,
 } from '@baukit/data-contracts';
+import { dropHeldParams } from '@baukit/navigation';
 
 import { analytics } from './analytics';
 import { currentUser, telemetry, type CurrentUser } from './api';
@@ -37,8 +38,12 @@ import {
 export interface SignInRequest {
   /** `register` opens the registration form. */
   readonly entry?: LoginEntry;
+  /** Asks a signed-in person for the password again, for an action that needs a recent sign-in. */
+  readonly freshLogin?: boolean;
   /** The page to open after the sign-in, instead of the current one. */
   readonly returnTo?: AppRoute;
+  /** The page with a one-time code that the backend keeps. `useSignInReturn` sets it. */
+  readonly returnRoute?: string | null;
 }
 
 export interface AuthSession {
@@ -221,6 +226,7 @@ function useAccountLoads(setConfirmed: (confirmed: undefined) => void) {
   }, []);
   const loadNextAccount = useCallback((): void => {
     endApiSession();
+    dropHeldParams();
     setConfirmed(undefined);
     setLoad(({ account }) => ({ account: account + 1, request: {} }));
   }, [setConfirmed]);
@@ -284,12 +290,16 @@ function useSignInActions(
   const signOutFailed = state.status === 'failed' && !endedSinceSignOut;
   const actions: Pick<AuthSession, 'signIn' | 'signOut' | 'signingOut'> = {
     signingOut: state.status === 'running',
-    signIn: async ({ entry = 'login' } = {}) => {
+    signIn: async ({ entry = 'login', freshLogin, returnRoute } = {}) => {
       setAuthError(undefined);
       forgetSignInRefusal();
       reset();
       try {
-        await authClient.signIn({ entry });
+        await authClient.signIn({
+          entry,
+          ...(freshLogin === undefined ? {} : { freshLogin }),
+          ...(returnRoute === undefined ? {} : { returnRoute }),
+        });
       } catch (cause) {
         setAuthError(reported(cause, 'signInNotOpened'));
       }
@@ -325,6 +335,7 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
   const localData = useAuthenticatedLocalData(
     {
       profileId: user?.id,
+      profileConfirmed: user !== undefined,
       sessionExpiredReason,
       account: confirmed?.account,
       erased: expired?.erased,
@@ -334,6 +345,7 @@ export function useAuthSession(queryClient: QueryClient): AuthSession {
   );
   const endAccount = useCallback((): void => {
     endApiSession();
+    dropHeldParams();
     setHasSession(false);
     setConfirmed(undefined);
   }, []);

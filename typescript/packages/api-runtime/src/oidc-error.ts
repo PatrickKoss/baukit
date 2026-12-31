@@ -44,9 +44,11 @@ export class OidcError extends Error {
       readonly retryable?: boolean;
       readonly status?: number;
       readonly reason?: AuthorizationFailureReason;
+      /** Never an error that can quote an answer of the provider, because logs print it. */
+      readonly cause?: OidcError | SyntaxError;
     } = {},
   ) {
-    super(SAFE_ERROR_MESSAGES[code]);
+    super(SAFE_ERROR_MESSAGES[code], options.cause === undefined ? {} : { cause: options.cause });
     this.name = 'OidcError';
     this.code = code;
     this.status = options.status;

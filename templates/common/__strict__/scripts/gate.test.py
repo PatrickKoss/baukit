@@ -1,4 +1,5 @@
 import contextlib
+import fcntl
 import importlib.util
 import io
 import json
@@ -422,8 +423,8 @@ class WorkerTests(unittest.TestCase):
 
     def test_worker_caps_clamp_their_variables(self):
         environment = {}
-        gate.worker_environment(environment, 9, {"E2E_WORKERS": 4, "CARGO_BUILD_JOBS": 12})
-        self.assertEqual(environment["E2E_WORKERS"], "4")
+        gate.worker_environment(environment, 9, {"E2E_WORKERS": 3, "CARGO_BUILD_JOBS": 12})
+        self.assertEqual(environment["E2E_WORKERS"], "3")
         self.assertEqual(environment["CARGO_BUILD_JOBS"], "9")
         self.assertEqual(environment["VITEST_MAX_WORKERS"], "9")
         gate.worker_environment(environment, 0, {"E2E_WORKERS": 4})
@@ -441,13 +442,19 @@ class WorkerTests(unittest.TestCase):
         default = gate.DEFAULT_WORKER_CAPS["E2E_WORKERS"]
         self.assertEqual(default, 4)
         environment = {}
-        gate.worker_environment(environment, default + 4)
+        gate.worker_environment(environment, 2 * default + 4)
         self.assertEqual(environment["E2E_WORKERS"], str(default))
-        self.assertEqual(environment["VITEST_MAX_WORKERS"], str(default + 4))
-        gate.worker_environment(environment, default - 1)
-        self.assertEqual(environment["E2E_WORKERS"], str(default - 1))
-        gate.worker_environment(environment, default + 4, {"E2E_WORKERS": default + 2})
+        self.assertEqual(environment["VITEST_MAX_WORKERS"], str(2 * default + 4))
+        gate.worker_environment(environment, 2 * default + 4, {"E2E_WORKERS": default + 2})
         self.assertEqual(environment["E2E_WORKERS"], str(default + 2))
+
+    def test_a_browser_worker_takes_two_cores_of_the_step(self):
+        for cores, workers in ((1, "1"), (2, "1"), (3, "1"), (4, "2"), (7, "3"), (8, "4")):
+            with self.subTest(cores=cores):
+                environment = {}
+                gate.worker_environment(environment, cores)
+                self.assertEqual(environment["E2E_WORKERS"], workers)
+                self.assertEqual(environment["VITEST_MAX_WORKERS"], str(cores))
 
     def test_worker_caps_reject_unknown_names_and_non_positive_values(self):
         def error(caps):
@@ -580,6 +587,29 @@ class CoreBudgetTests(unittest.TestCase):
         released.start()
         self.assertEqual(budget.acquire(2), 2)
         released.join()
+
+    def test_a_step_that_left_takes_no_cores_and_counts_no_longer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for pool in (None, gate.CorePool(Path(directory), 4)):
+                with self.subTest(pool=pool is not None):
+                    budget = gate.CoreBudget(4, None, 1024, gate.EmulatorReserve(1), pool)
+                    self.assertEqual(budget.acquire(2), 2)
+                    left = threading.Event()
+                    granted = []
+                    priority = gate.Priority(9, 0, left.is_set)
+                    waiter = threading.Thread(
+                        target=lambda p=priority, b=budget, g=granted: g.append(
+                            b.acquire(4, 4, priority=p)
+                        )
+                    )
+                    waiter.start()
+                    waiter.join(0.1)
+                    self.assertEqual(granted, [])
+                    left.set()
+                    budget.wake()
+                    waiter.join(5)
+                    self.assertEqual(granted, [0])
+                    self.assertEqual(budget.acquire(4), 2)
 
     def test_emulator_steps_wait_for_their_reserve(self):
         budget = gate.CoreBudget(6, None, 1024, gate.EmulatorReserve(4))
@@ -917,6 +947,117 @@ class EmulatorReserveTests(unittest.TestCase):
         self.assertEqual(runner.budget.available(), 24)
 
 
+class EarlyHoldTests(unittest.TestCase):
+    """STEPS runs android-e2e after mobile-unit, and rust-tests after rust-clippy."""
+
+    def runner(self, history, *, light=(), minimums=None, pool_directory=None):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        (directory / "step-seconds.txt").write_text(history)
+        planned = gate.plan(STEPS, gate.Selection(True, []))
+        pool = gate.CorePool(pool_directory, 24) if pool_directory else None
+        budget = gate.CoreBudget(24, None, 1024, gate.EmulatorReserve(8), pool)
+        budget.require_minimums(minimums or {})
+        context = gate.RunContext([], directory, {})
+        return gate.Runner(planned, context, budget=budget, light=frozenset(light))
+
+    def cores(self, runner, name):
+        step = next(item.step for item in runner.planned if item.step.name == name)
+        return runner.cores_for(step)[0]
+
+    def drain(self, runner):
+        """Take every core that a long step gets."""
+        return runner.budget.acquire(24)
+
+    def ask(self, runner, name):
+        granted = []
+        thread = threading.Thread(target=lambda: granted.append(self.cores(runner, name)))
+        thread.daemon = True
+        thread.start()
+        thread.join(0.3)
+        return thread, granted
+
+    def test_a_planned_emulator_step_keeps_its_cores_from_a_long_step_that_asks_first(self):
+        runner = self.runner("mobile-unit 12\nrust-tests 1500\nandroid-e2e 400\n")
+        self.assertEqual(self.cores(runner, "rust-tests") + self.drain(runner), 16)
+        runner.budget.release(self.cores(runner, "mobile-unit"))
+        runner.record("mobile-unit", 12, "passed")
+        self.assertEqual(self.cores(runner, "android-e2e"), 8)
+        self.assertEqual(runner.budget.reserved, 0)
+
+    def test_the_shared_pool_keeps_them_too(self):
+        with tempfile.TemporaryDirectory() as directory:
+            history = "mobile-unit 12\nrust-tests 1500\nandroid-e2e 400\n"
+            runner = self.runner(history, pool_directory=Path(directory))
+            self.assertEqual(self.cores(runner, "rust-tests") + self.drain(runner), 16)
+            runner.budget.release(self.cores(runner, "mobile-unit"))
+            runner.record("mobile-unit", 12, "passed")
+            self.assertEqual(self.cores(runner, "android-e2e"), 8)
+            runner.budget.release(24)
+
+    def test_a_long_step_waits_while_a_short_one_borrows_the_held_cores(self):
+        runner = self.runner("mobile-unit 12\nrust-tests 1500\nimages 30\nplaywright 900\n")
+        self.assertEqual(self.drain(runner), 16)
+        long, granted = self.ask(runner, "playwright")
+        self.assertEqual(granted, [])
+        self.assertGreaterEqual(self.cores(runner, "images"), 1)
+        runner.budget.release(24)
+        long.join(2)
+        self.assertEqual(len(granted), 1)
+
+    def test_nobody_borrows_once_the_emulator_step_asked_for_its_cores(self):
+        runner = self.runner("mobile-unit 12\nrust-tests 1500\nimages 30\n")
+        self.assertEqual(runner.budget.acquire(20, holds=gate.Holds.NONE), 20)
+        runner.record("mobile-unit", 12, "passed")
+        android, started = self.ask(runner, "android-e2e")
+        short, borrowed = self.ask(runner, "images")
+        self.assertEqual((started, borrowed), ([], []))
+        runner.budget.release(4)
+        android.join(2)
+        self.assertEqual((started, borrowed), ([8], []))
+        runner.budget.release(8)
+        short.join(2)
+        self.assertEqual(len(borrowed), 1)
+
+    def test_a_starved_long_step_does_not_keep_the_emulators_from_their_cores(self):
+        runner = self.runner("mobile-unit 12\nrust-tests 1500\nandroid-e2e 400\n")
+        now = [0.0]
+        runner.budget.order = gate.StartOrder(lambda: now[0])
+        self.assertEqual(runner.budget.acquire(16), 16)
+        long, granted = self.ask(runner, "rust-tests")
+        now[0] = gate_sched.STARVATION_SECONDS
+        runner.record("mobile-unit", 12, "passed")
+        android, started = self.ask(runner, "android-e2e")
+        self.assertEqual((started, granted), ([8], []))
+        android.join(1)
+        runner.budget.release(16)
+        long.join(2)
+        self.assertEqual(len(granted), 1)
+
+    def test_no_cores_are_held_behind_a_long_or_an_unknown_step(self):
+        for history in ("mobile-unit 900\n", "rust-tests 1500\n"):
+            with self.subTest(history=history):
+                self.assertEqual(self.runner(history).budget.reserved, 0)
+        unknown_but_light = self.runner("rust-tests 1500\n", light=["mobile-unit"])
+        self.assertEqual(unknown_but_light.budget.reserved, 8)
+
+    def test_a_failed_dependency_ends_the_early_hold(self):
+        runner = self.runner("mobile-unit 12\n")
+        self.assertEqual(runner.budget.reserved, 8)
+        runner.record("mobile-unit", 5, "failed with exit 1")
+        self.assertEqual(runner.budget.reserved, 0)
+
+    def test_a_step_with_a_minimum_gets_its_cores_the_same_way(self):
+        history = "rust-clippy 20\nrust-tests 240\nplaywright 900\nmobile-unit 600\n"
+        runner = self.runner(history, minimums={"rust-tests": 4})
+        self.assertEqual(runner.budget.held_for_minimums, 4)
+        self.assertEqual(self.drain(runner), 20)
+        runner.budget.release(self.cores(runner, "rust-clippy"))
+        runner.record("rust-clippy", 20, "passed")
+        self.assertEqual(self.cores(runner, "rust-tests"), 4)
+        self.assertEqual(runner.budget.held_for_minimums, 0)
+
+
 def minimum_budget(budget, minimums):
     budget.require_minimums(minimums or {})
     return budget
@@ -1094,6 +1235,33 @@ class MaxCoresTests(unittest.TestCase):
         self.assertEqual(runner.workers(self.step(runner, "playwright"), cores), 5)
         self.assertEqual(runner.budget.available(), 24 - 7)
 
+    def test_a_browser_step_takes_the_cores_its_workers_use(self):
+        for maximums, cores in (({}, 24), ({"playwright": 6}, 8), ({}, 2)):
+            with self.subTest(maximums=maximums, cores=cores):
+                runner = self.runner(maximums, cores=cores, history="")
+                step = self.step(runner, "playwright")
+                granted, _ = runner.cores_for(step)
+                environment = {}
+                gate.worker_environment(environment, runner.workers(step, granted))
+                used = 2 * int(environment["E2E_WORKERS"])
+                self.assertLessEqual(used, granted - 2)
+                self.assertEqual(runner.budget.available(), cores - granted)
+
+    def test_a_browser_step_waits_for_the_cores_of_one_worker(self):
+        runner = self.runner({}, cores=8, history="")
+        runner.budget.acquire(7)
+        started = []
+        browser = threading.Thread(
+            target=lambda: started.append(runner.cores_for(self.step(runner, "playwright"))[0]),
+            daemon=True,
+        )
+        browser.start()
+        browser.join(0.3)
+        self.assertEqual(started, [])
+        runner.budget.release(1)
+        browser.join(5)
+        self.assertEqual(started, [2 + 2])
+
     def test_the_even_share_and_the_emulator_reserve_are_capped_too(self):
         runner = self.runner({"rust-tests": 1, "android-e2e": 3}, history="")
         self.assertEqual(runner.step_share(self.step(runner, "rust-tests")), 1)
@@ -1169,9 +1337,12 @@ class DefaultCoreCapTests(unittest.TestCase):
             with self.subTest(quality=quality, environment=environment):
                 self.assertEqual(self.caps(quality, environment)[0]["android-e2e"], 10)
 
-    def test_a_product_with_more_browser_workers_keeps_them(self):
-        cores, _ = self.caps(gate={"worker-caps": {"E2E_WORKERS": 12}})
-        self.assertEqual((cores["playwright"], cores["android-e2e"]), (12, 8))
+    def test_the_default_of_a_browser_step_holds_its_most_browser_workers(self):
+        self.assertEqual(self.caps()[0]["playwright"], 8)
+        for workers in (2, 12):
+            with self.subTest(workers=workers):
+                cores, _ = self.caps(gate={"worker-caps": {"E2E_WORKERS": workers}})
+                self.assertEqual((cores["playwright"], cores["android-e2e"]), (2 * workers, 8))
 
     def lone_step(self, settings, directory):
         """The runner of a gate whose only open step is android-e2e, on a pool of 24 cores."""
@@ -1532,6 +1703,71 @@ class TeardownTests(unittest.TestCase):
                 self.owners(root), {"android-boot": "4242", "android-stop": "4242"}, output
             )
 
+    def run_with_the_emulators_taken(self, root, steps, environment, settings):
+        slots = root / "slots"
+        slots.mkdir()
+        taken = [
+            root / "cache/baukit/android-emulators.lock",
+            *(slots / f"emulator-browser.slot-{index}.lock" for index in range(2)),
+        ]
+        taken[0].parent.mkdir(parents=True)
+        with contextlib.ExitStack() as held:
+            for path in taken:
+                file = held.enter_context(path.open("w"))
+                fcntl.flock(file, fcntl.LOCK_EX)
+            process = self.gate_process(
+                root,
+                steps,
+                {
+                    "BAUKIT_HEAVY_SLOT_DIR": str(slots),
+                    "BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS": "1",
+                    "BAUKIT_GATE_SLOT_WAIT_SECONDS": "1",
+                    **environment,
+                },
+                settings,
+            )
+            output, _ = process.communicate(timeout=60)
+        return output
+
+    def test_a_flow_for_google_makes_a_run_on_apksim_wait_for_the_emulators(self):
+        steps = ["android-boot mobile - selected -", "android-e2e mobile android-boot selected -"]
+        for body, runs in (("tags: [google-only]\n", False), ("tags: [slow]\n", True)):
+            with self.subTest(body), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                flow = root / "mobile/.maestro/sign-in/page.yaml"
+                flow.parent.mkdir(parents=True)
+                flow.write_text(body)
+                tags = root / "mobile/scripts/qa/maestro-tags.py"
+                tags.parent.mkdir(parents=True)
+                tags.write_text(
+                    "import sys\nfrom pathlib import Path\n"
+                    "*_, flow, separator, option, tag = sys.argv\n"
+                    "sys.exit(0 if tag in Path(flow).read_text() else 1)\n"
+                )
+                output = self.run_with_the_emulators_taken(
+                    root, steps, {"BAUKIT_QA_ANDROID_ENGINE": "apksim"}, ""
+                )
+                self.assertEqual("ran android-e2e" in self.ran(root), runs, output)
+
+    def test_a_run_on_apksim_needs_no_emulator_lock_or_slot_and_still_stops(self):
+        steps = ["android-boot mobile - selected -", "android-e2e mobile android-boot selected -"]
+        setting = '[quality]\nandroid_engine = "apksim"\n'
+        choices = {
+            "setting": ({}, setting),
+            "environment": ({"BAUKIT_QA_ANDROID_ENGINE": "apksim"}, ""),
+            "beside another emulator step": ({}, f'{setting}emulator_steps = ["smoke"]\n'),
+        }
+        for name, (environment, settings) in choices.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                selected = (
+                    [*steps, "smoke other android-e2e always -"] if "beside" in name else steps
+                )
+                output = self.run_with_the_emulators_taken(root, selected, environment, settings)
+                ran = self.ran(root)
+                self.assertIn("ran android-e2e", ran, output)
+                self.assertEqual(ran.count("ran android-stop"), 1, output)
+
     def test_e2e_without_boot_is_stopped_too(self):
         _, ran = self.run_gate(["android-e2e mobile - selected -"])
         self.assertEqual(ran, ["ran android-e2e", "ran android-stop"])
@@ -1824,33 +2060,38 @@ class RunnerTests(unittest.TestCase):
             )
             settings = root / "settings.toml"
             settings.write_text(settings_text)
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    str(SCRIPT),
-                    "run",
-                    "--script",
-                    f"sh {script}",
-                    "--settings",
-                    str(settings),
-                    "--log-dir",
-                    str(root / "logs"),
-                    *extra,
-                ],
-                cwd=root,
-                capture_output=True,
-                text=True,
-                check=False,
-                env={
-                    "PATH": "/usr/bin:/bin",
-                    "XDG_CACHE_HOME": str(root / "cache"),
-                    "BAUKIT_GATE_CORES": "4",
-                    "BAUKIT_GATE_DISK_FLOOR_GB": "0",
-                    "BAUKIT_GATE_CACHE": "off",
-                    "BAUKIT_GATE_ADMISSION": "off",
-                    **(env or {}),
-                },
-            )
+            command = [
+                sys.executable,
+                str(SCRIPT),
+                "run",
+                "--script",
+                f"sh {script}",
+                "--settings",
+                str(settings),
+                "--log-dir",
+                str(root / "logs"),
+                *extra,
+            ]
+            output = root / "output"
+            with output.open("w") as file:
+                result = subprocess.run(
+                    command,
+                    cwd=root,
+                    stdout=file,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    check=False,
+                    env={
+                        "PATH": "/usr/bin:/bin",
+                        "XDG_CACHE_HOME": str(root / "cache"),
+                        "BAUKIT_GATE_CORES": "4",
+                        "BAUKIT_GATE_DISK_FLOOR_GB": "0",
+                        "BAUKIT_GATE_CACHE": "off",
+                        "BAUKIT_GATE_ADMISSION": "off",
+                        **(env or {}),
+                    },
+                )
+            result.stdout = output.read_text()
             ran = (root / "ran").read_text().split("\n") if (root / "ran").exists() else []
             timings = (
                 (root / "logs/timings.txt").read_text()
@@ -2046,7 +2287,11 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("gate: [mobile] c started with 2 cores", result.stdout)
         self.assertIn("gate: [docs] d started with 2 cores, light", result.stdout)
         self.assertRegex(result.stdout, r"gate: \[mobile\] android-e2e started with [2-4] cores")
-        self.assertIn("keeps 2 for the emulators; light: docs, fast", result.stdout)
+        self.assertIn(
+            "keeps 2 for the emulators, held once only steps of up to 120 s are left before them; "
+            "light: docs, fast",
+            result.stdout,
+        )
         self.assertRegex(
             result.stdout,
             r"gate: \[web\] b started with 2 cores, at \+\d+ s after waiting \d+ s, "
@@ -2082,6 +2327,27 @@ class RunnerTests(unittest.TestCase):
             result.stdout,
         )
 
+    def test_the_plan_names_the_browser_workers_and_their_cores(self):
+        for settings, workers in (
+            ("", 4),
+            ("[quality.max_cores]\nplaywright = 6\n", 3),
+            ("[gate.worker-caps]\nE2E_WORKERS = 5\n", 5),
+        ):
+            with self.subTest(settings=settings):
+                result, _, _, _ = self.run_gate(
+                    ["playwright web - selected -"],
+                    [],
+                    "--plan",
+                    settings_text=settings,
+                    env={"BAUKIT_GATE_CORES": "24"},
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(
+                    "gate: workers: a browser worker takes 2 cores, "
+                    f"most browser workers a step starts: playwright {workers}\n",
+                    result.stdout,
+                )
+
     def test_only_emulator_steps_get_the_emulator_settings(self):
         body = 'echo "emulators $2 ${BAUKIT_QA_ANDROID_EMULATORS:-none}" >> "$(dirname "$0")/ran"\n'
         result, ran, _, _ = self.run_gate(
@@ -2106,7 +2372,11 @@ class RunnerTests(unittest.TestCase):
 
     def test_android_e2e_starts_after_the_waited_steps_finish(self):
         body = textwrap.dedent("""\
-            case "$2" in rust-clippy|fuzz) sleep 0.5 ;; esac
+            case "$2" in rust-clippy|fuzz)
+              n=0; until grep -q "android-e2e waits for" "$(dirname "$0")/output"; do
+                n=$((n+1)); [ $n -lt 500 ] || exit 9; sleep 0.1
+              done ;;
+            esac
             echo "end $2" >> "$(dirname "$0")/ran"
         """)
         steps = [

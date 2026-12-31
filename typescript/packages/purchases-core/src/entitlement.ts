@@ -40,12 +40,27 @@ export interface CreditBalanceSnapshot {
   readonly packs: readonly { readonly available: number; readonly expiresAt: number }[];
 }
 
-/** Product backend calls. `null` means the session has no suite identity. */
+export interface PlanReadOptions {
+  /**
+   * Sends the request although network failures hold the origin. Set it for a press on "Try again",
+   * never for a read that a timer or an app resume starts. It is the option of the same name of the
+   * `fetch` of `@baukit/api-runtime`.
+   */
+  readonly passNetworkHold?: boolean;
+}
+
+/**
+ * Product backend calls. `null` means the session has no suite identity. Hand the options on to
+ * `fetch`.
+ */
 export interface EntitlementBackend {
-  refreshEntitlement(): Promise<VerifiedEntitlement | null>;
-  creditBalance?(): Promise<CreditBalanceSnapshot | null>;
+  refreshEntitlement(options?: PlanReadOptions): Promise<VerifiedEntitlement | null>;
+  creditBalance?(options?: PlanReadOptions): Promise<CreditBalanceSnapshot | null>;
   /** The plan of an organization the account acts for, sent with `X-Organization-Id`. */
-  organizationEntitlement?(organizationId: string): Promise<VerifiedEntitlement | null>;
+  organizationEntitlement?(
+    organizationId: string,
+    options?: PlanReadOptions,
+  ): Promise<VerifiedEntitlement | null>;
 }
 
 export interface TicketClaimsLike {

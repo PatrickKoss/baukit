@@ -101,7 +101,8 @@ impl<S: JobStore> JobLeaseSim<S> {
                 TraceRecord::new(MODEL, node, "Claim")
                     .arg("job", job.id.to_string())
                     .arg("worker", worker)
-                    .arg("attempt", job.attempts),
+                    .arg("attempt", job.attempts)
+                    .arg("claim", claim_number(job.claims)),
                 &job,
             )
             .state("lease_live", true),
@@ -109,7 +110,7 @@ impl<S: JobStore> JobLeaseSim<S> {
         self.hold(
             slot,
             Held {
-                lease: JobLease::new(job.id, worker, job.attempts),
+                lease: JobLease::of(&job, worker),
                 expires,
             },
         );
@@ -209,7 +210,7 @@ impl<S: JobStore> JobLeaseSim<S> {
         let mut record = TraceRecord::new(MODEL, node, event)
             .arg("job", job.to_string())
             .arg("worker", held.lease.worker_id.as_str())
-            .arg("attempt", held.lease.attempt)
+            .arg("claim", claim_number(held.lease.claim))
             .arg("owned", owned);
         if let Some(retry) = retry {
             record = record.arg("retry", retry);
@@ -251,16 +252,20 @@ fn check_owned_write(
 ) -> Result<(), Violation> {
     ensure(held.expires > now, || {
         format!(
-            "{event} by attempt {} of job {} was accepted after its lease ran out at {}, now {now}",
-            held.lease.attempt, held.lease.job_id, held.expires
+            "{event} by claim {} of job {} was accepted after its lease ran out at {}, now {now}",
+            held.lease.claim, held.lease.job_id, held.expires
         )
     })?;
-    ensure(before.attempts == held.lease.attempt, || {
+    ensure(before.claims == held.lease.claim, || {
         format!(
-            "{event} by attempt {} of job {} was accepted while attempt {} holds it",
-            held.lease.attempt, held.lease.job_id, before.attempts
+            "{event} by claim {} of job {} was accepted while claim {} holds it",
+            held.lease.claim, held.lease.job_id, before.claims
         )
     })
+}
+
+fn claim_number(claim: u64) -> i64 {
+    i64::try_from(claim).unwrap_or(i64::MAX)
 }
 
 fn owned_state(record: TraceRecord, row: &Job) -> TraceRecord {
@@ -380,7 +385,7 @@ impl<S: JobStore> Simulation for JobLeaseSim<S> {
                 .filter(|held| held.lease.job_id == row.id && held.expires > now)
                 .filter(|held| {
                     row.status == JobStatus::Running
-                        && row.attempts == held.lease.attempt
+                        && row.claims == held.lease.claim
                         && row.locked_by.as_deref() == Some(held.lease.worker_id.as_str())
                 })
                 .count();

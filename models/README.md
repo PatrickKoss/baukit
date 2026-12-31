@@ -26,6 +26,12 @@ interleaving of a small instance.
 | M-17 | [IdempotencyLifecycle](IdempotencyLifecycle/README.md) | `typescript/packages/api-runtime/src/idempotency.ts`, `rust/crates/baukit-http/src/idempotency` | none | `idempotency-trace.property.test.ts` in `api-runtime` |
 | M-18 | [Lease](Lease/README.md) | `rust/crates/baukit-test/src/protocol.rs`, and the lease tables of products | none | `lease_trace.rs` and `lease_conformance.rs` in `baukit-test` |
 | M-19 | [GrantRevoke](GrantRevoke/README.md) | `rust/crates/baukit-auth/src/client_grant/check.rs`, `recheck.rs` and `recheck/postgres.rs` | none | `grant_revoke_trace.rs` in `baukit-auth` |
+| M-20 | [AuditArchive](AuditArchive/README.md) | `rust/crates/baukit-audit/src/archive_job`, with the consent stream and the marked deletes | none | `archive_job/cleanup/trace_tests.rs` in `baukit-audit` |
+| M-21 | [SuiteDelivery](SuiteDelivery/README.md) | `rust/crates/baukit-suite/src/domain/probe.rs`, `services/delivery.rs` and `adapters/postgres/probe.rs` | none | `support/delivery_trace.rs`, `delivery_probe_wait.rs` and `support/delivery_probe.rs` in `baukit-suite` |
+| M-22 | [DataSubjectOperation](DataSubjectOperation/README.md) | `rust/crates/baukit-data-subject` | none | `server/operation_trace.rs` in `baukit-data-subject` |
+| M-23 | [PendingAction](PendingAction/README.md) | `rust/crates/baukit-auth/src/client_grant/recheck.rs`, `recheck/postgres.rs`, `pending_action/postgres.rs`, `pending_action/postgres/send.rs` and `pending_action/postgres/cleanup.rs` | none | `pending_action_trace.rs` in `baukit-auth` |
+| M-24 | [ArchiveOwner](ArchiveOwner/README.md) | `rust/crates/baukit-audit/src/archive_job/ownership.rs` and `postgres_ownership.rs` | none | `archive_job/ownership/trace_tests.rs` in `baukit-audit` |
+| M-25 | [ArchiveHoldBack](ArchiveHoldBack/README.md) | `rust/crates/baukit-audit/src/archive_job/service.rs` and `partial.rs` | none | `archive_job/service/trace_tests.rs` in `baukit-audit` |
 
 ## Config convention
 
@@ -54,12 +60,15 @@ sh models/check.sh                 # every model
 sh models/check.sh JobLease        # one model
 ```
 
+`check.sh` prints each result with its seconds when that run ends, and starts the longest runs first. It takes the
+durations of passed runs from `$TLC_DURATION_CACHE` (default `baukit/tlc-durations.tsv` in the user's cache folder).
+
 `check.sh` uses `$TLA2TOOLS_JAR` (default `.tools/bin/tla2tools`, the version the gate pins, installed by
 `scripts/install-deploy-tools.sh --only tla2tools`) and `$TLC_WORKERS` (default 4), runs TLC with `-deadlock` (the models are finite and stop when their bounds are reached), and exits
 non-zero if any config gives the wrong verdict.
 
-The configs that must pass run one after another. The `_current` configs run beside them in a second JVM
-with one worker, because TLC stops at their first violation.
+Up to four configs run side by side, each in its own JVM. One JVM gets several workers, the others one each. Under the gate
+all of them share the step's cores.
 
 One config by hand:
 
@@ -84,7 +93,7 @@ Each model starts with a header that names its plan id, the code it guards and a
 catch:
 
 ```tla
-\* M-02: the lease and attempt fence of one job_outbox row.
+\* M-02: the lease and claim fence of one job_outbox row.
 \* Guards: rust/crates/baukit-jobs/src/lease.rs
 \* Mutant: models/JobLease/JobLease.tla: `old` -> `new`
 \* Omits: rust/crates/baukit-jobs/src/store.rs::cleanup_terminal_jobs (deletes ended rows, which no slot can claim)
@@ -177,7 +186,7 @@ TraceIncomplete` and `CHECK_DEADLOCK FALSE`, plus the model's constants.
 One JSON object per line, keys in this order, no whitespace:
 
 ```json
-{"v":1,"model":"JobLease","seq":3,"clock":3,"node":"w1/s2","event":"Claim","args":{"attempt":2,"worker":"w1"},"state":{"attempt":2,"locked_by":"w1","status":"running"}}
+{"v":1,"model":"JobLease","seq":3,"clock":3,"node":"w2/s3","event":"Claim","args":{"attempt":2,"claim":2,"worker":"w2"},"state":{"attempt":2,"lease_live":true,"locked_by":"w2","status":"running"}}
 ```
 
 `seq` orders the line, `clock` is a Lamport clock, `node` names the emitter. In a single-process trace

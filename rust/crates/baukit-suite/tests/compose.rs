@@ -31,7 +31,10 @@ const PEERS: &str = include_str!("../../../../fixtures/suite-events/v1/peers.jso
 const CATALOG: &str = include_str!("../../../../fixtures/suite-events/v1/catalog.json");
 const APP_ID: &str = "alpha";
 const PUBLIC_LIMIT: u64 = 3;
-const ROUTER_SOURCE: &str = include_str!("../src/adapters/http.rs");
+const ROUTER_SOURCE: &str = concat!(
+    include_str!("../src/adapters/http.rs"),
+    include_str!("../src/adapters/peer_calls.rs")
+);
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

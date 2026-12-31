@@ -80,7 +80,9 @@ lists, from a checkout of the previous release. Those tests build their own data
 release's migration files, so the check first adds every migration written since the release to the
 last released file of its crate. It skips files that the crate lists under `separate`, because a
 product can apply those without the others. It drops the word `CONCURRENTLY` from the joined file,
-because a test applies that file in one transaction. With no migration since the release the check
+because a test applies that file in one transaction. When `after` names a crate that it did not name in the
+release, the check puts that crate's migrations in front of the new ones, because the release's tests do
+not apply them. Those files must be re-runnable. With no migration since the release the check
 has nothing to run and says so. An empty list fails. The list names targets of the previous release,
 so add a new crate after the release that ships its first migration.
 

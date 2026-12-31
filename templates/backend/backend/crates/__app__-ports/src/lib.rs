@@ -2,12 +2,19 @@
 pub use platform::*;
 
 {% endif %}{% if context.auth_enabled %}pub mod activity;
+pub mod pending_actions;
 pub mod permissions;
 
 {% endif %}use std::future::Future;
 
 {% if context.auth_enabled %}{% if context.worker %}use baukit_audit::Via;
-{% endif %}use baukit_auth::{access::Caller, client_grant::GrantRequired};
+{% endif %}use baukit_auth::{
+    access::{Caller, {% if context.worker %}NeededPermissions, {% endif %}Selection},
+    ask_first::MustAskFirst,
+    chosen_objects::SelectionUnsupported,
+    client_grant::GrantRequired,
+    credential_usage::GrantLimitReached,
+};
 {% endif %}{% if context.worker %}use serde::{Deserialize, Serialize};
 {% endif %}{% if context.auth_enabled or context.worker %}
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_domain::InternalUser;
@@ -27,17 +34,29 @@ pub use baukit_core::rng::{Rng, SecretRng, SecretRngError};
 {% if context.auth_enabled %}///
 /// A write checks in its own transaction that the caller still may do it, so a token or an OAuth
 /// client that the user revoked meanwhile changes nothing.
+///
+/// A read takes the items that the caller may reach, and a write reads them from the caller. An item
+/// outside them is the same as one that does not exist.
 {% endif %}pub trait ItemRepository: Send + Sync + 'static {
     fn list<'a>(
         &'a self,
         owner_id: &'a str,
-    ) -> impl Future<Output = Result<Vec<Item>, RepositoryError>> + Send + 'a;
+{% if context.auth_enabled %}        selection: Selection<'a>,
+{% endif %}    ) -> impl Future<Output = Result<Vec<Item>, RepositoryError>> + Send + 'a;
     fn get<'a>(
         &'a self,
         owner_id: &'a str,
         id: Uuid,
-    ) -> impl Future<Output = Result<Option<Item>, RepositoryError>> + Send + 'a;
-{% if context.auth_enabled %}    fn create<'a>(
+{% if context.auth_enabled %}        selection: Selection<'a>,
+{% endif %}    ) -> impl Future<Output = Result<Option<Item>, RepositoryError>> + Send + 'a;
+{% if context.auth_enabled %}    /// The revision of the item, for an action that waits until the user approves it.
+    fn revision<'a>(
+        &'a self,
+        owner_id: &'a str,
+        id: Uuid,
+        selection: Selection<'a>,
+    ) -> impl Future<Output = Result<Option<i64>, RepositoryError>> + Send + 'a;
+    fn create<'a>(
         &'a self,
         caller: &'a Caller,
         item: Item,
@@ -77,11 +96,15 @@ pub struct ItemCreatedJob {
     pub requested_by: Requester,
 {% endif %}}
 
-{% if context.auth_enabled %}#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+{% if context.auth_enabled %}#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Requester {
     /// The account that owns the credential. A session has none, because nothing is stored for it.
     pub user_id: Option<Uuid>,
     pub via: Via,
+    /// What the route or the tool that started the job needed. It is not what the credential may do
+    /// now. A session has none, and neither has a job that an older release queued.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needed: Option<NeededPermissions>,
 }
 
 {% endif %}{% endif %}{% if context.auth_enabled %}pub trait UserRepository: Send + Sync + 'static {
@@ -96,6 +119,10 @@ pub struct Requester {
 pub enum RepositoryError {
 {% if context.auth_enabled %}    #[error("profile erased")]
     ProfileErased,
+    /// The write runs neither in the scope of an account nor in `with_system_writes`. This is a
+    /// mistake in the wiring, so a retry cannot help.
+    #[error("write outside the write fence")]
+    NoWriteFence,
     /// The user has to change the grant of this OAuth client first.
     #[error(transparent)]
     GrantRequired(GrantRequired),
@@ -103,6 +130,18 @@ pub enum RepositoryError {
     InactiveToken,
     #[error("the caller lacks the permission")]
     PermissionDenied,
+    /// The API token or OAuth client used up its writes of this day.
+    #[error(transparent)]
+    GrantLimitReached(GrantLimitReached),
+    /// The user approves each use of this permission, and nobody approved this one.
+    #[error(transparent)]
+    MustAskFirst(MustAskFirst),
+    /// The user limited the caller to chosen objects, and this write cannot be limited to them.
+    #[error(transparent)]
+    SelectionUnsupported(SelectionUnsupported),
+    /// The write touches an object that the user did not choose for the caller.
+    #[error("the object is not chosen for the caller")]
+    OutsideSelection,
 {% endif %}    #[error("item already exists")]
     Conflict,
     /// The cursor is below the owner's purge horizon or above its counter; pull again from zero.

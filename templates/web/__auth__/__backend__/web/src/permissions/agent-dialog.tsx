@@ -9,16 +9,16 @@ import {
   type AgentGrantChange,
   type GrantForm,
   type Permission,
-  type PermissionField,
 } from '@baukit/api-runtime/permissions';
 
 import { AccessibleDialog } from '../accessible-dialog';
 import { fillText } from '../fill-text';
 import { TextField } from '../text-field';
-import { focusFirstInvalid } from '../validation';
+import { AccessFields } from './access-fields';
 import { DialogEnd, type DialogState } from './dialog-parts';
-import { ExpiryField, PermissionFields } from './form-fields';
+import { ExpiryField } from './form-fields';
 import { formatDay, useTexts } from './texts';
+import { useFormErrors } from './use-form-errors';
 
 export function AgentDialog({
   grant,
@@ -32,19 +32,18 @@ export function AgentDialog({
 }): ReactElement {
   const { copy } = useTexts();
   const [form, setForm] = useState(() => grantForm(grant));
-  const [invalid, setInvalid] = useState<readonly PermissionField[]>([]);
   const label = useRef<HTMLInputElement>(null);
-  const refused = state.failure?.code === 'invalid_fields' ? state.failure.fields : [];
-  const errorOf = (field: PermissionField, text: string): string | undefined =>
-    invalid.includes(field) || refused.includes(field) ? text : undefined;
+  const errors = useFormErrors(state.failure, {
+    label,
+  });
   const change = (patch: Partial<GrantForm>): void => {
     setForm({ ...form, ...patch });
   };
   const submit = (): void => {
-    const fields = invalidGrantFields(form);
-    setInvalid(fields);
-    if (focusFirstInvalid([{ invalid: fields.includes('label'), element: label.current }])) return;
-    if (isGrantChanged(grant, form)) onSubmit(grantChange(grant, form));
+    const fields = invalidGrantFields(known, form);
+    errors.mark(fields);
+    if (fields.length > 0) return;
+    if (isGrantChanged(known, grant, form)) onSubmit(grantChange(known, grant, form));
     else state.onClose();
   };
   return (
@@ -63,7 +62,7 @@ export function AgentDialog({
       >
         <TextField
           autoComplete="off"
-          error={errorOf('label', copy.fieldError.label)}
+          error={errors.errorOf('label', copy.fieldError.label)}
           help={copy.form.labelHelp}
           inputRef={label}
           label={copy.form.label}
@@ -72,18 +71,17 @@ export function AgentDialog({
           }}
           value={form.label}
         />
-        <PermissionFields
-          error={errorOf('permissions', copy.failure.invalid_fields)}
-          held={grant.permissions}
+        <AccessFields
+          credential={grant}
+          errors={errors}
+          form={form}
           known={known}
-          onChange={(permissions) => {
-            change({ permissions });
-          }}
-          selected={form.permissions}
+          onChange={change}
+          permissionsError={copy.failure.invalid_fields}
         />
         <ExpiryField
           days={form.expiresInDays}
-          error={errorOf('expiresAt', copy.fieldError.expiry)}
+          error={errors.errorOf('expiresAt', copy.fieldError.expiry)}
           keep={fillText(copy.form.keepExpiry, { date: formatDay(grant.expiresAt) })}
           onChange={(expiresInDays) => {
             change({ expiresInDays });

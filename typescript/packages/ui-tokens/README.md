@@ -91,21 +91,21 @@ that you compare only with the track can disappear on the card. `deriveSwitchCol
 want, and returns a track and a knob for each state:
 
 ```tsx
+import { SwitchRow } from '@baukit/a11y-core/native';
 import { deriveSwitchColors } from '@baukit/ui-tokens';
 
-const { on, off } = deriveSwitchColors({
+const colors = deriveSwitchColors({
   card: '#ffffff',
   on: '#1a237e',
   off: '#8e8e93',
   knob: '#ffffff',
 });
 
-<Switch
-  value={value}
-  trackColor={{ true: on.track, false: off.track }}
-  thumbColor={value ? on.knob : off.knob}
-/>;
+<SwitchRow colors={colors} label={label} onChange={setValue} value={value} />;
 ```
+
+`SwitchRow` makes the whole row one control of at least 44 points. For a `Switch` of your own, set `trackColor` to
+`{ true: colors.on.track, false: colors.off.track }` and `thumbColor` to the knob of the current state.
 
 In both states knob and card, knob and track, and track and card reach 3:1. A color that fits comes back unchanged. Any
 other is mixed with as little black or white as needed, so the hue stays. A white knob on a white card always comes back

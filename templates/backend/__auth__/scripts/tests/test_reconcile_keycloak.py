@@ -170,6 +170,7 @@ class RealmReconcilerTests(unittest.TestCase):
             "registrationAllowed": False,
             "loginWithEmailAllowed": True,
             "loginTheme": "baukit-accessible",
+            "emailTheme": "baukit-accessible",
             "passwordPolicy": "length(12) and notUsername and notEmail and maxLength(128)",
             "bruteForceProtected": True,
             "clients": [
@@ -200,6 +201,7 @@ class RealmReconcilerTests(unittest.TestCase):
                 "displayName",
                 "sslRequired",
                 "loginTheme",
+                "emailTheme",
                 "passwordPolicy",
                 "bruteForceProtected",
             ],
@@ -658,6 +660,7 @@ class RealmReconcilerTests(unittest.TestCase):
         reconcile_keycloak.RealmReconciler(api).reconcile(self.desired, self.config, set())
         self.assertEqual(api.realm_value["displayName"], "Fixture development")
         self.assertEqual(api.realm_value["loginTheme"], "baukit-accessible")
+        self.assertEqual(api.realm_value["emailTheme"], "baukit-accessible")
         self.assertEqual(api.realm_value["productOwned"], "preserved")
         self.assertIn("http://localhost:4173/*", api.clients["client-1"]["redirectUris"])
         self.assertIn("http://localhost:6173/*", api.clients["client-1"]["redirectUris"])

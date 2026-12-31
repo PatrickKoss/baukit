@@ -21,6 +21,10 @@ export const englishErasureCopy = {
   signoutFailure:
     'Your server profile was erased, but sign-out failed on this device. Close the app and clear its sign-in data.',
   retry: 'Try again',
+  unanswered:
+    'This device asked to delete an account and got no answer. The data of that account is still here. Sign in to find out whether it was deleted, or delete the data on this device. Changes that were not synced are lost then.',
+  deleteFromDevice: 'Delete the data on this device',
+  deleteFromDeviceFailed: 'The data could not be deleted from this device. Try again.',
   failed:
     'Your profile data was deleted, but sign-in account deletion needs help from support. Do not request deletion again.',
   checkStatus: 'Check deletion status',
@@ -58,6 +62,11 @@ export const germanErasureCopy: ErasureCopy = {
   signoutFailure:
     'Dein Profil auf dem Server wurde gelöscht. Die Abmeldung auf diesem Gerät ist fehlgeschlagen. Schließe die App und lösche ihre Anmeldedaten.',
   retry: 'Erneut versuchen',
+  unanswered:
+    'Dieses Gerät hat die Löschung eines Kontos angefordert und keine Antwort bekommen. Die Daten des Kontos sind noch hier. Melde dich an, um zu erfahren, ob es gelöscht wurde, oder lösche die Daten auf diesem Gerät. Nicht synchronisierte Änderungen gehen dabei verloren.',
+  deleteFromDevice: 'Daten auf diesem Gerät löschen',
+  deleteFromDeviceFailed:
+    'Die Daten konnten nicht von diesem Gerät gelöscht werden. Versuche es erneut.',
   failed:
     'Deine Profildaten wurden gelöscht. Für die Löschung deines Anmeldekontos ist Hilfe vom Support nötig. Fordere die Löschung nicht erneut an.',
   checkStatus: 'Löschstatus prüfen',

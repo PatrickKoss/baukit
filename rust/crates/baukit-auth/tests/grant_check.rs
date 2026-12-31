@@ -6,16 +6,17 @@ use std::sync::{
 use axum::{
     Extension, Router,
     body::{Body, to_bytes},
-    http::{Method, Request, StatusCode, header},
+    http::{HeaderValue, Method, Request, StatusCode, header},
     middleware::from_fn_with_state,
     routing::get,
 };
 use baukit_auth::{
     Principal,
     access::{Access, AccessTable, Caller, enforce_access},
+    ask_first::AskFirstChange,
     client_grant::{
         ClientGrantChange, ClientGrantService, ClientGrantStoreError, GrantCheck, GrantDenial,
-        GrantOwner, GrantOwnerError, ManageUrl, check_client_grant,
+        GrantOwner, GrantOwnerError, LimitChange, ManageUrl, check_client_grant,
     },
 };
 use baukit_core::clock::{Clock as _, SystemClock};
@@ -95,7 +96,7 @@ impl World {
 
 struct Answer {
     status: StatusCode,
-    has_challenge: bool,
+    challenge: Option<HeaderValue>,
     body: Value,
 }
 
@@ -144,14 +145,14 @@ async fn send(
     let response = app.oneshot(request).await?;
     Ok(Answer {
         status: response.status(),
-        has_challenge: response.headers().contains_key(header::WWW_AUTHENTICATE),
+        challenge: response.headers().get(header::WWW_AUTHENTICATE).cloned(),
         body: serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await?)?,
     })
 }
 
 fn assert_grant_required(answer: &Answer, missing: &[&str]) {
     assert_eq!(answer.status, StatusCode::FORBIDDEN);
-    assert!(!answer.has_challenge);
+    assert_eq!(answer.challenge, None);
     let error = &answer.body["error"];
     assert_eq!(error["code"], "grant_required");
     assert_eq!(
@@ -177,6 +178,10 @@ async fn a_permission_that_only_the_token_has_needs_the_user() -> Result<(), Tes
             .map(|permission| permission.as_str().to_owned())
             .into(),
         expires_at: SystemClock.now() + SignedDuration::from_hours(1),
+        ask_first: AskFirstChange::keep(),
+        write_limit_per_day: LimitChange::Keep,
+        spend_limit_per_day: LimitChange::Keep,
+        resources: baukit_auth::chosen_objects::ResourcesChange::keep(),
     };
     world
         .grants()
@@ -215,25 +220,53 @@ async fn a_revoked_or_unnamed_client_never_falls_back_to_its_token() -> Result<(
 }
 
 #[tokio::test]
-async fn a_failed_lookup_is_an_outage_and_an_unknown_account_is_refused() -> Result<(), TestError> {
+async fn a_failed_lookup_is_an_outage_and_an_unknown_account_ends_the_token()
+-> Result<(), TestError> {
     let world = World::new();
     let failed = || GrantOwnerError::new("down");
-    for (account, status, code) in [
-        (Ok(None), StatusCode::FORBIDDEN, "permission_denied"),
+    let dead_token = r#"Bearer error="invalid_token", error_description="invalid""#;
+    for (account, status, code, challenge) in [
+        (
+            Ok(None),
+            StatusCode::UNAUTHORIZED,
+            "unauthenticated",
+            Some(HeaderValue::from_static(dead_token)),
+        ),
         (
             Err(failed()),
             StatusCode::SERVICE_UNAVAILABLE,
             "unavailable",
+            None,
         ),
     ] {
         let check = world.check(account);
         let refused = send(check, Method::GET, "/notes", Some(assistant())).await?;
         assert_eq!(refused.status, status);
         assert_eq!(refused.body["error"]["code"], code);
+        assert_eq!(refused.challenge, challenge);
     }
     world.store.fail_with(ClientGrantStoreError::new("down"));
     let refused = world.send(Method::GET, "/notes", Some(assistant())).await?;
     assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_client_with_an_account_is_never_told_that_its_token_is_dead() -> Result<(), TestError> {
+    let world = World::new();
+    let unlisted_app = Principal::new("alice")
+        .with_client("https://id.example", "own-app")
+        .with_scopes(["openid", "profile"]);
+    for (method, path, code) in [
+        (Method::GET, "/tokens", "permission_denied"),
+        (Method::GET, "/notes", "grant_required"),
+        (Method::PUT, "/notes", "grant_required"),
+    ] {
+        let refused = world.send(method, path, Some(unlisted_app.clone())).await?;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(refused.body["error"]["code"], code, "{path}");
+        assert_eq!(refused.challenge, None, "{path}");
+    }
     Ok(())
 }
 

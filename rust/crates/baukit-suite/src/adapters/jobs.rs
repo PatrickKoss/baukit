@@ -31,7 +31,7 @@ impl<D: SuiteDeliveryRunner> JobHandler for SuiteJobHandler<D> {
             let lease = DeliveryLease {
                 job_id: cancellation.lease().job_id,
                 worker_id: cancellation.lease().worker_id.clone(),
-                attempt: cancellation.lease().attempt,
+                claim: cancellation.lease().claim,
             };
             let action = match job.job_type.as_str() {
                 SUITE_EVENTS_DELIVER_JOB_TYPE => {
@@ -111,7 +111,9 @@ fn service_job_error(error: &SuiteServiceError) -> JobError {
         SuiteServiceError::Cipher
         | SuiteServiceError::PayloadInvalid
         | SuiteServiceError::Store(
-            SuiteStoreError::InvalidData(_) | SuiteStoreError::PayloadInvalid(_),
+            SuiteStoreError::InvalidData(_)
+            | SuiteStoreError::PayloadInvalid(_)
+            | SuiteStoreError::Refused,
         ) => JobError::permanent(error.code()),
         _ => JobError::retryable(error.code()),
     }
@@ -394,6 +396,9 @@ mod tests {
         let disabled = service_job_error(&LinkProtocolError::Disabled.into());
         assert!(!disabled.is_retryable());
         assert_eq!(disabled.to_string(), "suite_link_disabled");
+        let refused = service_job_error(&SuiteStoreError::Refused.into());
+        assert!(!refused.is_retryable());
+        assert_eq!(refused.to_string(), "forbidden");
     }
 
     const VALUE: &str = "a private note";

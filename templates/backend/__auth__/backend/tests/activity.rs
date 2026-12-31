@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::support::database;
-{% if context.mcp and context.auth_oidc %}use crate::support::sessions;
-use crate::support::world::MCP_RESOURCE;
+use crate::support::sessions::{self, AUDIENCE};
+{% if context.mcp and context.auth_oidc %}use crate::support::world::MCP_RESOURCE;
 {% endif %}use crate::support::world::{AGENT, OWNER, STRANGER, TestResult, World, change, send, text};
 
 use {{ context.app_crate }}_bin::audit_events;
@@ -32,7 +32,7 @@ fn feed_path() -> String {
     format!("/me/activity?from={from}&to={to}")
 }
 
-async fn feed(world: &World, subject: &str) -> TestResult<Vec<Value>> {
+pub(crate) async fn feed(world: &World, subject: &str) -> TestResult<Vec<Value>> {
     let page = world.get(&world.session(subject)?, &feed_path()).await?;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     let items = page.body.get("items").and_then(Value::as_array);
@@ -287,6 +287,8 @@ async fn a_write_a_revoke_and_an_erasure_at_once_all_finish() -> TestResult {
     for table in [
         "items",
         "api_tokens",
+        "credential_usage",
+        "spend_holds",
         "baukit_activity_feeds",
         "baukit_activity_entries",
         "user_identities",
@@ -423,8 +425,8 @@ async fn a_client_or_an_api_token_that_an_erasure_overtakes_is_refused() -> Test
     assert_eq!(
         answers,
         [
-            refused("/items", 403, "permission_denied", false),
-            refused("/items", 403, "permission_denied", false),
+            refused("/items", 401, "unauthenticated", true),
+            refused("/items", 401, "unauthenticated", true),
             refused("/items", 401, "profile_erased", true),
             refused("/items", 401, "unauthenticated", true),
 {% if context.mcp and context.auth_oidc %}            ("/mcp", 401, None, true),
@@ -434,5 +436,52 @@ async fn a_client_or_an_api_token_that_an_erasure_overtakes_is_refused() -> Test
     for table in ["client_grants", "user_identities", "items"] {
         assert_eq!(world.count(table).await?, 0, "{table}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker PostgreSQL"]
+async fn an_erased_account_answers_every_client_like_a_dead_token() -> TestResult {
+    const REVOKED: &str = "https://revoked.example/client.json";
+    const NEVER_CONNECTED: &str = "https://unknown.example/client.json";
+    let world = World::start().await?;
+    let session = world.session(OWNER)?;
+    let client = |id: &str| sessions::agent_token(&world.issuer, OWNER, id, AUDIENCE, "items:read");
+    let clients = [client(AGENT)?, client(REVOKED)?, client(NEVER_CONNECTED)?];
+    let [connected, revoked, _] = &clients;
+    world.connect().await?;
+    let read = world.get(revoked, "/items").await?;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    let grants = world.get(&session, "/agent-grants").await?.body;
+    let grant = grants
+        .as_array()
+        .and_then(|grants| grants.iter().find(|grant| grant["clientId"] == REVOKED))
+        .ok_or("the second client has no grant")?;
+    let path = format!("/agent-grants/{}", text(grant, "id")?);
+    let ended = world
+        .send(&session, Method::DELETE, &path, Value::Null)
+        .await?;
+    assert_eq!(ended.status, StatusCode::NO_CONTENT, "{}", ended.body);
+    let before = world.get(revoked, "/items").await?;
+    before.assert(StatusCode::FORBIDDEN, "grant_required");
+    let before = world.get(connected, "/items").await?;
+    assert_eq!(before.status, StatusCode::OK, "{}", before.body);
+
+    let erased = world
+        .send(&session, Method::DELETE, "/me", Value::Null)
+        .await?;
+    assert!(erased.status.is_success(), "{}", erased.body);
+
+    for token in &clients {
+        let answer = world.get(token, "/items").await?;
+        answer.assert(StatusCode::UNAUTHORIZED, "unauthenticated");
+        assert_eq!(
+            answer.headers[header::WWW_AUTHENTICATE],
+            r#"Bearer error="invalid_token", error_description="invalid""#
+        );
+    }
+    let own_app = world.get(&session, "/items").await?;
+    own_app.assert(StatusCode::UNAUTHORIZED, "profile_erased");
+    assert_eq!(world.count("client_grants").await?, 0);
     Ok(())
 }

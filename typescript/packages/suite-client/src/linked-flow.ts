@@ -1,4 +1,4 @@
-import { SuiteFlowError } from './api.js';
+import { SuiteFlowError, type SuiteRequestOptions } from './api.js';
 import type { SuiteAuthorizeAuth } from './authorize-flow.js';
 import { suiteFailure, type SuiteFailure } from './failure.js';
 import { SuiteLinkedMachine, type LinkedState } from './linked.js';
@@ -39,7 +39,7 @@ export class SuiteLinkedFlow {
   public readonly subscribe = this.#snapshot.subscribe;
 
   /** Returns a function that stops the flow. A stopped flow starts no sign-in and no navigation. */
-  public start(restoring: boolean): () => void {
+  public start(restoring: boolean, options?: SuiteRequestOptions): () => void {
     const { runtime, url, signedIn } = this.options;
     this.#active = true;
     this.#machine ??= new SuiteLinkedMachine({
@@ -50,7 +50,7 @@ export class SuiteLinkedFlow {
       scrubHistory: runtime.platform === 'web' ? replaceHistory : () => undefined,
       refresh: runtime.store.load,
     });
-    if (!restoring) void this.#settle(this.#machine.restore(false, signedIn));
+    if (!restoring) void this.#settle(this.#machine.restore(false, signedIn, options));
     return () => {
       this.#active = false;
     };

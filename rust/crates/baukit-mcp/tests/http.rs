@@ -40,6 +40,8 @@ impl ToolService for IdentityTool {
             input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
             output_schema: None,
             permissions: &[IDENTITY_READ, ACCOUNT_READ],
+            asks_first: false,
+            selects: false,
             annotations: Default::default(),
         }]
     }
@@ -808,6 +810,8 @@ impl ToolService for ConflictTool {
             input_schema: json!({"type":"object"}),
             output_schema: Some(conflict_schema()),
             permissions: &[ITEMS_WRITE],
+            asks_first: false,
+            selects: false,
             annotations: Default::default(),
         }]
     }

@@ -68,6 +68,7 @@ pub fn activity(owner: Uuid, action: Note, via: Via, target: Option<Uuid>) -> Ne
         target,
         count: NonZeroU32::MIN,
         outcome: Outcome::Succeeded,
+        decision: None,
     }
 }
 
@@ -174,7 +175,19 @@ pub async fn get(app: &Router, path: &str, caller: Option<&str>) -> TestResult<A
     if let Some(caller) = caller {
         request = request.header(header::AUTHORIZATION, format!("Bearer {caller}"));
     }
-    let response = app.clone().oneshot(request.body(Body::empty())?).await?;
+    send(app, request.body(Body::empty())?).await
+}
+
+pub async fn post(app: &Router, path: &str, caller: &str, body: &Value) -> TestResult<Answer> {
+    let request = Request::post(path)
+        .header(header::AUTHORIZATION, format!("Bearer {caller}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))?;
+    send(app, request).await
+}
+
+async fn send(app: &Router, request: Request<Body>) -> TestResult<Answer> {
+    let response = app.clone().oneshot(request).await?;
     let (status, headers) = (response.status(), response.headers().clone());
     let bytes = to_bytes(response.into_body(), MAX_BODY).await?;
     Ok(Answer {

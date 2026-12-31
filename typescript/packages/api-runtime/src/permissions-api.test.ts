@@ -2,7 +2,7 @@ import { inspect } from 'node:util';
 
 import { describe, expect, it } from 'vitest';
 
-import { ApiError, createApiFetch, isApiError } from './index.js';
+import { ApiError, createApiFetch, isApiError, MockFetch } from './index.js';
 import { createPermissionsClient, permissionFailure } from './permissions.js';
 
 const TOKEN = {
@@ -52,6 +52,39 @@ const refusal = (code: string) => ({
   error: { code, message: 'Refused.', requestId: 'request-1', details: {} },
 });
 
+describe('permissions client while network failures hold the origin', () => {
+  it('sends each change and holds back the lists', async () => {
+    const network = new MockFetch().enqueue(new TypeError('offline'));
+    const client = createPermissionsClient(
+      createApiFetch({
+        baseUrl: 'https://api.example.test',
+        environment: 'test',
+        fetch: network.fetch,
+        retry: false,
+        cooldown: { networkFailureThreshold: 1, networkFailureCooldownMs: 30_000, random: () => 0 },
+        now: () => 0,
+      }),
+    );
+    await expect(client.permissions()).rejects.toThrow();
+    const change = { label: null, permissions: ['items:read'], expiresAt: GRANT.expiresAt };
+    const changes = [
+      () =>
+        client.createApiToken({ name: 'Backup', permissions: ['items:read'], expiresInDays: 90 }),
+      () => client.revokeApiToken('token-1'),
+      () => client.changeAgentGrant('grant-1', change),
+      () => client.revokeAgentGrant('grant-1'),
+      () => client.reconnectAgentGrant('grant-1'),
+    ];
+    for (const [index, send] of changes.entries()) {
+      network.enqueue(new TypeError('offline'));
+      await expect(send()).rejects.toThrow();
+      expect(network.requests).toHaveLength(index + 2);
+    }
+    await expect(client.apiTokens()).rejects.toThrow();
+    expect(network.requests).toHaveLength(changes.length + 1);
+  });
+});
+
 describe('permissions client', () => {
   it('reads permissions, tokens and grants', async () => {
     const { permissions } = PERMISSIONS;
@@ -88,6 +121,17 @@ describe('permissions client', () => {
     ]);
   });
 
+  it.each([
+    ['the old limit', {}],
+    ['no limit', { writeLimitPerDay: null, spendLimitPerDay: null }],
+    ['a new limit', { writeLimitPerDay: 20, spendLimitPerDay: 50 }],
+  ])('changes a grant to %s', async (_name, limit) => {
+    const { client, sent } = clientFor(200, GRANT);
+    const change = { label: null, permissions: [], expiresAt: GRANT.expiresAt, ...limit };
+    await client.changeAgentGrant('grant-1', change);
+    expect(sent[0]?.body).toBe(JSON.stringify(change));
+  });
+
   it('counts a token or grant that is already gone as revoked', async () => {
     const tokens = clientFor(404, refusal('api_token_not_found')).client;
     await expect(tokens.revokeApiToken('token-1')).resolves.toBeUndefined();
@@ -114,6 +158,8 @@ describe('permissions client', () => {
     ['no expiry', { expiresAt: undefined }],
     ['an expiry that is no time', { expiresAt: 'soon' }],
     ['a revocation that is no time', { revokedAt: null }],
+    ['a daily limit of nothing', { writeLimitPerDay: 0 }],
+    ['a daily spending limit of nothing', { spendLimitPerDay: 0 }],
     ['permissions that are no texts', { permissions: [1] }],
   ])('refuses a token and a grant with %s', async (_name, change) => {
     const tokens = clientFor(200, [{ ...TOKEN, ...change }]).client;

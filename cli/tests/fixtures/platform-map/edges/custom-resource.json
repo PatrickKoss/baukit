@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "source": "custom-resource",
+  "scope": "example",
+  "nodes": [
+    {
+      "id": "platform/cert-manager",
+      "group": "edge",
+      "members": [
+        "ns/cert-manager"
+      ]
+    },
+    {
+      "id": "external/example-ca",
+      "name": "Example CA",
+      "hosts": [
+        "acme.ca.example"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "platform/cert-manager",
+      "to": "external/example-ca",
+      "kind": "http",
+      "protocol": "https",
+      "port": 443,
+      "level": "configured",
+      "on_behalf_of": [
+        "app/orders"
+      ],
+      "external": {
+        "direction": "outbound",
+        "service": "ACME",
+        "hosts": [
+          "acme.ca.example"
+        ],
+        "personal_data": "no",
+        "active": "yes"
+      },
+      "evidence": [
+        {
+          "type": "manifest",
+          "object": "ClusterIssuer/public"
+        }
+      ]
+    },
+    {
+      "from": "app/orders",
+      "to": "platform/edge-proxy",
+      "kind": "custom-resource",
+      "protocol": "k8s-api",
+      "port": 6443,
+      "level": "configured",
+      "via": [
+        "gateway.networking.k8s.io/HTTPRoute"
+      ],
+      "evidence": [
+        {
+          "type": "route",
+          "object": "HTTPRoute/orders-testing/orders"
+        }
+      ]
+    },
+    {
+      "from": "app/orders",
+      "to": "platform/cert-manager",
+      "kind": "custom-resource",
+      "protocol": "k8s-api",
+      "port": 6443,
+      "level": "configured",
+      "via": [
+        "cert-manager.io/Certificate"
+      ],
+      "evidence": [
+        {
+          "type": "manifest",
+          "object": "Certificate/orders-testing/orders"
+        }
+      ]
+    }
+  ],
+  "gaps": []
+}

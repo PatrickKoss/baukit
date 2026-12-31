@@ -787,7 +787,7 @@ fuzz_target() {
   fuzz_status=0
   (
     exit_if_fuzz_stops
-    exec cargo +nightly fuzz run --target "$host" "$target" "$fuzz_scratch/$target" "corpus/$target" -- \
+    exec cargo "+$fuzz_toolchain" fuzz run --target "$host" "$target" "$fuzz_scratch/$target" "corpus/$target" -- \
       -max_total_time="$fuzz_seconds" \
       -artifact_prefix="artifacts/$target/"
   ) &
@@ -844,10 +844,13 @@ step_fuzz() {
   cd backend/fuzz
   # The fuzz lockfile is not committed: start from the backend's resolution, not the newest crates.
   cp ../Cargo.lock Cargo.lock
+  # A nightly without a date broke a dependency overnight: https://github.com/rust-lang/rust/issues/168350
+  fuzz_toolchain=nightly-2026-12-28
+  rustc "+$fuzz_toolchain" -vV >/dev/null 2>&1 || rustup toolchain install "$fuzz_toolchain" --profile minimal
   # cargo-fuzz defaults --target to the triple it was built for; prebuilt binaries are musl.
-  host=$(rustc +nightly -vV | sed -n 's/^host: //p')
-  cargo +nightly fuzz build --target "$host"
-  fuzz_targets=$(cargo +nightly fuzz list)
+  host=$(rustc "+$fuzz_toolchain" -vV | sed -n 's/^host: //p')
+  cargo "+$fuzz_toolchain" fuzz build --target "$host"
+  fuzz_targets=$(cargo "+$fuzz_toolchain" fuzz list)
   check_fuzz_budgets
   # The verdict comes from the .passed markers, so a worker's own exit status is not needed.
   fuzz_pids=''
@@ -1369,28 +1372,28 @@ step_android_build() {
 }
 
 step_android_boot() {
-  BAUKIT_QA_HEADLESS=1 bash mobile/scripts/qa/android-env.sh boot
+  BAUKIT_QA_HEADLESS=1 bash mobile/scripts/qa/android.sh boot
   count uncounted "boots the emulator"
 }
 
 step_android_stop() {
-  bash mobile/scripts/qa/android-env.sh stop
+  bash mobile/scripts/qa/android.sh stop
   count uncounted "stops the emulator"
 }
 
 step_android_e2e() {
   status=0
-  bash mobile/scripts/qa/android-env.sh check || status=$?
+  bash mobile/scripts/qa/android.sh serial || status=$?
   if [ "$status" -eq 0 ]; then
     bash mobile/scripts/qa/services.sh start || status=$?
   fi
   if [ "$status" -eq 0 ]; then
-    BAUKIT_QA_SKIP_BUILD=1 bash mobile/scripts/qa/android-env.sh prepare || status=$?
+    BAUKIT_QA_SKIP_BUILD=1 bash mobile/scripts/qa/android.sh install || status=$?
   fi
   if [ "$status" -eq 0 ]; then
-    counted bash mobile/scripts/qa/run-maestro.sh android || status=$?
+    counted env BAUKIT_QA_HEADLESS=1 bash mobile/scripts/qa/run-maestro.sh android || status=$?
   fi
-  bash mobile/scripts/qa/android-env.sh stop || status=$?
+  bash mobile/scripts/qa/android.sh stop || status=$?
   return "$status"
 }
 {% endif %}

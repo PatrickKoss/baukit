@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type Request } from '@playwright
 
 import table from '../navigation-back.json' with { type: 'json' };
 import { qaConfig } from '../qa.config';
-import { openRoute, stubApi } from './qa';
+import { loadingText, openRoute, stubApi } from './qa';
 
 interface BackStep {
   /** Accessible name of the control to press, or each one in order when the first opens a menu. */
@@ -56,7 +56,7 @@ async function expectScreen(page: Page, screen: string): Promise<void> {
   await expect(page).toHaveURL(screen);
   await expect(headingsOn(page).first()).toBeVisible();
   const loading = page
-    .getByText('Loading', { exact: false })
+    .getByText(loadingText(), { exact: false })
     .and(page.locator(OUTSIDE_HIDDEN_SCREENS))
     .filter({ visible: true });
   await expect(loading).toHaveCount(0);

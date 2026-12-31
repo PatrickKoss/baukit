@@ -77,6 +77,9 @@ error page, and they must sign out at Keycloak first. `@baukit/auth-web` avoids 
 The native client does not ask, because the browser sheet closes on every answer: it would open and close once before the
 form, and iOS could ask for permission each time. This limit comes from reading the code. Nobody tested it on a device.
 
+`signIn({ freshLogin: true })` sends `prompt=login`, so the provider asks a signed-in person for the password again. Use
+it when the API refuses an action with `recent_sign_in_required`. The session stays when the person cancels.
+
 Session and force-login keys use dot separators. The default prefix encodes the
 issuer and client ID with SecureStore-safe characters. A custom `storageKeyPrefix`
 must be non-empty and contain only ASCII letters, digits, `.`, `-` and `_`.
@@ -248,13 +251,33 @@ start without network do three more things:
   does not retry by itself. Once `loaded` is true, `load()` does nothing. Call
   `__internal_reloadInitialResources()` then, as `createClerkExpoClient` does.
 
+`loadFailed` also tells `subscribeFailure` about a cause that is no network
+failure. Use `reportFailure(cause)` for one that you handle yourself.
+
 `@baukit/auth-native/workos` exports `createWorkOsNativeClient`. Supply the
 AuthKit public client ID and the existing Expo browser/storage environment.
 It runs S256 PKCE through the browser port and exchanges tokens using WorkOS's
 JSON public-client API. It stores refresh tokens in secure storage and clears
 them before ending the provider session. No API key belongs in the app.
 Provider clients share `initialize`, `session`, `subscribe`, `accessToken`,
-`signIn`, `signOut`, `clearSession` and `subscribeSessionExpired` with OIDC.
+`signIn`, `signOut`, `clearSession`, `subscribeSessionExpired` and
+`subscribeFailure` with OIDC.
+
+The clients try again after a failed load or refresh. `subscribeFailure` tells
+about the failures that a retry will probably not cure, such as an answer of the
+wrong shape. Send them to your error reporter:
+
+```ts
+client.subscribeFailure((failure) => {
+  void telemetry.captureError(failure, { componentName: 'SignIn' });
+});
+```
+
+Each distinct failure arrives once. A missing network, an outage of the provider,
+an HTML page in place of JSON and a sign-out are never told. The error holds
+names, codes, a status and stack frames, not the message of the provider. Subscribe
+before `initialize()`, because an earlier failure is told only when it happens
+again.
 
 Clerk keeps its session on its own servers and in the SDK's token cache, so
 `signOut()` ends it there first. When Clerk cannot be reached, the result is

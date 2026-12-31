@@ -137,7 +137,7 @@ async function metroConfig(project, shell) {
   const { stdout } = await run(
     process.execPath,
     ['--input-type=module', '--eval', readMetroConfig],
-    { cwd: project, env: { ...cleanShell, NODE_ENV: 'production', ...shell } },
+    { cwd: project, env: { ...cleanShell, NODE_ENV: 'development', ...shell } },
   );
   return JSON.parse(stdout);
 }

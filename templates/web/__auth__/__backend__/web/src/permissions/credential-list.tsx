@@ -1,11 +1,12 @@
 import type { ReactElement, ReactNode, RefObject } from 'react';
-import type { AgentGrant, ApiToken } from '@baukit/api-runtime/permissions';
+import type { AgentGrant, ApiToken, Permission } from '@baukit/api-runtime/permissions';
 
 import { LoadFailure } from '../app-panels';
 import { fillText } from '../fill-text';
 import { FailureText } from './dialog-parts';
+import { chosenLines } from './object-texts';
 import { permissionLabel } from './permission-labels';
-import { formatDay, stateText, useTexts } from './texts';
+import { askFirstLines, formatDay, limitLines, stateText, useTexts } from './texts';
 import type { AccountLoad } from './use-account-load';
 import type { Section } from './use-section';
 
@@ -35,12 +36,14 @@ export function CredentialRow({
   name,
   detail,
   credential,
+  known,
   noPermissions,
   children,
 }: {
   readonly name: string;
   readonly detail: string;
   readonly credential: ApiToken | AgentGrant;
+  readonly known: readonly Permission[] | undefined;
   readonly noPermissions?: string;
   readonly children: ReactNode;
 }): ReactElement {
@@ -61,6 +64,13 @@ export function CredentialRow({
           ))}
         </ul>
       )}
+      {[
+        ...chosenLines(language, credential),
+        ...askFirstLines(texts, credential),
+        ...limitLines(texts, known, credential),
+      ].map((line) => (
+        <p key={line}>{line}</p>
+      ))}
       <p className="muted">
         {fillText(copy.created, { date: formatDay(createdAt) })}
         {'. '}

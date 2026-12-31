@@ -6,7 +6,7 @@ use baukit_core::maintenance::{PURGE_BATCH, PurgeBatch, Purges, cutoff};
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{
     PgConnection, PgExecutor, PgPool, Postgres, Row as _, Transaction, pool::PoolConnection,
-    postgres::PgRow,
+    postgres::PgRow, types::Json,
 };
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -14,12 +14,15 @@ use uuid::Uuid;
 use crate::{
     ApiToken, ApiTokenAuditAccount, ApiTokenPolicyRejection, ApiTokenRecord, ApiTokenStore,
     ApiTokenStoreError, MAX_LISTED_API_TOKENS, OwnerIdIsSubject, PreparedApiToken, StoredApiToken,
-    api_token::permission_codes, store_audit::StoreAudit,
+    access::ChosenObjects,
+    api_token::permission_codes,
+    credential_usage::{limit_from_sql, limit_to_sql},
+    store_audit::StoreAudit,
 };
 
 macro_rules! token_columns {
     () => {
-        "id, owner_id, name, token_prefix, grants, created_at, expires_at, last_used_at, revoked_at"
+        "id, owner_id, name, token_prefix, grants, ask_first, write_limit_per_day, spend_limit_per_day, resources, created_at, expires_at, last_used_at, revoked_at"
     };
 }
 
@@ -42,6 +45,9 @@ const OWNER_LOCK_NAMESPACE: &str = "baukit_auth.api_tokens:";
 ///
 /// `A` records each created and revoked token in the transaction of the change, naming the account `K`
 /// resolves; see [`Self::with_audit_events`].
+///
+/// A row whose chosen objects are not of the form of
+/// [`ChosenObjects`] fails to load, so the token is refused.
 #[derive(Clone, Debug)]
 pub struct PostgresApiTokenStore<A = NoAuditEvents, K = OwnerIdIsSubject> {
     pool: PgPool,
@@ -131,10 +137,12 @@ impl<A: TransactionalAuditEvents, K: ApiTokenAuditAccount> PostgresApiTokenStore
             .await
             .map_err(ApiTokenStoreError::internal)?;
         let permissions = permission_codes(&token.grants).map_err(ApiTokenStoreError::internal)?;
+        let ask_first = permission_codes(&token.ask_first).map_err(ApiTokenStoreError::internal)?;
         let created = AuditAction::ApiTokenCreated {
             account: &account,
             token_id: token.id,
             permissions: &permissions,
+            ask_first: &ask_first,
         };
         self.audit
             .commit_recorded(transaction, created, token.created_at)
@@ -352,13 +360,15 @@ where
 
 /// The purges of every table this crate ships, for the maintenance run.
 ///
-/// It deletes `api_tokens` rows revoked or expired for 30 days and, with the `browser-session`
-/// feature, session families that ended a day ago or earlier. To keep tokens longer, drop their
+/// It deletes `api_tokens` rows revoked or expired for 30 days, `credential_usage` and `spend_holds` rows of days more
+/// than 30 days ago, `pending_actions` rows decided for 30 days and, with the `browser-session` feature, session families that ended a day ago or earlier. It also cancels the pending actions whose expiry has passed. To keep tokens longer, drop their
 /// purge with [`Purges::without`] and add one that calls [`purge_inactive_api_tokens`] with
 /// another cutoff.
 #[must_use]
 pub fn purges(pool: &PgPool) -> Purges {
-    let purges = api_token_purges(pool);
+    let purges = api_token_purges(pool)
+        .with_all(crate::credential_usage::purges(pool))
+        .with_all(crate::pending_action::purges(pool));
     #[cfg(feature = "browser-session")]
     let purges = purges.with_all(crate::browser_session::purges(pool));
     purges
@@ -435,8 +445,9 @@ where
     let record = prepared.record();
     let row = sqlx::query(concat!(
         "INSERT INTO api_tokens
-             (id, owner_id, name, token_hash, token_prefix, grants, created_at, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             (id, owner_id, name, token_hash, token_prefix, grants, created_at, expires_at,
+              write_limit_per_day, spend_limit_per_day, ask_first, resources)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          RETURNING ",
         token_columns!()
     ))
@@ -448,6 +459,10 @@ where
     .bind(record.grants.iter().map(String::as_str).collect::<Vec<_>>())
     .bind(record.created_at.to_sqlx())
     .bind(record.expires_at.to_sqlx())
+    .bind(record.write_limit_per_day.map(limit_to_sql))
+    .bind(record.spend_limit_per_day.map(limit_to_sql))
+    .bind(record.ask_first.iter().collect::<Vec<_>>())
+    .bind(Json(&record.resources))
     .fetch_one(executor)
     .await?;
     api_token(&row)
@@ -462,12 +477,17 @@ fn stored_token(row: &PgRow) -> Result<StoredApiToken, sqlx::Error> {
 
 fn api_token(row: &PgRow) -> Result<ApiToken, sqlx::Error> {
     let grants: Vec<String> = row.try_get("grants")?;
+    let ask_first: Vec<String> = row.try_get("ask_first")?;
     Ok(ApiToken {
         id: row.try_get("id")?,
         owner_id: row.try_get("owner_id")?,
         name: row.try_get("name")?,
         display_prefix: row.try_get("token_prefix")?,
         grants: grants.into_iter().collect::<BTreeSet<_>>(),
+        ask_first: ask_first.into_iter().collect(),
+        write_limit_per_day: limit_from_sql(row.try_get("write_limit_per_day")?)?,
+        spend_limit_per_day: limit_from_sql(row.try_get("spend_limit_per_day")?)?,
+        resources: row.try_get::<Json<ChosenObjects>, _>("resources")?.0,
         created_at: row.try_get::<SqlTimestamp, _>("created_at")?.to_jiff(),
         expires_at: row
             .try_get::<Option<SqlTimestamp>, _>("expires_at")?

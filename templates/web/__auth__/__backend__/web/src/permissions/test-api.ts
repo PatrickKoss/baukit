@@ -13,6 +13,7 @@ interface FakeAnswer {
   readonly body?: unknown;
   /** Instead of `body`, when the answer depends on the query. */
   readonly bodyFor?: (query: URLSearchParams) => unknown;
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 export interface FakeRequest {
@@ -57,6 +58,18 @@ export const REVOKED_AGENT = {
   active: false,
 };
 
+export const QUESTION = {
+  id: 'action-1',
+  kind: 'item.delete',
+  permissions: ['items:delete'],
+  via: 'oauth_client',
+  viaId: 'grant-1',
+  state: 'pending',
+  createdAt: '2026-12-20T10:00:00Z',
+  expiresAt: '2100-01-01T10:00:00Z',
+  target: { id: 'item-1', name: 'BOOK' },
+};
+
 export const refusal = (
   status: number,
   code: string,
@@ -71,6 +84,7 @@ function normalAnswers(): Map<string, FakeAnswer> {
     ['GET /permissions', { status: HTTP_OK, body: { version: 1, permissions: PERMISSIONS } }],
     ['GET /api-tokens', { status: HTTP_OK, body: [TOKEN] }],
     ['GET /agent-grants', { status: HTTP_OK, body: [AGENT, REVOKED_AGENT] }],
+    ['GET /pending-actions', { status: HTTP_OK, body: [] }],
     ['POST /api-tokens', { status: HTTP_CREATED, body: { ...TOKEN, token: SECRET } }],
     ['DELETE /api-tokens/token-1', { status: HTTP_NO_CONTENT }],
     ['PATCH /agent-grants/grant-1', { status: HTTP_OK, body: AGENT }],
@@ -129,7 +143,9 @@ export class FakeApi {
     const answer = this.#answers.get(call);
     await this.#held.get(call);
     if (answer === undefined) throw new TypeError(`${call} has no answer.`);
-    const { status, body = answer.bodyFor?.(searchParams) } = answer;
-    return body === undefined ? new Response(null, { status }) : Response.json(body, { status });
+    const { status, headers = {}, body = answer.bodyFor?.(searchParams) } = answer;
+    return body === undefined
+      ? new Response(null, { status, headers })
+      : Response.json(body, { status, headers });
   }
 }

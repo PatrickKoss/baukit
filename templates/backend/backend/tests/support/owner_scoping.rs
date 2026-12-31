@@ -1,6 +1,7 @@
 use std::error::Error;
 
-use uuid::Uuid;
+{% if context.auth_enabled %}use baukit_auth::access::Selection;
+{% endif %}use uuid::Uuid;
 
 {% if context.auth_enabled %}use crate::support::sessions;
 
@@ -32,9 +33,21 @@ pub async fn assert_items_are_owner_scoped(
             "first owner's item",
         )?)
 {% endif %}        .await?;
-    assert_eq!(repository.get("second-owner", item.id).await?, None);
+{% if context.auth_enabled %}    assert_eq!(
+        repository
+            .get("second-owner", item.id, Selection::EVERY)
+            .await?,
+        None
+    );
+    assert!(
+        repository
+            .list("second-owner", Selection::EVERY)
+            .await?
+            .is_empty()
+    );
+{% else %}    assert_eq!(repository.get("second-owner", item.id).await?, None);
     assert!(repository.list("second-owner").await?.is_empty());
-    let overwrite = Item::new(item.id, "second-owner", "overwrite")?;
+{% endif %}    let overwrite = Item::new(item.id, "second-owner", "overwrite")?;
 {% if context.auth_enabled %}    assert_eq!(
         repository.update(&sessions::caller(), overwrite).await?,
         None
@@ -47,11 +60,18 @@ pub async fn assert_items_are_owner_scoped(
 {% else %}    assert_eq!(repository.update(overwrite).await?, None);
     assert!(!repository.delete("second-owner", item.id).await?);
 {% endif %}    assert_eq!(
-        repository.get("first-owner", item.id).await?,
-        Some(item.clone())
+{% if context.auth_enabled %}        repository
+            .get("first-owner", item.id, Selection::EVERY)
+            .await?,
+{% else %}        repository.get("first-owner", item.id).await?,
+{% endif %}        Some(item.clone())
     );
-    assert_eq!(repository.list("first-owner").await?, vec![item.clone()]);
-    assert_pulls_are_owner_scoped(repository, &item).await
+{% if context.auth_enabled %}    assert_eq!(
+        repository.list("first-owner", Selection::EVERY).await?,
+        vec![item.clone()]
+    );
+{% else %}    assert_eq!(repository.list("first-owner").await?, vec![item.clone()]);
+{% endif %}    assert_pulls_are_owner_scoped(repository, &item).await
 }
 
 /// Whether another owner holds an ID changes no answer: update, delete and create act as on an
@@ -67,8 +87,12 @@ pub async fn assert_a_foreign_id_acts_like_an_unused_one(
 {% else %}    let item = repository.create(Item::new(id, first, "first")?).await?;
 {% endif %}    for unknown in [id, Uuid::now_v7()] {
         let update = Item::new(unknown, second, "second")?;
-        assert_eq!(repository.get(second, unknown).await?, None);
 {% if context.auth_enabled %}        assert_eq!(
+            repository.get(second, unknown, Selection::EVERY).await?,
+            None
+        );
+{% else %}        assert_eq!(repository.get(second, unknown).await?, None);
+{% endif %}{% if context.auth_enabled %}        assert_eq!(
             repository
                 .update(&sessions::caller(), update.clone())
                 .await?,
@@ -88,11 +112,19 @@ pub async fn assert_a_foreign_id_acts_like_an_unused_one(
 {% else %}        assert_eq!(repository.update(update.clone()).await?, None);
         assert!(!repository.delete(second, unknown).await?);
         assert_eq!(repository.create(update.clone()).await?, update);
-{% endif %}        assert_eq!(repository.get(second, unknown).await?, Some(update));
-    }
+{% endif %}{% if context.auth_enabled %}        assert_eq!(
+            repository.get(second, unknown, Selection::EVERY).await?,
+            Some(update)
+        );
+{% else %}        assert_eq!(repository.get(second, unknown).await?, Some(update));
+{% endif %}    }
     assert!(repository.delete({% if context.auth_enabled %}&sessions::caller(), {% endif %}second, id).await?);
-    assert_eq!(repository.get(first, id).await?, Some(item));
-    Ok(())
+{% if context.auth_enabled %}    assert_eq!(
+        repository.get(first, id, Selection::EVERY).await?,
+        Some(item)
+    );
+{% else %}    assert_eq!(repository.get(first, id).await?, Some(item));
+{% endif %}    Ok(())
 }
 
 /// A second owner's pull returns none of the first owner's changes, deletions included.

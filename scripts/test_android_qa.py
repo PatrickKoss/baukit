@@ -22,7 +22,13 @@ FIRST_RELAY_TEST_CONSOLE_PORT = 10000
 RELAY_PORT_OFFSETS = (0, 1, 10001, 20001)
 LOCAL_PORT_RANGE = Path("/proc/sys/net/ipv4/ip_local_port_range")
 CALLER_SETTING_PREFIXES = ("BAUKIT_", "CCACHE_", "EXPO_", "PRUEFSTAND_", "RCT_USE_", "pnpm_config_")
-CALLER_SETTINGS = ("APP_VARIANT", "JAVA_TOOL_OPTIONS", "MAESTRO_DIR", "USE_CCACHE")
+CALLER_SETTINGS = (
+    "APP_VARIANT",
+    "CARGO_TARGET_DIR",
+    "JAVA_TOOL_OPTIONS",
+    "MAESTRO_DIR",
+    "USE_CCACHE",
+)
 
 REFUSED_SNAPSHOT = """
 echo "WARNING      | Failed to load snapshot '$snapshot'"
@@ -191,6 +197,8 @@ class AndroidQaTests(unittest.TestCase):
         self.scripts = self.mobile / "scripts/qa"
         self.scripts.mkdir(parents=True)
         for name in (
+            "android.sh",
+            "android-engine-google.sh",
             "android-env.sh",
             "android-broker.sh",
             "services.sh",

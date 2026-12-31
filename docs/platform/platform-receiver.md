@@ -26,7 +26,8 @@ jobs or peer-link migration dependency. The library never runs migrations.
 Embed `platform::PlatformConfig` as `platform` in the product settings. Call its
 `Validate::validate` implementation from the product settings validator. Construct
 `PostgresPlatformInbox::new(pool.clone())` and
-`PostgresEntitlementCache::new(pool.clone())` with the same database.
+`PostgresEntitlementCache::new(pool.clone(), erasures)` with the same database. A product
+without sign-in calls `PostgresEntitlementCache::without_accounts(pool.clone())`.
 
 Implement `PlatformEventHandler::handle(&self, event: &PlatformEvent, context:
 &mut EventContext<'_>) -> Result<(), PlatformError>`. Match `event.kind()` to get
@@ -40,10 +41,11 @@ external call. Erasure remains a product handler responsibility. Call
 `context.postgres()` during that erasure transaction. Outside a transaction, use
 `EntitlementCache::forget(subject).await?`. Both remove every product snapshot and
 revision cursor for the subject. A late `entitlements.changed` still pulls a
-snapshot. Build the cache with `with_erasure_fence(erasures)`, so that it creates no
+snapshot. A cache from `PostgresEntitlementCache::new(pool, erasures)` creates no
 row for a subject that was ever erased. The event is acknowledged and its receipt is
 stored, so the hub does not send it again. A read that asked the hub before the erasure
-and ends after it stores nothing either, also in a worker without `with_write_fence`. The erasure has to fence the suite subject:
+and ends after it stores nothing either, also in a worker without `with_write_fence`. A cache from `without_accounts` checks
+nothing. The erasure has to fence the suite subject:
 return it from `ProductErasure::further_subjects` when it differs from the login
 subject. A product without `baukit-erasure` checks that the subject still exists
 before it forwards to `EntitlementEventHandler::prepare_at`, and before read-through
@@ -124,11 +126,39 @@ transaction. The receiver forwards its clock through
 `PlatformEventHandler::prepare_at(event, now)`, which defaults to `prepare(event)`
 for existing handlers. Use that hook when preparation needs time. Its optional
 returned handler applies prepared data inside the transaction. Put network calls
-in `prepare`; use `handle` for transactional writes. A custom inbox must follow the same order. Skipping preparation on an
+in `prepare`; use `handle` for transactional writes. The hub sends an event again when the answer takes too
+long. A slow first attempt can then still be in `prepare` after the second one committed the receipt, and a
+write there replaces the newer state. The inbox drops what the late attempt prepared, because its receipt is
+taken. If a write cannot wait for `handle`, compare a revision under a lock of the row before you store.
+A custom inbox must follow the same order. Skipping preparation on an
 entitlement event returns `Unavailable` and HTTP 503 so the hub can retry. An inbox
 can construct `EventContext::detached()` or
 `EventContext::with_postgres(&mut connection)`.
 `PlatformOpenApi` describes the endpoint for inclusion in product OpenAPI docs.
+
+### Events for people you do not know
+
+The hub can send `entitlements.changed` for a person who has no account in the product. Wrap the
+entitlement handler with `KnownSubjects`, so the product pulls no ticket and stores no row for them:
+
+```rust,ignore
+impl KnownSubjectLookup for ProductAccounts {
+    async fn is_known(&self, suite_subject: &str) -> Result<bool, PlatformError> {
+        self.account_for_subject(suite_subject)
+            .await
+            .map(|account| account.is_some())
+            .map_err(|_| PlatformError::Unavailable)
+    }
+}
+
+let handler = KnownSubjects::new(Arc::new(accounts), Arc::new(entitlement_handler));
+```
+
+`Ok(false)` acknowledges the event, and the hub does not send it again. An error of the lookup
+answers 503, and the hub sends the event again. So never turn a store error into `Ok(false)`.
+Every other event goes to the wrapped handler. A person who signs in later gets the plan from the
+first `Entitlements::current` call. A handler that has nothing left to do can return `Acknowledge`
+from `prepare`.
 
 ### Organization membership
 
@@ -472,11 +502,53 @@ The hub answers:
   report idempotent.
 - 403 when the token lacks `erasure:report` or the erasure belongs to another product,
   404 when the erasure id is unknown, and 409 when the hub already finalized the erasure
-  or holds a different report. These are permanent `HubError::Rejected`, so stop
-  retrying and alert.
+  or holds a different report. These are permanent `HubError::Rejected`.
 - 429 or 5xx when it cannot accept the report now. `HubError::Unavailable`; retry later.
 
+`deliver_erasure_receipt(&hub, erasure_id, report)` sends the report and returns what the handler of
+`account.erasure_requested` returns. Call it in `prepare`, after the erasure committed:
+
+```rust,ignore
+match self.erase(&request.suite_subject).await? {
+    Erasure::Completed => {
+        deliver_erasure_receipt(&self.hub, request.erasure_id, ErasureReport::Completed).await?;
+        Ok(Some(Acknowledge))
+    }
+    Erasure::Pending => Err(PlatformError::Unavailable),
+    Erasure::Failed => {
+        let report = ErasureReport::Failed { error_code: "erasure_failed" };
+        deliver_erasure_receipt(&self.hub, request.erasure_id, report).await?;
+        Err(PlatformError::Unavailable)
+    }
+}
+```
+
+- `Ok` means that the hub holds the completed report, or that an operator closed the erasure without
+  it. That includes a 409 with `erasure_finalized` or `erasure_receipt_conflict`. A process that dies
+  after the delivery and before the receipt of the event reports again, and the hub may have closed
+  the erasure in the meantime.
+- Every other refusal is logged as an error and returns `Unavailable`. The hub sends the event again
+  until its attempts are used up. Alert on that log line.
+- A `Failed` report always returns `Unavailable`, also when the hub took it. The hub sends the event
+  again and the product repeats the erasure.
+
 The pinned contract is `fixtures/platform-api/v1/openapi.json`, operation `erasure_receipt`.
+
+### Notification preferences
+
+`HubPreferences::new(hub).read(suite_subject, min_revision)` reads
+`GET /platform/v1/preferences/{suiteSubject}` and needs the `preferences:read` scope. Pass the revision
+of the `preferences.changed` event, or 0 for a read without an event. It returns `AccountPreferences`
+with the quiet hours, the push switch of the calling product and the revision of the answer.
+
+- `Ok(None)` only for a 404 with `platform_subject_not_found`: the person is unknown, erased or never
+  used the product.
+- `PlatformError::Unavailable` when the answer is older than the event, breaks the contract or does not
+  arrive. The hub then sends the event again.
+- `push` is `None` when the account never set the switch. The product's own setting then counts.
+
+Store the answer with the revision it carries, never with the revision of the event, and only over a
+lower stored revision. The table stays in the product.
 
 ### Credits
 
@@ -515,6 +587,25 @@ response for another wallet, subject, reservation or amount as
 | Repeated `reserve`, hold is `released` | `AlreadyReleased` |
 | Repeated `reserve`, hold is `expired` | `ReservationExpired` |
 | Anything else | `Hub(HubError)` |
+
+#### A daily spending limit
+
+A user can limit what an API token or an OAuth client spends on one day in UTC. The hub does not know this
+limit. The product checks it before each `reserve`, with one operation ID for all three steps:
+
+1. In one transaction, write the row of the operation and call
+   [`Caller::reserve_spend`](../../rust/crates/baukit-auth/README.md#daily-spending-limit) with the credits to reserve.
+   It counts them, or answers 429 `grant_limit_reached`, and then nothing reaches the hub.
+2. Call `Credits::reserve` with the operation ID as the idempotency key.
+3. When the hub refuses for good, or you release the hold, store that and call `return_spend` in one transaction.
+   The credits go back to the day on which they were counted, once.
+
+Keep the row of the operation until step 2 has an answer. A crash after step 1 leaves the credits counted, and a
+job that finds the open row repeats step 2 with the same ID, or releases the hold and does step 3. Until then the
+limit is too strict, never too loose. After `Unavailable` repeat step 2 and return nothing yet.
+
+A settled hold keeps its counted credits, also when it charged less. A session has no limit and counts nothing, so
+the same code serves it.
 
 #### Settle first or run first
 

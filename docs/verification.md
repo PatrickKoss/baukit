@@ -14,7 +14,7 @@ with `TLA2TOOLS_JAR`. [ADR 0027](adr/0027-verification-strategy.md) says which t
 | `make mutants-diff` | none | cargo-mutants on the lines this branch changed since its merge base with `origin/main`, with no time budget. |
 | `make ts-mutants` | `ts-mutants-full` | Stryker in every TypeScript package with a `mutate` script, with the same survivor policy. Runs nightly. |
 | `make ts-mutants-diff` | none | Stryker on the changed TypeScript lines, with no time budget. |
-| `make models` | `models` | `models/check.sh`: each `models/<Name>/<Name>.cfg` passes TLC (deadlock checking off), and each `<Name>*_current.cfg`, which reproduces a bug in today's code, reports a violation. |
+| `make models` | `models` | `models/check.sh`: each `models/<Name>/<Name>.cfg` passes TLC (deadlock checking off), and each `<Name>*_current.cfg`, which reproduces a bug in today's code, reports a violation. `BAUKIT_MODELS_SHARD=1/3` runs every third config, and hosted CI runs the three parts side by side. |
 | `sh models/apalache.sh` | `models-inductive` | Apalache proves `IndInv` of JobLease and SyncPull inductive: it holds initially, every step keeps it, it implies the safety invariant, and a weakened `IndInv` fails. Runs nightly, and on pull requests that change `models/` or the guarded crates. |
 | none | `policy-smt` | Z3 proves that no tenant Role admitted by the Kyverno RBAC policies, and no platform or chart role, grants a forbidden request, and that only `AllowPrivate` and operator endpoints reach private address space. Each check has a known-bad fixture that must fail. |
 | `make fuzz` | `fuzz` | No fuzz target crashes within its `rust/fuzz/budgets.txt` seconds, else 30 s. |
@@ -179,6 +179,8 @@ the inputs the proof should check.
 otherwise satisfy the Babel 7 peers of the React Native tooling in the workspace). `rust/.cargo/mutants.toml` and `cli/.cargo/mutants.toml` set the test
 tool to nextest and the timeout multiplier. `typescript/stryker.config.json` sets the Vitest runner
 and incremental mode; each package with a `mutate` script runs it through the turbo task `mutate`.
+Its tests run about five times slower under Stryker, so `typescript/vitest.mutation.config.ts` gives
+each of them 30 seconds instead of Vitest's 5. Stryker stops a hanging mutant by its own timer.
 
 The gate steps `mutants` and `ts-mutants` run on every change in their workspaces:
 
@@ -203,7 +205,15 @@ row fails. A mutant that does not compile is no verdict, so it does not end the 
 
 `mutants` first builds the unmutated tests of the first package, for up to `build` seconds outside the
 budget. The next run goes on with a build that took longer. Such a run is `not tested` and counts for the row
-only when the build finished no crate. All checkouts on a host share this build,
+only when the build finished no crate.
+
+The budget of `mutants` starts once the first cargo-mutants call has run the tests without a mutant.
+The step prints how long they took. It stops them after `build` seconds and names them as the reason
+why it tested nothing, and such a run counts for the row. The PostgreSQL server before them has the
+same limit. In later calls the tests without a mutant count against the budget. For `ts-mutants`
+everything counts, also Stryker's first test run.
+
+All checkouts on a host share this build,
 in `~/.cache/baukit/mutants/baukit`, under the size limit that
 [manifest.md](guide/manifest.md#qualitymutants_budget_seconds) describes. A gate that finds another
 one using it tests nothing, at once, and says so. `BAUKIT_MUTANTS_TARGET_DIR` and
@@ -394,6 +404,7 @@ the matching one.
 | ID | Crate | Harness | Bounds |
 |---|---|---|---|
 | K-07 | baukit-auth | `well_formed_bytes_matches_the_token_shape` | inputs of 0 to 8 bytes, a 4-byte secret, unwind 9. |
+| K-25 | baukit-auth | `a_spend_fits_iff_the_exact_sum_is_within_the_limit` | every `u64` spent, `u32` units and non-zero `u32` limit, no loops. |
 | K-05 | baukit-auth | `refresh_allowed_spaces_attempts_by_the_cooldown` | every non-zero `u64` cooldown, optional `u64` last attempt and `u64` now, no loops. |
 | K-06 | baukit-auth | `claims_time_valid_matches_exact_window` | every `i64` exp, nbf, now and skew, no loops. |
 | K-08 | baukit-auth | `constant_time_eq_matches_equality` | two byte strings of 0 to 8 bytes, unwind 9. |
@@ -409,7 +420,7 @@ the matching one.
 | K-23 | baukit-erasure | `deletion_outcome_ok_only_for_2xx_or_missing_404` | every `u16` status, both body answers, no loops. |
 | K-22 | baukit-erasure | `fence_matches_truth_table` | every fence row and `i64` login time, no loops. |
 | K-18 | baukit-integrations | `token_length_gate_admits_only_43_characters` | inputs of 0 to 44 characters, no loops. |
-| K-17 | baukit-jobs | `stale_attempt_never_holds_the_lease` | two worker ids, attempts below 4, `u8` instants (the predicate is generic over the instant type, so this covers ordering without jiff's internals). Worker ids are 8 bytes, so the string compare unwinds at most 9 times. |
+| K-17 | baukit-jobs | `stale_attempt_never_holds_the_lease` | two worker ids, claims below 4, `u8` instants (the predicate is generic over the instant type, so this covers ordering without jiff's internals). Worker ids are 8 bytes, so the string compare unwinds at most 9 times. |
 | K-12 | baukit-ratelimit | `window_bounds_contain_now` | `now` is an `i16` and `duration` is `u8 + 1`, both widened to `i64`. Full `i64` and `i32`/`u16 + 1` each exceeded 10 minutes in CBMC. The proptest `window_properties::window_bounds_contain_now` samples all of `i64`. No loops. |
 | K-11 | baukit-ratelimit | `admit_keeps_tokens_in_bounds` | every `u64` input, no loops. |
 | K-01 | baukit-ratelimit | `forwarded_selection_ignores_client_controlled_entries` | lists of 0 to 6 IPv4 or unparseable entries, hops 0 to 4, unwind 8. |

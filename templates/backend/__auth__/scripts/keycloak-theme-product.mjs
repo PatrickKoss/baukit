@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const PLAYWRIGHT_PACKAGE = '@playwright/test';
 const PLAYWRIGHT_DIRECTORIES = ['web', 'mobile', 'e2e', '.'];
@@ -22,6 +22,11 @@ export function playwrightEntry(root) {
     `${PLAYWRIGHT_PACKAGE} is not installed in ${PLAYWRIGHT_DIRECTORIES.join(', ')}. ` +
       'Add it to the devDependencies of one of them and install',
   );
+}
+
+/** The command line program of the Playwright that the browser test loads. */
+export function playwrightProgram(root) {
+  return fileURLToPath(new URL('cli.js', pathToFileURL(playwrightEntry(root))));
 }
 
 export function requireOverlayTheme(root) {

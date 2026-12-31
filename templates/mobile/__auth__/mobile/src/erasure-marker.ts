@@ -1,5 +1,5 @@
 import * as Crypto from 'expo-crypto';
-import type { ProfileErasureMarkerStore } from '@baukit/data-contracts';
+import { StoredProfileErasureMarkers } from '@baukit/data-contracts';
 
 import { deviceStorage } from './device-storage';
 import { PRODUCT_NAME } from './product';
@@ -9,13 +9,5 @@ async function markerKey(subject: string): Promise<string> {
   return `${PRODUCT_NAME}.profile-erasure-marker.v1.${digest}`;
 }
 
-/** Survives a crash between the server erase and the local wipe; the lifecycle finishes the wipe. */
-export const profileErasureMarker: ProfileErasureMarkerStore = {
-  mark: async (subject) => {
-    await deviceStorage.set(await markerKey(subject), '1');
-  },
-  isMarked: async (subject) => (await deviceStorage.get(await markerKey(subject))) !== null,
-  clear: async (subject) => {
-    await deviceStorage.delete(await markerKey(subject));
-  },
-};
+/** Survives a crash during an account deletion. Only a mark with a receipt deletes data at the next start. */
+export const profileErasureMarker = new StoredProfileErasureMarkers(deviceStorage, markerKey);

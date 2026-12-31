@@ -27,7 +27,7 @@ The worker capability adds these files to the backend workspace:
 
 The `job_outbox` table belongs to the product. `baukit-jobs` never runs migrations at startup.
 A product that adds the crate without the template copies the reference migrations from
-`rust/crates/baukit-jobs/migrations/` into its own ordered migrations, `0001` through `0010` in
+`rust/crates/baukit-jobs/migrations/` into its own ordered migrations, `0001` through `0011` in
 order. `0008_baukit_jobs_running_key_index.sql` starts with `-- no-transaction` and builds its
 index `CONCURRENTLY`. If your migration runner ignores that marker, run the file on its own. The crate README lists the extra steps for products that applied an older subset, and how
 to split `0004` on a large outbox.
@@ -246,12 +246,38 @@ has the code.
 
 ### Jobs that an agent started
 
-A job can run hours after an AI assistant or an API token asked for it. Store `Caller::via` in the
-payload, and call `baukit_auth::client_grant::recheck_credential` in the transaction that writes the
+A job can run hours after an AI assistant or an API token asked for it. Store three things in the
+payload: the id of the account, `Caller::via` and `Caller::needed`. `needed` holds the permissions of the
+access rule or the MCP tool that let the request in, so two routes with different permissions can start
+the same kind of job. Do not write that list by hand.
+
+Call `baukit_auth::client_grant::recheck_started_job` with them in the transaction that writes the
 result, after the product's own statements and before an audit entry. It reads the grant or the token
-again and holds its row. When it fails with anything but `RecheckError::Database`, roll back and end the
-job as cancelled, not as failed with retries. For a mail or a call to another service, make the check in
-the transaction that claims the send.
+again and holds its row. The stored list says what the start needed, never what is still allowed. A
+permission that the user took away since then refuses the job.
+
+When the check fails with anything but `RecheckError::Database` or `RecheckError::LimitReached`, roll back
+and end the job as cancelled, not as failed with retries. After `LimitReached`, run the job again from
+`resets_at`. For a mail or a call to another service, make the check in the transaction that claims the
+send.
+
+`Caller::needed` is `None` when no access rule matched or the rule names no permission. Refuse to start a
+job for a token or a client then, as `requester` in the generated `credentials.rs` does. A session needs
+no list, because nothing about it is checked again.
+
+A job from a release that stored no list has `needed: None`. Such a job falls back to the `declared`
+argument of `recheck_started_job`. Name there every permission that any route needs to start this kind of
+job. The check then asks for all of them, so it can end an old job whose credential has only the one its
+own route needed, and it lets no job through that lacks a right. Read the field with `#[serde(default)]`.
+During a rollout, a worker of the older release ignores the field and checks what it checked before.
+
+When the user limited the credential to [chosen objects](auth.md), the stored list does not say which ones. Name the
+objects that the job writes to in `touched`, one `Touches` for each permission that the start needed. The check
+compares them with the selection of this moment. A job that passes `&[]` is refused for such a credential with
+`selection_unsupported`, and runs for every other one.
+
+A job that needs a permission with `ask_first` is refused here. It belongs behind a
+[pending action](../../rust/crates/baukit-auth/README.md#ask-the-user-first).
 
 ## Run the worker process
 
@@ -665,13 +691,13 @@ The browser of `stack`, `refresh-cancel` and `delete-during-sync` runs in its ow
 `scripts/loopback_relay.py` carries the API and Keycloak ports into it. On the host network Chromium aborts
 its requests with `ERR_NETWORK_CHANGED` when any other process creates or removes a Docker network.
 
-The gate step `trace-e2e` runs every scenario but `fixture-gate` and every revert through
-`scripts/trace_e2e_suite.py`, one lane per product, and prints a table. It is a release-only step: every
-release and nightly run has it, and a change to the script, the models, the web e2e templates or the
-traced crates selects it. The logs and traces land in `.ci-gate/trace-e2e/`.
+The gate steps `trace-suite-link`, `trace-web` and `trace-platform` run every scenario but `fixture-gate` and every revert through
+`scripts/trace_e2e_suite.py`, one lane per step, and each prints a table. They are release-only steps: every
+release and nightly run has them, and a change to the script, the models, the web e2e templates or the
+traced crates selects all three. They share one `docker-heavy` slot. The logs and traces land in `.ci-gate/trace-e2e/`.
 The Compose project of a run carries a hash of the product's directory, and the suite gives each lane a port
 offset that is free on the host and holds a lock on it under `$XDG_CACHE_HOME/baukit/trace-e2e-ports`, so two
-checkouts can run the step at the same time. A second suite with the same `--work` stops at once. SIGINT and SIGTERM end the running scenarios and start no other.
+checkouts can run the step at the same time. A second suite with the same `--work` and lane stops at once. SIGINT and SIGTERM end the running scenarios and start no other.
 
 `scripts/trace-e2e.sh platform-fixture PARENT NAME` generates the same product with `--platform` added. With
 `--platform`, the trace build also turns on `baukit-suite/trace-validation`, and the `PostgresPlatformInbox`

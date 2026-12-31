@@ -23,9 +23,13 @@ Sign users in, keep their sessions and erase their account on request.
 | `baukit_auth_browser_sessions.subject` | user id | Art. 6(1)(b) GDPR | until the session's absolute expiry, then purged |
 | `client_grants.label` | user content | Art. 6(1)(b) GDPR | until the account is erased, so a revoked OAuth client stays out |
 | `client_grants.owner_id` | user id | Art. 6(1)(b) GDPR | until the account is erased, so a revoked OAuth client stays out |
+| `credential_usage.owner_id` | user id | Art. 6(1)(b) GDPR | 30 days after the day it counts, then purged by the daily maintenance run |
 | `erasure_fences.subject_hash` | pseudonymous id | Art. 6(1)(c) GDPR | kept so a replayed sign-in cannot recreate an erased account |
 | `erasure_operations.key_hash` | pseudonymous id | Art. 6(1)(c) GDPR | kept as proof that an erasure ran |
 | `erasure_operations.subject_hash` | pseudonymous id | Art. 6(1)(c) GDPR | kept as proof that an erasure ran |
+| `pending_actions.owner_id` | user id | Art. 6(1)(b) GDPR | an open action expires after 24 hours; a decided one loses its content at once and is purged after 30 days by the daily maintenance run |
+| `pending_actions.payload` | user content | Art. 6(1)(b) GDPR | an open action expires after 24 hours; a decided one loses its content at once and is purged after 30 days by the daily maintenance run |
+| `spend_holds.owner_id` | user id | Art. 6(1)(b) GDPR | 30 days after the day it counts, then purged by the daily maintenance run |
 | `user_identities.subject` | user id | Art. 6(1)(b) GDPR | until the account is erased |
 
 ## Purpose: activity
@@ -47,6 +51,11 @@ Keep a tamper-evident record of sign-ins, changes to API tokens and connected OA
 
 | Column | Category | Legal basis | Retention |
 |---|---|---|---|
+| `baukit_audit_archived_consents.change` | operational | Art. 6(1)(f) GDPR | empty until an archive for old audit entries is configured; then 3 years after the consent ends |
+| `baukit_audit_archived_consents.ended_at` | operational | Art. 6(1)(f) GDPR | empty until an archive for old audit entries is configured; then 3 years after the consent ends |
+| `baukit_audit_archived_consents.occurred_at` | operational | Art. 6(1)(f) GDPR | empty until an archive for old audit entries is configured; then 3 years after the consent ends |
+| `baukit_audit_archived_consents.purpose` | operational | Art. 6(1)(f) GDPR | empty until an archive for old audit entries is configured; then 3 years after the consent ends |
+| `baukit_audit_archived_consents.subject` | pseudonymous id | Art. 6(1)(f) GDPR | empty until an archive for old audit entries is configured; then 3 years after the consent ends |
 | `baukit_audit_entries.payload` | pseudonymous id | Art. 6(1)(f) GDPR, for billing entries Art. 6(1)(c) GDPR | security, privacy and administration entries 400 days, consent entries 3 years after the consent ends, billing entries 10 years after the end of their calendar year; the daily maintenance run redacts expired payloads and deletes rows below the anchor of each chain |
 | `baukit_audit_entries.subject` | pseudonymous id | Art. 6(1)(f) GDPR, for billing entries Art. 6(1)(c) GDPR | security, privacy and administration entries 400 days, consent entries 3 years after the consent ends, billing entries 10 years after the end of their calendar year; the daily maintenance run redacts expired payloads and deletes rows below the anchor of each chain |
 | `baukit_audit_subjects.external_id` | user id | Art. 6(1)(f) GDPR | until the account is erased |
@@ -103,6 +112,7 @@ Store and return the items a user saves.
 |---|---|---|---|---|
 | Keycloak | own infrastructure | EU | No | `idp`, `keycloak-admin`, `oidc` |
 | Suite hub | own infrastructure | EU | No | `hub` |
+| flagd | own infrastructure | EU | No | `flagd` |
 
 ## Erasure and access
 
@@ -111,16 +121,20 @@ Store and return the items a user saves.
 | `api_tokens` | deleted by `erase_owner_api_tokens` | `GET /me/export` |
 | `baukit_activity_entries` | deleted by `forget_in` | `GET /me/export` |
 | `baukit_activity_feeds` | deleted by `forget_in` | exempt: maps the account to the random id of its feed; GET /me/export returns the entries of the feed |
+| `baukit_audit_archived_consents` | exempt: the rows hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so they no longer link to the person | exempt: pseudonymous security records; the rows hold no data the user provided |
 | `baukit_audit_entries` | exempt: entries hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so the entries no longer link to the person and the hash chain still verifies | exempt: pseudonymous security records; the entries hold no data the user provided |
 | `baukit_audit_subjects` | deleted by `ErasureService<Arc<IdentityDeleter>, ProductAuditEvents>` | exempt: maps the account subject to a random pseudonym; GET /me already returns the subject |
 | `baukit_auth_browser_sessions` | deleted by `erase_subject_browser_sessions` | exempt: encrypted credentials; returning them would hand out live tokens |
 | `client_grants` | deleted by `erase_owner_client_grants` | `GET /me/export` |
 | `consent_records` | deleted by `withdraw_and_erase_consents` | `GET /me/export` |
+| `credential_usage` | deleted by `erase_owner_credential_usage` | exempt: daily counters of writes and spending; the export has the writes themselves in the activity feed |
 | `erasure_fences` | exempt: holds only a hash of the erased subject, needed to keep the erasure in force | exempt: holds no data about a living account |
 | `erasure_operations` | exempt: holds only hashes of the erased subject, kept to prove Art. 17 erasure | exempt: holds no data about a living account |
 | `items` | deleted by `DELETE FROM items WHERE owner_id = $1` | `GET /me/export` |
 | `job_outbox` | exempt: erasure jobs carry the subject until they finish; the erasure worker deletes its job row on completion | exempt: transient processing state, not stored user data |
+| `pending_actions` | deleted by `erase_owner_pending_actions` | `GET /me/export` |
 | `platform_entitlement_cache` | deleted by `forget_in_transaction` | exempt: the suite hub owns entitlement data and answers access requests for it |
+| `spend_holds` | deleted by `erase_owner_spend_holds` | exempt: bookkeeping of the daily spending limit; the operations are in the tables of the product |
 | `sync_purge_horizons` | exempt: erasure raises the horizon so devices holding old cursors must resync; it holds only a UUIDv5 of the subject | exempt: sync bookkeeping; the pull route reports it as horizonRevision |
 | `sync_revisions` | exempt: kept after erasure so a returning account never reuses a revision; it holds only a UUIDv5 of the subject and a counter | exempt: sync bookkeeping; the pull route returns the revisions with each change |
 | `user_identities` | deleted by `DELETE FROM user_identities WHERE subject = $1` | `GET /me/export` |

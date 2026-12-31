@@ -4,7 +4,7 @@ use axum::http::Method;
 use thiserror::Error;
 use utoipa::openapi::OpenApi;
 
-use super::{Action, Permission};
+use super::{Action, Permission, permission::is_resource_name};
 
 /// Who may use a route.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -15,6 +15,82 @@ pub enum Access {
     SessionOnly,
     /// A session, or an agent that holds every one of these permissions.
     Granted(&'static [Permission]),
+    /// Like [`Self::Granted`], and the handler stores a
+    /// [pending action](crate::pending_action) when [`Caller::asks_first`](super::Caller::asks_first)
+    /// says so. At least one of the permissions is [`askable`](Permission::askable).
+    AsksFirst(&'static [Permission]),
+    /// Like [`Self::Granted`] or [`Self::AsksFirst`], and the handler filters its objects by the
+    /// [`Caller::selection`](super::Caller::selection). [`selects`](Self::selects) makes it.
+    Selected {
+        /// What an agent needs. Each one is [`within`](Permission::within) an object type.
+        permissions: &'static [Permission],
+        /// Whether the handler can ask the user first.
+        asks_first: bool,
+    },
+}
+
+impl Access {
+    /// Marks a route whose handler filters its objects by the
+    /// [`Caller::selection`](super::Caller::selection).
+    ///
+    /// Without the mark the route answers `403 selection_unsupported` to a credential that the user
+    /// limited to chosen objects. **Mark a route only when each of its queries takes the
+    /// [`Selection`](super::Selection)**, also those that only count, and when its write passes the
+    /// objects to [`Caller::recheck_objects`](super::Caller::recheck_objects). It changes nothing on
+    /// [`Self::Public`] and [`Self::SessionOnly`].
+    ///
+    /// ```
+    /// use baukit_auth::access::{Access, Permission};
+    ///
+    /// const NOTES_READ: Permission = Permission::new("notes:read").within("notebook");
+    /// const LIST: Access = Access::Granted(&[NOTES_READ]).selects();
+    /// assert!(LIST.applies_selection());
+    /// ```
+    #[must_use]
+    pub const fn selects(self) -> Self {
+        match self {
+            Self::Granted(permissions) => Self::Selected {
+                permissions,
+                asks_first: false,
+            },
+            Self::AsksFirst(permissions) => Self::Selected {
+                permissions,
+                asks_first: true,
+            },
+            other => other,
+        }
+    }
+
+    /// Returns whether [`selects`](Self::selects) marked the rule.
+    #[must_use]
+    pub const fn applies_selection(self) -> bool {
+        matches!(self, Self::Selected { .. })
+    }
+
+    /// Returns whether the handler can store a [pending action](crate::pending_action).
+    #[must_use]
+    pub const fn asks_first(self) -> bool {
+        matches!(
+            self,
+            Self::AsksFirst(_)
+                | Self::Selected {
+                    asks_first: true,
+                    ..
+                }
+        )
+    }
+
+    /// Returns the permissions that an agent needs, or `None` when no permission lets one in or keeps
+    /// one out.
+    #[must_use]
+    pub const fn needed(self) -> Option<&'static [Permission]> {
+        match self {
+            Self::Public | Self::SessionOnly => None,
+            Self::Granted(permissions)
+            | Self::AsksFirst(permissions)
+            | Self::Selected { permissions, .. } => Some(permissions),
+        }
+    }
 }
 
 /// The rule of one route: its method, its full path as the router matches it, and who may use it.
@@ -45,7 +121,39 @@ pub enum AccessTableError {
         /// The permission with the mark.
         permission: &'static str,
     },
-    /// A [`Access::Granted`] rule lists no permission, which would let every agent in.
+    /// A permission that the user cannot be asked about is marked as askable, or no permission of a
+    /// [`Access::AsksFirst`] rule is.
+    #[error("{method} {path} needs {permission}, for which nobody can be asked first")]
+    NotAskable {
+        /// The method of the rule.
+        method: Method,
+        /// The path of the rule.
+        path: &'static str,
+        /// The permission with the wrong mark, or the first one of the rule.
+        permission: &'static str,
+    },
+    /// A permission is within something that is not the type of an object.
+    #[error("{method} {path} needs {permission}, which is within something that is no object type")]
+    InvalidObjectType {
+        /// The method of the rule.
+        method: Method,
+        /// The path of the rule.
+        path: &'static str,
+        /// The permission with the wrong type.
+        permission: &'static str,
+    },
+    /// The rule [`selects`](Access::selects) objects, and a permission is not
+    /// [`within`](Permission::within) a type. No credential with chosen objects could use the route.
+    #[error("{method} {path} selects objects, and {permission} is not within an object type")]
+    NotWithin {
+        /// The method of the rule.
+        method: Method,
+        /// The path of the rule.
+        path: &'static str,
+        /// The permission without a type.
+        permission: &'static str,
+    },
+    /// A [`Access::Granted`] or [`Access::AsksFirst`] rule lists no permission, which would let every agent in.
     #[error("{method} {path} is granted without a permission")]
     NoPermission {
         /// The method of the rule.
@@ -118,14 +226,31 @@ impl AccessTable {
     /// Returns the permissions that the rules name. One that several rules need appears several times.
     pub fn permissions(&self) -> impl Iterator<Item = Permission> {
         self.rules()
-            .filter_map(|(_, _, access)| match access {
-                Access::Granted(permissions) => Some(permissions.iter().copied()),
-                Access::Public | Access::SessionOnly => None,
-            })
+            .filter_map(|(_, _, access)| access.needed())
             .flatten()
+            .copied()
     }
 
-    pub(super) fn rule(&self, method: &Method, path: &str) -> Option<Access> {
+    /// Returns the rule of a route, or `None` when the table has none, so refuse the request then.
+    ///
+    /// `path` is the path as the router matches it, such as `/v1/notes/{id}`, with the prefix of a nested
+    /// router. Take it from [`MatchedPath`](axum::extract::MatchedPath), not from the URI. `HEAD` has the
+    /// rule of `GET` when it has none of its own.
+    ///
+    /// ```
+    /// use axum::http::Method;
+    /// use baukit_auth::access::{Access, AccessTable, Permission};
+    ///
+    /// fn needs_write_check(table: &AccessTable, method: &Method, matched_path: &str) -> bool {
+    ///     const NOTES_WRITE: Permission = Permission::new("notes:write");
+    ///     table
+    ///         .rule(method, matched_path)
+    ///         .and_then(Access::needed)
+    ///         .is_none_or(|needed| needed.contains(&NOTES_WRITE))
+    /// }
+    /// ```
+    #[must_use]
+    pub fn rule(&self, method: &Method, path: &str) -> Option<Access> {
         let methods = self.0.get(path)?;
         let declared = |wanted: &Method| {
             methods
@@ -146,16 +271,24 @@ fn check_permissions(
     path: &'static str,
     access: &Access,
 ) -> Result<(), AccessTableError> {
-    let Access::Granted(permissions) = access else {
+    let Some(permissions) = access.needed() else {
         return Ok(());
     };
-    if permissions.is_empty() {
+    let Some(first) = permissions.first() else {
         return Err(AccessTableError::NoPermission {
             method: method.clone(),
             path,
         });
+    };
+    let not_askable = |permission: &Permission| AccessTableError::NotAskable {
+        method: method.clone(),
+        path,
+        permission: permission.as_str(),
+    };
+    if access.asks_first() && !permissions.iter().any(|permission| permission.is_askable()) {
+        return Err(not_askable(first));
     }
-    for permission in *permissions {
+    for permission in permissions {
         let action = permission
             .action()
             .ok_or_else(|| AccessTableError::InvalidPermission {
@@ -170,8 +303,36 @@ fn check_permissions(
                 permission: permission.as_str(),
             });
         }
+        if permission.is_askable() && !action.can_ask_first() {
+            return Err(not_askable(permission));
+        }
+        check_object_type(method, path, *access, *permission)?;
     }
     Ok(())
+}
+
+fn check_object_type(
+    method: &Method,
+    path: &'static str,
+    access: Access,
+    permission: Permission,
+) -> Result<(), AccessTableError> {
+    let (method, permission_text) = (method.clone(), permission.as_str());
+    match permission.object_type() {
+        Some(object_type) if !is_resource_name(object_type) => {
+            Err(AccessTableError::InvalidObjectType {
+                method,
+                path,
+                permission: permission_text,
+            })
+        }
+        None if access.applies_selection() => Err(AccessTableError::NotWithin {
+            method,
+            path,
+            permission: permission_text,
+        }),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -222,8 +383,39 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_is_found_by_method_and_matched_path_only() {
+        const DELETE: Access = Access::Granted(&[Permission::new("notes:delete")]);
+        let table = AccessTable::new(
+            &[
+                (Method::GET, "/v1/notes/{id}", READ),
+                (Method::DELETE, "/v1/notes/{id}", DELETE),
+                (Method::GET, "/healthz", Access::Public),
+                (Method::GET, "/v1/export", READ),
+                (Method::HEAD, "/v1/export", Access::SessionOnly),
+            ],
+            &document(&json!({})),
+        )
+        .expect("table");
+        for (method, path, expected) in [
+            (Method::GET, "/v1/notes/{id}", Some(READ)),
+            (Method::HEAD, "/v1/notes/{id}", Some(READ)),
+            (Method::DELETE, "/v1/notes/{id}", Some(DELETE)),
+            (Method::GET, "/healthz", Some(Access::Public)),
+            (Method::HEAD, "/v1/export", Some(Access::SessionOnly)),
+            (Method::POST, "/v1/notes/{id}", None),
+            (Method::GET, "/v1/notes/7", None),
+            (Method::GET, "/notes/{id}", None),
+            (Method::GET, "/v1/unknown", None),
+        ] {
+            assert_eq!(table.rule(&method, path), expected, "{method} {path}");
+        }
+    }
+
+    #[test]
     fn a_rule_that_cannot_hold_stops_the_start() {
         const BROKEN: &[Permission] = &[NOTES_READ, Permission::new("notes:nuke")];
+        const NOTES_ASKABLE: &[Permission] = &[NOTES_READ.askable()];
+        const NOBODY_ASKS: &[Permission] = &[NOTES_READ];
         const EAGER: &[Permission] = &[
             NOTES_READ.on_by_default(),
             Permission::new("pages:fetch").on_by_default(),
@@ -261,6 +453,20 @@ mod tests {
                 path: "/v1/notes",
             }
         );
+        for access in [
+            Access::Granted(NOTES_ASKABLE),
+            Access::AsksFirst(NOTES_ASKABLE),
+            Access::AsksFirst(NOBODY_ASKS),
+        ] {
+            assert_eq!(
+                error(&[(Method::GET, "/v1/notes", access)], &document),
+                AccessTableError::NotAskable {
+                    method: Method::GET,
+                    path: "/v1/notes",
+                    permission: "notes:read",
+                }
+            );
+        }
         assert_eq!(
             error(
                 &[
@@ -274,5 +480,37 @@ mod tests {
                 path: "/v1/notes",
             }
         );
+    }
+
+    #[test]
+    fn a_selecting_rule_needs_permissions_within_a_type() {
+        const MISSPELLED: &[Permission] = &[NOTES_READ.within("Notebook")];
+        const TYPED: &[Permission] = &[NOTES_READ.within("notebook")];
+        let document = document(&json!({}));
+        assert_eq!(
+            error(
+                &[(Method::GET, "/v1/notes", Access::Granted(MISSPELLED))],
+                &document
+            ),
+            AccessTableError::InvalidObjectType {
+                method: Method::GET,
+                path: "/v1/notes",
+                permission: "notes:read",
+            }
+        );
+        assert_eq!(
+            error(&[(Method::GET, "/v1/notes", READ.selects())], &document),
+            AccessTableError::NotWithin {
+                method: Method::GET,
+                path: "/v1/notes",
+                permission: "notes:read",
+            }
+        );
+        for access in [Access::Granted(TYPED), Access::Granted(TYPED).selects()] {
+            AccessTable::new(&[(Method::GET, "/v1/notes", access)], &document).expect("table");
+        }
+        assert_eq!(Access::SessionOnly.selects(), Access::SessionOnly);
+        assert!(Access::AsksFirst(TYPED).selects().asks_first());
+        assert!(!Access::Granted(TYPED).selects().asks_first());
     }
 }

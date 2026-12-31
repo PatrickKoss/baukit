@@ -77,6 +77,18 @@ without a stored grant.
   `insufficient_scope`. A permission that only the token lacks keeps the 403 challenge.
 - `Principal::caller()` returns the caller with its grant. Before a tool commits a write, call
   `Caller::recheck` in the transaction. A `GrantRequired` converts into a `ToolError`.
+- `ScopedTool::asks_first` says that the tool stores a pending action when `Caller::asks_first`. It
+  returns the `ApprovalRequired`, which converts into a `ToolError` with the code `approval_required`.
+  On a tool that says `false`, the server refuses such a caller with `must_ask_first`. Without
+  `ClientGrantPolicy` a tool has no `Principal::caller()` to ask with, so the server refuses an API token
+  that has to ask on every tool.
+- `ScopedTool::selects` says that every query of the tool takes `Principal::selection`. A tool that says
+  `false`, every resource and every prompt is closed to a client that the user limited to chosen objects: the lists
+  leave them out, and a call answers `selection_unsupported`. End the writes of a tool that says `true` with
+  `Caller::recheck_objects`.
+- A write above the daily limit of its credential fails that recheck with a `GrantLimitReached`. It
+  converts into a `ToolError` with the code `grant_limit_reached`, `limit`, `resetsAt` and
+  `manageUrl`.
 
 Products set server identity and instructions on `McpServices`:
 
@@ -116,6 +128,8 @@ let tool = ScopedTool {
     input_schema: json!({"type": "object"}),
     output_schema: None,
     permissions: &[NOTES_READ, NOTES_WRITE],
+    asks_first: false,
+    selects: false,
     annotations: Default::default(),
 };
 ```

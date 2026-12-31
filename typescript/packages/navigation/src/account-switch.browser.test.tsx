@@ -34,7 +34,7 @@ function expectOnlyBob(): void {
 }
 
 beforeEach(async () => {
-  app = openFrame('/library');
+  app = await openFrame('/library');
   await expectStarted(app, 'Library', '/library');
   writeNote(app, 'of ada');
   await act('Open /library/7', 'Item 7', '/library/7');

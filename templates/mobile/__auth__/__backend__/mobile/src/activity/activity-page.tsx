@@ -12,9 +12,11 @@ import { AccountPage } from '../permissions/account-page';
 import { usePermissionStyles } from '../permissions/styles';
 import { useAccountLoad } from '../permissions/use-account-load';
 import { knownActions } from './action-labels';
+import { Archive } from './archive';
 import { loadActivityCredentials } from './client';
 import { Feed, NoMatch } from './feed';
 import { Filters } from './filters';
+import { ACTIVITY_PAGE } from './options';
 import { useActivityTexts } from './texts';
 import { useSettledText } from './use-settled-text';
 
@@ -50,7 +52,7 @@ function AccountActivity(): ReactElement {
         texts={texts}
       />
       <View style={styles.section}>
-        <Text accessibilityRole="header" ref={heading} style={styles.sectionTitle}>
+        <Text accessibilityRole="header" aria-level={2} ref={heading} style={styles.sectionTitle}>
           {t('entries')}
         </Text>
         {waitsForNames ? <Text style={styles.muted}>{t('loading')}</Text> : null}
@@ -68,6 +70,7 @@ function AccountActivity(): ReactElement {
           />
         ) : null}
       </View>
+      {ACTIVITY_PAGE.archive ? <Archive texts={texts} timeZone={timeZone} /> : null}
     </>
   );
 }

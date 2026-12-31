@@ -1,0 +1,173 @@
+{
+  "schema_version": 1,
+  "source": "declared",
+  "scope": "example",
+  "nodes": [
+    {
+      "id": "platform/edge-proxy",
+      "group": "edge",
+      "members": [
+        "ns/edge-proxy"
+      ]
+    },
+    {
+      "id": "external/example-mail",
+      "name": "Example Mail",
+      "group": "messaging",
+      "hosts": [
+        "api.mail.example"
+      ],
+      "roles": [
+        "subprocessor"
+      ],
+      "locations": [
+        "EU"
+      ]
+    },
+    {
+      "id": "app/suite-hub",
+      "name": "Suite hub",
+      "group": "products",
+      "members": [
+        "ns/suite-hub-testing"
+      ]
+    },
+    {
+      "id": "app/orders",
+      "name": "Orders",
+      "group": "products",
+      "members": [
+        "ns/orders-testing"
+      ]
+    },
+    {
+      "id": "app/billing",
+      "name": "Billing",
+      "group": "products",
+      "members": [
+        "ns/billing-testing"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "platform/edge-proxy",
+      "to": "app/orders",
+      "kind": "network",
+      "protocol": "tcp",
+      "port": 8080,
+      "level": "allowed",
+      "to_components": [
+        "api"
+      ],
+      "evidence": [
+        {
+          "type": "network-policy",
+          "object": "NetworkPolicy/orders-testing/allow-edge-proxy"
+        }
+      ]
+    },
+    {
+      "from": "app/orders",
+      "to": "app/suite-hub",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "configured",
+      "from_components": [
+        "worker",
+        "api"
+      ],
+      "via": [
+        "platform/edge-proxy"
+      ],
+      "evidence": [
+        {
+          "type": "address",
+          "object": "Deployment/orders-testing/orders-worker",
+          "detail": "ORDERS__SUITE__HUB_URL"
+        },
+        {
+          "type": "address",
+          "object": "Deployment/orders-testing/orders-api",
+          "detail": "ORDERS__SUITE__HUB_URL"
+        }
+      ]
+    },
+    {
+      "from": "app/billing",
+      "to": "app/suite-hub",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "configured",
+      "from_components": [
+        "api"
+      ],
+      "via": [
+        "platform/edge-proxy"
+      ],
+      "evidence": [
+        {
+          "type": "address",
+          "object": "Deployment/billing-testing/billing-api",
+          "detail": "BILLING__SUITE__HUB_URL"
+        }
+      ]
+    },
+    {
+      "from": "app/orders",
+      "to": "app/billing",
+      "kind": "http",
+      "protocol": "https",
+      "port": null,
+      "level": "configured",
+      "from_components": [
+        "api"
+      ],
+      "via": [
+        "platform/edge-proxy"
+      ],
+      "evidence": [
+        {
+          "type": "address",
+          "object": "Deployment/orders-testing/orders-api",
+          "detail": "ORDERS__PEERS__BILLING_URL"
+        }
+      ]
+    },
+    {
+      "from": "app/orders",
+      "to": "external/example-mail",
+      "kind": "http",
+      "protocol": "https",
+      "port": 443,
+      "level": "stated",
+      "from_components": [
+        "worker"
+      ],
+      "external": {
+        "direction": "outbound",
+        "service": "mail",
+        "hosts": [
+          "api.mail.example"
+        ],
+        "personal_data": "yes",
+        "data": [
+          "contact"
+        ],
+        "active": "unknown"
+      },
+      "evidence": [
+        {
+          "type": "data-inventory",
+          "file": "apps/orders/data-inventory.toml",
+          "detail": "[egress.mail]"
+        }
+      ]
+    }
+  ],
+  "gaps": [
+    "orders: the address of the peer reporting is in a Secret"
+  ]
+}

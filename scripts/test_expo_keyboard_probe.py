@@ -14,6 +14,7 @@ from expo_keyboard_probe import (
     RedPageError,
     Screen,
     SystemDialogError,
+    UnsettledError,
 )
 
 KEYBOARD = Frame(0, 1633, 1080, 2400)
@@ -249,6 +250,78 @@ class ResultsTest(unittest.TestCase):
 
         self.assertEqual(results.failed, ["page-with-wrapper"])
         self.assertEqual(results.passed, 1)
+
+
+class UnsettledScreenTest(unittest.TestCase):
+    """The probe app opens on a device that has no adb, with a clock that only `sleep` moves."""
+
+    def run_all(self, run) -> tuple[probe.Results, list[str], str]:
+        started: list[str] = []
+
+        def start(case: probe.Probe, rotation: bool = False) -> None:
+            started.append(case.name)
+            run(case, len(started))
+
+        errors = io.StringIO()
+        with (
+            mock.patch.object(probe.Device, "adb", return_value="null"),
+            mock.patch.object(probe.Probe, "run", start),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(errors),
+        ):
+            return probe.run_all(probe.Device()), started, errors.getvalue()
+
+    @staticmethod
+    def green(case: probe.Probe) -> None:
+        if not case.wrapped:
+            raise CoveredError("field lies under the keyboard")
+
+    def test_a_green_run_checks_every_case_once(self) -> None:
+        results, started, _ = self.run_all(lambda case, _count: self.green(case))
+        self.assertEqual((results.passed, results.failed), (11, []))
+        self.assertEqual(len(set(started)), 11)
+
+    def test_a_screen_that_never_settles_stops_the_probe_after_one_repeat(self) -> None:
+        def unsettled(case: probe.Probe, _count: int) -> None:
+            raise UnsettledError("timed out waiting for a settled page screen")
+
+        results, started, errors = self.run_all(unsettled)
+        self.assertEqual(started, ["page-without-wrapper"] * 2)
+        self.assertEqual(results.passed, 0)
+        self.assertEqual(len(results.failed), 11)
+        for name in results.failed:
+            self.assertIn(f"FAILED {name}: ", errors)
+        self.assertIn("FAILED dialog-short-with-wrapper: not run", errors)
+
+    def test_a_repeat_that_settles_leaves_the_case_failed_and_the_probe_goes_on(self) -> None:
+        third = 3
+
+        def once(case: probe.Probe, count: int) -> None:
+            if count == third:
+                raise UnsettledError("timed out waiting for a settled modal screen")
+            self.green(case)
+
+        results, started, _ = self.run_all(once)
+        self.assertEqual(results.failed, [started[2]])
+        self.assertEqual(started[2], started[3])
+        self.assertEqual((results.passed, len(started)), (10, 12))
+
+    def test_a_screen_that_keeps_changing_counts_as_unsettled(self) -> None:
+        now = [0.0]
+
+        def sleep(seconds: float) -> None:
+            now[0] += seconds
+
+        def screen(_device: probe.Device) -> Screen:
+            return Screen({"scroll": Frame(0, 0, 1080, int(now[0] * 10))})
+
+        with (
+            mock.patch.object(probe.time, "monotonic", lambda: now[0]),
+            mock.patch.object(probe.time, "sleep", sleep),
+            mock.patch.object(probe.Device, "screen", screen),
+            self.assertRaises(UnsettledError),
+        ):
+            probe.Probe(probe.Device(), "page", wrapped=True).settled_screen()
 
 
 class ControlRunTest(unittest.TestCase):

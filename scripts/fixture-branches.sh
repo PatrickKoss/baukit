@@ -99,6 +99,17 @@ stop_fixture_branches() {
     fixture_branch_started_at=()
 }
 
+# check_fixture_format FIXTURE CLIENT checks the format of every file of a generated product with the
+# baukit-format of its web or mobile client. baukit-format reads the files from a Git repository.
+check_fixture_format() {
+    local fixture_dir=$1 client=$2 status=0
+    git -C "$fixture_dir" init --quiet
+    git -C "$fixture_dir" add --all
+    corepack pnpm --dir "$fixture_dir/$client" exec baukit-format || status=$?
+    rm -rf "$fixture_dir/.git"
+    return "$status"
+}
+
 # Installs node_modules for a generated web/mobile client, seeding from a per-lockfile
 # copy-on-write snapshot (.generated-fixture/node-modules-seed/<hash>/) when available.
 # Set BAUKIT_FIXTURE_NODE_MODULES_SEED=0 to bypass seeding.

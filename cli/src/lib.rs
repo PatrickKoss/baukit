@@ -38,8 +38,10 @@ mod manifest;
 pub mod models;
 pub mod observe;
 mod openapi_client;
+pub mod platform;
 pub mod policy;
 mod ports;
+mod rate_limiters;
 mod release_age;
 pub mod release_check;
 mod rust_paths;
@@ -81,8 +83,8 @@ pub const TEMPLATE_VERSION: &str = include_str!("../../templates/VERSION").trim_
 
 const OPENAPI_TYPESCRIPT_PACKAGE: &str = "openapi-typescript@7.13.0";
 const MAX_APPLICATION_NAME_LEN: usize = 41;
-const PLATFORM_MIGRATION_PATH: &str = "backend/migrations/0036_platform.sql";
-const LAST_TEMPLATE_MIGRATION_VERSION: u64 = 35;
+const PLATFORM_MIGRATION_PATH: &str = "backend/migrations/0045_platform.sql";
+const LAST_TEMPLATE_MIGRATION_VERSION: u64 = 44;
 
 const EXPECTED_BACKEND_FILES: &[&str] = &[
     "README.md",

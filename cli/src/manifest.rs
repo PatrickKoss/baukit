@@ -16,6 +16,7 @@ use crate::{
 };
 
 pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
+pub(crate) const MANIFEST_PATH: &str = "baukit.toml";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
 #[serde(rename_all = "lowercase")]
@@ -435,6 +436,8 @@ pub struct QualityManifest {
     pub android_emulators: Option<u8>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub android_wifi: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub android_engine: Option<gate_settings::android_engine::AndroidEngine>,
     #[serde(default)]
     pub gate_budget_minutes: gate_settings::GateBudgetMinutes,
     #[serde(default)]
@@ -507,6 +510,7 @@ impl Default for QualityManifest {
             android_emulator_port: None,
             android_emulators: None,
             android_wifi: false,
+            android_engine: None,
             gate_budget_minutes: gate_settings::GateBudgetMinutes::default(),
             affected: BTreeMap::new(),
             affected_replaces: Vec::new(),
@@ -636,7 +640,7 @@ impl OpenApiPaths {
 /// Fails when the file cannot be read, is not valid TOML for [`Manifest`], or its
 /// backend image section does not validate.
 pub fn read_manifest(root: &Path) -> Result<Manifest> {
-    let path = root.join("baukit.toml");
+    let path = root.join(MANIFEST_PATH);
     let source = fs::read_to_string(&path).with_context(|| {
         format!(
             "could not read {}; run this command at a generated product root",

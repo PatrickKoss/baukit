@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   allowKeycloakWebOrigin,
+  createKeycloakTestClient,
   createKeycloakTestUser,
   keycloakStack,
   revokeKeycloakUserSessions,
@@ -153,6 +154,68 @@ describe('createKeycloakTestUser', () => {
     await expect(createKeycloakTestUser(STACK, {}, { fetch: noLocation.fetch })).rejects.toThrow(
       'Keycloak user creation returned no user location.',
     );
+  });
+});
+
+describe('createKeycloakTestClient', () => {
+  const ASSISTANT = {
+    clientId: 'notes-assistant',
+    redirectUri: 'http://localhost:18888/callback',
+    audience: 'notes-backend',
+    scopes: ['notes:read', 'notes:write'],
+  };
+  const answer = (status: number) => () => new Response(null, { status });
+
+  it('creates the missing scopes and a public PKCE client that has them', async () => {
+    const keycloak = fakeKeycloak({
+      [`POST ${TOKEN_URL}`]: adminToken,
+      [`POST ${ADMIN_URL}/client-scopes`]: answer(201),
+      [`POST ${ADMIN_URL}/clients`]: answer(201),
+    });
+
+    await createKeycloakTestClient(STACK, ASSISTANT, { fetch: keycloak.fetch });
+
+    const [, read, write, client] = keycloak.requests.map(({ body }) => body);
+    expect(JSON.parse(read ?? '')).toMatchObject({
+      name: 'notes:read',
+      attributes: { 'include.in.token.scope': 'true' },
+    });
+    expect(JSON.parse(write ?? '')).toMatchObject({ name: 'notes:write' });
+    expect(JSON.parse(client ?? '')).toMatchObject({
+      clientId: 'notes-assistant',
+      publicClient: true,
+      redirectUris: ['http://localhost:18888/callback'],
+      attributes: { 'pkce.code.challenge.method': 'S256' },
+      defaultClientScopes: ['basic', 'notes:read', 'notes:write'],
+      protocolMappers: [{ config: { 'included.client.audience': 'notes-backend' } }],
+    });
+  });
+
+  it('keeps what the realm already has', async () => {
+    const keycloak = fakeKeycloak({
+      [`POST ${TOKEN_URL}`]: adminToken,
+      [`POST ${ADMIN_URL}/client-scopes`]: answer(409),
+      [`POST ${ADMIN_URL}/clients`]: answer(409),
+    });
+
+    await createKeycloakTestClient(STACK, ASSISTANT, { fetch: keycloak.fetch });
+
+    expect(keycloak.requests).toHaveLength(4);
+  });
+
+  it.each([
+    [403, 201, 'Keycloak client scope creation failed with HTTP 403.'],
+    [201, 400, 'Keycloak client creation failed with HTTP 400.'],
+  ])('names the step that failed (scope %i, client %i)', async (scope, client, message) => {
+    const keycloak = fakeKeycloak({
+      [`POST ${TOKEN_URL}`]: adminToken,
+      [`POST ${ADMIN_URL}/client-scopes`]: answer(scope),
+      [`POST ${ADMIN_URL}/clients`]: answer(client),
+    });
+
+    await expect(
+      createKeycloakTestClient(STACK, ASSISTANT, { fetch: keycloak.fetch }),
+    ).rejects.toThrow(message);
   });
 });
 

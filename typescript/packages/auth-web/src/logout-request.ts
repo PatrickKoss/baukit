@@ -30,12 +30,6 @@ function retryDelayMs(response: Response, now: number): number {
   return Number.isNaN(date) ? DEFAULT_RETRY_DELAY_MS : Math.max(0, date - now);
 }
 
-export interface RunningLogout {
-  readonly subject: string | undefined;
-  readonly isEnded: () => boolean;
-  readonly result: Promise<boolean>;
-}
-
 export interface LogoutTransport {
   readonly send: (signal: AbortSignal) => Promise<Response>;
   readonly now: () => number;

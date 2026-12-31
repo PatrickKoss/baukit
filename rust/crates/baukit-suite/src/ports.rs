@@ -14,16 +14,16 @@ use jiff::civil::Date;
 use thiserror::Error;
 use uuid::Uuid;
 
-/// The claimed job attempt a delivery completes. Completion fails once
-/// another attempt of the same job holds the lease.
+/// The claimed job attempt a delivery completes. Completion fails once the job
+/// was claimed again.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DeliveryLease {
     /// Claimed job id.
     pub job_id: Uuid,
     /// Lease owner.
     pub worker_id: String,
-    /// Attempt number the claim returned.
-    pub attempt: u32,
+    /// Claim number of the job lease, `JobLease::claim`.
+    pub claim: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -68,6 +68,10 @@ pub enum SuiteStoreError {
     LinkRevoked,
     #[error("suite link cannot deliver")]
     LinkInactive,
+    /// The product refuses the call for this account, for example because a consent is missing. The
+    /// link itself is fine. Routes answer 403 `forbidden`.
+    #[error("the product refuses the suite call")]
+    Refused,
     #[error("invalid suite persistence data: {0}")]
     InvalidData(String),
     #[error("suite payload is invalid: {0}")]
@@ -148,8 +152,14 @@ pub trait SuiteLinkStore: Send + Sync + 'static {
     /// [`baukit_erasure::begin_fenced_write`]: inside a request scope it answers
     /// [`SuiteStoreError::NotFound`] for an erased profile, and it waits for every other fenced
     /// write of that request. So call the suite services before or after a fenced write of your
-    /// own, not while one is open.
+    /// own, not while one is open. Outside a request scope it answers [`SuiteStoreError::Storage`].
     fn begin_transaction(
+        &self,
+    ) -> impl Future<Output = Result<sqlx::Transaction<'static, sqlx::Postgres>, SuiteStoreError>> + Send;
+    /// Opens the transaction for a call of a peer server or of the worker, which has no account
+    /// session. The PostgreSQL adapter opens it with [`baukit_erasure::with_system_writes`], so
+    /// inside a request scope it is [`Self::begin_transaction`]. Never call it for a session route.
+    fn begin_system_transaction(
         &self,
     ) -> impl Future<Output = Result<sqlx::Transaction<'static, sqlx::Postgres>, SuiteStoreError>> + Send;
     fn lock_ingest_user(
@@ -467,7 +477,8 @@ pub trait SuiteEventApplier: Send + Sync + 'static {
     }
     /// Return `SuiteStoreError::PayloadInvalid` for typed payload rejection.
     /// Return `AppliedOutcomeStatus::Capped` for a permanent owner cap and
-    /// `SuiteStoreError::QuotaExceeded` for a quota that resets.
+    /// `SuiteStoreError::QuotaExceeded` for a quota that resets. `SuiteStoreError::Refused` answers 403,
+    /// after which the peer sends no more events until the person enables the link again.
     fn apply(
         &self,
         tx: &mut sqlx::PgConnection,

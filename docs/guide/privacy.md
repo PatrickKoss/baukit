@@ -87,10 +87,23 @@ The fence works only when product code checks it:
 Pass `principal.authenticated_at()` to all of them. The template's middleware is the
 working example.
 
+`begin_fenced_write` fails with `ErasureError::NoWriteFence` when neither `with_write_fence` nor
+`with_system_writes` is open around it. A route then answers 500 and the log says
+`fenced write outside a write fence`. There are two usual causes:
+
+- **The route is mounted outside the session layers.** Mount it inside `account_layers`.
+- **The request handed the write to `tokio::spawn`.** The new task has no scope. Open
+  `with_write_fence` in that task.
+
+Jobs, seeds and repository tests write without an account session. Wrap them in
+`baukit_erasure::with_system_writes(future)`. Never wrap a session route in it, because the route
+then writes for an erased account. Inside `with_write_fence` it changes nothing.
+
 ### Which baukit writes check the fence
 
 These writes open with `begin_fenced_write` themselves. Inside `with_write_fence`, one that
-starts after the erasure stores nothing:
+starts after the erasure stores nothing. The routes of `PostgresSuite::router` need the scope too:
+the middleware that inserts `SuiteUser` opens `with_write_fence` for that request.
 
 | Write | Answer after the erasure |
 |---|---|
@@ -114,7 +127,8 @@ The consent, suite and entitlement tables have to be reachable through the pool 
 `PostgresErasureStore` in the scope, because the write runs on a connection of that pool.
 
 Entitlement events arrive without a request, so they have no scope. Build the cache with
-`PostgresEntitlementCache::new(pool).with_erasure_fence(erasures)`. An event for a subject that
+`PostgresEntitlementCache::new(pool, erasures)`. A product without sign-in has no erasure store and
+uses `PostgresEntitlementCache::without_accounts(pool)`. An event for a subject that
 was ever erased then creates no row and counts as handled. The suite subject has to be the
 erased subject or one that `ProductErasure::further_subjects` returns.
 
@@ -175,9 +189,12 @@ migration constant, such as `CREDENTIALS_MIGRATION_SQL`, say when it is needed:
 | `push_devices`, `push_pending_receipts`, `push_delivery_claims` | a registration or a send that ends after the erasure leaves a row with a device token or a claim |
 | `api_tokens` | a token created by a late request stays in the table |
 | `client_grants` | the grants of connected OAuth clients stay unless `ProductErasure` calls `erase_owner_client_grants`, and the first request of a client that ends after the erasure writes a row again |
+| `credential_usage` | the daily counts of writes and spending stay unless `ProductErasure` calls `erase_owner_credential_usage` |
+| `spend_holds` | the units and IDs of paid operations stay unless `ProductErasure` calls `erase_owner_spend_holds` |
+| `pending_actions` | the actions that wait for the user stay, with the payload of an open one, unless `ProductErasure` calls `erase_owner_pending_actions` |
 | `baukit_idempotency_receipts` | the answer of a write that ends after the erasure stays until its retention ends |
 
-A generated backend has the key for `api_tokens` and `client_grants`, on `user_identities (user_id)`. With
+A generated backend has the key for `api_tokens`, `client_grants`, `credential_usage`, `spend_holds` and `pending_actions`, on `user_identities (user_id)`. With
 the key, the late insert fails because the owner is gone. For API tokens you can also call
 `insert_api_token` on the connection of a `begin_fenced_write` transaction. Claim an idempotency key the
 same way. Its receipts have a text owner, so a key to a table with another type needs a generated column. The
@@ -368,7 +385,8 @@ The crate README documents the canonical encoding and the database triggers.
 
 A user reads what happened in the own account at `GET /me/activity`. The feed is a profile of behaviour, so only the
 user's own session may read it, and no API token, agent or MCP tool. It holds action codes, times and ids, but no
-content. The names of tokens and objects are looked up when the feed is read. With `via=session` the user sees
+content. When an agent had to ask first, the entry says that the user approved or rejected the action and has its
+id. The names of tokens and objects are looked up when the feed is read. With `via=session` the user sees
 only what they did without a token or an agent. An action of support shows as "support" without the person.
 
 Entries go after 400 days. Call `TransactionalActivityLog::forget_in` for the account in `ProductErasure`, which
@@ -376,6 +394,69 @@ deletes the feed with all entries. The backend template does all of this, writes
 transaction, and puts the feed into `GET /me/export`. In the feed of someone else, an erased member then reads as a former member.
 The [baukit-data-subject README](../../rust/crates/baukit-data-subject/README.md#activity) shows how to mount the
 route.
+
+## Entries in the audit archive
+
+A product can move old entries of the audit log and the activity feed to an S3 bucket. [Archive old audit
+entries](audit-archive.md) says how to set it up. The bucket changes where an entry lies. It does not change how long you may
+keep it, and the entry is as personal in S3 as it was in PostgreSQL.
+
+| Entries | In PostgreSQL | In total |
+|---|---|---|
+| security, privacy, administration | about 3 months | 400 days, or what `RetentionPolicy` says |
+| consent | about 3 months | while the consent is active and 3 years after it ends |
+| billing, with two stores | about 3 months | 10 years after the end of the calendar year |
+| billing, with one store | the whole time | 10 years after the end of the calendar year |
+| activity feed | about 3 months | 400 days |
+
+A person whose feed is archived can ask for the entries of up to 400 days, when
+[the product offers it](audit-archive.md#let-users-ask-for-archived-activity), and gets them in the app as the same list as on
+the page Activity, where the result stays for 7 days.
+
+Three things add to the total:
+
+- An archived object holds the entries of up to 7 days and goes when its last entry has expired. So an entry can stay
+  up to 7 days longer.
+- In a chain, the time, the type and the pseudonym of an entry stay until everything before it in the chain has
+  expired. An active consent keeps these fields of the consents after it. Their payload goes on time.
+- In a bucket with versions, a deleted object stays until your lifecycle rule removes the old version. Add those days.
+
+### What an erasure does there
+
+`AuditLog::forget_subject` deletes the link between the account and its pseudonym. The archived audit entries stay until they
+expire and no longer lead to the account.
+
+`TransactionalActivityLog::forget_in` deletes the feed and with it the key that opens its archived entries. The sealed bytes stay
+in the bucket until their object expires, and the database can no longer open them. The erasure needs no call to the bucket.
+
+Backups of the database still hold that key, and the link to the pseudonym, until the backups expire. The deployment
+templates keep backups for 30 days (`retentionPolicy` in `backing/postgres-dedicated/postgres.yaml`). Whoever
+has such a backup, the root key and the bucket can read the archived feed until then. Name that time in the text for your
+users, for example: "We delete your account at once. Backups expire after 30 days." After a restore,
+repeat every erasure that was confirmed since the backup.
+
+### What the record of processing needs
+
+`baukit compliance render` builds the [record of processing](compliance.md) from `data-inventory.toml`. With an archive, change it
+in three places:
+
+1. Add the bucket as a recipient. `baukit check data-inventory` fails without the entry once the backend depends on
+   `baukit-archive-s3`. Use the role `own-infrastructure` for a bucket that you run yourself.
+
+   ```toml
+   [egress.audit-archive]
+   recipient = "Example Cloud"
+   role = "subprocessor"
+   purpose = "keep old audit and activity entries"
+   location = "EU"
+   data = ["pseudonymous"]
+   callers = ["worker"]
+   ```
+
+2. Say in `retention` of `baukit_audit_entries`, and of `baukit_activity_entries` when you archive the feed, that entries move to
+   the archive after about 3 months and when they leave it, with the additions above.
+3. Classify the tables of the archive. The template has the five of the audit log. When you archive the activity feed, add
+   `baukit_activity_feed_keys` and `baukit_activity_blocks` with the purpose `activity`. Both go with the feed.
 
 ## Reference
 

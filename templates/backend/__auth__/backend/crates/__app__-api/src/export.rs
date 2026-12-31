@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use axum::{Json, extract::State};
 use baukit_audit::{AuditAction, AuditEvents as _};
-use baukit_auth::Principal;
+use baukit_auth::{Principal, access::Selection, pending_action::PendingActionStore as _};
 use baukit_data_subject::{
     PortableCategory, PortableExport, PortableExportError, consent::ConsentRecordDto,
 };
@@ -14,18 +14,20 @@ use crate::{
     ApiPorts, ApiState, CurrentUserDto, ItemDto,
     credentials::{AgentGrantDto, ApiTokenDto, grant_error, token_error},
     map_service_error,
+    pending_actions::{ExportedPendingAction, action_error},
 };
 
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 
 /// Every category this product exports. Add a category here and point the table's `export`
 /// entry in `data-inventory.toml` at `GET /me/export`.
-pub const EXPORT_CATEGORIES: [&str; 6] = [
+pub const EXPORT_CATEGORIES: [&str; 7] = [
     "profile",
     "items",
     "consents",
     "api_tokens",
     "agent_grants",
+    "pending_actions",
     "activity",
 ];
 
@@ -51,7 +53,7 @@ pub(crate) async fn export_current_user<P: ApiPorts>(
         .map_err(map_service_error)?;
     let items = state
         .items
-        .list(principal.subject())
+        .list(principal.subject(), Selection::EVERY)
         .await
         .map_err(map_service_error)?;
     let consents = state
@@ -67,9 +69,19 @@ pub(crate) async fn export_current_user<P: ApiPorts>(
         .collect::<Result<Vec<_>, _>>()?;
     let grants = state.credentials.grants.list_for_owner(user.id).await;
     let grants = grants.map_err(grant_error)?.into_iter();
+    let actions = state.pending_actions.store.export_for_owner(user.id).await;
+    let actions = actions.map_err(action_error)?.into_iter();
     let entries = state.activity.export(user.id, exported_at).await;
     let entries = entries.map_err(|error| ApiError::unavailable(RETRY_AFTER).with_cause(error))?;
-    let [profile, item, consent, api_token, agent_grant, activity] = EXPORT_CATEGORIES;
+    let [
+        profile,
+        item,
+        consent,
+        api_token,
+        agent_grant,
+        pending_action,
+        activity,
+    ] = EXPORT_CATEGORIES;
     let document = vec![
         PortableCategory::from_records(
             profile,
@@ -85,6 +97,7 @@ pub(crate) async fn export_current_user<P: ApiPorts>(
             agent_grant,
             grants.map(|grant| AgentGrantDto::new(grant, exported_at)),
         ),
+        PortableCategory::from_records(pending_action, actions.map(ExportedPendingAction::from)),
         PortableCategory::from_records(activity, entries),
     ]
     .into_iter()

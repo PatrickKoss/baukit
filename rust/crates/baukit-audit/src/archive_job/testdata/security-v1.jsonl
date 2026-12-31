@@ -1,0 +1,2 @@
+{"format":"baukit-audit-payloads/v1","segment":"00000000-0000-0000-0000-000000000007","class":"security"}
+{"seq":1,"payload":{"method":"oidc","outcome":"denied","subject":"00000000-0000-0000-0000-000000000001","type":"login"}}

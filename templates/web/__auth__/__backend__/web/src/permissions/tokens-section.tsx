@@ -6,17 +6,27 @@ import {
   type ReactElement,
   type SetStateAction,
 } from 'react';
-import type { ApiToken, CreatedApiToken, Permission } from '@baukit/api-runtime/permissions';
+import {
+  permissionFailure,
+  type ApiToken,
+  type CreatedApiToken,
+  type Permission,
+} from '@baukit/api-runtime/permissions';
 
 import { fillText } from '../fill-text';
 import { permissionsClient } from './client';
 import { CreatedToken } from './created-token';
 import { CredentialRow, CredentialSection, RowButton } from './credential-list';
 import { ConfirmDialog, type DialogState } from './dialog-parts';
-import { useTexts } from './texts';
+import { useTexts, type SectionFailure } from './texts';
 import { TokenDialog } from './token-dialog';
-import { useAccountLoad } from './use-account-load';
+import type { AccountLoad } from './use-account-load';
 import { useSection, type Section } from './use-section';
+
+function createFailure(error: unknown): SectionFailure {
+  const failure = permissionFailure(error);
+  return failure.code === 'no_answer' ? { code: 'token_may_exist' } : failure;
+}
 
 type TokenDialogRequest =
   { readonly kind: 'create' } | { readonly kind: 'revoke'; readonly token: ApiToken };
@@ -66,7 +76,7 @@ function OpenDialog({
             setCreated(answer);
             return undefined;
           },
-          true,
+          createFailure,
         );
       }}
     />
@@ -88,13 +98,13 @@ function useCreatedToken() {
   return [created, setCreated] as const;
 }
 
-export function TokensSection({
-  known,
-}: {
+interface TokensSectionProps {
   readonly known: readonly Permission[] | undefined;
-}): ReactElement {
+  readonly load: AccountLoad<readonly ApiToken[]>;
+}
+
+export function TokensSection({ known, load }: TokensSectionProps): ReactElement {
   const { copy } = useTexts();
-  const load = useAccountLoad(permissionsClient.apiTokens);
   const heading = useRef<HTMLHeadingElement>(null);
   const section = useSection<TokenDialogRequest>(load.reload, heading);
   const [created, setCreated] = useCreatedToken();
@@ -114,6 +124,7 @@ export function TokensSection({
             credential={token}
             detail={fillText(copy.tokens.prefix, { prefix: token.displayPrefix })}
             key={token.id}
+            known={known}
             name={token.name}
           >
             {token.active ? (

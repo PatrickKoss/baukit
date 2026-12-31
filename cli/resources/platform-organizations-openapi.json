@@ -139,7 +139,7 @@
                 }
               }
             },
-            "description": "The rate limit was exceeded; wait for Retry-After.",
+            "description": "The rate limit was exceeded; wait for Retry-After. After grant_limit_reached, wait until details.resetsAt.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds to wait before retrying.",

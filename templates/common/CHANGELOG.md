@@ -2,6 +2,50 @@
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
+{% if context.backend %}- The GitOps README warns against revoking `USAGE` on the schema `_timescaledb_internal` from the app login, because every query of that login then fails. It shows how to keep row level security on the chunks of a TimescaleDB hypertable and on continuous aggregates with a view.
+{% endif %}{% if context.web %}- `web/scripts/image-smoke.sh` removes the volumes of its containers too.
+{% endif %}{% if context.quality_strict and context.mobile %}- The gate removes the volumes of the emulator containers too.
+{% endif %}{% if context.mobile %}- `mobile/scripts/qa/android.sh` runs Android QA on `google` (default) or `apksim` (Docker container without KVM or the Android SDK, built with `android-apksim-image.sh build`). With `apksim`, `make e2e-android` also runs `google-only` Maestro flows on a Google emulator, and `test_android.py` requires a reason comment on every `google-only` tag. `apksim` breaks emoji between the app and Expo modules, so tag flows that need them `google-only`.
+{% endif %}{% if context.mobile and context.quality_strict %}- With `apksim`, `android-boot` and `android-e2e` take the emulator lock and slot only when a flow carries `google-only`.
+{% endif %}{% if context.web or context.pwa %}- `build-sw.mjs --list-files dist` writes the build's files into the first line of `dist/sw.js` for `createBuildCache`.
+{% endif %}{% if context.backend and context.auth_enabled %}- `POST /auth/session/return` is listed as a public route; token and agent grant routes support `writeLimitPerDay`, `spendLimitPerDay`, `ask_first` and `resources`; new routes `/pending-actions` and `GET /selectable/{type}` and the ports `ApiPorts::SelectableObjects` and `ApiPorts::PendingActions` are wired.
+{% endif %}{% if context.backend and context.auth_enabled %}- The item routes in `access.rs` use the new rules `READ_CHOSEN`, `WRITE_CHOSEN` and `DELETE_CHOSEN`, which open a route to a credential limited to chosen items. `READ` and `WRITE` stay closed to it, and `DELETE` is gone.
+{% endif %}{% if context.backend and context.auth_enabled %}- Migration `baukit_audit_archive.sql` adds the archive tables, closed to the app login, and validates the decision check of the activity feed. `data-inventory.toml` lists the new tables and columns.
+{% endif %}{% if context.backend and context.auth_enabled %}- The erasure deletes pending actions before every other row of the account, in the lock order of the writes.
+{% endif %}{% if context.backend and context.auth_enabled %}- The data export has the category `pending_actions`.
+{% endif %}{% if context.backend and context.auth_enabled %}- A person can limit an API token or assistant to chosen items. Get, list, update and delete of items reach only those, and create, sync and export answer 403 `selection_unsupported`.
+{% endif %}{% if context.backend %}- `RepositoryError::NoWriteFence` answers 500 for an item write outside `account_layers`, and tests that write without a request use `sessions::system_writes`.
+{% endif %}{% if context.backend %}- The generated backend tests build every router on one port set (`TestPorts` in `backend/tests/support/ports.rs`), replacing `InMemoryPorts`, `FailingPorts` and per-file port sets. `<app>_bin::product_credential_stores` returns the stores behind `product_credentials`.
+{% endif %}{% if context.web %}- A stub in `e2e/qa.config.ts` can name its HTTP `method`, and `loadingText` names the text that the app shows while it loads. A request with another method goes to the next stub that matches. The default text is `Loading`.
+{% endif %}{% if context.quality_strict %}- The quality gate counts two cores per browser worker, and `--plan` shows the worker count.
+{% endif %}{% if context.worker %}- The item job stores the permissions its start needed, and the worker rechecks those exact permissions.
+{% endif %}{% if context.backend and context.auth_enabled %}- Tests expect 401 `unauthenticated` for an OAuth client of an erased account.
+{% endif %}{% if context.backend and context.quality_strict %}- The fuzz step uses a dated nightly toolchain (`nightly-2026-12-28`) across `.github/workflows/ci.yml`, `nightly.yml` and `scripts/quality-gate.sh` (installed with `--profile minimal` when missing). `scripts/rust-toolchain-pin.test.py` rejects an unpinned nightly or differing dates, and `scripts/gate_results.py` drops the default `rustc-nightly` probe.
+{% endif %}{% if (context.web or context.mobile) and context.auth_enabled %}- The signed-out page says when the answer to an account deletion never arrived, and offers to delete the data on the device (`unanswered-erasure.tsx`).
+{% endif %}{% if (context.web or context.mobile) and context.auth_enabled %}- `sign-in-return.ts` keeps a page with a one-time code over the sign-in without writing the code to browser storage.
+{% endif %}{% if context.mobile %}- Text links on their own line have a tap area of at least 44 dp with centred text (`TextLink` and `TOUCH_TARGET`).
+{% endif %}{% if context.backend %}- `every_route_traces_logs_and_reports_a_forced_failure` now fails each route at its own port instead of failing early at the erasure fence or user lookup; routes without a port are listed in `without_forced_failure`.
+{% endif %}{% if context.platform and not context.auth_enabled %}- An erasure that the hub already closed no longer stays pending or holds back later reports.
+{% endif %}{% if context.web %}- The UI exploration workflow uploads only the trace file of a failed run and keeps it for 7 days.
+{% endif %}{% if context.backend and context.auth_oidc %}- `make keycloak-theme-browser-test` installs Chromium in products without a web app, and its containers start with the administrator in `KEYCLOAK_ADMIN_USERNAME` and `KEYCLOAK_ADMIN_PASSWORD`.
+{% endif %}{% if context.backend and context.mobile %}- `mobile/scripts/qa/services.sh` finds the backend when `CARGO_TARGET_DIR` is set. Before, it stopped with `No such file or directory`.
+{% endif %}{% if context.mobile %}- On iOS, `run-maestro.sh` gives Maestro's driver 270 s to start instead of 120 s, because a slow Mac needs more. `MAESTRO_DRIVER_STARTUP_TIMEOUT` sets another limit.
+- `run-maestro.sh` stops a Maestro whose main thread died, fails the flow with exit code 1 and goes on with the next flow. Before, it waited until the stall limit.
+- When Maestro loses its iOS driver, `run-maestro.sh` prints the lost request, the driver's last lines and the load of the computer. It repeats the flow once, only when the log proves that the driver ended and that the flow had not launched the app. An app crash still fails the run. The new `mobile/scripts/qa/maestro-dead-driver.py` reads the log.
+- When an iOS flow fails, `run-maestro.sh` keeps the log lines about the app in `mobile/maestro-debug-ios/ios-log-<flow>.txt`. They say who ended an app that left no crash report. `BAUKIT_QA_IOS_LOG_SECONDS` limits the time for reading them.
+- Before each iOS flow, `run-maestro.sh` ends the app that the flow before left running. Otherwise XCTest could hold on to that old process and report "The app is not running" while the new one ran. Copy `mobile/scripts/qa/run-maestro.sh`.
+- After a failed iOS flow, `run-maestro.sh` stops the processes that Maestro left running, such as `xcodebuild`.
+{% endif %}{% if context.quality_strict %}- The gate keeps its stored passes when only a test of the gate changes, such as `scripts/gate.test.py`. Before, such a change reran every step.
+{% endif %}{% if context.web %}- The contrast scan of SVG text no longer reports text as cut off when a measured point lies exactly on the edge of the SVG, or when the SVG starts at half a pixel in WebKit.
+{% endif %}{% if context.mobile and context.auth_enabled %}- Telemetry gets each distinct failure once that the sign-in client hides behind its retries, such as an answer of the provider with missing fields. It holds no message of the provider, and a missing network or a sign-out is not reported.
+{% endif %}{% if context.mobile and context.auth_enabled %}- `sign-in-config.test.mjs` and `variant-environment.test.mjs` pass in an app that requires more addresses in its configuration.
+{% endif %}{% if context.mobile and context.auth_enabled %}- Two tests in `oidc-auth.test.tsx` no longer fail by chance on a busy computer. The app asked for the session again after a random pause, and the answer could come before the test had looked.
+{% endif %}{% if context.mobile %}- The tests of `mobile/scripts/qa/` give each script call 60 s instead of 15 s, because a busy computer needs more.
+{% endif %}{% if context.web or context.mobile %}- `pnpm-workspace.yaml` of the apps moves the overrides `ws@7` to 7.5.16 and `ws@8` to 8.23.4 (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-25qv-j4h4-x525, GHSA-8862-65x6-997w) and `glob@13` and `glob@14` to 15.0.20 (GHSA-c2rc-mfgr-7g6v, GHSA-hp5p-9wvv-f553, GHSA-ph72-6qx5-m2gq), which needs `minimatch@10` and `minimatch@11` at 11.0.31, and adds `js-yaml@3: 3.15.3` and `js-yaml@4: 4.3.3` (GHSA-2xrw-5p2q-h55j).
+{% endif %}
+
 ## [0.53.0] - 2026-12-29
 
 {% if context.mobile and context.auth_enabled %}- A wrong clock on the device no longer makes the app renew its token in a loop. Pass `issuedAt` of the session to `scheduleTokenRenewal` in `mobile/src/auth.ts`{% if context.pwa %}, and copy `mobile/src/sign-in/browser-client.ts`{% endif %}.

@@ -1,7 +1,7 @@
 """Remember passed gate steps by their inputs, so a re-run can skip them.
 
 A step's key hashes its name, a format version, the gate machinery (settings file,
-step script, this directory's Python modules), the `BAUKIT_*` variables outside
+step script, this directory's Python modules without their tests), the `BAUKIT_*` variables outside
 `CONTEXT_EXCLUDED` and `SCOPE_VARIABLES`, the output of the host tool probes the step
 uses, the name and version of the rustc wrapper for a step that probes rustc or cargo,
 and the sorted (path, blob id) pairs of its inputs. The inputs are every tracked file
@@ -93,7 +93,6 @@ DEFAULT_PROBES = {
     "python": "python3 --version",
     "rustc": "rustc -vV",
     "cargo": "cargo -vV",
-    "rustc-nightly": "rustc +nightly -vV",
     "node": "node --version",
     "corepack": "corepack --version",
     "docker": "docker version",
@@ -105,7 +104,7 @@ WEB_TOKENS = frozenset({"web", "web-e2e", "playwright"})
 MOBILE_TOKENS = frozenset({"mobile", "android-build", "android-boot", "android-e2e"})
 DEPLOY_TOKENS = frozenset({"images", "deploy-values", "deploy-config"})
 RELEASE_STEPS = frozenset({"contract-breaking"})
-RUST_PROBES = frozenset({"rustc", "cargo", "rustc-nightly"})
+RUST_PROBES = frozenset({"rustc", "cargo"})
 PROBE_TIMEOUT_SECONDS = 30
 PROBE_WORKERS = 8
 ABSENT = "absent"
@@ -135,6 +134,7 @@ CONTEXT_EXCLUDED = frozenset(
         "BAUKIT_GATE_STEP",
         "BAUKIT_GATE_HOSTS",
         "BAUKIT_GATE_REMOTE",
+        "BAUKIT_GATE_REMOTE_ASK_SECONDS",
         "BAUKIT_GATE_REMOTE_SILENCE_SECONDS",
         "BAUKIT_CLI_TARGET_DIR",
     }
@@ -144,6 +144,7 @@ EMULATOR_VARIABLES = frozenset(
         "BAUKIT_QA_ANDROID_ACCEL",
         "BAUKIT_QA_ANDROID_CORES",
         "BAUKIT_QA_ANDROID_EMULATORS",
+        "BAUKIT_QA_ANDROID_ENGINE",
         "BAUKIT_QA_ANDROID_GPU",
         "BAUKIT_QA_ANDROID_HOST_LOCK_WAIT_SECONDS",
         "BAUKIT_QA_ANDROID_LOAD_WAIT_SECONDS",
@@ -159,6 +160,7 @@ EMULATOR_VARIABLES = frozenset(
         "BAUKIT_QA_ANDROID_PORT",
         "BAUKIT_QA_ANDROID_WARM_POOL",
         "BAUKIT_QA_ANDROID_WIFI",
+        "BAUKIT_QA_APKSIM_CGROUP_PARENT",
         "BAUKIT_QA_DEVICE_BROKER",
         "BAUKIT_QA_DEVICE_BROKER_ARGS",
         "BAUKIT_QA_DEVICE_HEARTBEAT_SECONDS",

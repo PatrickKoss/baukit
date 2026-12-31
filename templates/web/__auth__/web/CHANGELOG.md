@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## [0.54.0] - 2026-12-31
+
+### Added
+
+- A page whose query holds a one-time code opens again after sign-in when the parameter is named in `SIGN_IN_SECRETS` and read with `useHeldParams`.
+- The signed-out page reports when an account deletion got no answer and offers to delete that data on the device.
+{% if context.backend %}- The permissions page shows and edits daily limits, chosen items ("Only chosen items") and an "Ask me first" choice for each askable permission of assistants and API tokens. `TextField` accepts `inputMode`.
+- The Activity page shows pending action answers and can offer archived entries when `archive: true` is set in `src/activity/options.ts` (off by default).
+{% endif %}
+### Changed
+
+- The error text for `account_changed` no longer claims that nothing was saved.
+
+### Fixed
+
+- The accessibility scan of the browser tests also measures text that is scrolled out of an open dialog. Before, it reported such text as not measurable. Copy `web/e2e/tests/qa.ts` and `web/e2e/tests/qa-popup-contrast.spec.ts`.
+{% if context.backend %}- The forms for API tokens and assistants fit a narrow window with large text.
+- The general browser tests pass when the Activity page offers archived entries. Copy `web/e2e/qa-activity.ts`.
+{% endif %}
 ## [0.53.0] - 2026-12-29
 {% if context.auth_clerk %}
 ### Fixed

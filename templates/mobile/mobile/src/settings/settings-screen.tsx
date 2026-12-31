@@ -1,7 +1,6 @@
 import type { ReactElement } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import Constants from 'expo-constants';
-import { Link } from 'expo-router';
 import { COLOR_MODES } from '@baukit/preferences-core';
 import type { SettingsGroupId } from '@baukit/preferences-core/settings';
 import { useTranslation } from 'react-i18next';
@@ -11,6 +10,7 @@ import { APP_VERSION } from '../app-version';
 import type { LocalePreference } from '../localization/i18n';
 {% if context.backend and context.auth_enabled %}import { ConnectionsSettings } from '../permissions/connections-settings';
 {% endif %}import { titledScreenStyles } from '../screen-styles';
+import { TextLink } from '../text-link';
 import { useTheme, type AppTheme } from '../theme';
 import { AnalyticsChoice } from './analytics-choice';
 import { ACCENT_PRESETS } from './accent-presets';
@@ -49,7 +49,7 @@ export function SettingsScreen(): ReactElement {
       </Text>
       {SECTIONS.map(({ id, Content }) => (
         <View key={id} style={styles.group} testID={`settings-${id}`}>
-          <Text accessibilityRole="header" style={styles.groupTitle}>
+          <Text accessibilityRole="header" aria-level={2} style={styles.groupTitle}>
             {t(`groups.${id}`)}
           </Text>
           <Content />
@@ -130,9 +130,7 @@ function AboutSettings(): ReactElement {
         {t('about.version')} {APP_VERSION}
       </Text>
       {parseLegalLinks(Constants.expoConfig?.extra?.['legal']).map(({ page, url }) => (
-        <Link accessibilityRole="link" href={url} key={page} style={styles.link}>
-          {t(`about.${page}`)}
-        </Link>
+        <TextLink href={url} key={page} label={t(`about.${page}`)} />
       ))}
     </>
   );
@@ -150,7 +148,6 @@ function createStyles(theme: AppTheme) {
         borderWidth: 1,
       },
       groupTitle: { color: theme.color.text, fontSize: 18, fontWeight: '700' },
-      link: { color: theme.color.accentText, paddingVertical: theme.space.small + 4 },
       preview: {
         gap: theme.space.small,
         padding: theme.space.medium,

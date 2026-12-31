@@ -233,6 +233,7 @@ async fn migrate(pool: &PgPool) -> Result<(), Box<dyn Error>> {
         baukit_jobs::POSTGRES_MIGRATION_0008_SQL,
         baukit_jobs::POSTGRES_MIGRATION_0009_SQL,
         baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
+        baukit_jobs::POSTGRES_MIGRATION_0011_SQL,
         baukit_suite::SUITE_MIGRATION_SQL,
         baukit_suite::SUITE_RUNTIME_MIGRATION_SQL,
         baukit_suite::SUITE_LOCK_ORDER_MIGRATION_SQL,

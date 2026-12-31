@@ -32,7 +32,7 @@ impl CookieSettings {
         self.header("", 0)
     }
 
-    fn header(&self, value: &str, max_age: u64) -> Option<HeaderValue> {
+    pub(crate) fn header(&self, value: &str, max_age: u64) -> Option<HeaderValue> {
         let secure = if self.secure { "; Secure" } else { "" };
         let header = zeroize::Zeroizing::new(format!(
             "{}={value}; Path=/{secure}; HttpOnly; SameSite=Strict; Max-Age={max_age}",
@@ -45,6 +45,11 @@ impl CookieSettings {
 
     /// Returns the first well-formed session cookie in the request.
     pub(crate) fn read(&self, headers: &HeaderMap) -> Option<SessionCredential> {
+        self.value(headers).and_then(SessionCredential::parse)
+    }
+
+    /// Returns the value of the first cookie with this name.
+    pub(crate) fn value<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
         headers
             .get_all(COOKIE)
             .iter()
@@ -52,6 +57,6 @@ impl CookieSettings {
             .flat_map(|value| value.split(';'))
             .filter_map(|pair| pair.trim().split_once('='))
             .find(|(name, _)| *name == self.name)
-            .and_then(|(_, value)| SessionCredential::parse(value))
+            .map(|(_, value)| value)
     }
 }

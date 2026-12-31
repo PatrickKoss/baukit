@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { focusRingProblems } from '../keycloak-theme-focus.browser.mjs';
 import {
@@ -49,6 +50,23 @@ for (const app of ['web', 'mobile', 'e2e', '.']) {
     assert.ok(playwrightEntry(root).endsWith(join(path, 'index.js')));
   });
 }
+
+test('Chromium comes from the Playwright of the product, whichever app installs it', async (context) => {
+  const playwright = 'mobile/node_modules/@playwright/test';
+  const root = await productWith(context, {
+    [`${playwright}/package.json`]: '{"main": "index.js"}',
+    [`${playwright}/index.js`]: '',
+    [`${playwright}/cli.js`]: 'console.log(process.argv.slice(2).join(" ")); process.exitCode = 3;',
+  });
+  for (const script of ['keycloak-theme-chromium.mjs', 'keycloak-theme-product.mjs']) {
+    await mkdir(new URL('scripts/', root), { recursive: true });
+    await copyFile(new URL(`../${script}`, import.meta.url), new URL(`scripts/${script}`, root));
+  }
+  const program = fileURLToPath(new URL('scripts/keycloak-theme-chromium.mjs', root));
+  const run = spawnSync(process.execPath, [program], { encoding: 'utf8' });
+  assert.equal(run.stdout, 'install chromium\n');
+  assert.equal(run.status, 3);
+});
 
 test('a product without Playwright learns where to install it', async (context) => {
   const root = await productWith(context, {});
@@ -206,15 +224,20 @@ test('each form of the formal German address is found', () => {
   );
 });
 
-test('the German texts of the theme address the person with "du"', async () => {
-  const file = new URL(
-    '../../keycloak/themes/baukit-accessible/login/messages/messages_de.properties',
-    import.meta.url,
-  );
-  const lines = (await readFile(file, 'utf8')).split('\n').filter(Boolean);
-  assert.ok(lines.includes('loginAccountTitle=Bei deinem Konto anmelden'));
-  assert.deepEqual(formalGermanTexts({ ...lines }), []);
-});
+for (const [type, text] of [
+  ['login', 'loginAccountTitle=Bei deinem Konto anmelden'],
+  ['email', 'executeActionsSubject=Aktualisiere dein Konto'],
+]) {
+  test(`the German ${type} texts of the theme address the person with "du"`, async () => {
+    const file = new URL(
+      `../../keycloak/themes/baukit-accessible/${type}/messages/messages_de.properties`,
+      import.meta.url,
+    );
+    const lines = (await readFile(file, 'utf8')).split('\n').filter(Boolean);
+    assert.ok(lines.includes(text));
+    assert.deepEqual(formalGermanTexts({ ...lines }), []);
+  });
+}
 
 test('a text that Keycloak does not know is reported, the name of the language menu is not', () => {
   const ours = { languages: 'Sprachen', loginAccountTitle: 'a', loginAcountTitle: 'b' };

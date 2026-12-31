@@ -1969,7 +1969,7 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }}
         run: bash scripts/release.sh
 
-=== 1857 .github/workflows/ui-explore.yml
+=== 1862 .github/workflows/ui-explore.yml
 name: UI exploration
 
 on:
@@ -2017,9 +2017,9 @@ jobs:
         if: ${{ failure() }}
         with:
           name: ui-explore-trace
-          path: web/reports/ui-explore
+          path: web/reports/ui-explore/trace
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7
 
 === 82 .gitignore
 /backend/target/
@@ -2238,21 +2238,21 @@ publish = false
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
-baukit-core = "0.53.0"
-baukit-config = "0.53.0"
-baukit-egress = "0.53.0"
-baukit-flags = "0.53.0"
-baukit-http = "0.53.0"
-baukit-openapi = "0.53.0"
-baukit-ops = "0.53.0"
-baukit-ratelimit = "0.53.0"
-baukit-runtime = "0.53.0"
-baukit-sim = "0.53.0"
-baukit-sync = "0.53.0"
-baukit-telemetry = "0.53.0"
-baukit-test = "0.53.0"
-baukit-trace = "0.53.0"
-baukit-suite = "0.53.0"
+baukit-core = "0.54.0"
+baukit-config = "0.54.0"
+baukit-egress = "0.54.0"
+baukit-flags = "0.54.0"
+baukit-http = "0.54.0"
+baukit-openapi = "0.54.0"
+baukit-ops = "0.54.0"
+baukit-ratelimit = "0.54.0"
+baukit-runtime = "0.54.0"
+baukit-sim = "0.54.0"
+baukit-sync = "0.54.0"
+baukit-telemetry = "0.54.0"
+baukit-test = "0.54.0"
+baukit-trace = "0.54.0"
+baukit-suite = "0.54.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -2383,13 +2383,13 @@ FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.53.0"
+LABEL dev.baukit.version="0.54.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS purge
 WORKDIR /app
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.53.0"
+LABEL dev.baukit.version="0.54.0"
 ENTRYPOINT ["/app/purge"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2398,7 +2398,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.53.0"
+LABEL dev.baukit.version="0.54.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 918 backend/clippy.toml
@@ -2905,7 +2905,7 @@ pub fn purges(pool: &PgPool) -> Purges {
         ))
 }
 
-=== 3172 backend/crates/snapshot-app-bin/src/probe.rs
+=== 3131 backend/crates/snapshot-app-bin/src/probe.rs
 use std::{io, net::SocketAddr, time::Duration};
 
 use axum::http::Method;
@@ -2918,7 +2918,6 @@ use url::Url;
 pub const PROBE_READINESS_FLAG: &str = "--probe-readiness";
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-const PROBE_CLIENT: &str = "readiness-probe";
 
 /// Returns whether `GET /readyz` on `address` answers 2xx.
 ///
@@ -2937,7 +2936,7 @@ pub async fn probe_readiness(address: SocketAddr) -> io::Result<bool> {
         .with_connect_timeout(PROBE_TIMEOUT)
         .and_then(|options| options.with_request_timeout(PROBE_TIMEOUT))
         .map_err(io::Error::other)?;
-    let client = GuardedClient::new(PROBE_CLIENT, options).map_err(io::Error::other)?;
+    let client = GuardedClient::new("readiness-probe", options).map_err(io::Error::other)?;
     match client.execute(EgressRequest::new(Method::GET, url)).await {
         Ok(_) => Ok(true),
         Err(EgressError::Status { .. }) => Ok(false),
@@ -3721,7 +3720,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
 
 REVOKE ALL ON _sqlx_migrations FROM snapshot_app_app;
 
-=== 828 backend/migrations/0036_platform.sql
+=== 828 backend/migrations/0045_platform.sql
 -- Independent of peer-link tables. Copy into the product's forward migrations.
 CREATE TABLE platform_inbound_receipts (
     event_id text PRIMARY KEY,
@@ -4642,24 +4641,14 @@ async fn connect(url: &str) -> Result<PgPool, PostgresTestError> {
         .map_err(PostgresTestError::Connect)
 }
 
-=== 1671 backend/tests/support/failing.rs
+=== 1374 backend/tests/support/failing.rs
 use uuid::Uuid;
 
-use snapshot_app_api::ApiPorts;
 use snapshot_app_domain::Item;
 use snapshot_app_domain::ItemPull;
 use snapshot_app_domain::ItemPullPage;
 use snapshot_app_ports::ItemRepository;
 use snapshot_app_ports::RepositoryError;
-
-/// Repositories that fail every call, for forcing a 5xx on each route.
-pub enum FailingPorts {}
-
-impl ApiPorts for FailingPorts {
-    type Items = FailingItemRepository;
-    type Clock = baukit_test::SimClock;
-    type SecretRng = baukit_test::SeededSecretRng;
-}
 
 fn outage() -> RepositoryError {
     RepositoryError::unavailable(std::io::Error::other("forced outage in the test wiring"))
@@ -4896,37 +4885,6 @@ async fn assert_pulls_are_owner_scoped(
     Ok(())
 }
 
-=== 855 backend/tests/support/ports.rs
-use baukit_test::{SeededSecretRng, SimClock};
-
-use snapshot_app_api::ApiPorts;
-use snapshot_app_bin::InMemoryItemRepository;
-use snapshot_app_ports::ItemRepository;
-use snapshot_app_services::ItemService;
-
-/// In-memory repositories for API tests.
-pub enum InMemoryPorts {}
-
-/// Seed for the test clock and generators, so item ids repeat across runs.
-pub const TEST_SEED: u64 = 7;
-
-/// An item service on a simulated clock and a seeded generator.
-pub fn sim_item_service<R: ItemRepository>(
-    repository: std::sync::Arc<R>,
-) -> ItemService<R, SimClock, SeededSecretRng> {
-    ItemService::new(
-        repository,
-        SimClock::from_seed(TEST_SEED),
-        SeededSecretRng::with_seed(TEST_SEED),
-    )
-}
-
-impl ApiPorts for InMemoryPorts {
-    type Items = InMemoryItemRepository;
-    type Clock = SimClock;
-    type SecretRng = SeededSecretRng;
-}
-
 === 1160 backend/tests/support/telemetry.rs
 use std::{error::Error, sync::LazyLock};
 
@@ -5031,7 +4989,7 @@ runbooks = "docs/runbooks"
 
 === 968 baukit.toml
 schema_version = 1
-template_version = "0.53.0"
+template_version = "0.54.0"
 
 [app]
 name = "snapshot-app"
@@ -5060,14 +5018,14 @@ runtime_binaries = [{ stage = "api", binary = "purge" }]
 
 [dependencies.baukit]
 source = "registry"
-version = "0.53.0"
+version = "0.54.0"
 
 [openapi]
 schema = "backend/openapi.json"
 consumers = ["generated/openapi.d.ts"]
 
 [platform]
-migration = "backend/migrations/0036_platform.sql"
+migration = "backend/migrations/0045_platform.sql"
 
 [gitops]
 domain = "lab.example.com"
@@ -5117,7 +5075,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.53.0
+    tag: v0.54.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -5734,12 +5692,12 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.53.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -5827,7 +5785,7 @@ Earlier decisions this one replaced, with dates.
 |---|---|---|
 | 0001 | [Enforce hexagonal backend boundaries with Cargo crates](0001-backend-boundaries.md) | Accepted |
 
-=== 3088 docs/architecture.md
+=== 3390 docs/architecture.md
 <!-- Generated by `baukit architecture`. Do not edit: change the inputs below and run `make architecture`. `baukit check architecture` fails when this file is stale. -->
 
 # Architecture of snapshot-app
@@ -5849,6 +5807,8 @@ flowchart LR
   operator -->|"operates"| p_snapshot_app
   r_suite_hub["Suite hub<br/>own-infrastructure, EU"]
   p_snapshot_app -->|"fetch entitlements and verify hub tickets, report completed erasures"| r_suite_hub
+  r_flagd["flagd<br/>own-infrastructure, EU"]
+  p_snapshot_app -->|"evaluate feature flags when `flags.ofrep_url` is set"| r_flagd
 ```
 
 ## Container view
@@ -5867,12 +5827,14 @@ flowchart LR
   end
   subgraph z_external_services["External services"]
     c_suite_hub["Suite hub"]
+    c_flagd["flagd"]
   end
   c_web_app -->|"HTTPS<br/>anonymous"| c_api
   c_suite_hub -->|"HTTPS<br/>signed platform events"| c_api
   c_api -->|"PostgreSQL TCP 5432<br/>app role"| c_postgresql
   c_migration_job -->|"PostgreSQL TCP 5432<br/>owner role"| c_postgresql
   c_api -->|"HTTPS via baukit-egress<br/>signed hub tickets"| c_suite_hub
+  c_api -->|"HTTPS via baukit-egress<br/>outbound allowlist"| c_flagd
 ```
 
 ## Data flows
@@ -5884,6 +5846,7 @@ flowchart LR
 | API → PostgreSQL (PostgreSQL TCP 5432) | pseudonymous, purchase, user-content, user-id | app role | BK-09 |
 | Migration job → PostgreSQL (PostgreSQL TCP 5432) | none | owner role | BK-11 |
 | API → Suite hub (HTTPS via baukit-egress) | user-id | signed hub tickets | BK-10 |
+| API → flagd (HTTPS via baukit-egress) | none | outbound allowlist | BK-10 |
 
 ## Hosts
 
@@ -6104,7 +6067,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.53.0 --depth 1 \
+git clone --branch v0.54.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -6565,7 +6528,7 @@ if __name__ == "__main__":
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.53.0
+version=v0.54.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {
@@ -7909,7 +7872,7 @@ COPY --from=build ${BAUKIT_WORKSPACE}/web/dist/ /usr/share/nginx/html/
 RUN mv /usr/share/nginx/html/csp-template.txt /etc/nginx/baukit-web/csp-template.txt
 USER 101
 EXPOSE 8080
-LABEL dev.baukit.version="0.53.0"
+LABEL dev.baukit.version="0.54.0"
 
 === 272 web/Dockerfile.dockerignore
 # Generated by Baukit with web/Dockerfile. The image build reads only these paths.
@@ -8337,75 +8300,7 @@ export * from './properties.ts';
 
 export const noTranslationKeys = noKeysOf(englishCatalog);
 
-=== 2266 web/e2e/explore/stubs.test.ts
-import { describe, expect, it } from 'vitest';
-
-import { qaConfig } from '../qa.config.ts';
-import { EXPLORE_STUBS, findStub, isApiCall, stubsInMatchOrder } from './stubs.ts';
-
-const ORIGIN = 'http://localhost:4173';
-
-describe('findStub', () => {
-  it.each([
-    ['**/items', '/items', true],
-    ['**/items', '/v1/items', true],
-    ['**/items', '/items/7', false],
-    ['**/items', '/items?limit=2', false],
-    ['**/items*', '/items?limit=2', true],
-    ['**/items/*', '/items/7', true],
-    ['**/items/*', '/items/7/notes', false],
-    ['**/{me,items}', '/me', true],
-    ['**/{me,items}', '/you', false],
-    ['**/a.json', '/axjson', false],
-  ])('matches %s against %s like page.route does: %s', (url, path, matches) => {
-    const stub = { url, status: 200, body: {} };
-
-    expect(findStub(ORIGIN + path, [stub])).toBe(matches ? stub : undefined);
-  });
-});
-
-describe('isApiCall', () => {
-  it.each([
-    ['a fetch', { 'sec-fetch-dest': 'empty', accept: '*/*' }, true],
-    ['a page', { 'sec-fetch-dest': 'document', accept: 'text/html' }, false],
-    [
-      'a page that a service worker fetches',
-      { 'sec-fetch-dest': 'empty', accept: 'text/html,*/*' },
-      false,
-    ],
-    ['a request without headers', {}, false],
-  ])('says for %s: %j is %s', (_name, headers, expected) => {
-    expect(isApiCall(headers)).toBe(expected);
-  });
-});
-
-describe('stubsInMatchOrder', () => {
-  const answer = (url: string, body: string) => ({ url, status: 200, body });
-  const stubs = stubsInMatchOrder({
-    apiStubs: [answer('**/items', 'first'), answer('**/items', 'last')],
-    routes: [{ apiStubs: [answer('**/items', 'route')] }, {}],
-    routeStates: [{ apiStubs: [answer('**/items/missing', 'route state')] }],
-    overlays: [],
-    submits: [],
-  });
-
-  it.each([
-    ['/items', 'last'],
-    ['/items/missing', 'route state'],
-  ])('answers %s with the %s stub', (path, body) => {
-    expect(findStub(ORIGIN + path, stubs)?.body).toBe(body);
-  });
-});
-
-describe('EXPLORE_STUBS', () => {
-  it('answers every stubbed path of the browser specs', () => {
-    const paths = qaConfig.apiStubs.map(({ url }) => url.replace('**', ORIGIN).replace('*', 'x'));
-
-    expect(paths.filter((path) => findStub(path, EXPLORE_STUBS) === undefined)).toEqual([]);
-  });
-});
-
-=== 1987 web/e2e/explore/stubs.ts
+=== 2331 web/e2e/explore/stubs.ts
 import type { IncomingHttpHeaders } from 'node:http';
 
 import { qaConfig, type QaApiStub, type QaConfig, type QaRoute } from '../qa.config.ts';
@@ -8428,9 +8323,23 @@ export function isApiCall(headers: IncomingHttpHeaders): boolean {
   return headers['sec-fetch-dest'] === 'empty' && headers.accept?.includes('text/html') !== true;
 }
 
-/** The first stub whose glob matches the URL the way `page.route` matches it. */
-export function findStub(url: string, stubs: readonly QaApiStub[]): QaApiStub | undefined {
-  return stubs.find((stub) => new RegExp(`^${globSource(stub.url)}$`).test(url));
+/** Returns whether `stub` answers a request with HTTP `method`. */
+export function stubMatchesMethod(
+  stub: Pick<QaApiStub, 'method'>,
+  method: string | undefined,
+): boolean {
+  return stub.method === undefined || method?.toUpperCase() === stub.method;
+}
+
+/** The first stub whose glob and method match the request the way `page.route` matches it. */
+export function findStub(
+  url: string,
+  stubs: readonly QaApiStub[],
+  method?: string,
+): QaApiStub | undefined {
+  return stubs.find(
+    (stub) => stubMatchesMethod(stub, method) && new RegExp(`^${globSource(stub.url)}$`).test(url),
+  );
 }
 
 type StubSources = Pick<QaConfig, 'apiStubs' | 'authentication'> &
@@ -8527,7 +8436,7 @@ it('adds the stubs to the config of this app', async () => {
   expect(plugins.length).toBeGreaterThan(1);
 });
 
-=== 1734 web/e2e/explore/vite.config.ts
+=== 1750 web/e2e/explore/vite.config.ts
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
@@ -8550,7 +8459,7 @@ const apiStubs: Plugin = {
   configurePreviewServer({ middlewares }) {
     middlewares.use((request, response, next) => {
       const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
-      const stub = findStub(url.href, EXPLORE_STUBS);
+      const stub = findStub(url.href, EXPLORE_STUBS, request.method);
       if (
         stub === undefined &&
         (!isApiCall(request.headers) || existsSync(`${DIST}${url.pathname}`))
@@ -8794,7 +8703,7 @@ h1 {
   visibility: hidden;
 }
 
-=== 3472 web/e2e/screenshots/screenshots.spec.ts
+=== 3489 web/e2e/screenshots/screenshots.spec.ts
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -8807,7 +8716,7 @@ import {
   runtimeValues,
 } from '../../csp/runtime-values.ts';
 import { qaConfig, type QaScreenshot } from '../qa.config';
-import { openRoute, stubApi } from '../tests/qa';
+import { loadingText, openRoute, stubApi } from '../tests/qa';
 
 const WEB_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const APP_ORIGIN = 'http://localhost';
@@ -8840,7 +8749,7 @@ async function openScreen(page: Page, screen: QaScreenshot, theme: string): Prom
   await page.evaluate((value) => {
     document.documentElement.dataset['theme'] = value;
   }, theme);
-  const loading = page.getByText('Loading', { exact: false });
+  const loading = page.getByText(loadingText(), { exact: false });
   if (screen.open !== undefined) {
     const opener = page.getByRole('button', { name: screen.open });
     await expect(opener).toBeVisible();
@@ -9363,11 +9272,12 @@ test.describe('overlay dismissal', () => {
   }
 });
 
-=== 3079 web/e2e/tests/qa-route-state.spec.ts
+=== 3355 web/e2e/tests/qa-route-state.spec.ts
 import { expect, test } from '@playwright/test';
 
+import { stubMatchesMethod } from '../explore/stubs';
 import { qaConfig } from '../qa.config';
-import { openRoute, stubApi } from './qa';
+import { loadingText, openRoute, stubApi } from './qa';
 
 const RUNTIME_CONFIG_PATH = '/runtime-config.json';
 
@@ -9394,7 +9304,7 @@ test.describe('route state', () => {
         name: routeState.recovery,
       });
       await expect(recovery).toBeVisible();
-      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+      await expect(page.getByText(loadingText(), { exact: false })).toHaveCount(0);
     });
   }
 
@@ -9408,7 +9318,7 @@ test.describe('route state', () => {
       });
       await openRoute(page, route.path, route.authenticated);
       await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible();
-      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+      await expect(page.getByText(loadingText(), { exact: false })).toHaveCount(0);
     });
   }
 
@@ -9423,7 +9333,13 @@ test.describe('route state', () => {
       const delayedStubs = route.apiStubs ?? qaConfig.apiStubs;
       for (const stub of delayedStubs) {
         await page.unroute(stub.url);
+      }
+      for (const stub of delayedStubs) {
         await page.route(stub.url, async (routeCall) => {
+          if (!stubMatchesMethod(stub, routeCall.request().method())) {
+            await routeCall.fallback();
+            return;
+          }
           await gate;
           await routeCall.fulfill({
             status: stub.status,
@@ -9435,11 +9351,11 @@ test.describe('route state', () => {
 
       const navigation = openRoute(page, route.path, route.authenticated);
       await expect(page.getByRole('heading', { name: route.heading, level: 1 })).toBeVisible();
-      await expect(page.getByText('Loading', { exact: false }).first()).toBeVisible();
+      await expect(page.getByText(loadingText(), { exact: false }).first()).toBeVisible();
 
       release();
       await navigation;
-      await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+      await expect(page.getByText(loadingText(), { exact: false })).toHaveCount(0);
     });
   }
 });
@@ -9543,13 +9459,13 @@ test.describe('scroll', () => {
   }
 });
 
-=== 795 web/e2e/tests/qa-smoke.spec.ts
+=== 812 web/e2e/tests/qa-smoke.spec.ts
 import { expect, test } from '@playwright/test';
 
 import { STATIC_ROUTES } from '../../src/routes';
 import { qaConfig } from '../qa.config';
 import { collectPageErrors } from './console-warnings';
-import { expectNoAxeViolations, openRoute, stubApi } from './qa';
+import { expectNoAxeViolations, loadingText, openRoute, stubApi } from './qa';
 
 for (const path of STATIC_ROUTES) {
   test(`${path} opens without errors or axe violations`, async ({ page }, testInfo) => {
@@ -9557,7 +9473,7 @@ for (const path of STATIC_ROUTES) {
     await stubApi(page, qaConfig.apiStubs);
     await openRoute(page, path, qaConfig.authentication !== undefined);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-    await expect(page.getByText('Loading', { exact: false })).toHaveCount(0);
+    await expect(page.getByText(loadingText(), { exact: false })).toHaveCount(0);
     await expectNoAxeViolations(page, testInfo, path);
     expect(errors).toEqual([]);
   });
@@ -9710,7 +9626,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 2498 web/package.json
+=== 2639 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -9722,35 +9638,35 @@ add_header Referrer-Policy "no-referrer" always;
     "tokens": "node scripts/generate-tokens.mjs",
     "build:sw": "node scripts/build-sw.mjs",
     "build:sw:check": "node scripts/build-sw.mjs --check",
-    "build": "pnpm run tokens && tsc --noEmit && tsc --noEmit -p e2e/tsconfig.json && vite build && node csp/check-build.ts dist",
-    "scripts:inventory": "pnpm run tokens && vite build && node csp/check-build.ts dist --write",
+    "build": "pnpm run tokens && tsc --noEmit && tsc --noEmit -p e2e/tsconfig.json && vite build && node scripts/build-sw.mjs --list-files dist && node csp/check-build.ts dist",
+    "scripts:inventory": "pnpm run tokens && vite build && node scripts/build-sw.mjs --list-files dist && node csp/check-build.ts dist --write",
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run && pnpm run test:scripts",
     "test:scripts": "node --test scripts/build-sw.test.mjs scripts/generate-tokens.test.mjs scripts/ui-explore.test.mjs scripts/playwright-image.test.mjs scripts/serve-dist.test.mjs",
     "test:coverage": "vitest run --coverage",
-    "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node csp/check-build.ts dist",
+    "build:e2e": "pnpm run tokens && tsc --noEmit -p e2e/tsconfig.json && vite build --mode e2e && node scripts/build-sw.mjs --list-files dist && node csp/check-build.ts dist",
     "test:e2e": "pnpm run build:e2e && playwright test --config e2e/playwright.config.ts",
     "test:screenshots": "pnpm run build:e2e && sh scripts/screenshots.sh",
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.53.0",
-    "@baukit/analytics-core": "0.53.0",
-    "@baukit/api-runtime": "0.53.0",
-    "@baukit/data-contracts": "0.53.0",
-    "@baukit/navigation": "0.53.0",
-    "@baukit/ui-tokens": "0.53.0",
-    "@baukit/preferences-core": "0.53.0",
-    "@baukit/telemetry-web": "0.53.0",
-    "@baukit/type-guards": "0.53.0",
-    "@baukit/flags-core": "0.53.0",
+    "@baukit/a11y-core": "0.54.0",
+    "@baukit/analytics-core": "0.54.0",
+    "@baukit/api-runtime": "0.54.0",
+    "@baukit/data-contracts": "0.54.0",
+    "@baukit/navigation": "0.54.0",
+    "@baukit/ui-tokens": "0.54.0",
+    "@baukit/preferences-core": "0.54.0",
+    "@baukit/telemetry-web": "0.54.0",
+    "@baukit/type-guards": "0.54.0",
+    "@baukit/flags-core": "0.54.0",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.53.0",
-    "@baukit/eslint-config": "0.53.0",
+    "@baukit/csp": "0.54.0",
+    "@baukit/eslint-config": "0.54.0",
     "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.66.1",
@@ -9776,23 +9692,25 @@ add_header Referrer-Policy "no-referrer" always;
   "packageManager": "pnpm@12.30.1"
 }
 
-=== 394 web/pnpm-workspace.yaml
+=== 435 web/pnpm-workspace.yaml
 packages:
   - .
 
 overrides:
   cross-spawn@7: 7.1.2
-  glob@13: 14.0.7
-  glob@14: 14.0.7
-  minimatch@10: 11.0.30
-  minimatch@11: 11.0.30
+  glob@13: 15.0.20
+  glob@14: 15.0.20
+  js-yaml@3: 3.15.3
+  js-yaml@4: 4.3.3
+  minimatch@10: 11.0.31
+  minimatch@11: 11.0.31
   node-forge@1: 1.5.0
   parse5@8: 8.1.1
   semver@6: 6.3.2
   semver@7: 7.8.6
   terser@5: 5.51.4
-  ws@7: 7.5.14
-  ws@8: 8.23.1
+  ws@7: 7.5.16
+  ws@8: 8.23.4
 
 peerDependencyRules:
   allowedVersions:
@@ -9808,177 +9726,6 @@ Expires: 2027-01-14T00:00:00Z
 Preferred-Languages: en, de
 # This origin has no host in deploy/gitops yet. Add one `Canonical: https://<host>/.well-known/security.txt`
 # line for every host that serves this file.
-
-=== 3115 web/scripts/build-sw.mjs
-#!/usr/bin/env node
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs } from 'node:util';
-
-const WORKER_FILE = 'baukit-pwa-worker.js';
-
-function pwaEnabled(manifest) {
-  let inCapabilities = false;
-  for (const line of manifest.split('\n')) {
-    const value = line.trim();
-    if (value.startsWith('[') && value.endsWith(']')) {
-      inCapabilities = value === '[capabilities]';
-      continue;
-    }
-    if (inCapabilities && /^pwa\s*=\s*true(?:\s+#.*)?$/.test(value)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-async function readIfPresent(path) {
-  try {
-    return await readFile(path);
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-      return null;
-    }
-    throw error;
-  }
-}
-
-export async function buildWorker({
-  webDirectory,
-  outputDirectory = 'public',
-  check,
-  resolveWorker = () => import.meta.resolve('@baukit/pwa-web/worker'),
-}) {
-  const manifestPath = resolve(webDirectory, '..', 'baukit.toml');
-  const output = join(outputDirectory, WORKER_FILE);
-  const outputPath = join(webDirectory, output);
-  const manifest = await readFile(manifestPath, 'utf8');
-
-  if (!pwaEnabled(manifest)) {
-    const existing = await readIfPresent(outputPath);
-    if (existing !== null) {
-      throw new Error(`${output} exists while capabilities.pwa is false`);
-    }
-    return 'PWA capability is disabled; no worker artifact is expected.';
-  }
-
-  if (
-    outputDirectory !== 'public' &&
-    (await readIfPresent(join(webDirectory, outputDirectory, 'index.html'))) === null
-  ) {
-    throw new Error('Web export is missing. Run: corepack pnpm exec expo export --platform web');
-  }
-
-  const resolvedWorker = resolveWorker();
-  const workerPath = resolvedWorker.startsWith('file:')
-    ? fileURLToPath(resolvedWorker)
-    : resolvedWorker;
-  const expected = await readFile(workerPath);
-
-  if (check) {
-    const actual = await readIfPresent(outputPath);
-    if (actual === null || !actual.equals(expected)) {
-      throw new Error(`Worker artifact is stale. Run: corepack pnpm run build:sw`);
-    }
-    return `Worker artifact is current at ${output}.`;
-  }
-
-  await mkdir(dirname(outputPath), { recursive: true });
-  await writeFile(outputPath, expected);
-  return `Copied @baukit/pwa-web/worker to ${output}.`;
-}
-
-const invokedPath =
-  process.argv[1] === undefined ? null : pathToFileURL(resolve(process.argv[1])).href;
-if (invokedPath === import.meta.url) {
-  const webDirectory = dirname(dirname(fileURLToPath(import.meta.url)));
-  try {
-    const { values } = parseArgs({
-      options: {
-        check: { type: 'boolean', default: false },
-        'output-dir': { type: 'string', default: 'public' },
-      },
-    });
-    console.log(
-      await buildWorker({
-        webDirectory,
-        outputDirectory: values['output-dir'],
-        check: values.check,
-      }),
-    );
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
-  }
-}
-
-=== 2667 web/scripts/build-sw.test.mjs
-import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { test } from 'node:test';
-
-import { buildWorker } from './build-sw.mjs';
-
-async function fixture(t, enabled) {
-  const root = await mkdtemp(join(tmpdir(), 'baukit-worker-template-'));
-  t.after(() => rm(root, { recursive: true }));
-  await mkdir(join(root, 'web', 'scripts'), { recursive: true });
-  await writeFile(
-    join(root, 'baukit.toml'),
-    `[capabilities]\nweb = true\npwa = ${enabled}\n\n[dependencies.baukit]\nsource = "registry"\n`,
-  );
-  return { root, webDirectory: join(root, 'web') };
-}
-
-test('the generated check is a no-op while PWA support is not selected', async (t) => {
-  const { webDirectory } = await fixture(t, false);
-
-  assert.equal(
-    await buildWorker({ webDirectory, check: true }),
-    'PWA capability is disabled; no worker artifact is expected.',
-  );
-});
-
-test('the build copies the published worker and the check detects drift', async (t) => {
-  const { root, webDirectory } = await fixture(t, true);
-  const source = join(root, 'worker.js');
-  const output = join(webDirectory, 'public', 'baukit-pwa-worker.js');
-  await writeFile(source, 'globalThis.BaukitPwa = {};\n');
-  const options = { webDirectory, check: false, resolveWorker: () => source };
-
-  await buildWorker(options);
-  assert.equal(await readFile(output, 'utf8'), 'globalThis.BaukitPwa = {};\n');
-  await assert.doesNotReject(buildWorker({ ...options, check: true }));
-
-  await writeFile(output, 'stale\n');
-  await assert.rejects(buildWorker({ ...options, check: true }), /Worker artifact is stale/);
-});
-
-test('an Expo worker build requires an export and checks the deployed artifact', async (t) => {
-  const { root, webDirectory } = await fixture(t, true);
-  const source = join(root, 'worker.js');
-  const output = join(webDirectory, 'dist', 'baukit-pwa-worker.js');
-  await writeFile(source, 'globalThis.BaukitPwa = {};\n');
-  const options = {
-    webDirectory,
-    outputDirectory: 'dist',
-    check: false,
-    resolveWorker: () => source,
-  };
-
-  await assert.rejects(buildWorker(options), /Web export is missing/);
-  await mkdir(join(webDirectory, 'dist'));
-  await writeFile(join(webDirectory, 'dist', 'index.html'), '<html></html>\n');
-  await buildWorker(options);
-  assert.equal(await readFile(output, 'utf8'), 'globalThis.BaukitPwa = {};\n');
-  await assert.doesNotReject(buildWorker({ ...options, check: true }));
-
-  await writeFile(output, 'stale\n');
-  await assert.rejects(buildWorker({ ...options, check: true }), /Worker artifact is stale/);
-});
 
 === 2172 web/scripts/generate-tokens.mjs
 #!/usr/bin/env node
@@ -12654,7 +12401,7 @@ export function untranslated(names: readonly string[] = []): string[] {
   );
 }
 
-=== 1274 web/src/text-field.tsx
+=== 1405 web/src/text-field.tsx
 import { useId, type ReactElement, type RefObject } from 'react';
 
 import { validationAccessibilityProps } from './validation';
@@ -12668,6 +12415,8 @@ interface TextFieldProps {
   readonly onChange: (value: string) => void;
   readonly error: string | undefined;
   readonly autoComplete?: 'off';
+  readonly inputMode?: 'numeric';
+  readonly type?: 'date';
 }
 
 /** A labelled text input that links its help text and its error for screen readers. */
@@ -12679,6 +12428,8 @@ export function TextField({
   onChange,
   error,
   autoComplete,
+  inputMode,
+  type,
 }: TextFieldProps): ReactElement {
   const id = useId();
   return (
@@ -12687,7 +12438,9 @@ export function TextField({
       <input
         autoComplete={autoComplete}
         id={id}
+        inputMode={inputMode}
         ref={inputRef}
+        type={type}
         value={value}
         onChange={(event) => {
           onChange(event.currentTarget.value);

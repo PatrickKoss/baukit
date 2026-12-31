@@ -21,7 +21,7 @@ import time
 import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from process_runner import run_process
@@ -47,6 +47,7 @@ class Plan:
     crates: list[dict]
     shipped: frozenset[str]
     image: str
+    test_setups: list[dict] = field(default_factory=list)
 
     def files(self) -> list[Path]:
         ordered = []
@@ -62,7 +63,12 @@ class Plan:
 
 def load_plan(manifest: Path = MANIFEST) -> Plan:
     data = tomllib.loads(manifest.read_text(encoding="utf-8"))
-    return Plan(data["crate"], frozenset(data["shipped"]["files"]), data["postgres_image"])
+    return Plan(
+        data["crate"],
+        frozenset(data["shipped"]["files"]),
+        data["postgres_image"],
+        data.get("old_binary", {}).get("test_setup", []),
+    )
 
 
 def order_errors(plan: Plan, crates_dir: Path) -> list[str]:
@@ -179,7 +185,7 @@ def postgres(image: str) -> Iterator[str]:
             raise SystemExit("check-migrations: postgres did not become ready")
         yield container
     finally:
-        run_to_its_end(["docker", "rm", "-f", container], capture_output=True)
+        run_to_its_end(["docker", "rm", "--force", "--volumes", container], capture_output=True)
 
 
 def psql_input(sql: str) -> tuple[list[str], str | None]:
@@ -252,11 +258,32 @@ def double_apply(plan: Plan) -> int:
     return 1 if errors else 0
 
 
+def adapt_tests(setups: list[dict], release: Path, tag: str) -> None:
+    """Replaces text in the release's checkout as its `[[old_binary.test_setup]]` entries say."""
+    for setup in setups:
+        if setup["release"] != tag:
+            continue
+        path = release / setup["file"]
+        source = path.read_text(encoding="utf-8")
+        if setup["old"] not in source:
+            sys.exit(f"ERROR: old_binary.test_setup: {setup['file']} of {tag} lacks {setup['old']}")
+        path.write_text(source.replace(setup["old"], setup["new"]), encoding="utf-8")
+
+
+def new_parents(crate: dict, released: list[dict]) -> list[str]:
+    """The crates that `after` names now and did not name in the release. The release's tests of
+    this crate apply no migration of theirs."""
+    before = next((other for other in released if other["name"] == crate["name"]), {})
+    return [name for name in crate.get("after", []) if name not in before.get("after", [])]
+
+
 def add_new(plan: Plan, release: Path, root: Path = ROOT) -> list[str]:
     """Adds each crate's new migrations to the end of its last released file that is not
-    `separate`. Every test that builds the released schema applies that file, from the file or from
-    the crate's constant. A crate that the release does not have is left out."""
+    `separate`, behind the migrations of every crate that `after` names since the release. Every
+    test that builds the released schema applies that file, from the file or from the crate's
+    constant. A crate that the release does not have is left out."""
     added = []
+    released_crates = load_plan(release / "rust" / "migrations.toml").crates
     for crate in plan.crates:
         migrations = Path("rust", "crates", crate["name"], "migrations")
         released = sorted((release / migrations).glob("*.sql"))
@@ -266,7 +293,12 @@ def add_new(plan: Plan, release: Path, root: Path = ROOT) -> list[str]:
             continue
         separate = crate.get("separate", [])
         base = [path for path in released if path.name not in separate][-1]
-        base.write_text(one_script([base, *new]), encoding="utf-8")
+        parents = [
+            path
+            for parent in new_parents(crate, released_crates)
+            for path in sorted((root / "rust" / "crates" / parent / "migrations").glob("*.sql"))
+        ]
+        base.write_text(one_script([base, *parents, *new]), encoding="utf-8")
         added += [path.relative_to(root).as_posix() for path in new]
     return added
 
@@ -284,9 +316,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("command", choices=["order", "lint", "double-apply", "add-new"])
     parser.add_argument("--release", type=Path, help="checkout of the release for add-new")
+    parser.add_argument("--tag", help="tag of the release for add-new")
     args = parser.parse_args(argv)
-    if (args.command == "add-new") != (args.release is not None):
-        parser.error("add-new needs --release, and no other command takes it")
+    for option in (args.release, args.tag):
+        if (args.command == "add-new") != (option is not None):
+            parser.error("add-new needs --release and --tag, and no other command takes them")
     end_on_stop_signals()
     plan = load_plan()
     errors = order_errors(plan, ROOT / "rust" / "crates")
@@ -294,6 +328,7 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(f"ERROR: {error}" for error in errors), file=sys.stderr)
         return 1
     if args.release is not None:
+        adapt_tests(plan.test_setups, args.release, args.tag)
         print("\n".join(add_new(plan, args.release)))
         return 0
     commands = {"order": lambda _: 0, "lint": lint, "double-apply": double_apply}

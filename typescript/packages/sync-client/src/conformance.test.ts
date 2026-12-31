@@ -241,7 +241,7 @@ describe('sync conformance harness', () => {
     ]);
   });
 
-  it('ends the trace of a scenario at a swap that commits', async () => {
+  it('traces a swap that commits and one that stops', async () => {
     const events: string[] = [];
     const recording = traceSyncConformance(adapter, () => ({
       emit: ({ event }) => events.push(event),
@@ -249,10 +249,12 @@ describe('sync conformance harness', () => {
     }));
     const cases = createSyncConformanceTests(recording);
     await cases.find(({ name }) => name === RESYNC_SWAP_STOPS)?.run();
-    expect(events.slice(-2)).toEqual(['Rollback', 'finish']);
+    expect(events).toContain('Rollback');
+    expect(events).not.toContain('Swap');
     events.length = 0;
     await cases.find(({ name }) => name === RESYNC_SWAP)?.run();
-    expect(events.slice(-2)).toEqual(['Edit', 'finish']);
+    expect(events).toContain('Swap');
+    expect(events.at(-1)).toBe('finish');
   });
 
   it('keeps the full-resync callbacks optional for existing adapters', async () => {

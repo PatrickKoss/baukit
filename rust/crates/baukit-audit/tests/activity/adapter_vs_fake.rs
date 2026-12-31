@@ -4,8 +4,8 @@
 use std::num::NonZeroU32;
 
 use baukit_audit::{
-    ActivityActor, ActivityEntry, ActivityError, ActivityFilter, ActivityLog, Code, FeedOwner,
-    MemoryActivityLog, NewActivity, Outcome, PostgresActivityLog, Via, ViaFilter,
+    ActivityActor, ActivityDecision, ActivityEntry, ActivityError, ActivityFilter, ActivityLog,
+    Code, FeedOwner, MemoryActivityLog, NewActivity, Outcome, PostgresActivityLog, Via, ViaFilter,
 };
 use baukit_core::pagination::{Page, PageParams};
 use baukit_test::{DifferentialConfig, DifferentialRng, DifferentialSubject, assert_differential};
@@ -36,6 +36,7 @@ struct Write {
     target: u64,
     count: u32,
     denied: bool,
+    decision: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -69,6 +70,7 @@ fn generate(rng: &mut DifferentialRng) -> Command {
             target: rng.below(3),
             count: small(rng, 3) + 1,
             denied: rng.chance(1, 8),
+            decision: rng.below(8),
         }),
         12..=15 => Command::List(Query {
             owner: rng.below(OWNERS),
@@ -125,6 +127,11 @@ fn activity(write: Write) -> NewActivity<Note> {
             Outcome::Denied
         } else {
             Outcome::Succeeded
+        },
+        decision: match write.decision {
+            0 => Some(ActivityDecision::Approved(token)),
+            1 => Some(ActivityDecision::Rejected(token)),
+            _ => None,
         },
     }
 }
@@ -254,7 +261,7 @@ async fn memory_log_matches_postgres_on_generated_streams() -> Result<(), TestEr
         config,
         || generate,
         async || {
-            sqlx::query("TRUNCATE baukit_activity_feeds, baukit_activity_entries")
+            sqlx::query("TRUNCATE baukit_activity_feeds, baukit_activity_entries CASCADE")
                 .execute(&pool)
                 .await
                 .map_err(|error| error.to_string())?;

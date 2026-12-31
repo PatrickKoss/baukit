@@ -8,8 +8,9 @@ use baukit_jobs::{
     MAX_TERMINAL_JOB_CLEANUP_BATCH_SIZE, NewJob, POSTGRES_MIGRATION_0002_SQL,
     POSTGRES_MIGRATION_0003_SQL, POSTGRES_MIGRATION_0004_SQL, POSTGRES_MIGRATION_0005_SQL,
     POSTGRES_MIGRATION_0006_SQL, POSTGRES_MIGRATION_0007_SQL, POSTGRES_MIGRATION_0008_SQL,
-    POSTGRES_MIGRATION_0009_SQL, POSTGRES_MIGRATION_0010_SQL, POSTGRES_MIGRATION_SQL,
-    PostgresJobStore, StoreError, TerminalJobCleanupOutcome, TerminalJobCutoffs,
+    POSTGRES_MIGRATION_0009_SQL, POSTGRES_MIGRATION_0010_SQL, POSTGRES_MIGRATION_0011_SQL,
+    POSTGRES_MIGRATION_SQL, PostgresJobStore, StoreError, TerminalJobCleanupOutcome,
+    TerminalJobCutoffs,
 };
 use jiff::SignedDuration;
 use serde_json::json;
@@ -147,7 +148,7 @@ async fn postgres_expired_lease_is_reclaimed_without_a_sweep_process() -> Result
     assert!(
         store
             .complete(
-                &JobLease::new(reclaimed.id, "worker-b", reclaimed.attempts),
+                &JobLease::of(&reclaimed, "worker-b"),
                 now + SignedDuration::from_secs(2)
             )
             .await?
@@ -321,11 +322,7 @@ async fn postgres_completion_is_atomic_lease_owned_and_not_duplicated() -> Resul
         .await?
         .expect("job claim");
 
-    assert!(
-        !store
-            .complete(&JobLease::new(job.id, "worker-b", job.attempts), now)
-            .await?
-    );
+    assert!(!store.complete(&JobLease::of(&job, "worker-b"), now).await?);
     let mut transaction = pool.begin().await?;
     assert!(
         store
@@ -351,11 +348,7 @@ async fn postgres_completion_is_atomic_lease_owned_and_not_duplicated() -> Resul
     );
     transaction.commit().await?;
     assert_eq!(status(&pool, job.id).await?, "succeeded");
-    assert!(
-        !store
-            .complete(&JobLease::new(job.id, "worker-a", job.attempts), now)
-            .await?
-    );
+    assert!(!store.complete(&JobLease::of(&job, "worker-a"), now).await?);
 
     pool.close().await;
     drop(fixture);
@@ -888,6 +881,18 @@ async fn postgres_recurring_slot_enqueue_is_restart_safe_and_failure_keeps_curre
     Ok(())
 }
 
+const MIGRATIONS_AFTER_0002: [&str; 9] = [
+    POSTGRES_MIGRATION_0003_SQL,
+    POSTGRES_MIGRATION_0004_SQL,
+    POSTGRES_MIGRATION_0005_SQL,
+    POSTGRES_MIGRATION_0006_SQL,
+    POSTGRES_MIGRATION_0007_SQL,
+    POSTGRES_MIGRATION_0008_SQL,
+    POSTGRES_MIGRATION_0009_SQL,
+    POSTGRES_MIGRATION_0010_SQL,
+    POSTGRES_MIGRATION_0011_SQL,
+];
+
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
 async fn postgres_v051_schema_upgrades_to_failure_reasons() -> Result<(), Box<dyn Error>> {
@@ -912,16 +917,7 @@ async fn postgres_v051_schema_upgrades_to_failure_reasons() -> Result<(), Box<dy
             .fetch_all(&pool)
             .await?;
     assert_eq!(reasons, ["attempts_exhausted", "permanent"]);
-    for migration in [
-        POSTGRES_MIGRATION_0003_SQL,
-        POSTGRES_MIGRATION_0004_SQL,
-        POSTGRES_MIGRATION_0005_SQL,
-        POSTGRES_MIGRATION_0006_SQL,
-        POSTGRES_MIGRATION_0007_SQL,
-        POSTGRES_MIGRATION_0008_SQL,
-        POSTGRES_MIGRATION_0009_SQL,
-        POSTGRES_MIGRATION_0010_SQL,
-    ] {
+    for migration in MIGRATIONS_AFTER_0002 {
         sqlx::raw_sql(migration).execute(&pool).await?;
     }
     let unvalidated: i64 = sqlx::query_scalar(

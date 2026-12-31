@@ -7,6 +7,7 @@
 \* Omits: rust/crates/baukit-suite/src/adapters/postgres/cleanup.rs::delete_revoked_links (deletes a revoked link and its revoke job after 30 days; the job ends long before, and if it ended as failed the peer keeps an active link)
 \* Omits: rust/crates/baukit-suite/src/adapters/postgres/erasure.rs::erase_owner (deletes the link and its revoke job after one attempt to tell the peer; an erasure must not wait for a peer, so a peer that missed it keeps an active link until its next event gets a 401 or its user disconnects)
 \* Omits: rust/crates/baukit-suite/src/services/link.rs::authorize (refuses an automatic approval whose hint names another account; that adds no step here, because the refusal comes before the code exists)
+\* Omits: rust/crates/baukit-suite/src/services/link.rs::replace (a second approval of the same state gives a second code; its exchange names the same initiator link, so it replaces the authorizer link and enqueues no peer revoke)
 \* Synced: 62e2be2ed1ec4ba43bd9e4a9231de7b215ee1aa4
 (* Suite account linking between an initiator app I and an authorizer app A
    for one link request. See README.md for the mapping to baukit-suite. *)

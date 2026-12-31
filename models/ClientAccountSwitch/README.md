@@ -16,6 +16,9 @@ analytics. A third one covers the API requests that api-runtime repeats after a 
 | `handleProfileErased` (current) | erases `lastSelectedPartition`, with no subject and no session check |
 | `Recheck`, `Push` | `recheckServerSubjectBeforeSyncAdoption` then `adopt()` (`data-contracts/src/identity.ts`); the push reads the token at send time |
 | `EraseStart`, `EraseServerCall`, `EraseLocalDelete` | `data-contracts/src/erasure.ts`: stop sync, server erase, local delete; today the erased flag lives in memory |
+| `ConfirmErased` | `data-contracts/src/erasure.ts` stores `confirmed` after the receipt. It is optional, because the local delete also runs when that write fails |
+| `FinishMarked` | `PartitionErasures.finishAll` (`data-contracts/src/partition-erasures.ts`): a start deletes the partition of a confirmed erasure |
+| `DropUnanswered` | `ScopedPersistenceLifecycle.confirmProfileExists`: the server names the profile, and the mark that got no answer goes |
 | `Reload` | a tab reload or crash: memory is lost, storage stays |
 | `EraseServerElsewhere` | erasure from another device or the data-subject API |
 | `Start`, `End` | `PurchaseSession.start` and `end` (`purchases-core/src/session.ts`), `PushRegistration.register` and `unregister`, `AccountAnalytics.identify` and `reset` (`auth-native/src`) |
@@ -28,13 +31,15 @@ analytics. A third one covers the API requests that api-runtime repeats after a 
 | `DenyRequest`, `RecoverRequest`, `ReplayRequest`, `FailRequest` | a 401, `onUnauthorized` runs and answers `retry-once`, the runtime replays once, or the caller gets the 401 |
 | `ReplayRenewed` | the check after the 401 already has a renewed token of the same account, so the runtime replays with it and calls no hook |
 | `AboutCurrent`, `Interrupted` | `RequestAccount.refusedSession` and the check after it in `handleUnauthorized` (`api-runtime/src/fetch.ts`) |
-| `RefuseRequest` | the runtime rejects with `account_changed`, because of the subjects or of the tokens |
+| `RefuseRequest` | the runtime rejects with `account_changed`, because of the subjects or of the tokens. After `served` only the answer is lost |
 | `Another`, `AskTokens` | `RequestAccount.requireSame` and `requireSameForReplay` (`api-runtime/src/account.ts`) |
 
 Fixed design: `handleProfileErased(subject)` erases only that subject's partition; api-runtime drops an
 erasure signal when another account is signed in; adopt is bound to the generation
-at recheck, so a switch in between aborts the push; a durable erased marker is written before the server
-call, cleared after the local delete, and blocks reopening the partition. `createAccountSession` refuses a
+at recheck, so a switch in between aborts the push; a durable mark is `asked` before the server
+call, `confirmed` after its receipt and gone after the local delete. Only `confirmed` blocks reopening the
+partition and deletes it at a start. With `asked` nobody knows whether the server erased the profile, so
+the partition opens, and the server refuses a push for an erased profile. `createAccountSession` refuses a
 token, a deletion and a sign-out for an account that is no longer signed in.
 
 Fixed design of the services: calls of one service run one at a time, the last account that started the
@@ -71,16 +76,17 @@ also asks the server, whose fence would reject an erased subject's token, so the
 data leaving the device's control (the partition reopens and tries to sync) rather than the server
 accepting it.
 
-The model keeps a marked partition closed. The code also deletes it, at the next transition
-(`PartitionErasures.finishAll`) or at once while another profile is open (`eraseUnselected`). Both are
-outside the model. So is a refused token whose profile this process never
+The deletion of an erased profile's partition while another one is open (`eraseUnselected`) is outside the
+model. So is the press of a signed-out person that deletes a partition whose erasure got no answer. So is a refused token whose profile this process never
 confirmed: `handleAccountErased` looks up the partition by its owner, see
 [ErasedPartitionOwner](../ErasedPartitionOwner/README.md).
 
 ## Invariants
 
 - `PushCarriesOwnToken`: every push from partition p carries subject(p)'s token (F-53).
-- `EraseTouchesOnlyErased`: a `profile_erased` signal only deletes partitions of erased subjects (F-38).
+- `EraseTouchesOnlyErased`: a `profile_erased` signal (F-38) and a start that finds a mark only delete
+  partitions of erased subjects.
+- `ConfirmedStaysClosed`: a partition whose erasure the server confirmed never opens again.
 - `NoPushAfterErase`: no push for s after this device erased s on the server (F-54).
 - `DeletionHitsOwnProfile`: the server erases the profile of the account that asked for it.
 - `SignOutEndsOwnSession`: a sign-out, also the one after a deletion, ends only its own account's session.

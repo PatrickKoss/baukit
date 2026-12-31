@@ -1,4 +1,5 @@
 import importlib.util
+import os
 import sys
 import tempfile
 import unittest
@@ -29,6 +30,33 @@ class PreviousTagTests(unittest.TestCase):
 
     def test_no_release_tag_gives_none(self):
         self.assertIsNone(release_diff.newest_release(["nightly", "baukit-v1.0.0"]))
+
+
+class SnapshotCommitTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.fixture = self.root / "fixture.json"
+        self.fixture.write_text("old\n", encoding="utf-8")
+        self.git("init", "--quiet")
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("add", ".")
+        self.git("commit", "--quiet", "--message", "first")
+        os.utime(self.fixture, (1, 1))
+
+    def git(self, *arguments):
+        return release_diff.git(*arguments, cwd=self.root).strip()
+
+    def test_a_file_with_only_a_new_time_leaves_the_head_commit(self):
+        self.assertEqual(release_diff.snapshot_commit(self.root), self.git("rev-parse", "HEAD"))
+
+    def test_a_changed_file_is_in_the_snapshot_while_another_step_locks_the_index(self):
+        self.fixture.write_text("new\n", encoding="utf-8")
+        (self.root / ".git/index.lock").touch()
+        commit = release_diff.snapshot_commit(self.root)
+        self.assertEqual(self.git("show", f"{commit}:fixture.json"), "new")
 
 
 class BreakingAnnouncementTests(unittest.TestCase):

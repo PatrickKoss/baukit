@@ -1,5 +1,6 @@
 import { CodedError } from '@baukit/type-guards';
 
+import { checkBodyReads } from './account-response.js';
 import type { TokenProvider } from './index.js';
 import { decodeUnverifiedJwtPayload } from './unverified-display-identity.js';
 
@@ -74,6 +75,18 @@ export class RequestAccount {
     if (this.subject !== undefined && current !== undefined && current !== this.subject) {
       throw accountChangedError(cause);
     }
+  }
+
+  /**
+   * Hands an answer to the caller. Throws `account_changed` when another account is signed in, and so do
+   * the readers of its body later.
+   */
+  release(response: Response): Response {
+    this.requireSame();
+    if (this.subject === undefined) return response;
+    return checkBodyReads(response, () => {
+      this.requireSame();
+    });
   }
 
   /**

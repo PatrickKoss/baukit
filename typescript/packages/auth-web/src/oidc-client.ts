@@ -9,7 +9,7 @@ import { isSilentRefusal } from './silent-refusal.js';
 import { isCallbackAddress, withoutCallbackParameters } from './callback-address.js';
 import { FreshLogin } from './fresh-login.js';
 import { decoratedAuthorizationState, type LoginOptions } from './login-options.js';
-import { readTransaction, type LoginTransaction } from './login-transaction.js';
+import { readLoginOptions, readTransaction, type LoginTransaction } from './login-transaction.js';
 import { OidcError } from '@baukit/api-runtime/oidc-error';
 import {
   base64UrlEncode,
@@ -70,6 +70,8 @@ export interface AuthorizationCallback {
   readonly code: string;
   readonly codeVerifier: string;
   readonly redirectUri: string;
+  /** Names the page that the backend holds and returns with the session. */
+  readonly returnKey?: string;
 }
 
 interface NormalizedConfig {
@@ -129,6 +131,7 @@ export class OidcClient {
    */
   public login(options: LoginOptions = {}): Promise<void> {
     if (options.entry === 'register') return this.start(options, SIGNED_IN_QUESTION);
+    if (options.freshLogin === true) return this.start(options, { prompt: 'login' });
     const isAnsweredElsewhere =
       this.environment.sessionStorage.getItem(this.answeredElsewhereStorageKey) !== null;
     return this.start(options, this.freshLogin.demand(this.environment.now(), isAnsweredElsewhere));
@@ -171,7 +174,7 @@ export class OidcClient {
       options,
       repeatedDemand(
         options.entry,
-        this.freshLogin.isRequired(),
+        options.freshLogin === true || this.freshLogin.isRequired(),
         startedAt,
         this.environment.now(),
       ),
@@ -206,7 +209,7 @@ export class OidcClient {
       state,
       verifier,
       startedAt: this.environment.now(),
-      options,
+      options: readLoginOptions(options),
       isSilent: demand.prompt === 'none',
       isQuestion: demand === SIGNED_IN_QUESTION,
     };
@@ -295,7 +298,13 @@ export class OidcClient {
     if (transaction.isQuestion) {
       throw new OidcError('authorization_failed', { reason: 'already_signed_in' });
     }
-    return { code, codeVerifier: transaction.verifier, redirectUri: this.config.redirectUri };
+    const { returnKey } = transaction.options;
+    return {
+      code,
+      codeVerifier: transaction.verifier,
+      redirectUri: this.config.redirectUri,
+      ...(returnKey === undefined ? {} : { returnKey }),
+    };
   }
 
   private refusal(

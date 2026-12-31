@@ -382,6 +382,30 @@ async fn an_erased_profile_gets_the_answer_of_the_fence() -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_consent_route_outside_the_write_fence_is_a_fault_of_the_service() -> TestResult {
+    let store = MemoryConsentStore::default();
+    store.fail_with(|| Box::new(ErasureError::NoWriteFence));
+    let app = app(&store)?;
+    let decision = json!({"decision": "granted", "policyVersion": "2026-12"});
+    let capture = TraceCapture::install();
+    let path = "/me/consents/analytics";
+    let (status, _) = send(&app, "PUT", path, Some("alice"), None, Some(decision)).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let errors = capture.log_lines();
+    let errors: Vec<_> = errors
+        .iter()
+        .filter(|line| line["level"] == "ERROR")
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0]
+            .to_string()
+            .contains("fenced write outside a write fence")
+    );
+    Ok(())
+}
+
 fn sim_app(store: &MemoryConsentStore, clock: SimClock) -> TestResult<Router> {
     let auth = AuthState::new(TokenIsSubject);
     let consent = ConsentService::new(store.clone(), policy()?).with_clock(clock);

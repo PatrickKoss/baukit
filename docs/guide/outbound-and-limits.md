@@ -29,8 +29,8 @@ let response = client
 The first argument is the destination name. It becomes the `destination` label
 on the egress metrics, so use one short, lowercase, static name per provider and
 never a host, tenant, user or URL. Do not reuse the names baukit crates already
-use: `oidc`, `idp`, `hub`, `suite-peer`, `expo`, `keycloak-admin` and
-`mcp-introspection`.
+use: `oidc`, `idp`, `hub`, `suite-peer`, `expo`, `keycloak-admin`, `flagd`,
+`audit-archive` and `mcp-introspection`.
 
 The crate is opt-in. The generated backend does not depend on it, and its
 options are not part of `baukit_config::BaukitConfig`. Your product builds
@@ -98,6 +98,12 @@ A daemon on the same host that serves gRPC on a unix-domain socket is not networ
 Enable the `unix-socket` feature and connect with `UnixSocketChannel::connect(path)`.
 `baukit check patterns` flags `tonic::transport::Channel`, because that type can also reach
 the network.
+
+A library that opens its own connection and accepts no stream, such as an SMTP client, stays outside
+the guard. Wrap its calls in `UnguardedCalls::new("mail", Some(host))` and `count(call, classify)`, so
+`egress_requests_total` and `egress_destination_info` list them. The
+[baukit-egress README](../../rust/crates/baukit-egress/README.md#count-a-library-that-opens-its-own-connection)
+has the adapter.
 
 ## Pick the policy by who chose the destination
 
@@ -247,7 +253,7 @@ narrowest level that works:
 | `seed.networkPolicy.additionalEgress` | seed Job pods |
 
 The migration Job of the first install starts before the release-wide rules exist. Put the rules it needs
-under `migration.networkPolicy.additionalEgress`, which Helm creates before the Job.
+under `migration.networkPolicy.additionalEgress`, which Helm creates before the Job. DNS is already part of that policy.
 
 Each value is a raw list of Kubernetes NetworkPolicy egress rules. A webhook
 sender that targets arbitrary public hosts needs a rule for TCP 443 to

@@ -34,6 +34,12 @@ export interface ActivityTarget {
   readonly label?: string;
 }
 
+export interface ActivityDecision {
+  /** `approved` or `rejected`. A newer server can send others. */
+  readonly answer: string;
+  readonly pendingActionId: string;
+}
+
 export interface ActivityEntry {
   readonly id: string;
   readonly occurredAt: string;
@@ -44,6 +50,8 @@ export interface ActivityEntry {
   readonly actor: ActivityActor;
   readonly via?: ActivityVia;
   readonly target?: ActivityTarget;
+  /** What the person answered to a token or agent that had to ask first. */
+  readonly decision?: ActivityDecision;
   /** How many objects or repeats the entry stands for, at least 1. */
   readonly count: number;
 }
@@ -91,6 +99,14 @@ function isTarget(value: unknown): boolean {
   return isNamed(value) && isMissingOr(isNonEmptyString, value['id']);
 }
 
+function isDecision(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isNonEmptyString(value['answer']) &&
+    isNonEmptyString(value['pendingActionId'])
+  );
+}
+
 function isCount(value: unknown): boolean {
   return isSafeInteger(value) && value >= 1;
 }
@@ -105,13 +121,14 @@ function isEntry(value: unknown): value is ActivityEntry {
     isNamed(value['actor']) &&
     isMissingOr(isVia, value['via']) &&
     isMissingOr(isTarget, value['target']) &&
+    isMissingOr(isDecision, value['decision']) &&
     isCount(value['count'])
   );
 }
 
 const isCursor = nullable(isNonEmptyString);
 
-function isPage(value: unknown): value is ActivityPage {
+export function isActivityPage(value: unknown): value is ActivityPage {
   return (
     isRecord(value) &&
     Array.isArray(value['items']) &&
@@ -143,6 +160,6 @@ function path({ from, to, actions = [], doneBy, cursor }: ActivityQuery): string
  */
 export function createActivityClient(fetch: FetchImplementation): ActivityClient {
   return {
-    page: (query, init) => parsedAnswer(fetch(path(query), init), isPage, 'activity'),
+    page: (query, init) => parsedAnswer(fetch(path(query), init), isActivityPage, 'activity'),
   };
 }

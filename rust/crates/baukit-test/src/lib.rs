@@ -50,6 +50,7 @@ mod connector;
 mod container_labels;
 mod container_start;
 mod credential_probe;
+mod credential_usage;
 mod cross_tenant;
 #[cfg(feature = "sqlx-postgres")]
 mod cuttable_link;
@@ -83,6 +84,7 @@ mod log_hygiene;
 mod metrics;
 mod openapi_response;
 mod ops;
+mod pending_action;
 mod permission_table;
 mod postgres;
 #[cfg(feature = "sqlx-postgres")]
@@ -104,6 +106,7 @@ mod same_key_race;
 mod security_probe;
 #[cfg(feature = "test-support")]
 mod seeded_secret_rng;
+mod selectable_objects;
 mod sim_clock;
 mod stable_ports;
 #[cfg(feature = "sqlx-postgres")]
@@ -115,7 +118,8 @@ mod tracing;
 mod webhook;
 
 pub use access_table::{
-    AccessTableReport, AccessTableViolations, assert_access_table, check_access_table,
+    AccessTableCaller, AccessTableReport, AccessTableViolations, assert_access_table,
+    assert_access_table_with_callers, check_access_table, check_access_table_with_callers,
 };
 pub use api_token::InMemoryApiTokenStore;
 pub use auth::{
@@ -150,6 +154,7 @@ pub use credential_probe::{
     ScriptedCredentialProbeResponse, assert_credential_probe_conformance,
     check_credential_probe_conformance,
 };
+pub use credential_usage::{InMemoryCredentialUsage, SpendRefusal};
 pub use cross_tenant::{
     CrossTenantCase, CrossTenantError, CrossTenantReport, assert_cross_tenant_denied,
     check_cross_tenant_denied,
@@ -243,6 +248,7 @@ pub use ops::{
     OpsConformanceError, assert_ops_base_url_conformance, assert_ops_router_conformance,
     check_ops_base_url_conformance, check_ops_router_conformance,
 };
+pub use pending_action::InMemoryPendingActionStore;
 pub use permission_table::{
     Access, Caller, PermissionError, PermissionReport, PermissionTable, assert_permission_table,
     check_permission_table,
@@ -297,6 +303,7 @@ pub use same_key_race::{SameKeyGate, SameKeyRaceError, assert_same_key_race, che
 pub use security_probe::{OperationFixtures, RouteExclusion, SecurityTarget};
 #[cfg(feature = "test-support")]
 pub use seeded_secret_rng::SeededSecretRng;
+pub use selectable_objects::InMemorySelectableObjects;
 pub use sim_clock::SimClock;
 pub use stable_ports::start_with_stable_ports;
 #[cfg(feature = "sqlx-postgres")]

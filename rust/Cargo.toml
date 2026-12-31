@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+  "crates/baukit-archive-s3",
   "crates/baukit-audit",
   "crates/baukit-auth",
   "crates/baukit-core",
@@ -32,7 +33,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.53.0"
+version = "0.54.0"
 edition = "2024"
 rust-version = "1.95"
 repository = "https://github.com/PatrickKoss/baukit"
@@ -45,31 +46,33 @@ categories = ["web-programming", "development-tools"]
 aws-lc-rs = "1.18.1"
 axum = "0.8.9"
 base64 = "0.23.1"
-baukit-audit = { version = "=0.53.0", path = "crates/baukit-audit", default-features = false }
-baukit-auth = { version = "=0.53.0", path = "crates/baukit-auth" }
-baukit-config = { version = "=0.53.0", path = "crates/baukit-config" }
-baukit-core = { version = "=0.53.0", path = "crates/baukit-core" }
-baukit-credential-vault = { version = "=0.53.0", path = "crates/baukit-credential-vault" }
-baukit-data-subject = { version = "=0.53.0", path = "crates/baukit-data-subject", default-features = false }
-baukit-egress = { version = "=0.53.0", path = "crates/baukit-egress" }
-baukit-erasure = { version = "=0.53.0", path = "crates/baukit-erasure" }
-baukit-events = { version = "=0.53.0", path = "crates/baukit-events" }
-baukit-http = { version = "=0.53.0", path = "crates/baukit-http" }
-baukit-integrations = { version = "=0.53.0", path = "crates/baukit-integrations" }
-baukit-jobs = { version = "=0.53.0", path = "crates/baukit-jobs" }
-baukit-openapi = { version = "=0.53.0", path = "crates/baukit-openapi" }
-baukit-resilience = { version = "=0.53.0", path = "crates/baukit-resilience" }
-baukit-ratelimit = { version = "=0.53.0", path = "crates/baukit-ratelimit" }
-baukit-ops = { version = "=0.53.0", path = "crates/baukit-ops" }
-baukit-runtime = { version = "=0.53.0", path = "crates/baukit-runtime" }
-baukit-suite = { version = "=0.53.0", path = "crates/baukit-suite" }
-baukit-sync = { version = "=0.53.0", path = "crates/baukit-sync" }
-baukit-test = { version = "=0.53.0", path = "crates/baukit-test", default-features = false }
-baukit-telemetry = { version = "=0.53.0", path = "crates/baukit-telemetry", default-features = false }
-baukit-trace = { version = "=0.53.0", path = "crates/baukit-trace" }
+baukit-audit = { version = "=0.54.0", path = "crates/baukit-audit", default-features = false }
+baukit-auth = { version = "=0.54.0", path = "crates/baukit-auth" }
+baukit-config = { version = "=0.54.0", path = "crates/baukit-config" }
+baukit-core = { version = "=0.54.0", path = "crates/baukit-core" }
+baukit-credential-vault = { version = "=0.54.0", path = "crates/baukit-credential-vault" }
+baukit-data-subject = { version = "=0.54.0", path = "crates/baukit-data-subject", default-features = false }
+baukit-egress = { version = "=0.54.0", path = "crates/baukit-egress" }
+baukit-erasure = { version = "=0.54.0", path = "crates/baukit-erasure" }
+baukit-events = { version = "=0.54.0", path = "crates/baukit-events" }
+baukit-http = { version = "=0.54.0", path = "crates/baukit-http" }
+baukit-integrations = { version = "=0.54.0", path = "crates/baukit-integrations" }
+baukit-jobs = { version = "=0.54.0", path = "crates/baukit-jobs" }
+baukit-openapi = { version = "=0.54.0", path = "crates/baukit-openapi" }
+baukit-resilience = { version = "=0.54.0", path = "crates/baukit-resilience" }
+baukit-ratelimit = { version = "=0.54.0", path = "crates/baukit-ratelimit" }
+baukit-ops = { version = "=0.54.0", path = "crates/baukit-ops" }
+baukit-runtime = { version = "=0.54.0", path = "crates/baukit-runtime" }
+baukit-suite = { version = "=0.54.0", path = "crates/baukit-suite" }
+baukit-sync = { version = "=0.54.0", path = "crates/baukit-sync" }
+baukit-test = { version = "=0.54.0", path = "crates/baukit-test", default-features = false }
+baukit-telemetry = { version = "=0.54.0", path = "crates/baukit-telemetry", default-features = false }
+baukit-trace = { version = "=0.54.0", path = "crates/baukit-trace" }
+bytes = "1.12.2"
 config = "0.15.27"
 dotenvy = "0.15.7"
 http = "1.5.0"
+http-body-util = "0.1.5"
 hyper = "1.11.1"
 hyper-util = "0.1.21"
 jiff = { version = "1.0.0", features = ["serde"] }
@@ -78,6 +81,7 @@ jsonschema = { version = "0.58.5", default-features = false }
 metrics = "0.24.6"
 metrics-exporter-prometheus = "0.18.3"
 metrics-util = "0.20.4"
+object_store = { version = "0.14.3", default-features = false, features = ["aws-base", "aws-lc-rs"] }
 opentelemetry = "0.33.0"
 opentelemetry-otlp = { version = "0.33.0", default-features = false, features = ["grpc-tonic", "trace"] }
 opentelemetry_sdk = "0.33.0"

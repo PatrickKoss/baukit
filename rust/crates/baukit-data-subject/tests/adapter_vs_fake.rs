@@ -5,6 +5,7 @@ use baukit_data_subject::consent::{
     CONSENT_MIGRATION_SQL, ConsentChange, ConsentDecision, ConsentRecord, ConsentSource,
     ConsentStore, InMemoryConsentStore, PolicyVersion, PostgresConsentStore, Purpose,
 };
+use baukit_erasure::with_system_writes;
 use baukit_test::{DifferentialConfig, DifferentialRng, DifferentialSubject, assert_differential};
 use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
@@ -94,7 +95,8 @@ impl<S: ConsentStore> DifferentialSubject<Command> for Subject<S> {
                 else {
                     return Observed::Failed;
                 };
-                match self.0.record(ACCOUNTS[*account], &changes, *at).await {
+                let recorded = self.0.record(ACCOUNTS[*account], &changes, *at);
+                match with_system_writes(recorded).await {
                     Ok(appended) => Observed::Appended(appended),
                     Err(_) => Observed::Failed,
                 }

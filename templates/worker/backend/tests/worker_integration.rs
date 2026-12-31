@@ -42,15 +42,16 @@ async fn durable_outbox_runs_the_generated_demo_handler() -> Result<(), Box<dyn 
         SystemClock,
         OsSecretRng,
     );
-    let item = service
-{% if context.auth_enabled %}        .create(
-            &sessions::caller(),
-            "worker-owner",
-            "worker fixture".to_owned(),
-        )
-{% else %}        .create("worker-owner", "worker fixture".to_owned())
-{% endif %}        .await?;
-    let (job_id, status, payload): (uuid::Uuid, String, serde_json::Value) =
+{% if context.auth_enabled %}    let item = sessions::system_writes(service.create(
+        &sessions::caller(),
+        "worker-owner",
+        "worker fixture".to_owned(),
+    ))
+    .await?;
+{% else %}    let item = service
+        .create("worker-owner", "worker fixture".to_owned())
+        .await?;
+{% endif %}    let (job_id, status, payload): (uuid::Uuid, String, serde_json::Value) =
         sqlx::query_as("SELECT id, status, payload FROM job_outbox WHERE payload->>'item_id' = $1")
             .bind(item.id.to_string())
             .fetch_one(&pool)
@@ -377,15 +378,16 @@ async fn a_paused_postgres_marks_the_worker_unready_and_the_job_still_finishes()
         SystemClock,
         OsSecretRng,
     );
-    let item = service
-{% if context.auth_enabled %}        .create(
-            &sessions::caller(),
-            "paused-owner",
-            "paused fixture".to_owned(),
-        )
-{% else %}        .create("paused-owner", "paused fixture".to_owned())
-{% endif %}        .await?;
-    let finished = tokio::time::timeout(Duration::from_secs(30), async {
+{% if context.auth_enabled %}    let item = sessions::system_writes(service.create(
+        &sessions::caller(),
+        "paused-owner",
+        "paused fixture".to_owned(),
+    ))
+    .await?;
+{% else %}    let item = service
+        .create("paused-owner", "paused fixture".to_owned())
+        .await?;
+{% endif %}    let finished = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let status: Option<String> =
                 sqlx::query_scalar("SELECT status FROM job_outbox WHERE payload->>'item_id' = $1")
@@ -412,9 +414,8 @@ async fn two_owners_with_one_item_id_each_get_their_job() -> Result<(), Box<dyn 
     let repository = PostgresItemRepository::new(pool.clone());
     let id = uuid::Uuid::now_v7();
     for owner in ["first-owner", "second-owner"] {
-{% if context.auth_enabled %}        repository
-            .create(&sessions::caller(), Item::new(id, owner, "same ID")?)
-            .await?;
+{% if context.auth_enabled %}        let item = Item::new(id, owner, "same ID")?;
+        sessions::system_writes(repository.create(&sessions::caller(), item)).await?;
 {% else %}        repository.create(Item::new(id, owner, "same ID")?).await?;
 {% endif %}    }
     let jobs: i64 =
@@ -515,12 +516,34 @@ async fn an_unreadable_payload_logs_its_cause_and_no_value() -> Result<(), Box<d
     Ok(())
 }
 {% if context.auth_enabled %}
+#[test]
+fn a_job_of_an_older_release_has_no_needed_permissions() -> Result<(), Box<dyn Error>> {
+    let queued = |requested_by: serde_json::Value| {
+        serde_json::from_value::<ItemCreatedJob>(serde_json::json!({
+            "item_id": uuid::Uuid::nil(),
+            "requested_by": requested_by,
+        }))
+    };
+    let requester = serde_json::json!({
+        "user_id": uuid::Uuid::nil(),
+        "via": Via::ApiToken(uuid::Uuid::nil()),
+    });
+    assert_eq!(queued(requester.clone())?.requested_by.needed, None);
+
+    let mut requester = requester;
+    requester["needed"] = serde_json::json!(["items:write"]);
+    let stored = queued(requester)?.requested_by.needed.ok_or("a list")?;
+    assert_eq!(stored.iter().collect::<Vec<_>>(), ["items:write"]);
+    Ok(())
+}
+
 async fn claim_item_of_a_token(jobs: &PostgresJobStore) -> Result<ClaimedJob, Box<dyn Error>> {
     let payload = serde_json::to_value(ItemCreatedJob {
         item_id: uuid::Uuid::now_v7(),
         requested_by: Requester {
             user_id: Some(uuid::Uuid::now_v7()),
             via: Via::ApiToken(uuid::Uuid::now_v7()),
+            needed: None,
         },
     })?;
     claim_created_item(jobs, payload).await

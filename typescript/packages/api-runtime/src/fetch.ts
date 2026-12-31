@@ -216,14 +216,14 @@ async function handleResponse(
     await backOff(context, state, retryAfterMs);
     return RETRY;
   }
+  const isOfAccount = isApiRequest(state.request.url, context.baseUrl);
   if (response.ok) {
-    return response;
+    return isOfAccount ? context.account.release(response) : response;
   }
   const error = await normalizeResponseError(response, answeredAt);
-  if (
-    response.status !== UNAUTHORIZED_STATUS ||
-    !isApiRequest(state.request.url, context.baseUrl)
-  ) {
+  if (!isOfAccount) throw error;
+  if (response.status !== UNAUTHORIZED_STATUS) {
+    context.account.requireSame(error);
     throw error;
   }
   return handleUnauthorized(context, state, { response, error });

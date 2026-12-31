@@ -3,13 +3,17 @@ import { Platform, Pressable, Text, TextInput, View } from 'react-native';
 import {
   addedRisks,
   groupPermissions,
+  isClosedByChoice,
+  usablePermissions,
   withPermission,
+  type ObjectChoices,
   type Permission,
 } from '@baukit/api-runtime/permissions';
 
 import { RadioField } from '../settings/choice-group';
 import { useSpokenHint } from '../spoken-hint';
 import { Notice } from './notice';
+import { useObjectTexts } from './object-texts';
 import { usePermissionStyles } from './styles';
 import { useTexts } from './texts';
 
@@ -19,6 +23,7 @@ export function TextField({
   value,
   onChange,
   error,
+  inputMode,
   inputRef,
 }: {
   readonly label: string;
@@ -26,6 +31,7 @@ export function TextField({
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly error: string | undefined;
+  readonly inputMode?: 'numeric';
   readonly inputRef: RefObject<TextInput | null>;
 }): ReactElement {
   const styles = usePermissionStyles();
@@ -40,6 +46,7 @@ export function TextField({
         accessibilityLabel={label}
         autoComplete="off"
         autoCorrect={false}
+        inputMode={inputMode}
         onChangeText={onChange}
         ref={inputRef}
         style={[styles.input, error === undefined ? undefined : styles.invalid]}
@@ -104,31 +111,43 @@ function webSpaceKey(press: () => void): object {
   };
 }
 
-function CheckRow({
+export function CheckRow({
   label,
+  note,
   checked,
+  disabled = false,
   onChange,
+  rowRef,
 }: {
   readonly label: string;
+  /** A second line that belongs to the name of the checkbox. */
+  readonly note?: string | undefined;
   readonly checked: boolean;
+  readonly disabled?: boolean;
   readonly onChange: (checked: boolean) => void;
+  readonly rowRef?: RefObject<View | null> | undefined;
 }): ReactElement {
   const styles = usePermissionStyles();
   const toggle = (): void => {
-    onChange(!checked);
+    if (!disabled) onChange(!checked);
   };
   return (
     <Pressable
       {...webSpaceKey(toggle)}
       accessibilityRole="checkbox"
       aria-checked={checked}
+      disabled={disabled}
       onPress={toggle}
-      style={styles.checkRow}
+      ref={rowRef}
+      style={[styles.checkRow, disabled ? styles.disabled : undefined]}
     >
       <View style={[styles.box, checked ? styles.boxChecked : undefined]}>
         {checked ? <View style={styles.check} /> : null}
       </View>
-      <Text style={styles.checkText}>{label}</Text>
+      <View style={styles.checkLabel}>
+        <Text style={styles.checkText}>{label}</Text>
+        {note === undefined ? null : <Text style={styles.muted}>{note}</Text>}
+      </View>
     </Pressable>
   );
 }
@@ -138,23 +157,28 @@ export function PermissionFields({
   known,
   held,
   selected,
+  objects,
   onChange,
   error,
 }: {
   readonly known: readonly Permission[];
   readonly held: readonly string[];
   readonly selected: readonly string[];
+  /** A choice of objects closes permissions. */
+  readonly objects: ObjectChoices;
   readonly onChange: (selected: readonly string[]) => void;
   readonly error: string | undefined;
 }): ReactElement {
   const { t, label, list } = useTexts();
+  const { t: objectText } = useObjectTexts();
   const styles = usePermissionStyles();
-  const risks = addedRisks(known, held, selected);
+  const form = { permissions: selected, objects };
+  const risks = addedRisks(known, held, usablePermissions(known, form));
   return (
     <View style={styles.field}>
       {groupPermissions(known, [...held, ...selected]).map(({ action, scopes }) => (
         <View key={action}>
-          <Text accessibilityRole="header" style={styles.label}>
+          <Text accessibilityRole="header" aria-level={3} style={styles.label}>
             {t(`groups.${action}`)}
           </Text>
           {action === 'unknown' ? <Text style={styles.muted}>{t('form.unknownHelp')}</Text> : null}
@@ -163,6 +187,7 @@ export function PermissionFields({
               checked={selected.includes(scope)}
               key={scope}
               label={label(scope)}
+              note={isClosedByChoice(known, form, scope) ? objectText('closed') : undefined}
               onChange={(checked) => {
                 onChange(withPermission(known, selected, scope, checked));
               }}

@@ -50,6 +50,7 @@ use {{ context.app_crate }}_bin::operations_router;
 {% elif context.platform %}use {{ context.app_crate }}_bin::platform::spawn_erasure_reports;
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::product_activity;
 use {{ context.app_crate }}_bin::product_credentials;
+use {{ context.app_crate }}_bin::product_pending_actions;
 {% endif %}{% if context.auth_enabled and not context.platform %}use {{ context.app_crate }}_bin::profile_erasure;
 {% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_bin::register_identity_provider_readiness;
 {% endif %}use {{ context.app_crate }}_bin::spawn_secret_reload;
@@ -185,9 +186,9 @@ impl Backend {
 {% if context.worker %}        let items = PostgresItemRepository::new(pool.clone())
             .with_job_trace(job_trace("api")?)
             .with_sync_trace(sync_trace.clone());
-        let item_service = ItemService::new(Arc::new(items), SystemClock, OsSecretRng);
+        let item_service = ItemService::new(Arc::new(items.clone()), SystemClock, OsSecretRng);
 {% else %}        let items = PostgresItemRepository::new(pool.clone()).with_sync_trace(sync_trace.clone());
-        let item_service = ItemService::new(Arc::new(items), SystemClock, OsSecretRng);
+        let item_service = ItemService::new(Arc::new(items.clone()), SystemClock, OsSecretRng);
 {% endif %}        let users = PostgresUserRepository::new(pool.clone(), erasure_service.store().clone());
         let credentials = product_credentials(&pool, &users)?;
         let verifier = auth_verifier(&config.product.auth, config.startup.budget).await?;
@@ -206,6 +207,7 @@ impl Backend {
                 config.product.consent.policy()?,
             ),
             credentials,
+            pending_actions: product_pending_actions(items, manage_url(config)?),
             activity: product_activity(&pool),
         };
         Ok(Self {

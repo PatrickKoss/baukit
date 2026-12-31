@@ -123,10 +123,10 @@ const isCurrentIdentity = () => currentSubject() === subject;
 const runtime = createSuiteRuntime({
   transport: {
     accountBound: true,
-    async request(method, path, body) {
+    async request(method, path, body, options) {
       const transport = await loadTransport();
       if (!isCurrentIdentity()) throw new SuiteFlowError('unauthenticated');
-      return transport.request(method, path, body);
+      return transport.request(method, path, body, options);
     },
   },
   isCurrentIdentity,
@@ -175,6 +175,17 @@ if (result === 'done') closeDialog();
   `notice`. Map `notice.kind` to your own text. Both resolve with `done`, `failed` or
   `skipped`, and a connect that the user cancelled is `done`. `notice` and the error of an
   operation are cleared when the screen unmounts.
+- Give a "Try again" button `onClick={() => void load({ passNetworkHold: true })}`. The requests then go
+  out although network failures hold the origin in `@baukit/api-runtime`. Never pass the option on a timer
+  or an app resume. A transport of your own must hand its fourth argument on to `fetch`.
+- `connect` and `run` count as a press, and so do `approve` and `deny` of `useSuiteAuthorize`. Their requests
+  go out without an option, so call them only when a person pressed a button. In `run`, send the change with
+  the client that the callback gets. The load after `connect` and `run`, the load on mount, the reload on
+  resume and the automatic approval stay held back. For a change outside of `run`, use
+  `client.forPress()`.
+- A second press after a lost answer is safe for `connect`, `approve`, `deny` and for a disconnect, a change
+  of the settings, a re-enable and a replay. The server ends an older open request, completes a request once
+  and limits replays. Only `test` sends a second test event, which gives no reward.
 - When the screen unmounts, `useConnectedApps` drops a connect whose sign-in has not opened. No other
   app opens then, the result is `skipped` and there is no notice. A tab screen of Expo Router stays
   mounted, so pass `focused: useIsFocused()`. Once the sign-in window opened, losing the focus has no
@@ -193,7 +204,8 @@ if (result === 'done') closeDialog();
 - `useSuiteLinked({ url, restoring, signedIn, auth, onConnectedApps })` completes the
   callback. On native, build `url` with `suiteLinkedUrl(runtime, params)`. When the page stays open
   and gets the callback of another connection, it completes that one.
-- Both page hooks have `retry`. Offer it in the `login` state too, for a user who presses Back
+- Both page hooks have `retry`. Its requests go out although network failures hold the origin, so call
+  it for a press only. Offer it in the `login` state too, for a user who presses Back
   at the identity provider.
 
 Only `signedIn: false` starts a sign-in. An `unauthenticated` failure does not. After

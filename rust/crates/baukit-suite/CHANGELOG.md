@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
+### Breaking
+
+- `SuiteLinkStore` has the required method `begin_system_transaction` for calls without an account session.
+- `PostgresEntitlementCache::new` takes the erasure store, `without_accounts` replaces it for products without sign-in, and `with_erasure_fence` is removed. The middleware that inserts `SuiteUser` must open `with_write_fence`.
+- `DeliveryLease.attempt` is renamed to `DeliveryLease.claim`.
+- `SuiteApi` has the required method `registered_peer`.
+- `SuiteStoreError::Refused` is new (routes answer 403 `forbidden`, jobs do not retry).
+- Breaking: the suite protocol lists the error code `unavailable`, which the middleware around the suite routes already sends. `SUITE_ERROR_CODES` and the OpenAPI `SuiteErrorCode` schema have it too. A client that matches every code needs a branch for it.
+
+### Added
+
+- Hub event helpers: `KnownSubjects` drops `entitlements.changed` for unknown accounts, `deliver_erasure_receipt` reports erasures to the hub (treating an already closed erasure as delivered), `HubPreferences` reads account notification settings while refusing older revisions, and `Acknowledge` handles events that need no further work.
+- Hub events, peer events and peer revokes count in `webhook_requests_total`.
+
+### Fixed
+
+- A delivery that reports late no longer sets `last_failure_at` back to an older time.
+- Approving a link again after a lost answer no longer revokes the new link at the peer.
+
 ## [0.53.0] - 2026-12-29
 
 ### Changed

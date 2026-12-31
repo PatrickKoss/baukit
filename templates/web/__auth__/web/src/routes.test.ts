@@ -1,11 +1,12 @@
 import { expect, it } from 'vitest';
 
-import { parseSignInReturn } from './routes';
+import { parseHeldPage, parseSignInReturn } from './routes';
 
 it.each(['/', '/?page=delete-profile', '/?page=settings', '/?item=item-1'])(
   'opens the page %s after the sign-in',
   (route) => {
     expect(parseSignInReturn(route)).toBe(route);
+    expect(parseHeldPage(route)).toBeNull();
   },
 );
 
@@ -15,6 +16,11 @@ it.each(['/', '/?page=delete-profile', '/?page=settings', '/?item=item-1'])(
     expect(parseSignInReturn(route)).toBe(route);
   },
 );
+
+it('keeps the chosen period of the activity page and nothing else', () => {
+  const period = '/settings/activity?from=2026-01-01&to=2026-01-31';
+  expect(parseSignInReturn(`${period}&text=secret`)).toBe(period);
+});
 
 {% endif %}it.each([
   'https://evil.example',

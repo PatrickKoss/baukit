@@ -8,6 +8,7 @@ import {
   UNAVAILABLE_SCOPE_HEADER,
   createApiFetch,
 } from './index.js';
+import { requestFailure } from './request-failure.js';
 import type { FetchImplementation } from './index.js';
 
 const ORIGIN = 'https://api.example.test';
@@ -213,12 +214,38 @@ describe('shared cooldown', () => {
     const erasure = createApiFetch({ ...options, fetch: first.fetch, cooldown, now: () => START });
     const app = createApiFetch({ ...options, fetch: second.fetch, cooldown, now: () => START });
 
-    await expect(erasure('/me', { method: 'DELETE' })).rejects.toBeInstanceOf(HttpError);
+    const direct = await erasure('/me', { method: 'DELETE' }).catch((error: unknown) => error);
+    expect(direct).toBeInstanceOf(HttpError);
+    expect(requestFailure(direct)).toEqual({ code: 'unavailable', retryAt: START + 5_000 });
     const caught = await app('/items').catch((error: unknown) => error);
 
     expect(caught).toBeInstanceOf(ApiUnavailableError);
-    expect(caught).toMatchObject({ retryAt: START + 5_000, scope: 'origin' });
+    expect(caught).toMatchObject({
+      retryAt: START + 5_000,
+      scope: 'origin',
+      reason: 'retry-after',
+    });
     expect(second.requests).toHaveLength(0);
+  });
+
+  it.each([
+    { what: 'the network failures', networkHoldMs: 30_000, reason: 'network' },
+    { what: 'the server', networkHoldMs: 1_000, reason: 'retry-after' },
+  ])('names $what as the reason when that hold lasts longer', async ({ networkHoldMs, reason }) => {
+    const cooldown = new OriginCooldown(
+      { networkFailureThreshold: 1, networkFailureCooldownMs: networkHoldMs, jitterPercent: 0 },
+      () => START,
+    );
+    const mock = new MockFetch();
+    const app = createApiFetch({ ...options, fetch: mock.fetch, cooldown, now: () => START });
+    cooldown.coolDown(ORIGIN, 5_000);
+    cooldown.recordNetworkFailure(ORIGIN);
+
+    await expect(app('/items')).rejects.toMatchObject({
+      reason,
+      retryAt: START + Math.max(networkHoldMs, 5_000),
+    });
+    expect(mock.requests).toHaveLength(0);
   });
 
   it('scopes a 429 Retry-After to the method and path, ignoring the query', async () => {
@@ -230,7 +257,11 @@ describe('shared cooldown', () => {
 
     await expect(app('/items?page=1')).rejects.toBeInstanceOf(HttpError);
     const sameRoute = await app('/items?page=2').catch((error: unknown) => error);
-    expect(sameRoute).toMatchObject({ retryAt: START + 5_000, scope: 'route' });
+    expect(sameRoute).toMatchObject({
+      retryAt: START + 5_000,
+      scope: 'route',
+      reason: 'retry-after',
+    });
     expect(sameRoute).toBeInstanceOf(ApiUnavailableError);
 
     await expect(app('/items', { method: 'POST' })).resolves.toHaveProperty('status', 200);

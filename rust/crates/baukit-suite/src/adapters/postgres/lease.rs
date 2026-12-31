@@ -17,7 +17,7 @@ pub(super) async fn complete(
     let held = PostgresJobStore::new(store.pool.clone())
         .complete_lease_in_transaction(
             tx,
-            &JobLease::new(lease.job_id, lease.worker_id.clone(), lease.attempt),
+            &JobLease::new(lease.job_id, lease.worker_id.clone(), lease.claim),
             now,
         )
         .await
@@ -74,7 +74,7 @@ pub(super) async fn withhold(
     lease: &DeliveryLease,
     now: Timestamp,
 ) -> Result<(), SuiteStoreError> {
-    let mut tx = store.begin_transaction().await?;
+    let mut tx = store.begin_system_transaction().await?;
     stamp_link(&mut tx, lease.job_id, now).await?;
     complete(store, &mut tx, lease, now).await?;
     changed(

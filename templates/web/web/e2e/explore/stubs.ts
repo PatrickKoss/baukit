@@ -20,9 +20,23 @@ export function isApiCall(headers: IncomingHttpHeaders): boolean {
   return headers['sec-fetch-dest'] === 'empty' && headers.accept?.includes('text/html') !== true;
 }
 
-/** The first stub whose glob matches the URL the way `page.route` matches it. */
-export function findStub(url: string, stubs: readonly QaApiStub[]): QaApiStub | undefined {
-  return stubs.find((stub) => new RegExp(`^${globSource(stub.url)}$`).test(url));
+/** Returns whether `stub` answers a request with HTTP `method`. */
+export function stubMatchesMethod(
+  stub: Pick<QaApiStub, 'method'>,
+  method: string | undefined,
+): boolean {
+  return stub.method === undefined || method?.toUpperCase() === stub.method;
+}
+
+/** The first stub whose glob and method match the request the way `page.route` matches it. */
+export function findStub(
+  url: string,
+  stubs: readonly QaApiStub[],
+  method?: string,
+): QaApiStub | undefined {
+  return stubs.find(
+    (stub) => stubMatchesMethod(stub, method) && new RegExp(`^${globSource(stub.url)}$`).test(url),
+  );
 }
 
 type StubSources = Pick<QaConfig, 'apiStubs' | 'authentication'> &

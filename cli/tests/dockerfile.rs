@@ -313,7 +313,7 @@ struct DockerResources {
 impl DockerResources {
     fn cleanup(&mut self) -> Result<()> {
         while let Some(container) = self.containers.last() {
-            docker(&["rm", "-f", container])?;
+            docker(&["rm", "--force", "--volumes", container])?;
             self.containers.pop();
         }
         while let Some(image) = self.images.last() {

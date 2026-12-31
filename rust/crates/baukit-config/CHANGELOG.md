@@ -4,6 +4,8 @@ All notable changes to `baukit-config` are documented here.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
 ## [0.53.0] - 2026-12-29
 
 ## [0.52.0] - 2026-12-25

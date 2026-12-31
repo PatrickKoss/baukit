@@ -1,0 +1,2 @@
+{"v":1,"model":"DataSubjectOperation","seq":1,"clock":1,"node":"client","event":"Accept","args":{"login":true},"state":{"identity":"none","job":"queued","op":"pending","records":"present"}}
+{"v":1,"model":"DataSubjectOperation","seq":2,"clock":2,"node":"operator","event":"Cancel","args":{},"state":{"identity":"none","job":"cancelled","op":"failed","records":"present"}}

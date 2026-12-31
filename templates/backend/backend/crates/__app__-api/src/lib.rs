@@ -8,10 +8,13 @@ mod account_scope;
 mod activity;
 mod credentials;
 mod export;
+mod pending_actions;
+mod selectable;
 pub use account_scope::{AccountScopeError, AccountScopes, account_layers};
 pub use activity::{ActivityApi, ExportedActivity, ExportedVia, MAX_EXPORTED_ACTIVITY};
 pub use credentials::CredentialApi;
 pub use export::EXPORT_CATEGORIES;
+pub use pending_actions::PendingActionApi;
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -27,8 +30,10 @@ use baukit_audit::{ActivityLog, NoAuditEvents, TransactionalAuditEvents};
 use baukit_auth::{
     ApiTokenStore, AuthState, HasAuthState, Principal, ProviderVerifier,
     access::{AccessTable, Caller, enforce_access},
+    chosen_objects::SelectableObjects,
     client_grant::{ClientGrantStore, GrantOwner},
     establish_principal,
+    pending_action::{ApprovalRequired, PendingActionStore},
 };
 {% else %}use std::collections::BTreeMap;
 
@@ -89,6 +94,8 @@ pub trait ApiPorts: Send + Sync + 'static {
     type Consent: ConsentStore + Clone + 'static;
     type ApiTokens: ApiTokenStore;
     type ClientGrants: ClientGrantStore;
+    type SelectableObjects: SelectableObjects;
+    type PendingActions: PendingActionStore;
     type Activity: ActivityLog + Clone + 'static;
     type ActivityLabels: ActivityLabels + Clone + 'static;
 {% endif %}}
@@ -103,7 +110,8 @@ pub struct ApiState<P: ApiPorts> {
     pub auth: AuthState<ProviderVerifier>,
     pub erasure: ErasureApi<P::IdentityDeleter, P::ProductErasure, P::AuditEvents>,
     pub consent: ConsentService<P::Consent>,
-    pub credentials: CredentialApi<P::ApiTokens, P::ClientGrants>,
+    pub credentials: CredentialApi<P::ApiTokens, P::ClientGrants, P::SelectableObjects>,
+    pub pending_actions: PendingActionApi<P::PendingActions>,
     pub activity: ActivityApi<P::Activity, P::ActivityLabels>,
 {% endif %}}
 
@@ -116,6 +124,7 @@ impl<P: ApiPorts> Clone for ApiState<P> {
             erasure: self.erasure.clone(),
             consent: self.consent.clone(),
             credentials: self.credentials.clone(),
+            pending_actions: self.pending_actions.clone(),
             activity: self.activity.clone(),
 {% endif %}        }
     }
@@ -188,6 +197,8 @@ pub fn routes<P: ApiPorts>(state: ApiState<P>) -> Router {
         .route("/me/export", get(export::export_current_user::<P>))
         .merge(consent_routes::<ApiState<P>, P::Consent>())
         .merge(credentials::credential_routes::<P>())
+        .merge(selectable::selectable_routes::<P>())
+        .merge(pending_actions::pending_action_routes::<P>())
         .merge(activity_routes::<
             ApiState<P>,
             P::Activity,
@@ -535,13 +546,14 @@ async fn current_user<P: ApiPorts>(
 {% if context.auth_enabled %}async fn list_items<P: ApiPorts>(
     State(state): State<ApiState<P>>,
     principal: Principal,
+    Extension(caller): Extension<Caller>,
 ) -> Result<Json<Vec<ItemDto>>, ApiError> {
 {% else %}async fn list_items<P: ApiPorts>(
     State(state): State<ApiState<P>>,
 ) -> Result<Json<Vec<ItemDto>>, ApiError> {
 {% endif %}    let items = state
         .items
-        .list({% if context.auth_enabled %}principal.subject(){% else %}LOCAL_OWNER{% endif %})
+        .list({% if context.auth_enabled %}principal.subject(), caller.selection(access::ITEMS_READ){% else %}LOCAL_OWNER{% endif %})
         .await
         .map_err(map_service_error)?
         .into_iter()
@@ -566,10 +578,15 @@ async fn get_item<P: ApiPorts>(
     State(state): State<ApiState<P>>,
     ApiPath(id): ApiPath<Uuid>,
 {% if context.auth_enabled %}    principal: Principal,
+    Extension(caller): Extension<Caller>,
 {% endif %}) -> Result<Json<ItemDto>, ApiError> {
     state
         .items
-        .get({% if context.auth_enabled %}principal.subject(){% else %}LOCAL_OWNER{% endif %}, id)
+        .get({% if context.auth_enabled %}
+            principal.subject(),
+            id,
+            caller.selection(access::ITEMS_READ),
+        {% else %}LOCAL_OWNER, id{% endif %})
         .await
         .map(ItemDto::from)
         .map(Json)
@@ -640,7 +657,8 @@ async fn update_item<P: ApiPorts>(
 {% endif %}    params(("id" = Uuid, Path, description = "Item identifier")),
     responses(
         (status = 204, description = "Deleted"),
-        (status = 404, description = "Not found", body = ErrorEnvelope){% if context.auth_enabled %},
+{% if context.auth_enabled %}        (status = 202, description = "Not deleted: the user has to approve it at manageUrl", body = ApprovalRequired),
+{% endif %}        (status = 404, description = "Not found", body = ErrorEnvelope){% if context.auth_enabled %},
         (status = 401, description = "Authentication required", body = ErrorEnvelope){% endif %}
     ),
     tag = "items"
@@ -650,13 +668,16 @@ async fn delete_item<P: ApiPorts>(
     ApiPath(id): ApiPath<Uuid>,
 {% if context.auth_enabled %}    principal: Principal,
     Extension(caller): Extension<Caller>,
-{% endif %}) -> Result<StatusCode, ApiError> {
-    state
+{% endif %}) -> Result<{% if context.auth_enabled %}Response{% else %}StatusCode{% endif %}, ApiError> {
+{% if context.auth_enabled %}    if caller.asks_first(access::ITEMS_DELETE) {
+        return pending_actions::ask_to_delete(&state, &principal, &caller, id).await;
+    }
+{% endif %}    state
         .items
         .delete({% if context.auth_enabled %}&caller, principal.subject(){% else %}LOCAL_OWNER{% endif %}, id)
         .await
         .map_err(map_service_error)?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(StatusCode::NO_CONTENT{% if context.auth_enabled %}.into_response(){% endif %})
 }
 
 #[utoipa::path(
@@ -691,10 +712,23 @@ fn map_service_error(error: ServiceError) -> ApiError {
 {% if context.auth_enabled %}        ServiceError::Repository(RepositoryError::ProfileErased) => {
             ErasureError::ProfileErased.into()
         }
+        ServiceError::Repository(RepositoryError::NoWriteFence) => {
+            ErasureError::NoWriteFence.into()
+        }
         ServiceError::Repository(RepositoryError::GrantRequired(denial)) => ApiError::from(denial),
         ServiceError::Repository(RepositoryError::InactiveToken) => ApiError::unauthenticated(),
         ServiceError::Repository(RepositoryError::PermissionDenied) => {
             ApiError::permission_denied()
+        }
+        ServiceError::Repository(RepositoryError::GrantLimitReached(denial)) => {
+            ApiError::from(denial)
+        }
+        ServiceError::Repository(RepositoryError::MustAskFirst(denial)) => ApiError::from(denial),
+        ServiceError::Repository(RepositoryError::SelectionUnsupported(denial)) => {
+            ApiError::from(denial)
+        }
+        ServiceError::Repository(RepositoryError::OutsideSelection) => {
+            ApiError::not_found("Item not found")
         }
 {% endif %}        ServiceError::NotFound => ApiError::not_found("Item not found"),
         ServiceError::Invalid(DomainError::Limit(error)) => map_limit_error(error),
@@ -760,6 +794,8 @@ pub fn openapi_document() -> utoipa::openapi::OpenApi {
 {% if context.auth_enabled %}    let metadata = metadata.bearer_auth();
     document.merge(ConsentOpenApi::openapi());
     document.merge(credentials::CredentialOpenApi::openapi());
+    document.merge(selectable::SelectableOpenApi::openapi());
+    document.merge(pending_actions::PendingActionOpenApi::openapi());
     document.merge(ActivityOpenApi::openapi());
 {% endif %}{% if context.auth_enabled and context.platform %}    document.merge(OrganizationMembershipOpenApi::openapi());
 {% endif %}    metadata.apply_to(&mut document);
@@ -804,7 +840,7 @@ fn error_response_rules() -> ErrorResponseRules {
         .status(
             When::Secured,
             403,
-            "permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl.",
+            "permission_denied: the route needs the user's own session or a permission that the caller lacks. grant_required: the user has to change the grant of this OAuth client at details.manageUrl. must_ask_first: the user approves each use of the permission. selection_unsupported: the user limited the credential to chosen objects, and the route cannot be limited to them.",
         ){% endif %};
     layer_error_rules(rules)
 }
@@ -814,7 +850,7 @@ fn layer_error_rules(rules: ErrorResponseRules) -> ErrorResponseRules {
         .status(
             When::Always,
             429,
-            "The rate limit was exceeded; wait for Retry-After.",
+            "The rate limit was exceeded; wait for Retry-After.{% if context.auth_enabled %} After grant_limit_reached, wait until details.resetsAt.{% endif %}",
         )
         .status(When::Always, 500, "An internal error occurred.")
         .status(
@@ -909,7 +945,13 @@ mod tests {
         }
     }
 
-    #[test]
+{% if context.auth_enabled %}    #[test]
+    fn a_write_outside_the_write_fence_is_a_fault_of_the_service() {
+        let error = map_service_error(ServiceError::Repository(RepositoryError::NoWriteFence));
+        assert_eq!(error.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+{% endif %}    #[test]
     fn stale_cursors_answer_resync_required_with_the_horizon() {
         let error = map_service_error(ServiceError::Repository(RepositoryError::ResyncRequired {
             horizon_revision: 12,

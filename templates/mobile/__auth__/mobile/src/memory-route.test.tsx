@@ -80,7 +80,7 @@ jest.mock('@baukit/navigation/expo-router', () => ({
   useWebHistorySnapshot: jest.fn(),
 }));
 jest.mock('./routes', () => {
-  const { createRouteGuard } =
+  const { createHeldRouteGuard, createRouteGuard } =
     jest.requireActual<typeof import('@baukit/navigation')>('@baukit/navigation');
   const routes = [
     '/',
@@ -97,6 +97,7 @@ jest.mock('./routes', () => {
   return {
     parseAppRoute: createRouteGuard(routes),
     parseStoredRoute: createRouteGuard(routes, { storage }),
+    parseHeldPage: createHeldRouteGuard(routes, { storage }),
     parseSignInReturn: createRouteGuard(routes, {
       keepQuery: { '/items/[id]': ['tab'], '/invite/[token]': ['tab'] },
       storage,
@@ -307,7 +308,7 @@ describe.each(PLATFORMS)('a route that stays in memory on %s', (os) => {
   ])('is not on the device with a code in the %s', async (_form, link) => {
     const first = await openApp(link);
     await startSignIn();
-    expect(first.getPathnameWithParams()).toBe('/');
+    expect(first.getPathnameWithParams()).toMatch(/^\/(sign-in)?$/u);
     expectCodeNowhere();
     await first.unmount();
 

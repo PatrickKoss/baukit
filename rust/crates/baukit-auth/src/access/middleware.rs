@@ -6,19 +6,29 @@ use axum::{
 };
 
 use super::{Access, AccessTable, Caller};
-use crate::{AuthRejection, Principal, client_grant::GrantRequired};
+use crate::{
+    AuthRejection, Principal, ask_first::MustAskFirst, chosen_objects::SelectionUnsupported,
+    client_grant::GrantRequired,
+};
 
 /// Lets a request through only when the [`AccessTable`] allows its [`Caller`].
 ///
 /// Add it with `Router::route_layer` to the outermost router, after the last route and inside
 /// [`establish_principal`](crate::establish_principal) and CORS. The caller comes from the request
 /// extensions when an outer layer put one there, else from the [`Principal`]. The handler finds it in
-/// the extensions.
+/// the extensions, with the permissions of the rule in [`Caller::needed`].
 ///
 /// An OAuth client whose stored grant lacks a permission gets `403 grant_required`, because only the
 /// user can add it. Every other caller without the right gets `403 permission_denied`. Add
 /// [`check_client_grant`](crate::client_grant::check_client_grant) outside this layer to read the
 /// grants.
+///
+/// An agent that has to ask the user before it uses a needed permission gets `403 must_ask_first`,
+/// unless the rule is [`Access::AsksFirst`]. There the handler stores the question.
+///
+/// A credential that the user limited to chosen objects gets `403 selection_unsupported`, unless the
+/// rule [`selects`](Access::selects). There the handler filters by
+/// [`Caller::selection`](super::Caller::selection).
 ///
 /// A route without a rule answers 403 to everyone, and so does a method that its path does not have.
 /// A route that needs a caller answers 401 without one. An unknown path stays 404.
@@ -40,7 +50,8 @@ pub async fn enforce_access(
         return refusal.into_response();
     }
     if let Some(caller) = caller {
-        request.extensions_mut().insert(caller);
+        let needed = rule.and_then(Access::needed).unwrap_or_default();
+        request.extensions_mut().insert(caller.with_needed(needed));
     }
     next.run(request).await
 }
@@ -56,6 +67,8 @@ fn caller(request: &Request) -> Option<Caller> {
 enum Refusal {
     Rejection(AuthRejection),
     GrantRequired(GrantRequired),
+    MustAskFirst(MustAskFirst),
+    SelectionUnsupported(SelectionUnsupported),
 }
 
 impl From<AuthRejection> for Refusal {
@@ -69,6 +82,8 @@ impl IntoResponse for Refusal {
         match self {
             Self::Rejection(rejection) => rejection.into_response(),
             Self::GrantRequired(denial) => denial.into_response(),
+            Self::MustAskFirst(denial) => denial.into_response(),
+            Self::SelectionUnsupported(denial) => denial.into_response(),
         }
     }
 }
@@ -79,20 +94,26 @@ fn decide(rule: Option<Access>, caller: Option<&Caller>) -> Result<(), Refusal> 
         return Ok(());
     }
     let caller = caller.ok_or(AuthRejection::Unauthenticated)?;
-    let allowed = match rule {
-        Access::Public => true,
-        Access::SessionOnly => caller.is_session(),
-        Access::Granted(permissions) => {
-            if let Some(denial) = caller.grant_required(permissions) {
-                return Err(Refusal::GrantRequired(denial));
+    let Some(needed) = rule.needed() else {
+        return match rule {
+            Access::SessionOnly if !caller.is_session() => {
+                Err(AuthRejection::PermissionDenied.into())
             }
-            permissions.iter().all(|permission| caller.may(*permission))
-        }
+            _ => Ok(()),
+        };
     };
-    if allowed {
-        Ok(())
-    } else {
-        Err(AuthRejection::PermissionDenied.into())
+    if let Some(denial) = caller.grant_required(needed) {
+        return Err(Refusal::GrantRequired(denial));
+    }
+    if !needed.iter().all(|permission| caller.may(*permission)) {
+        return Err(AuthRejection::PermissionDenied.into());
+    }
+    if let Some(denial) = caller.selection_unsupported(needed, rule.applies_selection()) {
+        return Err(Refusal::SelectionUnsupported(denial));
+    }
+    match caller.must_ask_first(needed) {
+        Some(denial) if !rule.asks_first() => Err(Refusal::MustAskFirst(denial)),
+        _ => Ok(()),
     }
 }
 
@@ -205,6 +226,61 @@ mod tests {
                 expected,
                 "{method} {path} {caller:?}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_handler_sees_what_the_matched_rule_needs_and_not_what_the_caller_may() {
+        const NEEDED: &str = "/notes/{id}";
+        let document = serde_json::from_value(json!({
+            "openapi": "3.1.0",
+            "info": {"title": "Fixture", "version": "1"},
+            "paths": {},
+        }))
+        .expect("document");
+        let table = AccessTable::new(
+            &[
+                (Method::GET, NEEDED, Access::Granted(&[NOTES_READ])),
+                (
+                    Method::DELETE,
+                    NEEDED,
+                    Access::Granted(&[NOTES_DELETE, NOTES_READ]),
+                ),
+                (Method::POST, NEEDED, Access::SessionOnly),
+            ],
+            &document,
+        )
+        .expect("table");
+        let needed = |Extension(caller): Extension<Caller>| async move {
+            serde_json::to_string(&caller.needed()).expect("JSON")
+        };
+        let app = Router::new()
+            .route(NEEDED, get(needed).delete(needed).post(needed))
+            .route_layer(middleware::from_fn_with_state(table, enforce_access));
+        let session = Principal::new("alice").with_session();
+        let agent =
+            Principal::new("alice").with_scopes(["notes:read", "notes:delete", "pages:fetch"]);
+        let stale = Caller::from_principal(&agent).with_needed(&[PAGES_FETCH]);
+        for (method, caller, expected) in [
+            (Method::GET, stale.clone(), r#"["notes:read"]"#),
+            (Method::DELETE, stale, r#"["notes:delete","notes:read"]"#),
+            (
+                Method::POST,
+                Caller::from_principal(&session).with_needed(&[PAGES_FETCH]),
+                "null",
+            ),
+        ] {
+            let mut request = Request::builder()
+                .method(method)
+                .uri("/notes/1")
+                .body(Body::empty())
+                .expect("request");
+            request.extensions_mut().insert(caller);
+            let response = app.clone().oneshot(request).await.expect("response");
+            let body = to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("body");
+            assert_eq!(body, expected);
         }
     }
 

@@ -135,13 +135,14 @@ class InstallerFixture(unittest.TestCase):
         )
 
     def run_installer(
-        self, *args: str, platform: str = PLATFORM
+        self, *args: str, platform: str = PLATFORM, extra_env: dict[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
         env = {
             **os.environ,
             "BAUKIT_TOOLS_MANIFEST": str(self.manifest),
             "BAUKIT_TOOLS_DIR": str(self.tools_dir),
             "BAUKIT_TOOLS_PLATFORM": platform,
+            **(extra_env or {}),
         }
         return run_process(
             ["bash", str(INSTALLER), *args], capture_output=True, text=True, env=env, check=False
@@ -188,6 +189,22 @@ class InstallDeployToolsTest(InstallerFixture):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.installed_output("raw"), "fake 9.9.9\n")
+
+    def test_a_half_written_tool_never_replaces_the_one_other_steps_run(self) -> None:
+        self.archive_tool("demo", "1.2.3")
+        self.assertEqual(self.run_installer().returncode, 0)
+        self.archive_tool("demo", "1.2.4")
+        fakes = self.root / "fakes"
+        fakes.mkdir()
+        half = fakes / "install"
+        half.write_text('#!/bin/sh\nfor last; do :; done\necho half >"$last"\nexit 1\n')
+        half.chmod(0o755)
+
+        result = self.run_installer(extra_env={"PATH": f"{fakes}:{os.environ['PATH']}"})
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.installed_output("demo"), "fake 1.2.3\n")
+        self.assertEqual(sorted(path.name for path in self.tools_dir.iterdir()), ["bin", "markers"])
 
     def test_checksum_mismatch_fails_without_installing(self) -> None:
         self.archive_tool("demo", "1.2.3", sha256="0" * 64)

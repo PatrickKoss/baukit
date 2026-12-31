@@ -69,8 +69,12 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
     for migration in [
         baukit_audit::POSTGRES_MIGRATION_SQL,
         baukit_audit::POSTGRES_ACTIVITY_MIGRATION_SQL,
+        baukit_audit::POSTGRES_ACTIVITY_DECISIONS_MIGRATION_SQL,
         baukit_auth::POSTGRES_API_TOKENS_MIGRATION_SQL,
         POSTGRES_CLIENT_GRANTS_MIGRATION_SQL,
+        baukit_auth::credential_usage::POSTGRES_CREDENTIAL_LIMITS_MIGRATION_SQL,
+        baukit_auth::pending_action::POSTGRES_PENDING_ACTIONS_MIGRATION_SQL,
+        baukit_auth::chosen_objects::POSTGRES_CHOSEN_OBJECTS_MIGRATION_SQL,
     ] {
         sqlx::raw_sql(migration).execute(&pool).await?;
     }
@@ -221,6 +225,7 @@ async fn a_copy_after_the_erasure_does_not_bring_the_feed_back() -> TestResult {
         account: &fixture.subject,
         token_id,
         permissions: &permissions,
+        ask_first: &permissions,
     };
     let record = |token_id| {
         with_security_feed(
@@ -248,6 +253,7 @@ async fn an_erasure_waits_for_an_open_copy_and_deletes_it() -> TestResult {
         account: &fixture.subject,
         token_id: Uuid::from_u128(1),
         permissions: &permissions,
+        ask_first: &permissions,
     };
     let mut transaction = fixture.pool.begin().await?;
     with_security_feed(
@@ -278,6 +284,7 @@ async fn a_product_write_and_an_erasure_of_the_same_row_both_finish() -> TestRes
         account: &fixture.subject,
         token_id: Uuid::from_u128(1),
         permissions: &permissions,
+        ask_first: &permissions,
     };
     let write = with_security_feed(fixture.scope(Via::Session), async {
         let mut transaction = fixture.events.begin(&fixture.pool).await?;

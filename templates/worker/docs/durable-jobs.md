@@ -12,7 +12,10 @@ label. A job type that no running handler declares stays pending, and the
 `worker_queue_oldest_age_seconds` gauge keeps rising until a worker for that
 type starts.
 
-## Delete old terminal jobs
+{% if context.auth_enabled %}An item job stores the permissions its start needed, and the worker rechecks
+those exact permissions before committing its work.
+
+{% endif %}## Delete old terminal jobs
 
 The daily `retention.purge` job deletes succeeded and cancelled jobs after 30
 days, together with every other purge in the binary crate's `maintenance` module.

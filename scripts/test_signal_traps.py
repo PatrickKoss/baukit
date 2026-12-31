@@ -45,6 +45,9 @@ IGNORES_STOP_SIGNALS = re.compile(
 )
 BASH = re.compile(r"#!.*\bbash\b")
 WAITS_FOR_ANY_JOB = re.compile(r"^\s*wait(?: 2>/dev/null)?(?: \|\| true)?$", re.MULTILINE)
+REMOVES_CONTAINERS = re.compile(
+    r"""docker(?:"\s*,\s*"|\(\s*&?\[?"|\s+)rm(?=["\s])(?!.{0,40}(?:--volumes|\s-v\b|"-v"))"""
+)
 CLIENT = re.compile(r"^\s*(?:if )?(?:! )?(?:docker|k3d|helm|kubectl|flux)\b", re.MULTILINE)
 
 
@@ -65,6 +68,10 @@ def code(text: str) -> str:
 
 def starts(text: str) -> list[str]:
     return [thing for thing, call in STARTS.items() if re.search(call, code(text), re.MULTILINE)]
+
+
+def removals_that_keep_volumes(text: str) -> list[str]:
+    return [line.strip() for line in code(text).splitlines() if REMOVES_CONTAINERS.search(line)]
 
 
 def loses_its_cleanup(text: str) -> bool:
@@ -173,6 +180,30 @@ class SignalTrapsTest(unittest.TestCase):
             with self.subTest(body):
                 text = f"clean_up() {{\n  {body}\n}}\ntrap clean_up EXIT\n"
                 self.assertEqual(interruptible_cleanups(text), [] if safe else ["clean_up"])
+
+    def test_a_removed_container_takes_its_volumes_along(self) -> None:
+        tests = re.compile(r"(?:^|/)test_[^/]*\.py$|\.test\.py$")
+        found = {
+            name: lines
+            for name, text in tracked(".sh", ".py", ".rs", ".yaml", ".yml", ".mk").items()
+            if not tests.search(name) and (lines := removals_that_keep_volumes(text))
+        }
+        self.assertEqual(found, {})
+
+    def test_the_guard_sees_a_removal_that_keeps_the_volumes(self) -> None:
+        for line, safe in (
+            ("docker rm -f one", False),
+            ("run_docker rm --force one", False),
+            ('docker rm --force "$one" >/dev/null', False),
+            ('["docker", "rm", "-f", one]', False),
+            ('docker(&["rm", "-f", one])', False),
+            ('docker("rm", "--force", *ids)', False),
+            ("docker rm -f -v one", True),
+            ('["docker", "rm", "--force", "--volumes", one]', True),
+            ("docker rmi one", True),
+        ):
+            with self.subTest(line):
+                self.assertEqual(removals_that_keep_volumes(line), [] if safe else [line])
 
     def test_a_cleanup_in_bash_names_the_jobs_it_waits_for(self) -> None:
         found = {

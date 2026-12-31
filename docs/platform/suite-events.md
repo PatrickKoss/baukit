@@ -152,7 +152,9 @@ Mount the router under the product API base, usually `/api/v1`. Its paths are:
 The router mounts each path with the same parameter names as `SuiteOpenApi`, so
 a route test can match a matched path against the OpenAPI document unchanged.
 
-Principal middleware inserts `SuiteUser { id, suite_subject, display_name }`.
+Principal middleware inserts `SuiteUser { id, suite_subject, display_name }` and runs the rest of
+the request in `baukit_erasure::with_write_fence`. Without the fence the first write of a Principal
+route answers 500. Do not wrap these routes in `with_system_writes`.
 Exempt callback, exchange, inbound and revoke routes from bearer enforcement.
 The principal extractor still protects the other routes. Peer responses contain
 metadata and links, without product mapping metrics.
@@ -166,6 +168,9 @@ Errors use the Baukit error envelope. Protocol codes include `suite_disabled`
 `suite_replay_window` (422), `suite_replay_throttled` (429),
 `suite_quota_exceeded` (429, from an applier quota that resets),
 `suite_peer_unreachable` (502) and `suite_unavailable` (503).
+A route answers 403 `forbidden` when product code returns `SuiteStoreError::Refused`. The middleware
+around the routes answers 503 `unavailable` when a service it needs is down, such as the rate limit store.
+`SuiteErrorCode` holds both codes.
 Envelope validation retains the `event_*` codes from `baukit-events`.
 Every route that reads the database returns 503 `suite_unavailable` with `Retry-After: 5` and
 `x-baukit-unavailable-scope: service` while the database is unreachable. A statement that the database

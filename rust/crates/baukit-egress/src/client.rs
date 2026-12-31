@@ -542,6 +542,7 @@ pub(crate) fn request_span(method: &Method, url: &Url, hosts: &NamedHosts) -> Sp
         http.response.status_code = Empty,
         rpc.grpc.status_code = Empty,
         error.type = Empty,
+        otel.kind = "client",
     )
 }
 

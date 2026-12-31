@@ -52,7 +52,7 @@ export function CreatedToken({
   }, [created]);
   return (
     <View style={styles.card}>
-      <Text accessibilityRole="header" ref={heading} style={styles.name}>
+      <Text accessibilityRole="header" aria-level={3} ref={heading} style={styles.name}>
         {t('secret.title', { name: created.name })}
       </Text>
       <Text style={styles.text}>{t('secret.text')}</Text>

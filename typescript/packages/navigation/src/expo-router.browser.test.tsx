@@ -7,6 +7,7 @@ import {
   note,
   openFrame,
   press,
+  reloadFrame,
   writeNote,
   type AppFrame,
 } from './test-support/frame.js';
@@ -29,7 +30,7 @@ const screens = {
 type Path = keyof typeof screens;
 
 async function startAt(url: string, name: string, path: Path): Promise<void> {
-  app = openFrame(url);
+  app = await openFrame(url);
   await expectStarted(app, name, path);
   ({ navigation } = app.window);
 }
@@ -60,8 +61,6 @@ const entry = () => navigation.currentEntry?.index;
 function withoutNavigationApi(): void {
   Object.defineProperty(app.window, 'navigation', { value: undefined });
 }
-
-const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
 
 afterEach(() => {
   app.element.remove();
@@ -197,9 +196,8 @@ describe('Back to the first page of a visit', () => {
   it('opens the right screen when the page was reloaded in between', async () => {
     await start('/library/7');
     await act('Open /plans', '/plans');
-    app.window.location.reload();
-    await settle();
-    await expectScreen(app, 'Plans', '/plans');
+    await reloadFrame(app);
+    await expectStarted(app, 'Plans', '/plans');
     await act('Back', '/library/7');
   });
 });
@@ -216,10 +214,10 @@ describe('useGoBack', () => {
   });
 
   it('stays in the app when another site is behind it', async () => {
-    app = openFrame('/');
+    app = await openFrame('/');
     await loadOtherSite(app);
     app.element.src = '/library/7';
-    await expectScreen(app, 'Item 7', '/library/7');
+    await expectStarted(app, 'Item 7', '/library/7');
     await act('Back', '/library');
   });
 

@@ -115,6 +115,18 @@ impl RetryClass {
         )
     }
 
+    /// The word for this class in the `outcome` label of `egress_requests_total` and
+    /// [`WEBHOOK_REQUESTS_TOTAL`](crate::WEBHOOK_REQUESTS_TOTAL).
+    pub const fn outcome(self) -> &'static str {
+        match self {
+            Self::RateLimited => "rate_limited",
+            Self::RetryAfter(_) | Self::Unavailable => "unavailable",
+            Self::Timeout => "timeout",
+            Self::Revoked => "revoked",
+            Self::Permanent => "permanent",
+        }
+    }
+
     /// Returns the wait the upstream asked for, if it named one.
     pub const fn retry_after(self) -> Option<Duration> {
         match self {

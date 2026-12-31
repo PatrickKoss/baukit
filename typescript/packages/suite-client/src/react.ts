@@ -18,6 +18,7 @@ import {
   type SuiteAuthorizeAuth,
   type SuiteAuthorizeSnapshot,
 } from './authorize-flow.js';
+import type { SuiteRequestOptions } from './api.js';
 import { parseSuiteAuthorizeQuery } from './authorize.js';
 import type {
   SuiteAppsNotice,
@@ -59,6 +60,13 @@ function useLatest<T>(value: T): RefObject<T> {
     latest.current = value;
   }, [value]);
   return latest;
+}
+
+/** The options for the requests that a press on "Try again" starts. The press counts once. */
+function takePress(pressed: RefObject<boolean>): SuiteRequestOptions | undefined {
+  if (!pressed.current) return undefined;
+  pressed.current = false;
+  return { passNetworkHold: true };
 }
 
 export interface ConnectedAppsModel
@@ -107,7 +115,7 @@ export function useConnectedApps(
   const { noticeToken, onAnnounce, focused = true } = options;
   const { store } = useSuiteRuntime();
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  useAsyncData(store.load);
+  useAsyncData(useCallback(() => store.load(), [store]));
   useEffect(() => {
     if (noticeToken !== undefined) store.receiveNotice(noticeToken);
   }, [store, noticeToken]);
@@ -138,12 +146,18 @@ export interface SuiteSignInState {
 }
 
 export interface SuiteAuthorizeModel extends SuiteAuthorizeSnapshot {
-  /** In the `redirect` state this follows the same URL again, for a user who came back. */
+  /**
+   * Counts as a press: the request goes out although network failures hold the origin. In the
+   * `redirect` state this follows the same URL again, for a user who came back.
+   */
   readonly approve: () => Promise<void>;
-  /** Does nothing in the `redirect` state. */
+  /** Counts as a press, as `approve` does. Does nothing in the `redirect` state. */
   readonly deny: () => Promise<void>;
   readonly switchAccount: () => Promise<void>;
-  /** Starts the request over, with a new sign-in when there is no session. */
+  /**
+   * Starts the request over, with a new sign-in when there is no session. Its requests go out although
+   * network failures hold the origin, so call it for a press only.
+   */
   readonly retry: () => void;
 }
 
@@ -162,6 +176,7 @@ export function useSuiteAuthorize(
   const runtime = useSuiteRuntime();
   const auth = useLatest(options.auth);
   const [attempt, setAttempt] = useState(0);
+  const pressed = useRef(false);
   const [switching, setSwitching] = useState<{
     readonly flow: SuiteAuthorizeFlow;
     readonly runtime: SuiteRuntime;
@@ -195,8 +210,8 @@ export function useSuiteAuthorize(
   const flow = isSwitching ? switching.flow : current.flow;
 
   useEffect(() => {
-    if (!restoring) flow.start();
-  }, [flow, restoring]);
+    if (!restoring) flow.start(signedIn ? takePress(pressed) : undefined);
+  }, [flow, restoring, signedIn]);
   useEffect(
     () => () => {
       flow.stop();
@@ -216,6 +231,7 @@ export function useSuiteAuthorize(
     retry: () => {
       flow.allowLogin();
       setSwitching(undefined);
+      pressed.current = true;
       setAttempt((previous) => previous + 1);
     },
   };
@@ -223,7 +239,10 @@ export function useSuiteAuthorize(
 
 export interface SuiteLinkedModel {
   readonly state: SuiteLinkedState;
-  /** Starts the sign-in again after it failed. */
+  /**
+   * Starts the sign-in again after it failed. The connection it completes then goes out although
+   * network failures hold the origin, so call it for a press only.
+   */
   readonly retry: () => void;
 }
 
@@ -249,6 +268,7 @@ export function useSuiteLinked(
   if (connection !== null && connection !== connectionOf(url)) setUrl(options.url);
   const latest = useLatest(options);
   const [attempt, setAttempt] = useState(0);
+  const pressed = useRef(false);
   const { flow } = useMemo(
     () => ({
       attempt,
@@ -264,12 +284,16 @@ export function useSuiteLinked(
     }),
     [runtime, url, signedIn, latest, attempt],
   );
-  useEffect(() => flow.start(restoring), [flow, restoring]);
+  useEffect(
+    () => flow.start(restoring, !restoring && signedIn ? takePress(pressed) : undefined),
+    [flow, restoring, signedIn],
+  );
   const { state } = useSyncExternalStore(flow.subscribe, flow.getSnapshot, flow.getSnapshot);
   return {
     state,
     retry: () => {
       flow.allowLogin();
+      pressed.current = true;
       setAttempt((previous) => previous + 1);
     },
   };

@@ -2,8 +2,8 @@ import { Platform, StyleSheet } from 'react-native';
 
 import { mutedTextStyle, titledScreenStyles } from '../screen-styles';
 import { useTheme, type AppTheme } from '../theme';
+import { TOUCH_TARGET } from '../touch-target';
 
-const TOUCH_TARGET = 44;
 const BOX_SIZE = 24;
 const DIALOG_WIDTH = 560;
 const FIXED_WIDTH_FONT = Platform.select({ ios: 'Menlo', default: 'monospace' });
@@ -23,7 +23,6 @@ function createPageStyles(theme: AppTheme) {
       muted: mutedTextStyle(theme),
       error: { color: theme.color.error },
       done: { color: theme.color.accentText, fontWeight: '600' },
-      link: { color: theme.color.accentText, paddingVertical: theme.space.small + 4 },
       section: {
         gap: theme.space.medium,
         padding: theme.space.medium,
@@ -39,6 +38,11 @@ function createPageStyles(theme: AppTheme) {
         borderRadius: theme.radius.card,
       },
       name: { color: theme.color.text, fontSize: 17, fontWeight: '600' },
+      quote: {
+        borderColor: theme.color.border,
+        borderStartWidth: 3,
+        paddingStart: theme.space.small,
+      },
       actions: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.small },
       token: { color: theme.color.text, fontFamily: FIXED_WIDTH_FONT, fontSize: 16 },
     }),
@@ -47,11 +51,8 @@ function createPageStyles(theme: AppTheme) {
 
 function createDialogStyles(theme: AppTheme) {
   return StyleSheet.create({
-    backdrop: {
-      backgroundColor: theme.color.surface,
-      flexGrow: 1,
-      justifyContent: 'center',
-    },
+    backdrop: { backgroundColor: theme.color.surface },
+    dialogScroll: { flexGrow: 1, justifyContent: 'center', padding: theme.space.medium },
     dialog: {
       alignSelf: 'center',
       backgroundColor: theme.color.background,
@@ -63,10 +64,20 @@ function createDialogStyles(theme: AppTheme) {
       padding: theme.space.medium,
       width: '100%',
     },
+    chosen: {
+      alignItems: 'center',
+      borderBottomWidth: 1,
+      borderColor: theme.color.border,
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: theme.space.small,
+      justifyContent: 'space-between',
+      paddingBottom: theme.space.small,
+    },
     field: { gap: theme.space.small },
     label: { color: theme.color.text, fontSize: 16, fontWeight: '600' },
     input: {
-      borderColor: theme.color.border,
+      borderColor: theme.color.muted,
       borderRadius: theme.radius.button,
       borderWidth: 2,
       color: theme.color.text,
@@ -82,6 +93,8 @@ function createDialogStyles(theme: AppTheme) {
       gap: theme.space.small,
       minHeight: TOUCH_TARGET,
     },
+    disabled: { opacity: 0.5 },
+    checkLabel: { flexShrink: 1 },
     checkText: { color: theme.color.text, flexShrink: 1, fontSize: 16 },
     box: {
       alignItems: 'center',

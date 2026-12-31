@@ -4,6 +4,16 @@ All notable changes to `baukit-egress` are documented here.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
+### Added
+
+- `UnguardedCalls` counts calls of a library that opens its own connection, such as an SMTP client, in `egress_requests_total`.
+
+### Changed
+
+- The `egress.request` span has kind `client`, also for gRPC calls and tunnels.
+
 ## [0.53.0] - 2026-12-29
 
 ## [0.52.0] - 2026-12-25

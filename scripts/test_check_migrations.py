@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 from process_runner import run_process, start_process
 
@@ -20,7 +21,7 @@ case $1 in
   exec) sleep 60 ;;
   rm)
     [ ! -f "$DOCKER_STATE/second-stop" ] || kill -TERM 0
-    echo "removed $3" >> "$DOCKER_STATE/calls" ;;
+    echo "removed $4" >> "$DOCKER_STATE/calls" ;;
 esac
 """
 RELEASED = "rust/crates/baukit-jobs/migrations/0001_baukit_jobs.sql"
@@ -101,6 +102,12 @@ class AddNewTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name, "head")
         self.release = Path(directory.name, "release")
+        self.release_plan('[[crate]]\nname = "jobs"\n[[crate]]\nname = "sync"\n')
+
+    def release_plan(self, crates: str) -> None:
+        manifest = self.release / "rust" / "migrations.toml"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(f'postgres_image = ""\n{crates}[shipped]\nfiles = []\n')
 
     def migration(self, root: Path, crate: str, name: str, sql: str) -> Path:
         path = root / "rust" / "crates" / crate / "migrations" / name
@@ -144,6 +151,25 @@ class AddNewTest(unittest.TestCase):
         self.assertIn("SELECT 3;", base.read_text())
         self.assertEqual(separate.read_text(), "SELECT 2;\n")
 
+    def add_to_sync_after_jobs(self) -> str:
+        self.in_both("jobs", "0001_a.sql", "SELECT 1;\n")
+        released = self.in_both("sync", "0001_a.sql", "SELECT 9;\n")
+        self.migration(self.root, "sync", "0002_b.sql", "SELECT 10;\n")
+        plan = check_migrations.Plan(
+            [{"name": "jobs"}, {"name": "sync", "after": ["jobs"]}], frozenset(), ""
+        )
+        check_migrations.add_new(plan, self.release, self.root)
+        return " ".join(
+            line for line in released.read_text().splitlines() if line.startswith("SELECT")
+        )
+
+    def test_the_tables_of_a_crate_that_after_names_since_the_release_come_first(self) -> None:
+        self.assertEqual(self.add_to_sync_after_jobs(), "SELECT 9; SELECT 1; SELECT 10;")
+
+    def test_a_crate_that_after_named_in_the_release_is_not_added_again(self) -> None:
+        self.release_plan('[[crate]]\nname = "jobs"\n[[crate]]\nname = "sync"\nafter = ["jobs"]\n')
+        self.assertEqual(self.add_to_sync_after_jobs(), "SELECT 9; SELECT 10;")
+
     def test_the_joined_file_runs_in_one_transaction(self) -> None:
         last = self.in_both(
             "jobs", "0001_a.sql", "-- no-transaction\nCREATE INDEX CONCURRENTLY a ON t (a);\n"
@@ -158,6 +184,26 @@ class AddNewTest(unittest.TestCase):
         self.migration(self.root, "sync", "0001_a.sql", "SELECT 1;\n")
         self.assertEqual(self.add_new(), [])
         self.assertEqual(released.read_text(), "CREATE INDEX CONCURRENTLY a ON t (a);\n")
+
+
+class AdaptTestsTest(unittest.TestCase):
+    SETUP: ClassVar = {"release": "v1.0.0", "file": "tests/a.rs", "old": "TRUNCATE a", "new": "x"}
+
+    def adapted(self, source: str, tag: str) -> str:
+        with tempfile.TemporaryDirectory() as directory:
+            test = Path(directory, "tests", "a.rs")
+            test.parent.mkdir()
+            test.write_text(source)
+            check_migrations.adapt_tests([self.SETUP], Path(directory), tag)
+            return test.read_text()
+
+    def test_only_the_named_release_is_changed(self) -> None:
+        self.assertEqual(self.adapted("run(TRUNCATE a)", "v1.0.0"), "run(x)")
+        self.assertEqual(self.adapted("run(TRUNCATE a)", "v1.1.0"), "run(TRUNCATE a)")
+
+    def test_a_setup_that_changes_nothing_fails(self) -> None:
+        with self.assertRaises(SystemExit):
+            self.adapted("run()", "v1.0.0")
 
 
 class StoppedStepTest(unittest.TestCase):

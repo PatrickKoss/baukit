@@ -60,7 +60,7 @@ The development realm selects the unbranded `baukit-accessible` login theme. Com
 
 Products can select `baukit-accessible` directly or add a product theme under `keycloak/themes/PRODUCT/login` with `parent=baukit-accessible`. Put product CSS in `resources/css`, translated message overrides in `messages`, and list the CSS in the child `theme.properties`. A child that adds its own `scripts` property must also list `js/accessibility.js` and `js/theme-preferences.js`, which Keycloak resolves through the parent. The generated `baukit-accessible-test` child is a neutral fixture that proves CSS, message, script, and parent lookup. Do not use that fixture as a product theme.
 
-`messages/messages_de.properties` of `baukit-accessible` replaces the German texts in which Keycloak says "Sie" with texts that say "du", like the texts of the apps. `messages_en.properties` holds the name of the language menu, which Keycloak 26.8.4 lacks. The German pages appear once the realm sets `internationalizationEnabled`, `supportedLocales` and `defaultLocale`, which the generated realm does not. If your product says "Sie", put Keycloak's own texts back in the `messages_de.properties` of your child theme. A new Keycloak version can add formal texts. The browser matrix reads all German texts from the running Keycloak and fails with the key and the text, so add an informal text for each. Don't use `localizationTexts` of the realm for this, because they replace the text in every theme.
+`messages/messages_de.properties` of `baukit-accessible` replaces the German texts in which Keycloak says "Sie" with texts that say "du", like the texts of the apps. `messages_en.properties` holds the name of the language menu, which Keycloak 26.8.4 lacks. `email/messages/messages_de.properties` does the same for the e-mails that Keycloak sends, and `emailTheme` in `keycloak/realm.json` selects it. It stays `baukit-accessible` when `login_theme` in `baukit.toml` names your own theme. The German pages and e-mails appear once the realm sets `internationalizationEnabled`, `supportedLocales` and `defaultLocale`, which the generated realm does not. If your product says "Sie", put Keycloak's own texts back in the `messages_de.properties` of your child theme and set `emailTheme` in `keycloak/realm.json` to `keycloak`. A new Keycloak version can add formal texts. The browser matrix reads all German texts of the pages and the e-mails from the running Keycloak and fails with the key and the text, so add an informal text for each. Don't use `localizationTexts` of the realm for this, because they replace the text in every theme.
 
 Five rules for the CSS of a product theme:
 
@@ -76,7 +76,7 @@ The appearance hint in detail: the nonce in `ap1.<d|l|s>[.<PRIMARY>.<SECONDARY>]
 
 Restart Keycloak after editing a mounted theme so cached resources and theme properties cannot hide a change. Keycloak runs only on developer machines and in E2E, so the theme has no production packaging.
 
-The compatibility contract covers Keycloak `26.7.5` and `26.8.4`. The browser matrix needs Docker Compose 2.24.4 or later and uses disposable containers on Docker-assigned loopback ports. It depends on `#kc-form-login`, `#kc-register-form`, standard control IDs, `input-error-{name}`, and the PatternFly 5 or 6 required-marker and form-group classes inherited from `keycloak.v2`. Before changing the Keycloak patch or minor version, inspect those contracts and rerun the browser matrix. The browser test reads the required registration fields from the realm's user profile and the redirect address from the client `{{ context.app_name }}-web`. Run the fake-DOM gate with `make keycloak-theme-test`.{% if context.web or context.pwa %} Run the pinned real-browser matrix with credentials for the disposable generated realm.{% if not context.web %} It loads `@playwright/test` from `mobile/`, `e2e/` or the repository root, so add that package to one of them and run `playwright install chromium` there first.{% endif %}
+The compatibility contract covers Keycloak `26.7.5` and `26.8.4`. The browser matrix needs Docker Compose 2.24.4 or later and uses disposable containers on Docker-assigned loopback ports. It depends on `#kc-form-login`, `#kc-register-form`, standard control IDs, `input-error-{name}`, and the PatternFly 5 or 6 required-marker and form-group classes inherited from `keycloak.v2`. Before changing the Keycloak patch or minor version, inspect those contracts and rerun the browser matrix. The browser test reads the required registration fields from the realm's user profile and the redirect address from the client `{{ context.app_name }}-web`. Run the fake-DOM gate with `make keycloak-theme-test`.{% if context.web or context.pwa %} Run the pinned real-browser matrix. The disposable Keycloaks start with the administrator you name here, and `KEYCLOAK_TEST_USERNAME` is a user of the generated realm.{% if not context.web %} It loads `@playwright/test` from `mobile/`, `e2e/` or the repository root, so add that package to one of them and install it there first. The command then downloads the Chromium of that version. `baukit doctor` prints a note while the package is missing.{% endif %}
 
 ```sh
 KEYCLOAK_ADMIN_USERNAME=admin \
@@ -88,7 +88,7 @@ make keycloak-theme-browser-test
 
 {% endif %}
 
-For an existing generated product, regenerate or copy the `keycloak/themes` tree, add the read-only Compose mount, add `loginTheme` to `keycloak/realm.json` and `keycloak/reconcile.json`, then run `make dev`. A product with an existing copied theme can instead change its parent to `baukit-accessible`, keep only product CSS and messages, and delete copied upstream templates after this browser matrix passes.
+For an existing generated product, regenerate or copy the `keycloak/themes` tree, add the read-only Compose mount, add `loginTheme` and `emailTheme` to `keycloak/realm.json` and `keycloak/reconcile.json`, then run `make dev`. A product with an existing copied theme can instead change its parent to `baukit-accessible`, keep only product CSS and messages, and delete copied upstream templates after this browser matrix passes.
 
 `keycloak/realm-policy.json` declares the environment class and the accepted password, TLS, brute-force, PKCE, direct-grant, and redirect bounds. Run `make keycloak-policy` after editing the realm. `keycloak/reconcile.json` selects the realm fields, public clients, users, origins, and redirects that `make keycloak-reconcile` may repair. The reconciler merges active URLs and leaves unselected live fields intact. It creates a missing selected user with the checked-in development credential, but it does not reset an existing password unless you pass `--reset-password USERNAME` to `scripts/reconcile_keycloak.py`.
 
@@ -213,6 +213,12 @@ to zero. Exclude failed identity jobs from general retention cleanup.
 Ordinary requests from fenced subjects return 401 `profile_erased`. Status
 lookup and DELETE replay remain available to the original token's subject.
 Subject resolution checks the fence in the profile-insert transaction.
+Item writes outside `account_layers` fail with `RepositoryError::NoWriteFence`
+(500); tests that write without a request open a scope with
+`sessions::system_writes`. Integration tests share one port set (`TestPorts` in
+`backend/tests/support/ports.rs`), and
+`{{ context.app_crate }}_bin::product_credential_stores` returns the stores
+behind `product_credentials`.
 
 Configure the deletion API credential and the root key of the data keys as described
 in [authentication provider setup](docs/auth-providers.md). The selected provider's

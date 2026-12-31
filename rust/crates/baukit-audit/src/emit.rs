@@ -28,6 +28,8 @@ pub enum AuditAction<'a> {
         account: &'a str,
         token_id: Uuid,
         permissions: &'a BTreeSet<Code>,
+        /// The permissions the token has to ask for before it uses them.
+        ask_first: &'a BTreeSet<Code>,
     },
     ApiTokenRevoked {
         account: &'a str,
@@ -93,6 +95,8 @@ pub struct ChangedClientGrant<'a> {
     pub change: GrantChange,
     /// What the client may do after the change. Empty after a revoke.
     pub permissions: &'a BTreeSet<Code>,
+    /// The permissions the client has to ask for before it uses them. Empty after a revoke.
+    pub ask_first: &'a BTreeSet<Code>,
 }
 
 impl AuditAction<'_> {

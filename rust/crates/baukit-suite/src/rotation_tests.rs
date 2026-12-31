@@ -17,6 +17,7 @@ use baukit_credential_vault::managed::{
     MemoryKeyRingStore, PassTime, PostgresKeyRingStore, ResealBatch, RingKeys, RotationSchedule,
     SealedRows,
 };
+use baukit_erasure::with_system_writes;
 use jiff::{SignedDuration, Timestamp, civil::Date};
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::Mutex;
@@ -259,7 +260,7 @@ impl Database for Postgres {
     ) -> Result<Uuid, SuiteServiceError> {
         let id = Uuid::now_v7();
         let store = self.store();
-        let transaction = Mutex::new(store.begin_transaction().await?);
+        let transaction = Mutex::new(with_system_writes(store.begin_transaction()).await?);
         secrets
             .store(async |keys| {
                 let link = link(id, seal(&keys, id, LINK_SECRET, id.as_bytes())?);
@@ -279,7 +280,7 @@ impl Database for Postgres {
     ) -> Result<Uuid, SuiteServiceError> {
         let (id, owner) = (Uuid::now_v7(), Uuid::now_v7());
         let store = self.store();
-        let transaction = Mutex::new(store.begin_transaction().await?);
+        let transaction = Mutex::new(with_system_writes(store.begin_transaction()).await?);
         secrets
             .store(async |keys| {
                 let verifier = seal(&keys, id, PKCE_VERIFIER, id.as_bytes())?;
@@ -620,7 +621,7 @@ async fn the_link_api_with_an_old_cache_seals_with_the_current_key_on_postgres()
         state_nonce: "nonce".into(),
         return_url: "https://alpha.example/suite/linked".into(),
     };
-    let started = api.start(user.clone(), start, now).await?;
+    let started = with_system_writes(api.start(user.clone(), start, now)).await?;
     let verifier_version: i32 =
         sqlx::query_scalar("SELECT verifier_key_version FROM suite_link_requests WHERE id = $1")
             .bind(started.request_id)
@@ -635,7 +636,8 @@ async fn the_link_api_with_an_old_cache_seals_with_the_current_key_on_postgres()
         hint: None,
         automatic: false,
     };
-    let redirect = api.authorize(user, authorization, now).await?.redirect_url;
+    let authorized = with_system_writes(api.authorize(user, authorization, now)).await?;
+    let redirect = authorized.redirect_url;
     let code = url::Url::parse(&redirect)?
         .query_pairs()
         .find_map(|(name, value)| (name == "code").then(|| value.into_owned()))
@@ -817,7 +819,7 @@ async fn a_failed_or_dropped_write_leaves_the_transaction_to_its_caller() -> Tes
     let store = database.store();
     let (open_request, owner) = (Uuid::now_v7(), Uuid::now_v7());
     let verifier = seal(&keys, open_request, PKCE_VERIFIER, b"verifier")?;
-    let mut setup = store.begin_transaction().await?;
+    let mut setup = with_system_writes(store.begin_transaction()).await?;
     store
         .create_request_in_transaction(
             &mut setup,

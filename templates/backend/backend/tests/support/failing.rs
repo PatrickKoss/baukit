@@ -1,15 +1,20 @@
-{% if context.auth_enabled %}use std::{error::Error, sync::Arc};
+{% if context.auth_enabled %}use std::error::Error;
 
 use baukit_auth::{
-    ApiTokenStoreError, Principal,
-    access::Caller,
+    ApiTokenAuditAccount, ApiTokenStoreError, Principal,
+    access::{Caller, Selection},
     client_grant::{ClientGrantStoreError, GrantOwner, GrantOwnerError},
+    pending_action::PendingActionStoreError,
 };
-use baukit_test::{FakeIdentityAccountDeleter, InMemoryApiTokenStore, InMemoryClientGrantStore};
+use baukit_test::{InMemoryApiTokenStore, InMemoryClientGrantStore, InMemorySelectableObjects};
 {% endif %}use uuid::Uuid;
 
-use {{ context.app_crate }}_api::ApiPorts;
-{% if context.auth_enabled %}use {{ context.app_crate }}_api::CredentialApi;
+{% if context.auth_enabled %}use super::ports::{
+    TestActivityLabels, TestActivityLog, TestApiTokens, TestClientGrants, TestCredentials,
+    TestPendingActions, TestSelectableObjects, in_memory_actions, pending_actions_over,
+};
+{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_api::ActivityApi;
+use {{ context.app_crate }}_api::PendingActionApi;
 use {{ context.app_crate }}_bin::credential_api;
 use {{ context.app_crate }}_domain::InternalUser;
 {% endif %}use {{ context.app_crate }}_domain::Item;
@@ -18,26 +23,7 @@ use {{ context.app_crate }}_domain::ItemPullPage;
 use {{ context.app_crate }}_ports::ItemRepository;
 use {{ context.app_crate }}_ports::RepositoryError;
 {% if context.auth_enabled %}use {{ context.app_crate }}_ports::UserRepository;
-{% endif %}{% if context.auth_enabled %}use {{ context.app_crate }}_postgres::PostgresProfileErasure;
 {% endif %}
-/// Repositories that fail every call, for forcing a 5xx on each route.
-pub enum FailingPorts {}
-
-impl ApiPorts for FailingPorts {
-    type Items = FailingItemRepository;
-    type Clock = baukit_test::SimClock;
-    type SecretRng = baukit_test::SeededSecretRng;
-{% if context.auth_enabled %}    type Users = FailingUserRepository;
-    type IdentityDeleter = Arc<FakeIdentityAccountDeleter>;
-    type ProductErasure = PostgresProfileErasure;
-    type AuditEvents = baukit_audit::NoAuditEvents;
-    type Consent = FailingConsentStore;
-    type ApiTokens = InMemoryApiTokenStore;
-    type ClientGrants = InMemoryClientGrantStore;
-    type Activity = baukit_audit::MemoryActivityLog;
-    type ActivityLabels = super::ports::NoLabels;
-{% endif %}}
-
 fn outage() -> RepositoryError {
     RepositoryError::unavailable(std::io::Error::other("forced outage in the test wiring"))
 }
@@ -47,15 +33,35 @@ fn outage() -> RepositoryError {
 pub struct FailingItemRepository;
 
 impl ItemRepository for FailingItemRepository {
-    async fn list(&self, _owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
+{% if context.auth_enabled %}    async fn list(
+        &self,
+        _owner_id: &str,
+        _selection: Selection<'_>,
+    ) -> Result<Vec<Item>, RepositoryError> {
+{% else %}    async fn list(&self, _owner_id: &str) -> Result<Vec<Item>, RepositoryError> {
+{% endif %}        Err(outage())
+    }
+
+{% if context.auth_enabled %}    async fn get(
+        &self,
+        _owner_id: &str,
+        _id: Uuid,
+        _selection: Selection<'_>,
+    ) -> Result<Option<Item>, RepositoryError> {
+{% else %}    async fn get(&self, _owner_id: &str, _id: Uuid) -> Result<Option<Item>, RepositoryError> {
+{% endif %}        Err(outage())
+    }
+
+{% if context.auth_enabled %}    async fn revision(
+        &self,
+        _owner_id: &str,
+        _id: Uuid,
+        _selection: Selection<'_>,
+    ) -> Result<Option<i64>, RepositoryError> {
         Err(outage())
     }
 
-    async fn get(&self, _owner_id: &str, _id: Uuid) -> Result<Option<Item>, RepositoryError> {
-        Err(outage())
-    }
-
-    async fn create({% if context.auth_enabled %}&self, _caller: &Caller, _item: Item{% else %}&self, _item: Item{% endif %}) -> Result<Item, RepositoryError> {
+{% endif %}    async fn create({% if context.auth_enabled %}&self, _caller: &Caller, _item: Item{% else %}&self, _item: Item{% endif %}) -> Result<Item, RepositoryError> {
         Err(outage())
     }
 
@@ -105,14 +111,40 @@ impl GrantOwner for FailingUserRepository {
     }
 }
 
+impl ApiTokenAuditAccount for FailingUserRepository {
+    async fn subject_of(&self, _owner_id: Uuid) -> Result<String, ApiTokenStoreError> {
+        Err(ApiTokenStoreError::internal("the store is down"))
+    }
+}
+
 /// API tokens and client grants over stores that fail every call.
-pub fn failing_credentials()
--> Result<CredentialApi<InMemoryApiTokenStore, InMemoryClientGrantStore>, Box<dyn Error>> {
+pub fn failing_credentials() -> Result<TestCredentials, Box<dyn Error>> {
     let tokens = InMemoryApiTokenStore::new();
     tokens.fail_with(ApiTokenStoreError::internal("the store is down"));
     let grants = InMemoryClientGrantStore::new();
     grants.fail_with(ClientGrantStoreError::new("the store is down"));
-    credential_api(tokens, grants)
+    let objects = InMemorySelectableObjects::new();
+    objects.fail_with("the store is down");
+    credential_api(
+        TestApiTokens::InMemory(tokens),
+        TestClientGrants::InMemory(grants),
+        TestSelectableObjects::InMemory(objects),
+    )
+}
+
+/// An activity feed over a log that fails every call.
+pub fn failing_activity() -> ActivityApi<TestActivityLog, TestActivityLabels> {
+    ActivityApi {
+        log: TestActivityLog::Failing,
+        labels: TestActivityLabels::None,
+    }
+}
+
+/// Pending actions over a store that fails every call.
+pub fn failing_pending_actions() -> Result<PendingActionApi<TestPendingActions>, Box<dyn Error>> {
+    let store = in_memory_actions();
+    store.fail_with(PendingActionStoreError::new("the store is down"));
+    pending_actions_over(TestPendingActions::InMemory(store))
 }
 
 /// A consent store that fails every call, so the consent routes answer 5xx.

@@ -19,6 +19,9 @@ pub struct Inventory {
     pub tables: BTreeMap<String, Table>,
     #[serde(default)]
     pub egress: BTreeMap<String, Destination>,
+    /// Webhooks that outside parties call.
+    #[serde(default)]
+    pub ingress: BTreeMap<String, Webhook>,
     /// Data an app sends that ends in no table.
     #[serde(default)]
     pub reports: BTreeMap<String, Report>,
@@ -201,6 +204,50 @@ pub struct Destination {
     /// The product's processes that open the connection.
     #[serde(default)]
     pub callers: BTreeSet<Caller>,
+    /// The id of the recipient in the catalog of [`super::recipients`].
+    #[serde(default)]
+    pub recipient_id: Option<String>,
+    /// Which side of the product opens the connection.
+    #[serde(default)]
+    pub side: Side,
+    /// The config key that holds the address: a backend key such as `flags.ofrep_url`, or the name
+    /// of a policy slot of the web or mobile app.
+    #[serde(default)]
+    pub config: Option<String>,
+    /// The peer products behind this destination, by the `[app] name` of their `baukit.toml`.
+    #[serde(default)]
+    pub apps: BTreeSet<String>,
+    /// Host names of a recipient the catalog lacks.
+    #[serde(default)]
+    pub hosts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Side {
+    /// A process of the backend, through `baukit-egress`.
+    #[default]
+    Server,
+    /// The web or mobile app on the user's device.
+    Client,
+}
+
+/// A route that an outside party calls to deliver data.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Webhook {
+    /// Who calls the route, such as the company behind an API.
+    pub sender: String,
+    /// The id of the sender in the catalog of [`super::recipients`].
+    #[serde(default)]
+    pub recipient_id: Option<String>,
+    /// `METHOD /path` as the product serves it.
+    pub route: String,
+    pub purpose: String,
+    /// Where the sender processes the data, such as `EU` or `US`.
+    pub location: String,
+    #[serde(default)]
+    pub data: Vec<Category>,
 }
 
 /// A process of the product that can call an egress destination.
@@ -285,6 +332,12 @@ pub struct ResolvedColumn<'a> {
 const LEGAL_BASES: [&str; 2] = ["Art. 6(1)(", "Art. 9(2)("];
 
 impl Inventory {
+    /// Drops the calls of the product to itself, such as its readiness probe. No other party
+    /// receives anything from them.
+    pub fn remove_calls_to(&mut self, app: &str) {
+        self.egress.retain(|_, entry| entry.recipient != app);
+    }
+
     /// Every column with the table defaults applied, in table and column order.
     #[must_use]
     pub fn columns(&self) -> Vec<ResolvedColumn<'_>> {

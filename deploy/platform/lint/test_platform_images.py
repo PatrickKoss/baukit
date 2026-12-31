@@ -407,6 +407,34 @@ class MainTests(unittest.TestCase):
         self.assertEqual(self.run_main("ghcr.io/example/broken:1.0"), 1)
 
 
+class RunCommandTests(unittest.TestCase):
+    def scan(self, message: str) -> tuple[tuple[int, str], int]:
+        with tempfile.TemporaryDirectory() as directory:
+            starts = Path(directory, "starts")
+            trivy = Path(directory, "trivy")
+            trivy.write_text(
+                f"#!/bin/sh\necho start >> '{starts}'\n"
+                f"[ $(wc -l < '{starts}') -gt 1 ] && echo '{{}}' && exit 0\n"
+                f"echo '{message}' >&2\nexit 1\n"
+            )
+            trivy.chmod(0o755)
+            environment = {
+                "PATH": f"{directory}:{os.environ['PATH']}",
+                "DOCKER_RETRY_DELAY_SECONDS": "0",
+            }
+            with mock.patch.dict(os.environ, environment):
+                result = platform_images.run_command(["trivy", "image", "example.org/app:1"])
+            return result, len(starts.read_text().splitlines())
+
+    def test_a_layer_cut_off_by_the_network_is_read_again(self):
+        result, starts = self.scan("unable to read the file: unexpected EOF")
+        self.assertEqual((result, starts), ((0, "{}\n"), 2))
+
+    def test_another_failure_of_the_scan_ends_it(self):
+        result, starts = self.scan("unknown flag: --unknown")
+        self.assertEqual((result, starts), ((1, ""), 1))
+
+
 class ParallelScanImagesTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

@@ -53,7 +53,7 @@ impl PostgresSuiteLinkStore {
         action: DeliveryAction,
         now: Timestamp,
     ) -> Result<DeliveryState, SuiteStoreError> {
-        let mut tx = self.begin_transaction().await?;
+        let mut tx = self.begin_system_transaction().await?;
         let link = self.link_for_update(&mut tx, owner, id).await?;
         let before = DeliveryState::from(&link);
         let after = if before.status == LinkStatus::Revoked {
@@ -72,7 +72,7 @@ impl PostgresSuiteLinkStore {
             ELSE last_delivery_at END,
             last_failure_at=CASE
             WHEN $7::text IS NOT NULL
-            THEN $6
+            THEN GREATEST(last_failure_at, $6)
             ELSE last_failure_at END,
             last_failure_code=COALESCE($7,
             last_failure_code),
@@ -183,6 +183,12 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
     #[tracing::instrument(skip_all, err(level = "warn"))]
     async fn begin_transaction(&self) -> Result<SuiteTransaction, SuiteStoreError> {
         baukit_erasure::begin_fenced_write(&self.pool)
+            .await
+            .map_err(erasure::refused)
+    }
+    #[tracing::instrument(skip_all, err(level = "warn"))]
+    async fn begin_system_transaction(&self) -> Result<SuiteTransaction, SuiteStoreError> {
+        baukit_erasure::with_system_writes(baukit_erasure::begin_fenced_write(&self.pool))
             .await
             .map_err(erasure::refused)
     }
@@ -743,7 +749,7 @@ impl SuiteLinkStore for PostgresSuiteLinkStore {
         lease: &DeliveryLease,
         now: Timestamp,
     ) -> Result<(), SuiteStoreError> {
-        let mut tx = self.begin_transaction().await?;
+        let mut tx = self.begin_system_transaction().await?;
         let link = self.link_for_update(&mut tx, owner, id).await?;
         let state = after_delivery(DeliveryState::from(&link), DeliveryAction::Delivered, now);
         changed(

@@ -214,7 +214,7 @@ describe('a failed erasure of an account', () => {
     const app = start({
       erasureMarker: {
         mark: () => Promise.resolve(),
-        isMarked: () => Promise.resolve(false),
+        stageOf: () => Promise.resolve(undefined),
         clear: () => Promise.reject(new Error('read-only storage')),
       },
     });

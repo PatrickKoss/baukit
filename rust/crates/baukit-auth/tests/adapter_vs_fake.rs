@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, error::Error, num::NonZeroU32};
 
 use baukit_auth::{
     ApiToken, ApiTokenPolicyRejection, ApiTokenRecord, ApiTokenStore, ApiTokenStoreError,
-    PostgresApiTokenStore,
+    PostgresApiTokenStore, access::ChosenObjects,
 };
 use baukit_test::{
     DifferentialConfig, DifferentialRng, DifferentialSubject, InMemoryApiTokenStore,
@@ -82,6 +82,12 @@ fn id(slot: u64) -> Uuid {
     Uuid::from_u128(u128::from(slot) + 1)
 }
 
+fn resources(token: u64) -> ChosenObjects {
+    let ids = (0..token).map(|slot| Uuid::from_u128(u128::from(slot)));
+    let by_type = (token > 0).then(|| ("notebook".to_owned(), ids.collect()));
+    ChosenObjects::new(by_type.into_iter().collect()).expect("chosen objects")
+}
+
 fn owner_id(slot: u64) -> Uuid {
     Uuid::from_u128((u128::from(slot) + 1) << 64)
 }
@@ -132,6 +138,13 @@ impl<S: ApiTokenStore> DifferentialSubject<Command> for Driver<S> {
                     secret_hash: vec![hash; 32],
                     display_prefix: "bk_test".to_owned(),
                     grants: BTreeSet::from(["records:read".to_owned()]),
+                    ask_first: ["records:read".to_owned()]
+                        .into_iter()
+                        .filter(|_| token % 2 == 0)
+                        .collect(),
+                    write_limit_per_day: u32::try_from(token).ok().and_then(NonZeroU32::new),
+                    spend_limit_per_day: NonZeroU32::new(30),
+                    resources: resources(token),
                     created_at: instant(at_s),
                     expires_at: instant(at_s + lifetime_s),
                 })

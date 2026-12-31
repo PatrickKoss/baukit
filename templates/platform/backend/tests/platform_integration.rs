@@ -92,6 +92,15 @@ impl Drop for Hub {
         .route(
             "/down/platform/v1/erasures/{erasure_id}/receipts",
             post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+        )
+        .route(
+            "/finalized/platform/v1/erasures/{erasure_id}/receipts",
+            post(|| async {
+                (
+                    StatusCode::CONFLICT,
+                    Json(json!({"error": {"code": "erasure_finalized"}})),
+                )
+            }),
         ){% endif %};
     let task = tokio::spawn(async move { axum::serve(listener, app).await });
 {% if context.auth_enabled %}    Ok(Hub { base, task })
@@ -235,7 +244,7 @@ async fn signed_fixture_event_reads_entitlements_and_retains_receipts() -> Resul
         .oneshot(request(&erasure, SECRET)?)
         .await?;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-{% endif %}    let cache = PostgresEntitlementCache::new(pool.clone());
+{% endif %}    let cache = PostgresEntitlementCache::without_accounts(pool.clone());
     let now = jiff::Timestamp::now().as_second();
     assert_verified_entitlements(&cache, &services, now).await?;
     let receipts: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_inbound_receipts")
@@ -435,6 +444,15 @@ async fn signed_erasure_event_forgets_only_that_subject_and_reports_completion()
         )]
     );
 
+    sqlx::query("UPDATE platform_erasures SET reported_at = NULL")
+        .execute(&pool)
+        .await?;
+    let mut closed = config.platform_hub.clone();
+    closed.api_url = Some(format!("{}/finalized", hub.base));
+    let finalized = HubErasureCompletions::new(&config.platform, &closed)?;
+    assert_eq!(report_erasures(&erasures, &finalized).await?, 1);
+    assert!(erasures.unreported(10).await?.is_empty());
+
     assert_eq!(purge_erasure_fences(&erasures).await?, 0);
     sqlx::query("UPDATE platform_erasures SET reported_at = now() - interval '31 days'")
         .execute(&pool)
@@ -548,7 +566,7 @@ async fn an_erasure_beside_a_running_entitlement_event_leaves_no_row() -> Result
         pool.clone(),
         EntitlementEventHandler::new(
             PRODUCT.into(),
-            Arc::new(PostgresEntitlementCache::new(pool.clone())),
+            Arc::new(PostgresEntitlementCache::without_accounts(pool.clone())),
             Arc::new(HubTicketSource::new(
                 &config.platform,
                 &config.platform_hub,

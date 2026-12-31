@@ -3,7 +3,7 @@ pub use platform::*;
 
 {% endif %}use std::sync::Arc;
 
-{% if context.auth_enabled %}use baukit_auth::access::Caller;
+{% if context.auth_enabled %}use baukit_auth::access::{Caller, Selection};
 {% endif %}use baukit_trace::always;
 use thiserror::Error;
 use uuid::Uuid;
@@ -93,22 +93,51 @@ impl<R: UserRepository> UserService<R> {
     }
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
-    pub async fn list(&self, owner_id: &str) -> Result<Vec<Item>, ServiceError> {
+{% if context.auth_enabled %}    pub async fn list(
+        &self,
+        owner_id: &str,
+        selection: Selection<'_>,
+    ) -> Result<Vec<Item>, ServiceError> {
+        self.repository
+            .list(owner_id, selection)
+            .await
+            .map_err(Into::into)
+{% else %}    pub async fn list(&self, owner_id: &str) -> Result<Vec<Item>, ServiceError> {
         self.repository.list(owner_id).await.map_err(Into::into)
-    }
+{% endif %}    }
 
     #[tracing::instrument(skip_all, err(level = "warn"))]
-    pub async fn get(&self, owner_id: &str, id: Uuid) -> Result<Item, ServiceError> {
-        let item = self
+{% if context.auth_enabled %}    pub async fn get(
+        &self,
+        owner_id: &str,
+        id: Uuid,
+        selection: Selection<'_>,
+    ) -> Result<Item, ServiceError> {
+{% else %}    pub async fn get(&self, owner_id: &str, id: Uuid) -> Result<Item, ServiceError> {
+{% endif %}        let item = self
             .repository
-            .get(owner_id, id)
+            .get(owner_id, id{% if context.auth_enabled %}, selection{% endif %})
             .await?
             .ok_or(ServiceError::NotFound)?;
         always!(item.owner_id == owner_id, "items.get.owner_scoped");
         Ok(item)
     }
 
+{% if context.auth_enabled %}    /// The revision of an item that exists.
     #[tracing::instrument(skip_all, err(level = "warn"))]
+    pub async fn revision(
+        &self,
+        owner_id: &str,
+        id: Uuid,
+        selection: Selection<'_>,
+    ) -> Result<i64, ServiceError> {
+        self.repository
+            .revision(owner_id, id, selection)
+            .await?
+            .ok_or(ServiceError::NotFound)
+    }
+
+{% endif %}    #[tracing::instrument(skip_all, err(level = "warn"))]
 {% if context.auth_enabled %}    pub async fn create(
         &self,
         caller: &Caller,

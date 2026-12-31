@@ -77,7 +77,8 @@ impl<U: GrantOwner> AccountScopes<U> {
     /// Runs `work` in the scope of `principal`. A `caller` without a stored credential writes no
     /// copies to the feed.
     ///
-    /// The scope belongs to the task. Work that `work` spawns on another task runs without it.
+    /// The scope belongs to the task. Work that `work` spawns on another task runs without it, and
+    /// `begin_fenced_write` fails there.
     /// `work` lives on the heap, so a large one does not grow the stack of its callers.
     ///
     /// # Errors

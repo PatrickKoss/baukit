@@ -3,13 +3,25 @@ import AxeBuilder from '@axe-core/playwright';
 import { isRecord } from '@baukit/type-guards';
 
 import { ACCENT_SURFACES, type Scheme } from '../../src/settings/accent-presets';
-import { qaConfig, type QaApiStub } from '../qa.config';
+import { stubMatchesMethod } from '../explore/stubs';
+import { qaConfig, type QaApiStub, type QaConfig } from '../qa.config';
 import { measureSvgText, type SvgTextFailure } from './svg-text-contrast';
+
+export const DEFAULT_LOADING_TEXT = 'Loading';
+
+/** Text the browser checks look for while a route loads. */
+export function loadingText(config: Pick<QaConfig, 'loadingText'> = qaConfig): string | RegExp {
+  return config.loadingText ?? DEFAULT_LOADING_TEXT;
+}
 
 /** Serves every configured API path from a fixture, so no backend is required. */
 export async function stubApi(page: Page, stubs: readonly QaApiStub[]): Promise<void> {
   for (const stub of stubs) {
     await page.route(stub.url, async (route) => {
+      if (!stubMatchesMethod(stub, route.request().method())) {
+        await route.fallback();
+        return;
+      }
       await route.fulfill({
         status: stub.status,
         contentType: 'application/json',
@@ -121,6 +133,30 @@ async function withoutInertContent<T>(page: Page, action: () => Promise<T>): Pro
   } finally {
     await sheet.evaluate((hidden) => {
       document.adoptedStyleSheets = document.adoptedStyleSheets.filter((each) => each !== hidden);
+    });
+  }
+}
+
+/**
+ * Runs `action` while every scrolled box of an open dialog is back at its start. axe does not find
+ * the background of text that is scrolled out above its box, so it could not measure the contrast.
+ */
+async function withDialogsAtStart<T>(page: Page, action: () => Promise<T>): Promise<T> {
+  const scrolled = await page.evaluateHandle(() =>
+    [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open]')]
+      .flatMap((dialog) => [dialog, ...dialog.querySelectorAll('*')])
+      .filter(({ scrollLeft, scrollTop }) => scrollLeft !== 0 || scrollTop !== 0)
+      .map((box) => {
+        const { scrollLeft: left, scrollTop: top } = box;
+        box.scrollTo({ left: 0, top: 0, behavior: 'instant' });
+        return { box, left, top };
+      }),
+  );
+  try {
+    return await action();
+  } finally {
+    await scrolled.evaluate((boxes) => {
+      for (const { box, left, top } of boxes) box.scrollTo({ left, top, behavior: 'instant' });
     });
   }
 }
@@ -247,25 +283,27 @@ function contrastTargets(findings: AxeFindings): string[] {
     );
 }
 
+async function scanOpenPage(page: Page): Promise<AxeScan> {
+  const { incomplete, passes, violations } = await new AxeBuilder({ page })
+    .withTags([...WCAG_AA_TAGS])
+    .analyze();
+  const svgText = await measureSvgText(
+    page,
+    contrastTargets([...violations, ...incomplete, ...passes]),
+    (action) => withoutOpaquePopups(page, action),
+  );
+  const inSvg = new Set([...svgText.targets].map((target) => JSON.stringify([target])));
+  return {
+    incomplete,
+    violations: withoutContrastOf(inSvg, violations),
+    unmeasured: await unmeasuredText(page, withoutContrastOf(inSvg, incomplete)),
+    svgText: svgText.failures,
+  };
+}
+
 /** Scans the page as it is now, without a change of look. */
 export async function scanWithAxe(page: Page): Promise<AxeScan> {
-  return withoutInertContent(page, async () => {
-    const { incomplete, passes, violations } = await new AxeBuilder({ page })
-      .withTags([...WCAG_AA_TAGS])
-      .analyze();
-    const svgText = await measureSvgText(
-      page,
-      contrastTargets([...violations, ...incomplete, ...passes]),
-      (action) => withoutOpaquePopups(page, action),
-    );
-    const inSvg = new Set([...svgText.targets].map((target) => JSON.stringify([target])));
-    return {
-      incomplete,
-      violations: withoutContrastOf(inSvg, violations),
-      unmeasured: await unmeasuredText(page, withoutContrastOf(inSvg, incomplete)),
-      svgText: svgText.failures,
-    };
-  });
+  return withoutInertContent(page, () => withDialogsAtStart(page, () => scanOpenPage(page)));
 }
 
 async function scan(page: Page, testInfo: TestInfo, screen: string): Promise<void> {

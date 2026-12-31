@@ -11,6 +11,9 @@ it.each([
   '/agent-grants/grant-1/reconnect',
   '/api-tokens',
   '/api-tokens/token-1',
+  '/pending-actions',
+  '/pending-actions/action-1/approve',
+  '/pending-actions/action-1/reject',
 ])('answers %s, which the page of the assistants and API tokens calls', (path) => {
   expect(findStub(ORIGIN + path, EXPLORE_STUBS)).toBeDefined();
 });

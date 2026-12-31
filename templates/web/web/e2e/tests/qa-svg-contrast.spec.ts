@@ -61,6 +61,10 @@ const dot = (color: string): string => `<circle cx="42" cy="30" r="3" fill="${co
 const outside = (text: string, color: string): string =>
   `<div style="padding-bottom: 40px">${chart(text, `width="200" height="20" style="overflow: visible; color: ${color}"`)}</div>`;
 
+const ENLARGED = 'viewBox="0 0 200 60" width="300" height="90"';
+const halfPixel = (padding: string, content: string): string =>
+  `<div style="padding: ${padding}">${content}</div>`;
+
 const PASSES: Record<string, string> = {
   'dark text on the page': chart(label()),
   'white text on a dark bar': chart(BAR + label('style="fill: #ffffff"')),
@@ -71,7 +75,7 @@ const PASSES: Record<string, string> = {
   'a color in oklch': chart(label('style="fill: oklch(0.3 0.1 250)"')),
   'gray text that the viewBox makes large': chart(
     label('style="fill: #888888"'),
-    'viewBox="0 0 100 30" width="200" height="60"',
+    'viewBox="0 10 100 30" width="200" height="60"',
   ),
   'text on two shapes of one color': chart(
     `<rect width="45" height="60" fill="#1d4ed8" /><rect x="45" width="155" height="60" fill="#1d4ed8" />${label('style="fill: #ffffff"')}`,
@@ -82,6 +86,15 @@ const PASSES: Record<string, string> = {
   'turned text beside a bar': chart(
     `<rect x="60" y="100" width="60" height="40" fill="#1d4ed8" /><text x="20" y="20" transform="rotate(45 20 20)" fill="#111111">Turned label</text>`,
     'width="200" height="160"',
+  ),
+  'text half a pixel lower': halfPixel('0.5px 0 0', chart(label(), ENLARGED)),
+  'text half a pixel to the right': halfPixel('0 0 0 0.5px', chart(label(), ENLARGED)),
+  'turned text half a pixel lower and to the right': halfPixel(
+    '0.5px 0 0 0.5px',
+    chart(
+      '<text x="20" y="20" transform="rotate(45 20 20)" fill="#111111">Turned label</text>',
+      'viewBox="0 0 200 160" width="300" height="240"',
+    ),
   ),
   'lines of one text': chart(
     label('', '<tspan x="20">One</tspan><tspan x="20" dy="1em">Two</tspan>'),
@@ -234,6 +247,43 @@ for (const [name, [body, reason]] of Object.entries(FAILS)) {
     for (const finding of found) expect(finding).toMatch(reason);
   });
 }
+
+/** The lowest measured points lie half a pixel above the bottom of a letter. */
+const LOWEST_POINT_PX = 0.5;
+const EDGES = [
+  { edge: 'bottom', size: 'height', transform: '' },
+  { edge: 'right', size: 'width', transform: 'transform="rotate(-90 50 50)"' },
+] as const;
+
+for (const { edge, size, transform } of EDGES) {
+  test(`a label with points exactly on the ${edge} edge of its SVG passes`, async ({ page }) => {
+    await show(page, chart(`<text x="50" y="50" fill="#111111" ${transform}>Label</text>`));
+    await page.locator('#chart').evaluate(
+      (svg, { inset, side }) => {
+        const text = svg.querySelector('text');
+        if (text === null) throw new Error('the chart has no label');
+        const { height, y } = text.getExtentOfChar(0);
+        svg.setAttribute(side, String(y + height - inset));
+      },
+      { inset: LOWEST_POINT_PX, side: size },
+    );
+    expect(await findings(page)).toEqual([]);
+  });
+}
+
+test('a label at half a pixel fails when a box cuts a whole pixel off it', async ({ page }) => {
+  await show(
+    page,
+    `<div id="box" style="overflow: clip">${halfPixel('0.5px 0 0', chart(label()))}</div>`,
+  );
+  await page.locator('#box').evaluate((box) => {
+    const text = box.querySelector('text');
+    if (text === null) throw new Error('the chart has no label');
+    const { height, y } = text.getExtentOfChar(0);
+    box.style.height = `${String(y + height - 0.5)}px`;
+  });
+  expect(await findings(page)).toEqual(['Label: it is cut off or out of reach']);
+});
 
 const BELOW_THE_FOLD = '<div style="height: 1500px"></div>';
 

@@ -12,6 +12,11 @@
 //! `POST /auth/session/logout` revokes the refresh token at the IdP and
 //! returns the IdP's end-session URL when it has one.
 //!
+//! A page whose address holds a one-time code can open again after the sign-in. The browser posts
+//! its route and a random `returnKey` to `POST /auth/session/return`, which encrypts the route into
+//! a second `HttpOnly` cookie for 30 minutes and stores nothing. An exchange with the same
+//! `returnKey` answers the route as `returnRoute` and clears that cookie, and so does a logout.
+//!
 //! Every route requires `X-Baukit-Session: 1` and an `Origin` from the CORS
 //! allowlist. Rate limiting goes through [`BrowserSessionRateLimiter`].
 //!
@@ -56,6 +61,7 @@ mod postgres_rows;
 mod rate_limit;
 #[cfg(test)]
 mod redirect_tests;
+mod return_page;
 mod router;
 mod service;
 mod store;

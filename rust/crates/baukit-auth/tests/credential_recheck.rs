@@ -8,10 +8,11 @@ use axum::{http::StatusCode, response::IntoResponse as _};
 use baukit_audit::Via;
 use baukit_auth::{
     ApiTokenService, NewApiToken, PostgresApiTokenStore, Principal,
-    access::{Caller, Permission},
+    access::{Caller, NeededPermissions, Permission},
+    ask_first::AskFirstChange,
     client_grant::{
-        ClientGrantChange, ClientGrantService, OwnTokenRow, PostgresClientGrantStore, RecheckError,
-        erase_owner_client_grants, recheck_credential,
+        ClientGrantChange, ClientGrantService, LimitChange, OwnTokenRow, PostgresClientGrantStore,
+        RecheckError, erase_owner_client_grants, recheck_credential, recheck_started_job,
     },
     erase_owner_api_tokens,
 };
@@ -31,10 +32,10 @@ pub type TestError = Box<dyn Error + Send + Sync>;
 pub const NOTES_READ: Permission = Permission::new("notes:read");
 pub const NOTES_WRITE: Permission = Permission::new("notes:write");
 const NOTES_DELETE: Permission = Permission::new("notes:delete");
-const PATIENCE: Duration = Duration::from_secs(20);
+pub const PATIENCE: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy)]
-struct FixedClock(Timestamp);
+pub struct FixedClock(pub Timestamp);
 
 impl Clock for FixedClock {
     fn now(&self) -> Timestamp {
@@ -78,6 +79,12 @@ pub async fn fixture() -> Result<(PostgresTestContainer, PgPool), TestError> {
          ALTER TABLE client_grants ADD CONSTRAINT client_grants_owner_fk
              FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;
          ALTER TABLE api_tokens ADD CONSTRAINT api_tokens_owner_fk
+             FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;
+         ALTER TABLE credential_usage ADD CONSTRAINT credential_usage_owner_fk
+             FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;
+         ALTER TABLE spend_holds ADD CONSTRAINT spend_holds_owner_fk
+             FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;
+         ALTER TABLE pending_actions ADD CONSTRAINT pending_actions_owner_fk
              FOREIGN KEY (owner_id) REFERENCES owners (id) ON DELETE CASCADE;",
     )
     .execute(&pool)
@@ -133,10 +140,14 @@ fn change(permissions: &[Permission]) -> ClientGrantChange {
             .map(|permission| permission.as_str().to_owned())
             .collect(),
         expires_at: instant() + SignedDuration::from_hours(24),
+        ask_first: AskFirstChange::keep(),
+        write_limit_per_day: LimitChange::Keep,
+        spend_limit_per_day: LimitChange::Keep,
+        resources: baukit_auth::chosen_objects::ResourcesChange::keep(),
     }
 }
 
-async fn writer(pool: &PgPool, owner_id: Uuid) -> Result<Caller, TestError> {
+pub async fn writer(pool: &PgPool, owner_id: Uuid) -> Result<Caller, TestError> {
     let grants = grants(pool);
     let id = client_id_of(&grants.caller(owner_id, &assistant()).await?);
     grants
@@ -145,7 +156,10 @@ async fn writer(pool: &PgPool, owner_id: Uuid) -> Result<Caller, TestError> {
     Ok(grants.caller(owner_id, &assistant()).await?)
 }
 
-async fn token_caller(pool: &PgPool, owner_id: Uuid) -> Result<(Caller, Uuid, String), TestError> {
+pub async fn token_caller(
+    pool: &PgPool,
+    owner_id: Uuid,
+) -> Result<(Caller, Uuid, String), TestError> {
     let expires_at = instant() + SignedDuration::from_hours(24);
     let issued = tokens(pool)
         .issue_at(
@@ -180,7 +194,7 @@ fn missing(refused: Result<(), RecheckError>) -> Vec<String> {
     }
 }
 
-async fn wait_for_blocked_update(pool: &PgPool) -> Result<(), TestError> {
+pub async fn wait_for_blocked_update(pool: &PgPool) -> Result<(), TestError> {
     for _ in 0..2_000 {
         let is_blocked: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
@@ -291,7 +305,10 @@ async fn a_revoke_waits_for_a_write_that_already_checked() -> Result<(), TestErr
     Ok(())
 }
 
-async fn delete_notes(connection: &mut PgConnection, owner_id: Uuid) -> Result<(), sqlx::Error> {
+pub async fn delete_notes(
+    connection: &mut PgConnection,
+    owner_id: Uuid,
+) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM notes WHERE owner_id = $1")
         .bind(owner_id)
         .execute(connection)
@@ -511,4 +528,67 @@ fn a_failed_recheck_logs_its_cause_once_and_without_the_value() {
     let capture = TraceCapture::install();
     let _response = RecheckError::Database(rejected_value_error(value)).into_response();
     assert_failure_logged_once(&capture, value);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_started_job_needs_what_its_start_needed_and_what_is_allowed_now() -> Result<(), TestError>
+{
+    const ANY_START: &[Permission] = &[NOTES_WRITE, NOTES_DELETE];
+    let (_container, pool) = fixture().await?;
+    let owner_id = owner(&pool).await?;
+    let client = writer(&pool, owner_id).await?;
+    let (token, _, _) = token_caller(&pool, owner_id).await?;
+    let clock = FixedClock(instant());
+    let stored = |needed: &[Permission]| -> Result<Option<NeededPermissions>, TestError> {
+        let names: Vec<_> = needed.iter().map(|needed| needed.as_str()).collect();
+        Ok(Some(serde_json::from_value(serde_json::json!(names))?))
+    };
+    let (write, delete, nothing) = (
+        stored(&[NOTES_WRITE])?,
+        stored(&[NOTES_DELETE])?,
+        stored(&[])?,
+    );
+    let mut connection = pool.acquire().await?;
+
+    for caller in [&client, &token] {
+        let via = caller.via().ok_or("a stored credential")?;
+        for (needed, declared, is_allowed) in [
+            (write.as_ref(), ANY_START, true),
+            (delete.as_ref(), &[NOTES_WRITE][..], false),
+            (nothing.as_ref(), &[NOTES_WRITE], false),
+            (None, &[NOTES_WRITE], true),
+            (None, ANY_START, false),
+            (None, &[], false),
+        ] {
+            let checked = recheck_started_job(
+                &mut connection,
+                owner_id,
+                via,
+                needed,
+                declared,
+                &[],
+                &clock,
+            )
+            .await;
+            assert_eq!(checked.is_ok(), is_allowed, "{needed:?} {declared:?}");
+        }
+    }
+
+    let via = client.via().ok_or("a stored credential")?;
+    grants(&pool)
+        .change(owner_id, client_id_of(&client), change(&[NOTES_READ]))
+        .await?;
+    let refused = recheck_started_job(
+        &mut connection,
+        owner_id,
+        via,
+        write.as_ref(),
+        ANY_START,
+        &[],
+        &clock,
+    )
+    .await;
+    assert_eq!(missing(refused), ["notes:write"]);
+    Ok(())
 }

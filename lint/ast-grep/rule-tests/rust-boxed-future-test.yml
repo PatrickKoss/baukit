@@ -16,7 +16,17 @@ valid:
   - |
     use std::{pin::{Pin as Pinned}};
     struct S { stream: Pinned<Box<dyn Stream<Item = u8> + Send>> }
+  - |
+    impl object_store::client::HttpService for Connector {
+        fn call<'a, 't>(&'a self, request: HttpRequest) -> Pin<Box<dyn Future<Output = Answer> + Send + 't>> { Box::pin(self.send(request)) }
+    }
 invalid:
+  - |
+    impl object_store::client::HttpService for Connector { fn other(&self) -> Pin<Box<dyn Future<Output = Answer> + Send>> { todo!() } }
+  - |
+    impl object_store::client::HttpService for Connector { fn call(&self) -> Answer { let work: Pin<Box<dyn Future<Output = Answer>>> = todo!(); } }
+  - |
+    impl crate::HttpService for Connector { fn call(&self) -> Pin<Box<dyn Future<Output = Answer> + Send>> { todo!() } }
   - |
     pub type StoreFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
   - |

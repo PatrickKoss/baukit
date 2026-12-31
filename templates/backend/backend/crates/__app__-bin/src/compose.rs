@@ -44,7 +44,8 @@ use crate::{
 {% endif %}{% if context.mcp %}use crate::{mcp_policy, mcp_verifier};
 {% endif %}{% if context.auth_enabled %}
 const HSTS_MAX_AGE: Duration = Duration::from_secs(365 * 24 * 60 * 60);
-{% endif %}{% if context.auth_enabled %}const BROWSER_SESSION_ROUTES: [&str; 3] = [
+{% endif %}{% if context.auth_enabled %}const BROWSER_SESSION_ROUTES: [&str; 4] = [
+    "/auth/session/return",
     "/auth/session/exchange",
     "/auth/session/refresh",
     "/auth/session/logout",
@@ -70,6 +71,8 @@ impl ApiPorts for ProductPorts {
     type Consent = crate::ProductConsentStore;
     type ApiTokens = crate::ProductApiTokenStore;
     type ClientGrants = crate::ProductClientGrantStore;
+    type SelectableObjects = crate::ProductSelectableObjects;
+    type PendingActions = crate::ProductPendingActionStore;
     type Activity = baukit_audit::PostgresActivityLog;
     type ActivityLabels = crate::ProductActivityLabels;
 {% elif context.platform %}    type Items = PostgresItemRepository;

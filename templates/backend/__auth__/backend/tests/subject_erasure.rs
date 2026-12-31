@@ -2,10 +2,16 @@
 //! every column of the database for its subject and ids. A product that adds such a table adds a
 //! row to `seed`.
 
-use std::{error::Error, path::PathBuf, sync::Arc};
+use std::{error::Error, num::NonZeroU32, path::PathBuf, sync::Arc};
 
-use baukit_auth::{NewApiToken, Principal};
-use baukit_core::error_text::error_without_values;
+use baukit_auth::{
+    NewApiToken, Principal,
+    access::{Caller, Permission, Selection},
+    client_grant::ManageUrl,
+    credential_usage::Spend,
+    pending_action::{NewPendingAction, PendingActionStore as _},
+};
+use baukit_core::{clock::SystemClock, error_text::error_without_values};
 use baukit_data_subject::consent::{
     ConsentChange, ConsentDecision, ConsentSource, ConsentStore as _, PolicyVersion, Purpose,
 };
@@ -17,10 +23,13 @@ use uuid::Uuid;
 
 use crate::support::{browser_sessions, database, erasure, sessions};
 
+use {{ context.app_crate }}_bin::product_pending_actions;
 use {{ context.app_crate }}_bin::{audit_events, consent_store};
 use {{ context.app_crate }}_bin::{product_credentials, profile_erasure};
 use {{ context.app_crate }}_domain::Item;
 use {{ context.app_crate }}_ports::ItemRepository as _;
+use {{ context.app_crate }}_ports::pending_actions::DeleteItem;
+use {{ context.app_crate }}_ports::permissions::ITEMS_DELETE;
 use {{ context.app_crate }}_postgres::PostgresItemRepository;
 use {{ context.app_crate }}_postgres::PostgresUserRepository;
 use {{ context.app_crate }}_postgres::sync_owner_id;
@@ -115,6 +124,32 @@ async fn a_failed_erasure_names_its_cause_and_no_value() -> Result<(), Box<dyn E
     Ok(())
 }
 
+/// Leaves an open question of `script` about the item.
+async fn ask_to_delete(
+    items: PostgresItemRepository,
+    account: Uuid,
+    script: &Caller,
+    item_id: Uuid,
+) -> Result<(), Box<dyn Error>> {
+    let revision = items.revision(SUBJECT, item_id, Selection::EVERY).await?;
+    let wanted = DeleteItem {
+        item_id,
+        revision: revision.ok_or("the item has a revision")?,
+    };
+    let question = NewPendingAction::new(
+        account,
+        script,
+        DeleteItem::KIND,
+        &[ITEMS_DELETE],
+        serde_json::to_value(wanted)?,
+    )?
+    .about(&item_id.to_string());
+    let manage_url = ManageUrl::new("https://app.example/settings/permissions")?;
+    let actions = product_pending_actions(items, manage_url);
+    sessions::system_writes(actions.store.ask(question)).await?;
+    Ok(())
+}
+
 /// Returns the internal user id.
 async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
     let pool = store.pool();
@@ -126,8 +161,12 @@ async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
     let accounts = PostgresUserRepository::new(pool.clone(), store.clone());
     let credentials = product_credentials(pool, &accounts)?;
     let expires_at = Timestamp::now() + SignedDuration::from_hours(24);
-    let token = NewApiToken::new("script", ["items:read"], expires_at);
-    credentials.tokens.issue(user.id, token).await?;
+    let token = NewApiToken::new("script", ["items:write", "items:delete"], expires_at)
+        .with_ask_first(["items:delete"])
+        .with_write_limit_per_day(NonZeroU32::MAX)
+        .with_spend_limit_per_day(NonZeroU32::MAX);
+    let token = credentials.tokens.issue(user.id, token).await?.token;
+    let script = Caller::from_principal(&Principal::from_stored_api_token(SUBJECT, token));
     let agent = Principal::new(SUBJECT)
         .with_scopes(["items:read"])
         .with_client(
@@ -135,21 +174,34 @@ async fn seed(store: &PostgresErasureStore) -> Result<Uuid, Box<dyn Error>> {
             "https://agent.example/client.json",
         );
     credentials.grants.caller(user.id, &agent).await?;
-    PostgresItemRepository::new(pool.clone())
-        .create(
-            &sessions::caller(),
-            Item::new(Uuid::now_v7(), SUBJECT, "item")?,
-        )
+    let items = PostgresItemRepository::new(pool.clone());
+    let item = Item::new(Uuid::now_v7(), SUBJECT, "item")?;
+    let created = sessions::system_writes(items.create(&sessions::caller(), item)).await?;
+    let item = Item {
+        name: "renamed by the script".to_owned(),
+        ..created
+    };
+    let renamed = sessions::system_writes(items.update(&script, item)).await?;
+    let renamed = renamed.ok_or("the script renames the item")?;
+    ask_to_delete(items, user.id, &script, renamed.id).await?;
+    let spend = Spend {
+        operation_id: Uuid::now_v7(),
+        units: 1,
+    };
+    let needed = [Permission::new("items:write")];
+    let mut transaction = pool.begin().await?;
+    script
+        .reserve_spend(&mut transaction, user.id, &needed, spend, &SystemClock)
         .await?;
+    transaction.commit().await?;
     let consent = ConsentChange {
         purpose: Purpose::new("analytics")?,
         decision: ConsentDecision::Granted,
         policy_version: PolicyVersion::new("2026-12")?,
         source: ConsentSource::User,
     };
-    consent_store(pool.clone())?
-        .record(SUBJECT, &[consent], Timestamp::now())
-        .await?;
+    let consents = consent_store(pool.clone())?;
+    sessions::system_writes(consents.record(SUBJECT, &[consent], Timestamp::now())).await?;
     browser_sessions::insert_data_key(pool).await?;
     browser_sessions::insert_session(pool, SUBJECT, expires_at).await?;
 {% if context.platform %}    let entitlement = EntitlementSnapshot {

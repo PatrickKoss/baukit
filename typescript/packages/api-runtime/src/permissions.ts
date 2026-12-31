@@ -1,5 +1,26 @@
 import { isOneOf, isSafeInteger, isStringArray } from '@baukit/type-guards';
 
+import { changedAskFirst, newAskFirst, type AskFirstChoices } from './ask-first.js';
+import {
+  areObjectsChanged,
+  changedResources,
+  invalidObjectTypes,
+  isSameSet,
+  newResources,
+  objectChoices,
+  savedChoice,
+  type ObjectChoices,
+} from './chosen-objects.js';
+import {
+  changedLimits,
+  invalidLimitFields,
+  isLimitChanged,
+  limitResetAt,
+  limitTexts,
+  newLimits,
+  type LimitField,
+  type LimitTexts,
+} from './credential-limits.js';
 import { isApiError, type ApiError } from './index.js';
 import {
   PERMISSION_ACTIONS,
@@ -13,6 +34,38 @@ import {
 } from './permissions-api.js';
 import { requestFailure, type RequestFailure } from './request-failure.js';
 
+export { askFirstChoices, type AskFirstChoice, type AskFirstChoices } from './ask-first.js';
+export {
+  chosenCounts,
+  hasUnknownLimit,
+  invalidObjectTypes,
+  isChoiceFull,
+  isClosedByChoice,
+  lostChoices,
+  MAX_CHOSEN_OBJECTS,
+  objectChoice,
+  objectTypes,
+  usablePermissions,
+  withObject,
+  type LostChoices,
+  type ObjectChoice,
+  type ObjectChoices,
+} from './chosen-objects.js';
+export type {
+  ChosenObject,
+  ChosenResources,
+  SelectableObject,
+  SelectablePage,
+  SelectableQuery,
+} from './chosen-objects-api.js';
+export {
+  limitFields,
+  MAX_DAILY_LIMIT,
+  needsSpendLimit,
+  nextLimitReset,
+  type LimitField,
+  type LimitTexts,
+} from './credential-limits.js';
 export {
   createPermissionsClient,
   PERMISSION_ACTIONS,
@@ -95,18 +148,49 @@ export function addedRisks(
     .filter((scope) => !before.includes(scope));
 }
 
-/** A new token as a form starts: only the `read` permissions that are on by default, for 90 days. */
-export function newTokenForm(known: readonly Permission[]): NewApiToken {
+export interface TokenForm extends LimitTexts {
+  readonly name: string;
+  readonly permissions: readonly string[];
+  readonly objects: ObjectChoices;
+  readonly askFirst: AskFirstChoices;
+  readonly expiresInDays: number;
+}
+
+/**
+ * A new token as a form starts: only the `read` permissions that are on by default, for all objects,
+ * for 90 days, without a daily limit and without "ask me first".
+ */
+export function newTokenForm(known: readonly Permission[]): TokenForm {
   return {
     name: '',
     permissions: known
       .filter(({ action, onByDefault }) => action === 'read' && onByDefault)
       .map(({ scope }) => scope),
+    objects: {},
+    askFirst: {},
+    ...limitTexts(),
     expiresInDays: DEFAULT_LIFETIME_DAYS,
   };
 }
 
-export type PermissionField = 'name' | 'label' | 'permissions' | 'expiresInDays' | 'expiresAt';
+/**
+ * The body that creates the token of `form`, without the permissions that a choice of objects closes.
+ * Throws for a limit or a choice that `invalidTokenFields` names.
+ */
+export function newToken(known: readonly Permission[], form: TokenForm): NewApiToken {
+  const { name, permissions, expiresInDays } = savedChoice(known, form);
+  return {
+    name: name.trim(),
+    permissions,
+    ...newAskFirst(known, form),
+    ...newResources(known, form),
+    ...newLimits(form),
+    expiresInDays,
+  };
+}
+
+export type PermissionField =
+  'name' | 'label' | 'permissions' | 'resources' | LimitField | 'expiresInDays' | 'expiresAt';
 
 function isTooLong(name: string): boolean {
   return TOO_LONG_NAME.test(name.trim());
@@ -116,18 +200,28 @@ function isLifetime(days: number): boolean {
   return isSafeInteger(days) && days >= 1 && days <= MAX_LIFETIME_DAYS;
 }
 
-/** The fields of a new token that the server would refuse, in the order of the form. */
-export function invalidTokenFields(form: NewApiToken): readonly PermissionField[] {
+/**
+ * The fields that keep a new token from being saved, in the order of the form. A permission that
+ * spends needs a daily spending limit.
+ */
+export function invalidTokenFields(
+  known: readonly Permission[],
+  form: TokenForm,
+): readonly PermissionField[] {
   const invalid: PermissionField[] = [];
   if (form.name.trim() === '' || isTooLong(form.name)) invalid.push('name');
   if (form.permissions.length === 0) invalid.push('permissions');
+  if (invalidObjectTypes(known, form).length > 0) invalid.push('resources');
+  invalid.push(...invalidLimitFields(known, savedChoice(known, form)));
   if (!isLifetime(form.expiresInDays)) invalid.push('expiresInDays');
   return invalid;
 }
 
-export interface GrantForm {
+export interface GrantForm extends LimitTexts {
   readonly label: string;
   readonly permissions: readonly string[];
+  readonly objects: ObjectChoices;
+  readonly askFirst: AskFirstChoices;
   /** A new expiry, counted from the moment of saving. `undefined` keeps the one of the grant. */
   readonly expiresInDays: number | undefined;
 }
@@ -136,30 +230,36 @@ export function grantForm(grant: AgentGrant): GrantForm {
   return {
     label: grant.label ?? '',
     permissions: grant.permissions,
+    objects: objectChoices(grant),
+    askFirst: {},
+    ...limitTexts(grant),
     expiresInDays: undefined,
   };
 }
 
-function isSameSet(left: readonly string[], right: readonly string[]): boolean {
-  const [a, b] = [new Set(left), new Set(right)];
-  return a.size === b.size && [...a].every((each) => b.has(each));
-}
-
-/** The body that saves `form`. What the person did not change goes back as the server sent it. */
+/**
+ * The body that saves `form`. What the person did not change goes back as the server sent it, and an
+ * unchanged daily limit, choice of objects or "ask me first" is left out. Permissions that a choice of objects closes
+ * are not saved, and neither is a choice that no permission uses. Throws for a limit or a choice that
+ * `invalidGrantFields` names.
+ */
 export function grantChange(
+  known: readonly Permission[],
   grant: AgentGrant,
   form: GrantForm,
   now: number = Date.now(),
 ): AgentGrantChange {
+  const { permissions } = savedChoice(known, form);
   const label = form.label.trim();
   const saved = grant.label ?? '';
   const lifetime = (form.expiresInDays ?? 0) * DAY_MS;
   const longest = MAX_LIFETIME_DAYS * DAY_MS - CLOCK_MARGIN_MS;
   return {
     label: (label === saved.trim() ? saved : label) || null,
-    permissions: isSameSet(grant.permissions, form.permissions)
-      ? grant.permissions
-      : form.permissions,
+    permissions: isSameSet(grant.permissions, permissions) ? grant.permissions : permissions,
+    ...changedAskFirst(known, grant, form),
+    ...changedResources(known, grant, form),
+    ...changedLimits(grant, form),
     expiresAt:
       form.expiresInDays === undefined
         ? grant.expiresAt
@@ -168,18 +268,34 @@ export function grantChange(
 }
 
 /** Whether saving `form` would change the grant. */
-export function isGrantChanged(grant: AgentGrant, form: GrantForm): boolean {
+export function isGrantChanged(
+  known: readonly Permission[],
+  grant: AgentGrant,
+  form: GrantForm,
+): boolean {
+  const { permissions, objects } = savedChoice(known, form);
   return (
     form.expiresInDays !== undefined ||
     form.label.trim() !== (grant.label ?? '').trim() ||
-    !isSameSet(grant.permissions, form.permissions)
+    !isSameSet(grant.permissions, permissions) ||
+    areObjectsChanged(grant, objects) ||
+    changedAskFirst(known, grant, form).askFirst !== undefined ||
+    isLimitChanged(grant, form)
   );
 }
 
-/** The fields of a changed grant that the server would refuse. A grant may lose every permission. */
-export function invalidGrantFields(form: GrantForm): readonly PermissionField[] {
+/**
+ * The fields that keep a changed grant from being saved, in the order of the form. A grant may lose
+ * every permission. One that spends needs a daily spending limit.
+ */
+export function invalidGrantFields(
+  known: readonly Permission[],
+  form: GrantForm,
+): readonly PermissionField[] {
   const invalid: PermissionField[] = [];
   if (isTooLong(form.label)) invalid.push('label');
+  if (invalidObjectTypes(known, form).length > 0) invalid.push('resources');
+  invalid.push(...invalidLimitFields(known, savedChoice(known, form)));
   if (form.expiresInDays !== undefined && !isLifetime(form.expiresInDays)) {
     invalid.push('expiresAt');
   }
@@ -212,18 +328,25 @@ export function credentialState(
  * - `no_answer`: the server may have done it, or it did and its answer was unreadable. Load the list again before another try.
  * - `unavailable`: the server did not do it. `retryAt` is in epoch milliseconds, if known.
  * - `not_allowed`: the session may not manage permissions.
+ * - `daily_limit_reached`: the token or grant used up a limit of the day. `resetAt` is in epoch
+ *   milliseconds. A session has no such limit.
+ * - `operation_id_reused`: another spend had the operation ID. Start the operation again.
  */
 export type PermissionFailure =
   | { readonly code: 'invalid_fields'; readonly fields: readonly PermissionField[] }
   | { readonly code: 'unknown_permission'; readonly permissions: readonly string[] }
   | { readonly code: 'token_limit_reached'; readonly limit: number | undefined }
-  | { readonly code: 'not_found' }
+  | { readonly code: 'daily_limit_reached'; readonly resetAt: number }
+  | { readonly code: 'not_found' | 'operation_id_reused' }
   | RequestFailure;
 
 const FIELDS: readonly PermissionField[] = [
   'name',
   'label',
   'permissions',
+  'resources',
+  'writeLimitPerDay',
+  'spendLimitPerDay',
   'expiresInDays',
   'expiresAt',
 ];
@@ -232,6 +355,8 @@ function apiFailure({ code, details }: ApiError): PermissionFailure | undefined 
   switch (code) {
     case 'validation_failed':
       return { code: 'invalid_fields', fields: FIELDS.filter((field) => field in details) };
+    case 'invalid_resources':
+      return { code: 'invalid_fields', fields: ['resources'] };
     case 'unknown_permission': {
       const permissions = details['permissions'];
       return { code, permissions: isStringArray(permissions) ? permissions : [] };
@@ -240,6 +365,10 @@ function apiFailure({ code, details }: ApiError): PermissionFailure | undefined 
       const limit = details['limit'];
       return { code: 'token_limit_reached', limit: isSafeInteger(limit) ? limit : undefined };
     }
+    case 'grant_limit_reached':
+      return { code: 'daily_limit_reached', resetAt: limitResetAt(details) };
+    case 'operation_id_reused':
+      return { code };
     case 'api_token_not_found':
     case 'agent_grant_not_found':
       return { code: 'not_found' };

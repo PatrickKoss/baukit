@@ -361,8 +361,12 @@ def hold(lock: TextIO, holder: dict[str, str], owner: Owner, project: Project | 
         time.sleep(POLL_SECONDS)
     if not project or project.stop():
         return
+    named = ""
     while not (project.deleted() and project.state.kill_emulators()) and guards_its_path(lock):
-        write_holder(lock, {**holder, "command": project.manual_stop(lock.name)})
+        command = project.manual_stop(lock.name)
+        if command != named:
+            write_holder(lock, {**holder, "command": command})
+            named = command
         time.sleep(POLL_SECONDS)
 
 

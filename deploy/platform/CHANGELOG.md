@@ -2,13 +2,38 @@
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
+### Added
+
+- The OpenTelemetry collector counts calls between workloads before tail sampling as `traces_service_graph_request_total{client, server, connection_type, failed}` on port 8889, with a `service-graph` PodMonitor and matching network policies. `validate.sh` checks that the collector version was reviewed for the `service_graph` connector.
+- Recording rules remember egress calls, accepted webhooks and calls between workloads for 90 days.
+- Alert `BaukitEgressDestinationUndeclared` (inert without a generated `destinations_rule` file).
+- Audit archive alerts and runbooks: `BaukitAuditArchiveBroken`, `BaukitAuditArchiveOverdue`, `BaukitAuditArchiveStale`, `BaukitAuditArchiveExpiredHeld` and `BaukitAuditArchiveRefused`.
+- The service overview dashboard shows incoming webhooks by sender and outcome, and adds audit archive panels.
+
+### Changed
+
+- k8s-sidecar 2.20.1 for the Grafana dashboard sidecar, pinned by tag and digest. It clears CVE-2026-119586 and
+  CVE-2026-124747.
+- `validate.sh` fails when a tail-sampling collector could run more than once (more than one replica, a strategy other than `Recreate`, a workload other than a `Deployment`, or an autoscaler).
+
 ### Fixed
 
+- `lint/image-findings.toml` allows CVE-2026-154739 and CVE-2026-154740, two heap overflows in SQLite's FTS5, for the
+  hcloud CSI driver, the Flux kustomize-controller, the Python image and k8s-sidecar until they ship Alpine sqlite
+  3.54.1-r2. None of them opens a SQLite database. It also allows CVE-2026-162252, CVE-2026-162253 (ws 7.4.6) and
+  CVE-2026-162278 (js-yaml) for PostHog 1.43.1, whose plugin server uses ws only to connect to addresses a plugin names,
+  and js-yaml only in development tools.
+- `BaukitAuditChainBroken`, `BaukitAuditArchiveBroken` and `BaukitAuditArchiveOverdue` read the count from the newest verification across all workers instead of firing on stale counts or stopping after a worker restart.
+- `BaukitMaintenanceStale` fires without interruption when a worker restarts every day.
 - `lint/image-findings.toml` allows CVE-2026-159083, CVE-2026-161284 and CVE-2026-161286 for PostHog 1.43.1. Its
   node-forge 1.3.1 has these flaws in TLS connections and certificate chains, and PostHog uses it only to convert a
   Google key file. No fixed image exists.
 - The local platform, the e2e cluster and `deploy/smoke/k3d-smoke.sh` pull the images that k3d starts through
   `scripts/docker-retry.sh`. Before, k3d pulled them itself, and one reset connection ended the run.
+- `lint/platform_images.py` asks a registry again, through `scripts/docker-retry.sh`, when the network cuts off the scan of
+  an image. Before, one such break failed the step.
 
 ## [0.53.0] - 2026-12-29
 

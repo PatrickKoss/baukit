@@ -34,6 +34,12 @@ impl Action {
         }
     }
 
+    /// Returns whether the user can make an agent ask before each use.
+    #[must_use]
+    pub const fn can_ask_first(self) -> bool {
+        matches!(self, Self::Delete | Self::Send | Self::Spend)
+    }
+
     fn parse(value: &str) -> Option<Self> {
         match value {
             "read" => Some(Self::Read),
@@ -55,6 +61,8 @@ impl Action {
 pub struct Permission {
     name: &'static str,
     on_by_default: bool,
+    askable: bool,
+    object_type: Option<&'static str>,
 }
 
 impl Permission {
@@ -65,6 +73,8 @@ impl Permission {
         Self {
             name: permission,
             on_by_default: false,
+            askable: false,
+            object_type: None,
         }
     }
 
@@ -83,6 +93,45 @@ impl Permission {
     #[must_use]
     pub const fn is_on_by_default(self) -> bool {
         self.on_by_default
+    }
+
+    /// Marks a permission for which the user can say "ask me first".
+    ///
+    /// An agent then cannot use it on its own. Its request is stored as a
+    /// [pending action](crate::pending_action) that waits for the user. Only [`Action::Delete`],
+    /// [`Action::Send`] and [`Action::Spend`] may carry the mark. Give each route that needs the
+    /// permission the rule [`Access::AsksFirst`](super::Access::AsksFirst), because every other route
+    /// refuses an agent that has to ask.
+    #[must_use]
+    pub const fn askable(mut self) -> Self {
+        self.askable = true;
+        self
+    }
+
+    /// Returns whether the permission carries the mark of [`askable`](Self::askable).
+    #[must_use]
+    pub const fn is_askable(self) -> bool {
+        self.askable
+    }
+
+    /// Names the type of the objects that can narrow the permission, such as `notebook` for
+    /// `notes:read`.
+    ///
+    /// A user can then limit a credential to chosen objects of that type, see
+    /// [`ChosenObjects`](super::ChosenObjects). Name the container of the data, or the data itself when
+    /// it has none. A permission has at most one type.
+    ///
+    /// The type follows the rules for the resource of a permission.
+    #[must_use]
+    pub const fn within(mut self, object_type: &'static str) -> Self {
+        self.object_type = Some(object_type);
+        self
+    }
+
+    /// Returns the type that [`within`](Self::within) named.
+    #[must_use]
+    pub const fn object_type(self) -> Option<&'static str> {
+        self.object_type
     }
 
     /// Returns the text of the permission.
@@ -106,12 +155,19 @@ impl fmt::Display for Permission {
 
 pub(crate) fn action_of(permission: &str) -> Option<Action> {
     let (resource, action) = permission.split_once(':')?;
-    let named = !resource.is_empty()
-        && permission.len() <= MAX_PERMISSION_LENGTH
-        && resource
+    if permission.len() <= MAX_PERMISSION_LENGTH && is_resource_name(resource) {
+        Action::parse(action)
+    } else {
+        None
+    }
+}
+
+pub(super) fn is_resource_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_PERMISSION_LENGTH
+        && name
             .bytes()
-            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-'));
-    if named { Action::parse(action) } else { None }
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-'))
 }
 
 #[cfg(test)]

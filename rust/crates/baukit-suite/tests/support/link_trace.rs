@@ -144,6 +144,7 @@ impl<'a> Machine<'a> {
                 },
                 Timestamp::now(),
             )
+            .in_system_scope()
             .await?;
         trace_event!(sink, model: MODEL, node: "alpha", event: "Start", args: {}, state: {});
         let authorized = beta
@@ -158,6 +159,7 @@ impl<'a> Machine<'a> {
                 },
                 Timestamp::now(),
             )
+            .in_system_scope()
             .await?;
         trace_event!(sink, model: MODEL, node: "beta", event: "Authorize", args: {}, state: {});
         peer.authorizer
@@ -224,10 +226,12 @@ impl<'a> Machine<'a> {
         let name = COMPLETERS[index];
         let alpha = Arc::clone(&self.alpha);
         let (user, request, code) = (self.user.clone(), self.request, self.code.clone());
-        let mut task =
-            tokio::spawn(
-                async move { alpha.complete(user, request, code, Timestamp::now()).await },
-            );
+        let mut task = tokio::spawn(async move {
+            alpha
+                .complete(user, request, code, Timestamp::now())
+                .in_system_scope()
+                .await
+        });
         tokio::select! {
             biased;
             Some(arrival) = self.arrivals.recv() => {

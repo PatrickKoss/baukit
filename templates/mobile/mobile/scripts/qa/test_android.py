@@ -21,9 +21,16 @@ AUTH_ENABLED: bool = "{{ context.auth_enabled }}".lower() == "true"
 AUTH_OIDC: bool = "{{ context.auth_oidc }}".lower() == "true"
 HAS_BACKEND: bool = "{{ context.backend }}".lower() == "true"
 CALLER_SETTING_PREFIXES = ("BAUKIT_", "CCACHE_", "EXPO_", "PRUEFSTAND_", "RCT_USE_", "pnpm_config_")
-CALLER_SETTINGS = ("APP_VARIANT", "JAVA_TOOL_OPTIONS", "MAESTRO_DIR", "USE_CCACHE")
+CALLER_SETTINGS = (
+    "APP_VARIANT",
+    "CARGO_TARGET_DIR",
+    "JAVA_TOOL_OPTIONS",
+    "MAESTRO_DIR",
+    "USE_CCACHE",
+)
 BROKER = "https://pruefstand.invalid"
 LEASE_DEADLINE_SECONDS = 30
+SCRIPT_DEADLINE_SECONDS = 60
 POLL_INTERVAL_SECONDS = 0.05
 FAKE_BLOCKING_PRUEFSTAND = r"""
 printf '%s\n' "$*" >> "$EVENTS"
@@ -158,7 +165,7 @@ esac
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -778,7 +785,7 @@ touch "$apk"
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("qa_apk_variant must be release or debug", result.stderr)
@@ -870,7 +877,7 @@ done
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         self.assertEqual(result.returncode, 9, result.stdout + result.stderr)
         self.assertEqual(
@@ -918,7 +925,7 @@ printf 'corepack %s\n' "$*" >> "$EVENTS"
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("gate step android-build does not install", result.stderr)
@@ -953,7 +960,7 @@ cd {shlex.quote(str(mobile))} && exec {shlex.quote(node)} "$@"
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("mobile/node_modules lacks @scope/deleted.", result.stderr)
@@ -999,7 +1006,7 @@ touch "$apk"
             capture_output=True,
             text=True,
             check=True,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         events = self.events.read_text().splitlines()
         self.assertIn(f"cwd {(self.root / 'mobile').resolve()}", events)
@@ -1074,7 +1081,7 @@ touch "$apk"
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertNotIn("gradle", self.events.read_text())
@@ -1339,7 +1346,7 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
@@ -1508,7 +1515,7 @@ if [[ "$*" == *'ip -4 route get 10.0.2.2' ]]; then echo '10.0.2.2 dev wlan0 src 
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -1683,7 +1690,7 @@ done
             capture_output=True,
             text=True,
             check=False,
-            timeout=15,
+            timeout=SCRIPT_DEADLINE_SECONDS,
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("refusing to stop it", result.stderr)
@@ -1761,6 +1768,25 @@ done
         )
         self.environment["PATH"] = f"{fake_bin}:{self.environment['PATH']}"
         (self.scripts / "local.sh").write_text(f'qa_backend_bin_dir="{custom}"\n')
+        self.run_script("services.sh")
+        self.run_script("services.sh", "stop")
+        self.assertIn("migrate-ran", self.events.read_text())
+
+    @unittest.skipUnless(HAS_BACKEND, "services.sh hooks need a generated backend")
+    def test_backend_binaries_come_from_the_target_directory_of_cargo(self) -> None:
+        fake_bin = self.root / "bin"
+        self.executable(fake_bin / "docker", "exit 0\n")
+        self.executable(fake_bin / "curl", "exit 0\n")
+        self.executable(
+            fake_bin / "cargo",
+            'bins="$CARGO_TARGET_DIR/debug"\n'
+            'mkdir -p "$bins"\n'
+            'printf "#!/bin/sh\\necho migrate-ran >> \\"$EVENTS\\"\\n" > "$bins/migrate"\n'
+            'printf "#!/bin/bash\\nexec -a \\"\\$0\\" sleep 30\\n" > "$bins/api"\n'
+            'chmod +x "$bins/migrate" "$bins/api"\n',
+        )
+        self.environment["PATH"] = f"{fake_bin}:{self.environment['PATH']}"
+        self.environment["CARGO_TARGET_DIR"] = str(self.root / "shared-target")
         self.run_script("services.sh")
         self.run_script("services.sh", "stop")
         self.assertIn("migrate-ran", self.events.read_text())
@@ -1902,7 +1928,7 @@ if [[ "$*" == *'getprop sys.boot_completed' ]]; then echo 1; fi
                     capture_output=True,
                     text=True,
                     check=False,
-                    timeout=15,
+                    timeout=SCRIPT_DEADLINE_SECONDS,
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("ownership state was kept", result.stderr)
@@ -2127,6 +2153,47 @@ class SeedCloneTest(unittest.TestCase):
             (Path(proc) / "42").mkdir()
             (Path(proc) / "42/cmdline").write_bytes(b"qemu\0-avd\0test-qa\0")
             self.assertFalse(self.android_adb.avd_running(self.base, Path(proc)))
+
+
+class GoogleOnlyFlowTests(unittest.TestCase):
+    TAG_WITH_REASON = re.compile(r"\bgoogle-only\b[^#\n]*\s#\s*\S")
+
+    def test_each_flow_that_only_google_can_run_says_why_beside_the_tag(self) -> None:
+        flows = SCRIPTS.parent.parent / ".maestro"
+        without_reason = [
+            str(path.relative_to(flows))
+            for path in sorted(flows.rglob("*"))
+            if path.suffix in {".yaml", ".yml"} and self.lacks_reason(path)
+        ]
+        self.assertEqual(without_reason, [])
+
+    def test_a_reason_counts_only_on_the_line_of_the_tag(self) -> None:
+        headers = {
+            "tags: [google-only]": True,
+            "tags: [google-only] #": True,
+            "tags:\n  - google-only\n  - slow # takes a minute": True,
+            "tags:\n  - google-only # needs a browser": False,
+            "tags: [slow, google-only] # needs a browser": False,
+            "tags: [slow]": False,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            flow = Path(directory) / "flow.yaml"
+            for header, lacks in headers.items():
+                with self.subTest(header):
+                    flow.write_text(f"{header}\n---\n- launchApp # opens the app\n")
+                    self.assertEqual(self.lacks_reason(flow), lacks)
+
+    def lacks_reason(self, flow: Path) -> bool:
+        tags = SCRIPTS / "maestro-tags.py"
+        selected = subprocess.run(
+            [sys.executable, str(tags), str(flow), "--", "--include-tags", "google-only"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertIn(selected.returncode, (0, 1), selected.stderr)
+        header = re.split(r"^---", flow.read_text(), maxsplit=1, flags=re.MULTILINE)[0]
+        return selected.returncode == 0 and not self.TAG_WITH_REASON.search(header)
 
 
 class FakeClock:

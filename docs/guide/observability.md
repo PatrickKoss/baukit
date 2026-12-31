@@ -74,10 +74,17 @@ a proxy. Under a Flagger canary, `baukit.workload` is `<fullname>-api-primary` o
 `<fullname>-api` on the canary, so TraceQL such as `{ resource.baukit.workload = "shop-api" }`
 selects the canary's traces and `=~ ".*-primary"` the primary's.
 
-`baukit-http` records `http_requests_total`, `http_request_duration_seconds`
-and `http_requests_in_flight` once per request. `baukit-ops` adds the pool
-gauges when the database feature is on, and the worker runtime adds the
-`worker_*` metrics. You do not record these yourself.
+`baukit-http` records `http_requests_total`, `http_request_duration_seconds`,
+`http_requests_in_flight`, and `webhook_requests_total` (via `count_webhooks`).
+`baukit-ops` adds the pool gauges when the database feature is on, and the
+worker runtime adds the `worker_*` metrics. The observability pack ships 90-day
+edge recording rules (`baukit-edges.rules.yml` and `service-map.last-seen.rules.yml`),
+`BaukitEgressDestinationUndeclared` (inert until a generated `destinations_rule`
+file is mounted), the `BaukitAuditArchive*` alerts, and webhook and audit
+archive panels in the service overview dashboard. The OpenTelemetry collector
+counts calls between workloads before tail sampling as
+`traces_service_graph_request_total` on port 8889. You do not record these
+yourself.
 
 ## What gets a span
 
@@ -86,12 +93,14 @@ a request spent its time and where it failed.
 
 | Work | Span | Opened by |
 |---|---|---|
-| Inbound request | `http.request` with `http.route` | `baukit-http` |
-| Outbound HTTP call or TCP tunnel | `egress.request` | `baukit-egress` `GuardedClient`, `GuardedConnector` |
+| Inbound request | `http.request` with `http.route`, kind `server` | `baukit-http` |
+| Outbound HTTP call, gRPC call or TCP tunnel | `egress.request`, kind `client` | `baukit-egress` `GuardedClient`, `GuardedGrpcChannel`, `GuardedConnector` |
 | Job attempt | `job {kind}` | the `baukit-jobs` runner |
 | Port method of an adapter, database calls included | named after the method | `#[tracing::instrument]` on the method |
 | Public service method | named after the method | `#[tracing::instrument]` on the method |
 | Background loop iteration | `loop iteration`, in a new trace each time | `baukit_runtime::supervised_loop` |
+
+Every other span has kind `internal`, job attempts included.
 
 `egress.request` carries `server.address`. It is the host only when the client's options list it, and
 `user-chosen` otherwise, so a trace never shows the host of a user's webhook. See

@@ -4,7 +4,8 @@
 
 use std::{collections::BTreeMap, error::Error, num::NonZeroUsize};
 
-use baukit_test::{DifferentialConfig, DifferentialRng, DifferentialSubject, assert_differential};
+{% if context.auth_enabled %}use baukit_auth::access::Selection;
+{% endif %}use baukit_test::{DifferentialConfig, DifferentialRng, DifferentialSubject, assert_differential};
 use uuid::Uuid;
 
 {% if context.auth_enabled %}use crate::support::{database, sessions};
@@ -171,34 +172,48 @@ impl<R: ItemRepository> DifferentialSubject<Command> for Subject<R> {
         let repository = &self.repository;
         match *command {
             Command::Create { owner, item, name } => match named_item(owner, item, name) {
-                Ok(item) => observe(repository.create({% if context.auth_enabled %}&sessions::caller(), {% endif %}item).await, |item| {
+{% if context.auth_enabled %}                Ok(item) => observe(
+                    sessions::system_writes(repository.create(&sessions::caller(), item)).await,
+                    |item| Observed::Item(Some(item)),
+                ),
+{% else %}                Ok(item) => observe(repository.create(item).await, |item| {
                     Observed::Item(Some(item))
                 }),
-                Err(refused) => refused,
+{% endif %}                Err(refused) => refused,
             },
             Command::Update { owner, item, name } => match named_item(owner, item, name) {
 {% if context.auth_enabled %}                Ok(item) => observe(
-                    repository.update(&sessions::caller(), item).await,
+                    sessions::system_writes(repository.update(&sessions::caller(), item)).await,
                     Observed::Item,
                 ),
 {% else %}                Ok(item) => observe(repository.update(item).await, Observed::Item),
 {% endif %}                Err(refused) => refused,
             },
             Command::Delete { owner, item } => observe(
-{% if context.auth_enabled %}                repository
-                    .delete(&sessions::caller(), &owner_key(owner), item_id(item))
-                    .await,
+{% if context.auth_enabled %}                sessions::system_writes(repository.delete(
+                    &sessions::caller(),
+                    &owner_key(owner),
+                    item_id(item),
+                ))
+                .await,
 {% else %}                repository.delete(&owner_key(owner), item_id(item)).await,
 {% endif %}                Observed::Deleted,
             ),
             Command::Get { owner, item } => observe(
-                repository.get(&owner_key(owner), item_id(item)).await,
-                Observed::Item,
+{% if context.auth_enabled %}                repository
+                    .get(&owner_key(owner), item_id(item), Selection::EVERY)
+                    .await,
+{% else %}                repository.get(&owner_key(owner), item_id(item)).await,
+{% endif %}                Observed::Item,
             ),
-            Command::List { owner } => {
+{% if context.auth_enabled %}            Command::List { owner } => observe(
+                repository.list(&owner_key(owner), Selection::EVERY).await,
+                Observed::Items,
+            ),
+{% else %}            Command::List { owner } => {
                 observe(repository.list(&owner_key(owner)).await, Observed::Items)
             }
-            Command::PullFrom {
+{% endif %}            Command::PullFrom {
                 owner,
                 revision,
                 limit,

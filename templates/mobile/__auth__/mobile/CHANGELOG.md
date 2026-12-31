@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## [0.54.0] - 2026-12-31
+
+### Added
+
+- A `memory` route can set `opensAt` so the Expo web build opens that page after sign-in and `useHeldParams` returns the one-time code.
+- The signed-out page reports when an account deletion got no answer and offers to delete that data on the device.
+{% if context.backend %}- The permissions page shows and edits daily limits, chosen items ("Only chosen items") and an "Ask me first" choice for each askable permission of assistants and API tokens, and its dialogs scroll between system bars.
+- The Activity page shows pending action answers and can offer archived entries when `archive: true` is set in `src/activity/options.ts` (off by default).
+{% endif %}
+### Changed
+
+- The error text for `account_changed` no longer claims that nothing was saved.
+
+### Fixed
+
+{% if context.pwa and not context.web %}- A link opened directly in the web build no longer also opens the start tab behind the page. The app waits for the saved session before it shows its screens. Before, both pages loaded their data. Copy `mobile/src/session-wait.tsx` and its test, and merge `mobile/app/_layout.tsx`.
+{% endif %}- In the web build the title in the bar of the navigator is plain text and no longer a second `h1`. iOS and Android keep it. Copy `mobile/src/bar-title.tsx` and its test, and merge `mobile/app/_layout.tsx`.
+- The start page has a heading, the name of the product, and focus moves to it when the page opens. Merge `mobile/app/(tabs)/index.tsx`.
+- The settings page of the web build has one `h1`, and its groups are `h2`. Copy `mobile/src/settings/settings-screen.tsx`.
+- The choices in the settings have a border with at least 3:1 contrast. Before, it was close to the background color. Copy `mobile/src/settings/choice-group.tsx`.
+{% if context.backend %}- The permissions and activity pages end above an open keyboard, and the first tap on a button works while it is open. Before, the keyboard covered the end of the page, and the first tap only closed the keyboard. Copy `mobile/src/permissions/`.
+- The input fields of the permissions page have a border with at least 3:1 contrast. Copy `mobile/src/permissions/styles.ts`.
+- In the web build focus moves to the title of the permissions and activity pages when they open. Before, it stayed where it was. Copy `mobile/src/permissions/account-page.tsx`.
+- In the web build a screen reader finds a dialog of the permissions page once, with its title as the name. Before, a dialog without a name lay around it. On iOS and Android nothing changes.
+- In the web build the sections of the permissions and activity pages and the title of a dialog are `h2`, and the entries and groups in them are `h3`. Before, every heading was an `h1`. Copy `mobile/src/permissions/` and `mobile/src/activity/`.
+{% endif %}
 ## [0.53.0] - 2026-12-29
 {% if context.pwa and context.auth_clerk %}
 ### Fixed

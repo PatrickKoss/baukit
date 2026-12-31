@@ -215,13 +215,13 @@ class Containers:
 
     def end(self) -> None:
         if ids := self.ids():
-            docker("rm", "--force", *ids)
+            docker("rm", "--force", "--volumes", *ids)
 
     def manual_stop(self) -> list[str]:
         ids = self.ids()
         if ids is None:
             return [f"docker ps --all --filter {self.filter}"]
-        return [f"docker rm --force {' '.join(ids)}"] if ids else []
+        return [f"docker rm --force --volumes {' '.join(ids)}"] if ids else []
 
 
 class Session:

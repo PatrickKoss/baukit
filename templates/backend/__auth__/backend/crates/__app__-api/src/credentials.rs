@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    num::NonZeroU32,
     sync::Arc,
     time::Duration,
 };
@@ -14,8 +15,12 @@ use axum::{
 };
 use baukit_auth::{
     ApiToken, ApiTokenError, ApiTokenService, MAX_API_TOKEN_LIFETIME, NewApiToken, Principal,
-    access::{Permission, permissions_schema},
-    client_grant::{ClientGrant, ClientGrantChange, ClientGrantError, ClientGrantService},
+    access::{ChosenObjects, Permission, permissions_schema},
+    ask_first::AskFirstChange,
+    chosen_objects::ResourcesChange,
+    client_grant::{
+        ClientGrant, ClientGrantChange, ClientGrantError, ClientGrantService, LimitChange,
+    },
 };
 use baukit_erasure::{ErasureError, is_profile_erased};
 use baukit_http::{ApiError, ApiJson, ApiPath, ErrorEnvelope};
@@ -25,32 +30,44 @@ use serde_json::Value;
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
-use crate::{ApiPorts, ApiState, map_service_error};
+use crate::{
+    ApiPorts, ApiState, map_service_error,
+    selectable::{ChosenIds, checked, invalid_resources},
+};
 
-const RETRY_AFTER: Duration = Duration::from_secs(5);
+pub(crate) const RETRY_AFTER: Duration = Duration::from_secs(5);
 const NO_EXPIRY: &str = "an API token has no expiry";
 const HOURS_PER_DAY: i64 = 24;
 const MAX_TOKEN_DAYS: i64 = MAX_API_TOKEN_LIFETIME.as_hours() / HOURS_PER_DAY;
 
 /// Everything the routes of this module need.
-pub struct CredentialApi<T, G> {
+pub struct CredentialApi<T, G, O> {
     pub tokens: ApiTokenService<T>,
     pub grants: ClientGrantService<G>,
+    /// What a credential can be limited to.
+    pub objects: Arc<O>,
     /// Every permission the product has. A token or a client gets no other.
     pub permissions: Arc<[Permission]>,
 }
 
-impl<T, G> Clone for CredentialApi<T, G> {
+impl<T, G, O> Clone for CredentialApi<T, G, O> {
     fn clone(&self) -> Self {
         Self {
             tokens: self.tokens.clone(),
             grants: self.grants.clone(),
+            objects: Arc::clone(&self.objects),
             permissions: Arc::clone(&self.permissions),
         }
     }
 }
 
-impl<T, G> CredentialApi<T, G> {
+impl<T, G, O> CredentialApi<T, G, O> {
+    pub(crate) fn can_be_limited_to(&self, object_type: &str) -> bool {
+        self.permissions
+            .iter()
+            .any(|permission| permission.object_type() == Some(object_type))
+    }
+
     fn refuse_unknown(&self, wanted: &BTreeSet<String>) -> Result<(), ApiError> {
         let unknown: Vec<Value> = wanted
             .iter()
@@ -90,6 +107,18 @@ pub struct PermissionDto {
     pub action: String,
     /// A newly connected OAuth client gets this permission when its token asks for it.
     pub on_by_default: bool,
+    /// The user can choose to approve each use. Absent when they cannot.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[schema(required = false)]
+    pub askable: bool,
+    /// The type of the objects that the user can limit this permission to. `GET /selectable/{type}`
+    /// lists them. Absent when it always reaches everything.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub within: Option<String>,
+}
+
+fn chosen_ids(chosen: &ChosenObjects) -> Option<ChosenIds> {
+    (!chosen.is_empty()).then(|| chosen.by_type().clone())
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -100,6 +129,19 @@ pub struct ApiTokenDto {
     /// The first characters of the token, so a person can tell two tokens apart.
     pub display_prefix: String,
     pub permissions: BTreeSet<String>,
+    /// The permissions whose every use needs the approval of the user.
+    pub ask_first: BTreeSet<String>,
+    /// Most writes on one day in UTC. Without it there is no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most units to spend on one day in UTC. Without it there is no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub spend_limit_per_day: Option<NonZeroU32>,
+    /// The objects that the permissions reach, by type. `null` is every object.
+    #[schema(value_type = Option<BTreeMap<String, Vec<Uuid>>>)]
+    pub resources: Option<ChosenIds>,
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -118,6 +160,10 @@ impl ApiTokenDto {
             name: token.name,
             display_prefix: token.display_prefix,
             permissions: token.grants,
+            ask_first: token.ask_first,
+            write_limit_per_day: token.write_limit_per_day,
+            spend_limit_per_day: token.spend_limit_per_day,
+            resources: chosen_ids(&token.resources),
             created_at: token.created_at,
             expires_at: token
                 .expires_at
@@ -137,6 +183,19 @@ pub struct CreatedApiTokenDto {
     pub name: String,
     pub display_prefix: String,
     pub permissions: BTreeSet<String>,
+    /// The permissions whose every use needs the approval of the user.
+    pub ask_first: BTreeSet<String>,
+    /// Most writes on one day in UTC. Without it there is no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most units to spend on one day in UTC. Without it there is no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub spend_limit_per_day: Option<NonZeroU32>,
+    /// The objects that the permissions reach, by type. `null` is every object.
+    #[schema(value_type = Option<BTreeMap<String, Vec<Uuid>>>)]
+    pub resources: Option<ChosenIds>,
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
     pub active: bool,
@@ -151,6 +210,20 @@ pub struct CreateApiTokenRequest {
     pub name: String,
     #[schema(min_items = 1, max_items = 64)]
     pub permissions: BTreeSet<String>,
+    /// The permissions whose every use needs the approval of the user. Without it the product
+    /// decides.
+    #[schema(max_items = 64)]
+    pub ask_first: Option<BTreeSet<String>>,
+    /// Most writes on one day in UTC. Without it there is no limit.
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most units to spend on one day in UTC. Without it there is no limit.
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub spend_limit_per_day: Option<NonZeroU32>,
+    /// 1 to 100 objects for each type that `permissions` can be limited to. Without it the token reaches
+    /// every object.
+    #[schema(value_type = Option<BTreeMap<String, Vec<Uuid>>>)]
+    pub resources: Option<ChosenIds>,
     /// Offer 90 days as the default of the form.
     #[schema(minimum = 1, maximum = 365)]
     pub expires_in_days: i64,
@@ -165,6 +238,19 @@ pub struct AgentGrantDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     pub permissions: BTreeSet<String>,
+    /// The permissions whose every use needs the approval of the user.
+    pub ask_first: BTreeSet<String>,
+    /// Most writes on one day in UTC. Without it there is no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub write_limit_per_day: Option<NonZeroU32>,
+    /// Most units to spend on one day in UTC. Without it there is no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub spend_limit_per_day: Option<NonZeroU32>,
+    /// The objects that the permissions reach, by type. `null` is every object.
+    #[schema(value_type = Option<BTreeMap<String, Vec<Uuid>>>)]
+    pub resources: Option<ChosenIds>,
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -183,6 +269,10 @@ impl AgentGrantDto {
             client_id: grant.client_id,
             label: grant.label,
             permissions: grant.permissions,
+            ask_first: grant.ask_first,
+            write_limit_per_day: grant.write_limit_per_day,
+            spend_limit_per_day: grant.spend_limit_per_day,
+            resources: chosen_ids(&grant.resources),
             created_at: grant.created_at,
             expires_at: grant.expires_at,
             last_used_at: grant.last_used_at,
@@ -192,7 +282,7 @@ impl AgentGrantDto {
     }
 }
 
-/// Replaces the three fields. Without `label` the client has no name.
+/// Replaces the label, the permissions and the expiry. Without `label` the client has no name.
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeAgentGrantRequest {
@@ -200,6 +290,23 @@ pub struct ChangeAgentGrantRequest {
     pub label: Option<String>,
     #[schema(max_items = 64)]
     pub permissions: BTreeSet<String>,
+    /// The permissions whose every use needs the approval of the user. Without it they stay.
+    #[serde(default)]
+    #[schema(value_type = Option<BTreeSet<String>>, max_items = 64)]
+    pub ask_first: AskFirstChange,
+    /// Most writes on one day in UTC. Without it the limit stays, and `null` removes it.
+    #[serde(default)]
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub write_limit_per_day: LimitChange,
+    /// Most units to spend on one day in UTC. Without it the limit stays, and `null` removes it.
+    #[serde(default)]
+    #[schema(value_type = Option<u32>, minimum = 1)]
+    pub spend_limit_per_day: LimitChange,
+    /// 1 to 100 objects for each type that `permissions` can be limited to. Without it the objects stay,
+    /// and `null` removes the limit.
+    #[serde(default)]
+    #[schema(value_type = Option<BTreeMap<String, Vec<Uuid>>>)]
+    pub resources: LimitChange<ChosenIds>,
     /// In the future and at most 365 days away.
     pub expires_at: Timestamp,
 }
@@ -223,7 +330,7 @@ pub(crate) fn credential_routes<P: ApiPorts>() -> Router<ApiState<P>> {
         )
 }
 
-async fn owner_of<P: ApiPorts>(
+pub(crate) async fn owner_of<P: ApiPorts>(
     state: &ApiState<P>,
     principal: &Principal,
 ) -> Result<Uuid, ApiError> {
@@ -268,7 +375,7 @@ async fn list_api_tokens<P: ApiPorts>(
     request_body = CreateApiTokenRequest,
     responses(
         (status = 201, description = "The token and its secret, which no other answer has", body = CreatedApiTokenDto),
-        (status = 400, description = "validation_failed or unknown_permission", body = ErrorEnvelope),
+        (status = 400, description = "validation_failed, unknown_permission, or invalid_resources when `resources` names no object, too many, one that the account does not have, or a type that no permission of the credential uses", body = ErrorEnvelope),
         (status = 409, description = "api_token_limit_reached; details.limit is the most active tokens an account can have", body = ErrorEnvelope)
     )
 )]
@@ -284,7 +391,17 @@ async fn create_api_token<P: ApiPorts>(
     let owner = owner_of(&state, &principal).await?;
     let now = Timestamp::now();
     let lifetime = SignedDuration::from_hours(request.expires_in_days * HOURS_PER_DAY);
-    let wanted = NewApiToken::new(request.name, request.permissions, now + lifetime);
+    let resources = request
+        .resources
+        .map_or(LimitChange::Keep, LimitChange::Set);
+    let resources = checked(&*state.credentials.objects, owner, resources).await?;
+    let wanted = NewApiToken {
+        ask_first: request.ask_first,
+        write_limit_per_day: request.write_limit_per_day,
+        spend_limit_per_day: request.spend_limit_per_day,
+        resources: resources.applied_to(None),
+        ..NewApiToken::new(request.name, request.permissions, now + lifetime)
+    };
     let issued = state
         .credentials
         .tokens
@@ -297,6 +414,10 @@ async fn create_api_token<P: ApiPorts>(
         name: shown.name,
         display_prefix: shown.display_prefix,
         permissions: shown.permissions,
+        ask_first: shown.ask_first,
+        write_limit_per_day: shown.write_limit_per_day,
+        spend_limit_per_day: shown.spend_limit_per_day,
+        resources: shown.resources,
         created_at: shown.created_at,
         expires_at: shown.expires_at,
         active: shown.active,
@@ -348,7 +469,7 @@ async fn list_agent_grants<P: ApiPorts>(
     request_body = ChangeAgentGrantRequest,
     responses(
         (status = 200, description = "The changed grant", body = AgentGrantDto),
-        (status = 400, description = "validation_failed or unknown_permission", body = ErrorEnvelope),
+        (status = 400, description = "validation_failed, unknown_permission, or invalid_resources when `resources` names no object, too many, one that the account does not have, or a type that no permission of the credential uses", body = ErrorEnvelope),
         (status = 404, description = "agent_grant_not_found, also for a revoked or expired grant", body = ErrorEnvelope)
     )
 )]
@@ -360,9 +481,14 @@ async fn change_agent_grant<P: ApiPorts>(
 ) -> Result<Json<AgentGrantDto>, ApiError> {
     state.credentials.refuse_unknown(&request.permissions)?;
     let owner = owner_of(&state, &principal).await?;
+    let resources = checked(&*state.credentials.objects, owner, request.resources).await?;
     let change = ClientGrantChange {
         label: request.label,
         permissions: request.permissions,
+        ask_first: request.ask_first,
+        write_limit_per_day: request.write_limit_per_day,
+        spend_limit_per_day: request.spend_limit_per_day,
+        resources: ResourcesChange::from(resources),
         expires_at: request.expires_at,
     };
     let changed = state.credentials.grants.change(owner, id, change).await;
@@ -421,6 +547,7 @@ pub(crate) fn token_error(error: ApiTokenError) -> ApiError {
         ApiTokenError::InvalidGrants => {
             ApiError::validation_field("permissions", error.to_string())
         }
+        ApiTokenError::InvalidResources(refused) => invalid_resources(refused),
         ApiTokenError::NotFound => ApiError::new(
             StatusCode::NOT_FOUND,
             "api_token_not_found",
@@ -455,6 +582,7 @@ pub(crate) fn grant_error(error: ClientGrantError) -> ApiError {
         ClientGrantError::InvalidPermissions => {
             ApiError::validation_field("permissions", error.to_string())
         }
+        ClientGrantError::InvalidResources(refused) => invalid_resources(refused),
         ClientGrantError::NotFound => ApiError::new(
             StatusCode::NOT_FOUND,
             "agent_grant_not_found",

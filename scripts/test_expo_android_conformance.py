@@ -376,7 +376,7 @@ case "$1" in
     ;;
   rm)
     [[ -z "${SECOND_SIGNAL:-}" ]] || python3 -c "$GO_CLIENT" "$RUN_GROUP" || exit
-    [[ -e "$EVENTS.stubborn" ]] || { cd "$containers" && rm -f "${@:3}"; }
+    [[ -e "$EVENTS.stubborn" ]] || { cd "$containers" && rm -f "${@:4}"; }
     ;;
 esac
 """

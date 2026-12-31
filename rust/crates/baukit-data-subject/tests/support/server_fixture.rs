@@ -524,7 +524,9 @@ impl<X: DataSubjectExportProduct> Fixture<X> {
         let (status, _, body) = self
             .send(self.post_request(Some(token), &[key], &body)?)
             .await?;
-        Ok((status, serde_json::from_value(body)?))
+        let operation = serde_json::from_value(body.clone())
+            .map_err(|error| format!("{status} without an operation: {body}: {error}"))?;
+        Ok((status, operation))
     }
 
     /// One worker run until none of `ids` is pending, so no job stays leased by a stopped worker.
@@ -718,6 +720,7 @@ async fn seed_database(pool: &PgPool) -> Result<(), Box<dyn Error>> {
         baukit_jobs::POSTGRES_MIGRATION_0008_SQL,
         baukit_jobs::POSTGRES_MIGRATION_0009_SQL,
         baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
+        baukit_jobs::POSTGRES_MIGRATION_0011_SQL,
         baukit_erasure::POSTGRES_MIGRATION_SQL,
         baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
         baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL,

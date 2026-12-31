@@ -228,7 +228,13 @@ and the backoff match the shared vectors in `fixtures/resilience`. A blocked
 call rejects with `ApiUnavailableError` and its `retryAt` (epoch milliseconds) without sending a
 request. `scope` is `origin` when every route is blocked and `route` when only this one is. Show an
 app-wide "unavailable, retrying at HH:MM" for `origin` only, and the normal failure of the action for
-`route`. Use `isApiUnavailableError` to narrow.
+`route`. `reason` is `retry-after` when the server asked for the wait and `network` when repeated network
+failures started it, so the user can check the connection. When both hold the call, it names the one that
+ends last. Use `isApiUnavailableError` to narrow.
+
+An `ApiError` or `HttpError` for a `429` or `503` with `Retry-After` has the wait as `retryAfterMs` and
+its end as `retryAt` (epoch milliseconds). `permissionFailure` and `activityFailure` return that time as
+the `retryAt` of `unavailable` for a `503`, as they do for a held call.
 
 ```ts
 createApiFetch({
@@ -409,6 +415,9 @@ even after a reload. A completed or pending receipt, including 401
 storage. An uncertain key does not expire on a timer. If key removal fails,
 `ProfileErasureKeyCleanupError` carries the committed receipt so callers can
 still erase local data and sign out, then report the local cleanup failure.
+Give this client the fetch of a runtime without `sessionSubject` and with the
+token captured before the deletion, as the auth templates do. With `sessionSubject`, a receipt that arrives
+after another account signed in is an ambiguous outcome.
 The client releases a key on 409 `erasure_idempotency_conflict`. Other
 rejections keep it because an earlier attempt could have committed before a
 response was lost.
@@ -466,6 +475,8 @@ const { consent: state, notice, loading } = consent.getSnapshot();
 import {
   createPermissionsClient,
   groupPermissions,
+  invalidTokenFields,
+  newToken,
   newTokenForm,
   permissionFailure,
   withPermission,
@@ -473,10 +484,16 @@ import {
 
 const client = createPermissionsClient(runtime.fetch);
 const known = await client.permissions({ signal });
-let form = newTokenForm(known); // read permissions that are on by default, 90 days
-form = { ...form, permissions: withPermission(known, form.permissions, 'items:write', true) };
+let form = newTokenForm(known); // read permissions that are on by default, 90 days, no daily limit
+form = {
+  ...form,
+  name: 'Backup',
+  writeLimitPerDay: '20',
+  permissions: withPermission(known, form.permissions, 'items:write', true),
+};
+const invalid = invalidTokenFields(known, form); // the fields to mark; create the token only when it is empty
 try {
-  const { token } = await client.createApiToken({ ...form, name: 'Backup' });
+  const { token } = await client.createApiToken(newToken(known, form));
 } catch (error) {
   const failure = permissionFailure(error); // { code: 'token_limit_reached', limit: 20 }, ...
 }
@@ -485,9 +502,61 @@ try {
 - `token` is the secret, and only this answer holds it. Keep it in the state of the page that shows it. Never put it into storage, a query cache, a URL, a log or an analytics event.
 - `groupPermissions(known, held)` puts a scope that the server no longer lists into the group `unknown`. Show it, so that a person can remove it.
 - `addedRisks(known, before, selected)` names the added scopes that delete, send, spend or fetch.
-- `grantChange(grant, form)` builds the whole body of a change, with the old value where the person changed nothing.
+- `grantChange(known, grant, form)` builds the whole body of a change, with the old value where the person changed nothing. It holds a daily limit only when the person changed it. `null` removes one.
+- A form holds `writeLimitPerDay` and `spendLimitPerDay` as the typed texts, and an empty text is no limit. `newToken` and `grantChange` throw a `RangeError` for a text that `invalidTokenFields` or `invalidGrantFields` names, so a typing mistake never becomes "no limit".
+- As soon as a permission with the action `spend` is chosen, `needsSpendLimit` is true and the form needs a daily spending limit. `limitFields(known, credential)` names the limits to show: the one for spending only when the product has such a permission or the credential has the limit.
+- A permission with `within`, such as `item`, can be limited to chosen objects of that type. `objectTypes(known, form)` names the types to offer "all" or "only chosen" for. It is empty when no checked permission has `within`.
+- `form.objects` holds the choice of each type. Read it with `objectChoice(form, type)` and change it with `withObject(choice, id, chosen)`, which stops at `MAX_CHOSEN_OBJECTS`, 100. "Only chosen" without an object makes the form invalid with the field `resources`, and `newToken` and `grantChange` throw a `RangeError` for it. It never becomes "all".
+- `grantChange` holds `resources` only when the person changed the choice. `null` opens the grant to all objects.
+- `askFirstChoices(known, form, grant)` names the checked permissions for which the user can choose "ask me first", with the current value. Leave `grant` out for a new token. A new token starts without questions, and a permission that a grant gets starts with one. Put a changed value into `form.askFirst[scope]`. It is empty when `GET /permissions` marks no checked permission with `askable`, or when the grant has no `askFirst`, because then the server cannot keep the choice. A saved question for a permission that `known` does not mark is shown and stays.
+- `client.selectableObjects(type, { search, cursor })` reads one page of objects to choose from. `client.chosenObjects(type, ids)` reads the names of the chosen ones, and an object without a name in the answer no longer exists. Keep the names in memory only.
+- With a choice, only permissions whose type is limited too work. `isClosedByChoice(known, form, scope)` tells which ones to mark as not available. `newToken` and `grantChange` leave them out, and `usablePermissions(known, form)` names the ones that stay.
+- When the last permission of a limited type goes off, its choice goes away with it. `lostChoices(known, form)` names these types. A permission or type that is not in `known` comes from a newer server. Saving keeps both, and a server that disagrees refuses the change. `hasUnknownLimit(known, form)` tells when to say that such a limit applies. With `opensAll` no limit is left and the remaining permissions cover all objects, so always show it.
+- `chosenCounts(credential)` counts the chosen objects for a list.
+- The client refuses a list of tokens or grants in which `resources` is empty or malformed, so that a limited one never shows as one for all.
+- `nextLimitReset()` is the next midnight in UTC, when the daily counts start again. Show it in local time.
+- `daily_limit_reached` and `operation_id_reused` come from calls with a token or a grant. A session has no daily limit.
 - `credentialState` tells `active`, `expires_soon`, `expired` and `revoked` apart. `expires_soon` starts 7 days before the expiry.
+- Each change counts as a press and goes out although network failures hold the origin. Call it only when a person pressed a button. The three lists stay held unless you pass `passNetworkHold: true`.
 - After the failure `no_answer` the server may have done the change. Load the list again before another try.
+
+## What agents and tokens ask first
+
+A token or agent can have permissions that need the approval of a person each time.
+`@baukit/api-runtime/pending-actions` reads and answers these questions through `/pending-actions` of the backend
+template. It has no React in it.
+
+```ts
+import {
+  askedBy,
+  createPendingActionsClient,
+  pendingActionFailure,
+  pendingActionState,
+  shownPendingActions,
+} from '@baukit/api-runtime/pending-actions';
+
+const client = createPendingActionsClient(runtime.fetch);
+for (const action of shownPendingActions(await client.list({ signal }))) {
+  show(
+    action.kind,
+    action.target?.name,
+    askedBy(action, tokens, grants),
+    pendingActionState(action),
+  );
+}
+try {
+  await client.approve(id);
+} catch (error) {
+  const failure = pendingActionFailure(error); // { code: 'already_approved' }, ...
+}
+```
+
+- `target.name` can be text that an agent wrote. Show it as a quote, never as part of your own sentence without quotation marks.
+- Do not offer the approval of an action with `outdated: true` or with a `kind` that you have no text for. Offer only the rejection.
+- When two devices answer, the first one wins. The other gets `already_approved` or `already_rejected`. `no_longer_waits` means the action expired or the credential lost its access, and `action_outdated` means the object changed after the question.
+- After `daily_limit_reached` the action still waits, so the person can approve it after `resetAt`.
+- `refusedSend` is set when an approved send did not go out because the credential had lost its access. Its `code` is for logs and not for a person.
+- Load the list again after each answer, also after a failure.
 
 ## Activity of the account
 
@@ -525,8 +594,42 @@ if (plan.status === 'ready') {
 - `actions` are your action codes with their translated texts and the kind you list them under. `credentials` come from `activityCredentials(tokens, grants)`.
 - The text stays on the device. When it is part of the text of an action, the search asks for these actions. Otherwise it asks for the one token or agent with the text in its name. `match` tells which of the two applied, so show it. `several_credentials` and `too_many_actions` need another choice from the person, and `no_match` needs no request.
 - One request covers at most 92 days. `readActivity` passes empty parts by itself, so an empty result means that the period has no more entries. After a failure, call it again with the same position.
-- `activityParts` returns who did what for one sentence. An unknown action code stays as it is, so give it a text such as "Other action". Unknown kinds of actors become `other`, and unknown kinds of credentials `me_other_way`.
+- `activityParts` returns who did what for one sentence. `answer` is `approved` or `rejected` when a person answered a question about it. An unknown action code stays as it is, so give it a text such as "Other action". Unknown kinds of actors become `other`, and unknown kinds of credentials `me_other_way`.
 - Don't store the entries on the device and don't send them to analytics. They are a profile of what a person does.
+
+### Archived activity
+
+With the audit archive the feed keeps 92 days. A backend that mounts the archive routes of `baukit-data-subject`
+lets a person ask for older entries. A worker prepares the result, which opens for 7 days.
+
+```ts
+import {
+  archiveRequestFailure,
+  createActivityArchiveClient,
+  initialArchivePeriod,
+  planArchivePeriod,
+  readArchiveResult,
+} from '@baukit/api-runtime/activity';
+
+const archive = createActivityArchiveClient(runtime.fetch);
+const form = initialArchivePeriod({}, timeZone); // two local days, both included
+const plan = planArchivePeriod(form, timeZone);
+if (plan.status === 'ready') {
+  try {
+    await archive.request(plan.period);
+  } catch (error) {
+    const failure = archiveRequestFailure(error); // { code: 'sign_in_again' }, { code: 'limit', retryAt }, ...
+  }
+}
+const requests = await archive.requests(); // of the last 30 days
+const { entries, next } = await readArchiveResult(archive, requests[0].id, undefined);
+```
+
+- Read a state with `archiveRequestState`. A state that this version does not know becomes `other`, so the list still shows.
+- `nextArchiveCheck(requests)` says after how many milliseconds to load the list again: 30 seconds while a request is queued, otherwise when the first result expires.
+- `sign_in_again` means that the last sign-in is older than 15 minutes. Start a new one with `freshLogin: true` in `login` of `@baukit/auth-web` or `signIn` of `@baukit/auth-native`. `already_open` means another request of the account is not finished yet.
+- `limit` has the time from which the account can ask again. Keep it on the page: the runtime holds the route for a shorter time and then answers `later`.
+- `readArchiveResult` passes over pages without entries. `isArchiveResultGone(error)` is true when the result expired while it was open, so remove its entries from the page.
 
 ## Base origin and path
 
@@ -542,13 +645,23 @@ go out without the token and their 401s fire no hook.
 
 Pass `sessionSubject` with the subject of the session that `tokenProvider` answers for, or `undefined`
 while you don't know it. A confirmed profile ID works as well as the subject of the sign-in session.
-The runtime reads it when a request starts, before each send and after each 401. It knows only what
+The runtime reads it when a request starts, before each send, when an answer arrives and after the caller
+read its body. It knows only what
 `sessionSubject` and the tokens name. An unset subject means unknown, not another account.
 
 - **`sessionSubject` names another account.** The runtime sends nothing more and rejects with a
   `CodedError` with the code `account_changed`. Check it with `isAccountChangedError(error)`, show a
   translated text and load the data again for the new account. When a 401 led to it, that 401 is the
   error's `cause`.
+- **An answer arrives after the switch.** The caller gets `account_changed` instead of the data, and
+  instead of an `ApiError` or `HttpError`, which is then the `cause`. The server can have done the request,
+  so `classifyMutationError` keeps the idempotency key. The same goes for a body that the caller reads
+  later with `json()`, `text()` or another reader of the response or its clone. After a sign-out the
+  subject is unset, so the answer to the sign-out or the deletion still arrives.
+- **What the runtime can't check.** A stream that you read from `response.body` yourself, and anything your
+  code does after it has the data. Abort such work when the account changes, or store its result under the
+  account that asked. An answer that arrives while the subject is unset reaches its caller too, so keep the
+  account in every cache key. Requests to other origins and calls that bypass the runtime are not checked.
 - **A 401 arrives.** The runtime calls `tokenProvider` again, a second time when it answers none, and
   compares the unverified `sub` of its token with the one of the refused token. When they differ, no hook
   runs and the caller gets `account_changed`. When they are equal, `onUnauthorized` runs, also while the
@@ -590,8 +703,6 @@ The runtime reads it when a request starts, before each send and after each 401.
   `onUnauthorizedExhausted` runs under the same rule.
 
 A 401 with the code `profile_erased` always reaches the caller as an `ApiError`, also after a switch.
-A successful answer that arrives after the switch is returned as well. Check the account before you
-store it.
 
 **This protection needs the option.** Without `sessionSubject` the runtime cannot tell accounts
 apart. A request of account A that gets a 401 while account B signs in is then sent again with the

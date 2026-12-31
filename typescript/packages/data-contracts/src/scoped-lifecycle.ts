@@ -36,19 +36,7 @@ import {
   type SignedOutPartition,
   type SignedOutPartitionAccess,
 } from './signed-out-partitions.js';
-
-export type {
-  AccountErasure,
-  ClosableScopedPersistence,
-  ErasedProfile,
-  FailedErasure,
-  OpenScopedPersistenceContext,
-  ProfileErasureCleanup,
-  ScopedPersistenceLifecycleOptions,
-  ScopedPersistenceLifecycleState,
-  ScopedPersistencePartition,
-  TokenAccount,
-} from './scoped-lifecycle-contracts.js';
+import { UnansweredErasures } from './unanswered-erasures.js';
 
 /**
  * Serializes identity transitions, hides stale handles immediately, and only
@@ -63,6 +51,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   private readonly listeners = new Set<() => void>();
   private readonly registry: PartitionRegistry;
   private readonly erasures: PartitionErasures;
+  private readonly unanswered: UnansweredErasures;
 
   public constructor(private readonly options: ScopedPersistenceLifecycleOptions<TPersistence>) {
     this.registry = new PartitionRegistry(options);
@@ -77,6 +66,13 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
         if (this.lastSelectedPartition?.subject === subject) this.lastSelectedPartition = undefined;
       },
     });
+    this.unanswered = new UnansweredErasures({
+      registry: this.registry,
+      isSelected: this.isSelected,
+      changed: () => {
+        this.notify();
+      },
+    });
   }
 
   public get state(): ScopedPersistenceLifecycleState<TPersistence> {
@@ -89,6 +85,24 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
    */
   public get failedErasures(): readonly FailedErasure[] {
     return this.erasures.failed;
+  }
+
+  /**
+   * Closed partitions of accounts whose deletion was asked for and never answered, read after a sign-out
+   * or a blocked session. A sign-in finds out, or the person deletes the data on this device.
+   */
+  public get unansweredErasures(): readonly OpenScopedPersistenceContext[] {
+    return this.unanswered.partitions;
+  }
+
+  /** For a press. Deletes the partitions of `unansweredErasures`, also with unsent changes. */
+  public deleteUnansweredErasures(): Promise<void> {
+    return this.enqueue(() => this.unanswered.deleteAll(this.eraseClosed));
+  }
+
+  /** The server named `subject` in this run of the app, so a deletion it never answered did not happen. */
+  public confirmProfileExists(subject: string): Promise<void> {
+    return this.enqueue(() => this.registry.dropUnanswered(subject));
   }
 
   /** Calls `listener` after every state change. Returns a function that stops it. */
@@ -132,6 +146,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     return this.enqueue(async () => {
       await this.closeAndReset();
       if (revision === this.revision) this.lifecycleState = { status: 'signed-out' };
+      void this.unanswered.refresh();
     });
   }
 
@@ -282,19 +297,24 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
   }
 
   private signedOutAccess(): SignedOutPartitionAccess {
-    const { countUnsentChanges, erase } = this.options;
+    const { countUnsentChanges } = this.options;
     return {
       entries: () => this.registry.entries(),
       isSelected: this.isSelected,
       countUnsentChanges,
-      erase: (context) => {
-        if (erase === undefined) return Promise.reject(missingEraseHook());
-        return this.erasures.erasePartition(context, erase);
-      },
+      erase: this.eraseClosed,
       recordUse: (subject) => this.recordUse(subject),
       now: () => this.now(),
     };
   }
+
+  private readonly eraseClosed = (
+    context: OpenScopedPersistenceContext,
+  ): Promise<Error | undefined> => {
+    const { erase } = this.options;
+    if (erase === undefined) return Promise.reject(missingEraseHook());
+    return this.erasures.erasePartition(context, erase);
+  };
 
   private readonly isSelected = (subject: string): boolean =>
     this.activePartition?.subject === subject || this.isRequested(subject);
@@ -332,6 +352,7 @@ export class ScopedPersistenceLifecycle<TPersistence extends ClosableScopedPersi
     return this.enqueue(async () => {
       await this.closeAndReset();
       if (revision === this.revision) this.lifecycleState = blocked;
+      void this.unanswered.refresh();
     });
   }
 

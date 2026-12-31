@@ -4,6 +4,17 @@ All notable changes to `baukit-http` are documented here.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
+### Added
+
+- `count_webhooks`, `count_webhooks_by` and `webhook_requests_total` count incoming webhooks by sender, status and outcome.
+- `RetryClass::outcome` maps a retry class to its webhook outcome label.
+
+### Changed
+
+- The `http.request` span has kind `server`.
+
 ## [0.53.0] - 2026-12-29
 
 ### Added

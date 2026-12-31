@@ -7,7 +7,8 @@
 # release's checkout. With no such migration the release has already passed these tests.
 #
 # The tests to run are `[old_binary] tests` in rust/migrations.toml, as `crate:test-target` pairs.
-# An empty list fails.
+# An empty list fails. `[[old_binary.test_setup]]` changes how the tests of one release set up their
+# database, where only the test and no binary depends on it.
 set -eu
 
 repository_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -57,7 +58,7 @@ trap 'clean_up_and_exit 130' INT
 trap 'clean_up_and_exit 143' TERM
 
 git worktree add --detach "$worktree" "$previous" >/dev/null
-added=$(python3 scripts/check-migrations.py add-new --release "$worktree")
+added=$(python3 scripts/check-migrations.py add-new --release "$worktree" --tag "$previous")
 if [ -z "$added" ]; then
   echo "migrations-old-binary: no migration since $previous, which passed its own store tests"
   count "skipped 1 old-binary check, no migration since $previous"

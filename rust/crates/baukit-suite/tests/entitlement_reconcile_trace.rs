@@ -507,7 +507,7 @@ async fn postgres_cache_trace_matches_the_model() -> Result<(), TestError> {
     let pool = PgPool::connect(container.connection_url()).await?;
     sqlx::raw_sql(PLATFORM_MIGRATION_SQL).execute(&pool).await?;
     for seed in 1..=SEEDS {
-        let cache = PostgresEntitlementCache::new(pool.clone());
+        let cache = PostgresEntitlementCache::without_accounts(pool.clone());
         cache.forget(SUBJECT).await?;
         let inbox =
             PostgresPlatformInbox::new(pool.clone()).with_trace(SuiteInboxTrace::disabled());
@@ -604,6 +604,7 @@ async fn a_held_answer_does_not_undo_an_erasure() -> Result<(), TestError> {
     for migration in [
         baukit_jobs::POSTGRES_MIGRATION_SQL,
         baukit_jobs::POSTGRES_MIGRATION_0010_SQL,
+        baukit_jobs::POSTGRES_MIGRATION_0011_SQL,
         baukit_erasure::POSTGRES_MIGRATION_SQL,
         baukit_erasure::POSTGRES_REONBOARDING_MIGRATION_SQL,
         baukit_credential_vault::managed::DATA_KEYS_MIGRATION_SQL,
@@ -616,7 +617,7 @@ async fn a_held_answer_does_not_undo_an_erasure() -> Result<(), TestError> {
         .await
         .map_err(|error| error.to_string())?;
     let erasures = PostgresErasureStore::new(pool.clone(), keys);
-    let cache = PostgresEntitlementCache::new(pool.clone()).with_erasure_fence(erasures.clone());
+    let cache = PostgresEntitlementCache::new(pool.clone(), erasures.clone());
     let inbox = PostgresPlatformInbox::new(pool.clone()).with_trace(SuiteInboxTrace::disabled());
     let mut world = World::new("entitlement_erasure", 1, cache, Arc::new(inbox))?;
     world.read(0).await?;

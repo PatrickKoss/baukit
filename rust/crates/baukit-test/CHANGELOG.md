@@ -4,6 +4,23 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-31
+
+### Added
+
+- `InMemoryCredentialUsage` (with `reserve_spend`, `return_spend`, `writes`, `spent` and `SpendRefusal`), `InMemoryPendingActionStore` and `InMemorySelectableObjects`. The in-memory token and grant fakes store daily limits and chosen objects.
+- `check_access_table_with_callers`, `assert_access_table_with_callers` and `AccessTableCaller` check an access table with one account per request.
+- `OperationFixtures::query` sends a query string to one operation.
+- `InMemorySelectableObjects::fail_with` makes the fake return an error.
+
+### Changed
+
+- `check_access_table` calls `AsksFirst` routes and lists them in `AccessTableReport.unasked`.
+- The job store conformance suite requires a new claim number per claim and refuses a released lease.
+- `StartContainer::start_container` pulls a missing image again, twice at most, when the registry answers 429 or 5xx or the connection drops.
+- `baukit-test` now depends on `baukit-audit`.
+- The suite fixture `error-codes.json` lists `unavailable`.
+
 ## [0.53.0] - 2026-12-29
 
 ### Added

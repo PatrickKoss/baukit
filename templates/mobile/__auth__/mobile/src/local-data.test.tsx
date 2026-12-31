@@ -319,7 +319,7 @@ describe('authenticated local data', () => {
     const { result, rerender } = await renderReady('profile-repeated-delete');
     const file = mockOpenDatabase.mock.lastCall?.[0] ?? '';
     await rerender({ profileId: undefined, sessionExpiredReason: undefined });
-    await profileErasureMarker.mark('profile-repeated-delete');
+    await profileErasureMarker.mark('profile-repeated-delete', 'confirmed');
     mockForgetConsent.mockImplementationOnce(() => {
       throw new Error('stopped');
     });
@@ -337,7 +337,23 @@ describe('authenticated local data', () => {
     });
     expect(mockDatabaseFiles).not.toContain(file);
     expect(storedRegistry()).not.toContain('profile-repeated-delete');
-    await expect(profileErasureMarker.isMarked('profile-repeated-delete')).resolves.toBe(false);
+    await expect(profileErasureMarker.stageOf('profile-repeated-delete')).resolves.toBeUndefined();
+  });
+
+  it('keeps the data of a deletion without an answer until the person deletes it', async () => {
+    const { result, rerender } = await renderReady('profile-unanswered');
+    const file = mockOpenDatabase.mock.lastCall?.[0] ?? '';
+    await profileErasureMarker.mark('profile-unanswered', 'asked');
+
+    await rerender({ profileId: undefined, sessionExpiredReason: 'refresh_rejected' });
+    await waitFor(() => {
+      expect(result.current.hasUnansweredErasure).toBe(true);
+    });
+    expect(mockDatabaseFiles).toContain(file);
+    await act(() => result.current.deleteUnansweredErasures());
+
+    expect(mockDatabaseFiles).not.toContain(file);
+    expect(result.current.hasUnansweredErasure).toBe(false);
   });
 
   it('does not repeat erasure when profile confirmation clears after the expiry reason', async () => {

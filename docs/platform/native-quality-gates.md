@@ -160,6 +160,91 @@ as `hw.ramSize=4096 hw.cpu.ncore=4`, when the host needs custom settings.
 session. Do not use it after JavaScript, native dependency, or app configuration
 changes.
 
+The Android targets run on Google's emulator. `mobile/scripts/qa/android.sh` picks
+the engine from the first of these that is set:
+
+1. `make e2e-android ANDROID_ENGINE=google`
+2. the environment variable `BAUKIT_QA_ANDROID_ENGINE`
+3. `android_engine` under `[quality]` in `baukit.toml`, or in
+   `scripts/ci-gate.toml` for the targets of the baukit repository
+4. `google`
+
+An unknown name stops the run before it starts a service or a device. A run that
+fails never starts again on the other engine. `qa-android-down` and `qa-down` ignore the
+choice and stop what any engine left running.
+
+`apksim` runs the app in a container. It needs Linux and Docker, and neither KVM
+nor the Android SDK. The container has a network interface that leads nowhere, because
+`apksim` shows the app the interfaces of its container and a phone without one is
+offline. A second container passes
+connections to the ports of the API, of Keycloak and of `qa_reverse_ports` on the
+host's loopback address, and to nothing else. The device gets 4 CPUs and 6 GiB,
+the relay 1 CPU and 128 MiB, and `BAUKIT_QA_APKSIM_CGROUP_PARENT` puts both in a
+cgroup. In the gate, `android-boot` and `android-e2e` then take neither the
+emulator host lock nor an `emulator-browser` slot, unless a flow has the tag
+`google-only`.
+
+Maestro runs in the same container, from an image that you build once per host:
+
+```sh
+bash mobile/scripts/qa/android-apksim-image.sh build
+```
+
+`apksim.Dockerfile` holds the versions and SHA-256 sums of what goes into it. The tag is
+a hash of them, so after a change of a pin `boot` fails and prints the build command.
+To use the image on another host, pipe `docker save` with the name that
+`android-apksim-image.sh name` prints into `docker load` there.
+
+A flow on `apksim` can use only files below `mobile/.maestro`. It cannot use a second
+app, a WebView, Play Services or an Android version other than the one of `apksim`. The
+template marks such flows with the tag `google-only` and the reason, in a comment on the
+line of the tag. `test_android.py` fails when a reason is missing. With sign-in, the
+other flows open the app with a session token. When Keycloak gives none, they use the
+sign-in page and fail on `apksim`.
+
+One `make e2e-android ANDROID_ENGINE=apksim` runs both kinds. `run-maestro.sh` gives the
+tagged flows to `run-maestro-split.sh`, which boots one emulator of Google for them, and
+runs the others on `apksim`. So a tagged flow needs KVM, the Android SDK and Maestro on
+the host. Both engines run side by side when `android.sh capacity` finds spare load and
+memory. Otherwise Google's emulator starts after the last flow on `apksim`. A failure on
+one engine does not stop the other. The command fails when either did, and ends with
+one line per flow:
+
+```text
+qa: summary of both Android engines
+qa: .maestro/screens.yaml on apksim: passed
+qa: .maestro/smoke.yaml on google: failed with exit 1
+```
+
+`mobile/maestro-debug/maestro-summary.txt` holds the same lines, and
+`mobile/maestro-debug/split/<engine>` the output of each engine. The emulator stays up
+until `make qa-android-down`. An untagged flow never moves to `google`, also when it
+fails or the image of `apksim` is missing. On `google` every flow runs there.
+
+The device on `google` counts as the second one, so its flows read
+`BAUKIT_QA_SHARD_INDEX=1`, `qa_maestro_env` gets 1, and both engines can use users of
+their own. `qa_maestro_flows` still gets 0. `qa_maestro_shards` names flows per device
+and cannot run beside `apksim` when one of them has the tag.
+
+`apksim` 0.110.0 breaks characters above U+FFFF, such as emoji, in text that passes
+between the app and an Expo module, in both directions. `expo-sqlite`, `expo-crypto` and
+`expo-file-system` all show it. Expo calls the JNI function `NewStringUTF` with UTF-8.
+Android accepts that for these characters, the Java VM of `apksim` does not. Give a flow
+that needs such text the tag `google-only`, so that it runs on `google`.
+
+Both containers carry the label `dev.baukit.qa.apksim` with a key of the state
+folder. `start`, `boot` and `stop` remove what has that label, so they also find
+the containers of a run that was killed. Without a next call the containers end
+after 6 hours.
+
+Each run prints the engine with its version and writes the line to
+`mobile/maestro-debug/android-engine.txt`, one line per engine. Inside the gate it also goes to the
+report folder of the step. `expo-device-conformance` runs on `google` only.
+
+`scripts/android-engine-entry-test.sh google|apksim` says for each thing the mobile
+tests need whether an engine can do it. The README of
+`examples/expo-device-conformance` lists its checks.
+
 The release builds embed their JavaScript and do not need Metro. A QA-only Expo
 config plugin permits local HTTP in the Android release manifest and iOS
 transport settings because the isolated API and Keycloak use localhost.

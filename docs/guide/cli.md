@@ -50,11 +50,14 @@ cargo run --manifest-path cli/Cargo.toml --bin baukit -- doctor
 | `baukit keys status FILE` | Shows the age of the root keys and whether the previous one may go. |
 | `baukit observe alerts\|query\|runbook\|trace\|triage` | Read-only, redacted queries against Alertmanager, Prometheus, Loki and Tempo, driven by the runbooks' `triage` blocks. See [`baukit observe`](#baukit-observe). |
 | `baukit architecture` | Renders `docs/architecture.md` from the product's files. See [`baukit architecture`](#baukit-architecture). |
+| `baukit platform architecture` | Maps which app calls which app, platform part and vendor, from the manifests of a GitOps repository. See [`baukit platform architecture`](#baukit-platform-architecture). |
+| `baukit platform observe` | Reads from the Prometheus of a cluster which calls were seen and compares them with that map. See [`baukit platform observe`](#baukit-platform-observe). |
 
 `new`, `doctor`, `generate`, `release`, `compliance`, `evidence` and `keys` exit 0 on success and 1 on any error. `check` and
 `policy check` have their own exit codes, listed below. `models check` exits 1 on a wrong verdict,
 `models trace` and `models verify` on a rejected trace, and `models coverage` on a gap; all four exit 2 when
-they cannot run; the
+they cannot run. `platform architecture` exits 1 when `--check` finds a stale file and 2 when it cannot run.
+`platform observe` exits 0 whatever the comparison finds, and 1 when it cannot run. The
 [models README](../../models/README.md#collecting-traces-from-several-processes) has the merge and split rules.
 
 ## `baukit new`
@@ -153,6 +156,9 @@ described in the [`[doctor]` section of the manifest reference](manifest.md#doct
 A line that starts with `note: warning:` never fails doctor. One of them names each file under
 `mobile/app` and `mobile/src` that still shows the template label `BAUKIT MOBILE`. Put the name of
 your product there.
+
+A product with a web app or PWA and a bundled Keycloak also gets a `note:` when no `package.json` in `web`,
+`mobile`, `e2e` or the root lists `@playwright/test`. `make keycloak-theme-browser-test` needs it.
 
 ## `baukit generate`
 
@@ -310,7 +316,7 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `file-size` | A Rust file passes 1000 lines or a TS or TSX file passes 500. Tests and generated files are exempt. |
 | `portable-paths` | A path component is a reserved Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`) before its first dot in any case, ends in a space or a dot, or holds one of `<>:"\|?*` or a control character. Windows and go-git, which Flux uses, refuse to check out such a path. |
 | `suppressions` | A suppression has no reason, `@ts-ignore` appears, a count passes its `[suppressions.max]`, or a bulk suppression exists. Needs `ruff` for `# noqa` in Python files. |
-| `patterns` | An error-level ast-grep rule from `lint/ast-grep/` matches, or an entry in `baukit-check.toml` has no reason or is not needed. `[patterns.adapter-crates]` maps a crate under `backend/crates/` that holds an adapter, such as a bank or protocol client, to the reason, and `rust-ambient-time-rng` skips it. `[patterns.global-tables]` maps a table without an owner to the reason, and `rust-sql-unscoped-by-id` skips it. `rust-ambient-time-rng` covers only the crates under `backend/crates/`, so fakes and test servers elsewhere stay outside it. The CLI embeds ast-grep 0.51.1. `rust-sql-limited-lock-in-subquery` also reads `.sql` files. It rejects an `UPDATE` or `DELETE` that picks its batch with a limited, locking `SELECT` inside `IN (...)`, because PostgreSQL may run that once per row. |
+| `patterns` | An error-level ast-grep rule from `lint/ast-grep/` matches, or an entry in `baukit-check.toml` has no reason or is not needed. `[patterns.adapter-crates]` maps a crate under `backend/crates/` that holds an adapter, such as a bank or protocol client, to the reason, and `rust-ambient-time-rng` skips it. `[patterns.global-tables]` maps a table without an owner to the reason, and `rust-sql-unscoped-by-id` skips it. `rust-ambient-time-rng` covers only the crates under `backend/crates/`, so fakes and test servers elsewhere stay outside it. The CLI embeds ast-grep 0.51.1. `js-skip-waiting` and `ts-skip-waiting` read service workers and pages, also plain JavaScript under `public/`, and reject a `skipWaiting()` call outside a `message` listener. `rust-sql-limited-lock-in-subquery` also reads `.sql` files. It rejects an `UPDATE` or `DELETE` that picks its batch with a limited, locking `SELECT` inside `IN (...)`, because PostgreSQL may run that once per row. |
 | `operability` | An `ob-` ast-grep rule matches (log format, adapter and service spans, spawn spans, sleep loops, metric labels, secret log fields), or a product metric is missing from the `[observability]` metrics lists. See `lint/README.md`. |
 | `agent-docs` | `CLAUDE.md` lacks exactly one managed block equal to `lint/agent-rules.md`; `AGENTS.md` is not a symlink to `CLAUDE.md`; `CLAUDE.md` names a skill that `.claude/skills` or `.agents/skills` lacks; a link in `CLAUDE.md`, or a symlink under `.claude/` or `.agents/`, leaves the repository. A name counts as a skill when it stands in backticks and is a `baukit-*` skill or has the word `skill` after it. |
 | `docs` | A product doc breaks a rule of [product docs](#product-docs). Without `baukit.toml` it prints a note and passes, so it checks products and not the baukit repository. |
@@ -325,12 +331,12 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `overflow` | A release build does not stop on an integer overflow: a Cargo workspace lacks `overflow-checks = true` under `[profile.release]`, or something turns the setting off. See [Overflow](#overflow). |
 | `login-theme` | A text of a Keycloak login theme has less contrast than 4.5:1 in light or in dark, or the check cannot work out its color. See [Login theme](#login-theme). |
 | `fuzz-lockfile` | A strict product with `backend/fuzz/Cargo.toml` tracks `backend/fuzz/Cargo.lock` in git. |
-| `test-programs` | Prints a note for a crate with more than ten integration test programs: `[[test]]` targets, plus `tests/*.rs` and `tests/*/main.rs` when Cargo discovers them. Each one links the crate and its dependencies again. Declare the files as modules of one `tests/main.rs`. A note does not fail the check. Fails on a `.rs` file under a crate's `tests/`, or under the `tests/` directory a `[[test]]` path points into, that Cargo never compiles: it is no target, and no `mod`, `#[path]` or `include!` in compiled code of the repository names it. A `mod` behind any `#[cfg]` counts. A file directly under `tests/` needs the `mod` line only when Cargo does not discover it, as with `autotests = false`; a file further down always needs it. The check skips a crate inside `tests/`, and a folder without compiled files that the code names as a path, such as `compile_fail("tests/ui/*.rs")`, `include_str!("samples/a.rs")` or `.join("fixtures")`. Fails in the same way on a `.rs` file under a crate's `src/` that no target reaches. There it accepts a file that `include_str!` or `include_bytes!` names, and one that a string in the build script names, such as `"src/schema.rs"`, or `"src/queries"` for a folder without compiled files. A generated file needs a `mod` or an `include!` like any other. |
+| `test-programs` | Prints a note for a crate with more than ten integration test programs: `[[test]]` targets, plus `tests/*.rs` and `tests/*/main.rs` when Cargo discovers them. Each one links the crate and its dependencies again. Declare the files as modules of one `tests/main.rs`. A note does not fail the check. Fails on a `.rs` file under a crate's `tests/`, or under the `tests/` directory a `[[test]]` path points into, that Cargo never compiles: it is no target, and no `mod`, `#[path]` or `include!` in compiled code of the repository names it. A `mod` behind any `#[cfg]` counts. A file directly under `tests/` needs the `mod` line only when Cargo does not discover it, as with `autotests = false`; a file further down always needs it. The check skips a crate inside `tests/`, and a folder without compiled files that the code names as a path, such as `compile_fail("tests/ui/*.rs")`, `include_str!("samples/a.rs")` or `.join("fixtures")`. Fails in the same way on a `.rs` file under a crate's `src/` that no target reaches. There it accepts a file that `include_str!` or `include_bytes!` names, and one that a string in the build script names, such as `"src/schema.rs"`, or `"src/queries"` for a folder without compiled files. A generated file needs a `mod` or an `include!` like any other. Fails on a test program that implements the generated `ApiPorts` trait more than once, because the compiler checks every route again for each port set. `[test-programs.port-sets]` accepts one with a reason. |
 | `security` | Production wiring skips a control. See below. |
 | `security-txt` | A `security.txt` lacks `Contact` or `Expires`, `Expires` has passed, is within 30 days or is more than a year ahead, a product with a backend, web app or PWA has none, or the API copy misses a `Canonical` for an API host. `--update` renews `Expires`. See [secure a product](security.md#vulnerability-disclosure). |
 | `policy` | `baukit policy check` reports a `FAIL` or `ERROR` line, each one a finding. Without `deploy/values.yaml` and without an overlay under `deploy/gitops/` it prints a note and passes. Whatever the check leaves out is a note too (see `baukit policy check` below). It uses the Baukit checkout in `$BAUKIT_ROOT`, or else the one the CLI was built from, and exits 2 when `helm`, `kustomize` or `kyverno` is not on `PATH`. |
 | `compliance` | `compliance/controls.toml` is malformed, maps a control to an undeclared framework, or has an `enforced_by` entry that does not resolve: a `step` that neither `scripts/ci-gate.sh` nor `scripts/quality-gate.sh` defines as `step_<name>()`, a `file` that does not exist, or a `test` file that defines no `fn`, `def` or quoted test with that `name`. It also fails when the committed OSCAL file is missing or stale. Without a catalog it passes. See [the control catalog](#the-control-catalog). |
-| `data-inventory` | `data-inventory.toml` misses a migrated column, names one no migration creates, leaves a personal table without erasure or export, gives a column an unknown `class`, leaves a `confidential-prototype` column without `read_audit`, names a delete text or route the product lacks, misses an egress destination, lacks a `[reports]` entry for the error reports of an app, sets an `account_deletion_url` that no user reaches, or is `live` without a production link of its own; a synced table has a unique key without `owner_id`; a migration uses a statement the reader does not follow; or `mobile/privacy-manifest.json` is stale. See [Compliance](compliance.md). |
+| `data-inventory` | `data-inventory.toml` misses a migrated column, names one no migration creates, leaves a personal table without erasure or export, gives a column an unknown `class`, leaves a `confidential-prototype` column without `read_audit`, names a delete text or route the product lacks, misses an egress destination, lacks a `[reports]` entry for the error reports of an app, sets an `account_deletion_url` that no user reaches, or is `live` without a production link of its own; a synced table has a unique key without `owner_id`; a migration uses a statement the reader does not follow; an egress client has a name that is not a string literal; a vendor SDK, an allowed browser origin or a vendor webhook has no entry; or `mobile/privacy-manifest.json` is stale. See [Compliance](compliance.md). |
 | `maintenance` | A migration creates a table whose rows expire, and no code under `backend/` purges it. It covers the tables of baukit crates, by name and columns, and synced tables, those with `revision`, `deleted_at` and `owner_id` or `user_id`. A synced table counts as purged when the backend calls `tombstone_purges` or `purge_tombstones` and builds a `TombstoneTable` for it, with the name as a literal, through a macro, or from a field such as `table.name`. The finding names the missing call. `[maintenance.unpurged-tables]` in `baukit-check.toml` keeps a table, with a reason; an entry without a reason or for a table that needs none is an error. It also fails when values under `deploy/` set `maintenance.enabled: true` and the `api` stage of the backend Dockerfile does not hold the program of `maintenance.command`, `/app/purge` by default. See [One run for every purge](jobs.md#one-run-for-every-purge). |
 | `replay-redaction` | A `config/*.toml` file sets up `[replay]` capture, and its `redact_fields` list misses a column that `data-inventory.toml` classifies as personal or as a credential. Names compare without case, `_` or `-`, so `display_name` also covers `displayName`. |
 | `continuity` | `baukit.toml` has `capabilities.backend = true` but no `[continuity]` table, or `[continuity]` lacks `rto` or `rpo`, has an unknown key, a duration without a unit of `s`, `m`, `h` or `d`, or an `rto` of zero. See [`[continuity]`](manifest.md#continuity). Without `baukit.toml` it passes. |
@@ -347,7 +353,10 @@ With no rule it runs all of them, in the order below. It prints one line per fin
   path, such as `crate::rate_limits::rate_limited(`, and through the file's `use` items, renames
   included. A `use` that binds `rate_limited` to another function does not count. `x` may also
   be a call to a function defined in the same file whose tail expression is one such call, for
-  example `fn limited(router: Router) -> Router { rate_limited(router, &limits) }`.
+  example `fn limited(router: Router) -> Router { rate_limited(router, &limits) }`. After such a
+  call only `.layer(`, `.route_layer(` and `.with_state(` may follow, because a route added with
+  `.route(`, `.nest(` or `.merge(` would lie outside the limiter. `baukit doctor` accepts the same
+  forms for the MCP router.
 - `opsService.type` in YAML set to anything but `ClusterIP`.
 - A CORS origin that is `null`. A CORS origin is a string under a key such as `allowedOrigins`,
   `cors_allowed_origins` or `publicApiOrigin`. A bare `origin` key does not count, and YAML files
@@ -357,7 +366,9 @@ With no rule it runs all of them, in the order below. It prints one line per fin
   files, CI workflows and `e2e` directories.
 - A login that the migrations give rights on every table, with `ON ALL TABLES` or default privileges, and
   that keeps `INSERT`, `UPDATE` or `DELETE` on `_sqlx_migrations`, `UPDATE` on all of
-  `baukit_audit_entries` or `consent_records`, or `DELETE` on `baukit_audit_heads`. The rule replays the
+  `baukit_audit_entries` or `consent_records`, or `DELETE` on `baukit_audit_heads`. The same goes for
+  `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE` on the five tables of the audit archive. Only a grant that names such a
+  table may give the login of the archive job the rights that the job needs. The rule replays the
   migrations in order, so a table created after the default privileges needs its own `REVOKE`. The message
   has the statement. Migrations without grants pass.
 - A manifest that passes a secret through the environment, mounts one with `subPath`, projects a
@@ -920,6 +931,157 @@ hosting = "Hetzner Falkenstein" # optional
 `baukit check architecture`. `make architecture` runs the command through `make/baukit.mk`, which
 the template owns.
 
+## `baukit platform architecture`
+
+```sh
+baukit platform architecture --write [--update] [--charts fetch|cached] [--png DIR]
+baukit platform architecture --check [--charts fetch|cached] [--png DIR]
+```
+
+Run it in the checkout of a Flux GitOps repository. It renders every object that Flux would apply and writes three
+files, and a fourth one [on request](#get-an-alert-for-an-unlisted-destination):
+
+| File | Holds |
+| --- | --- |
+| `docs/platform-architecture.md` | Pictures of the calls between apps, of external services, of requests through objects and of each app with its neighbours, tables for shared services and network paths, and the gaps. |
+| `docs/platform-architecture.json` | Every node and arrow with the object, file and variable that proves it. |
+| `platform-map.lock` | The commit of every app that the map was drawn from. |
+
+The files name your apps and vendors, so commit them only to a private repository. They hold no value of a
+Secret.
+
+The command needs `git`, `tar`, `flux`, `helm` and `kustomize` in `PATH`, and no cluster.
+
+| Flag | Default | Effect |
+| --- | --- | --- |
+| `--write` | | Writes the files. Apps that the lock lacks are added to it, the others keep their commit. |
+| `--update` | off | With `--write`, moves every app to the newest commit that its checkout has fetched. Run `git fetch` in the checkouts first. |
+| `--check` | | Writes nothing. Renders the locked commits and exits 1 when a file is stale. |
+| `--root DIR` | `.` | The checkout of the GitOps repository. |
+| `--cluster PATH` | the only folder in `clusters/` | The folder of the cluster, such as `clusters/example`. |
+| `--checkouts DIR` | the parent of the root | Holds a checkout of every app, each in a folder with the name of its repository. |
+| `--chart-cache DIR` | `.helm-cache` | Where downloaded charts are, relative to the root. Keep it out of Git. |
+| `--charts` | `fetch` with `--write`, `cached` with `--check` | Whether a missing chart may come from the network. |
+| `--png DIR` | off | Also draws every picture as a PNG file. Installs the pinned merman-cli and font below `.tools` of the root or `BAUKIT_TOOLS_DIR`. A picture of 4096 pixels or more fails the export. |
+
+`--check` names what changed:
+
+```text
+docs/platform-architecture.json is stale
+new arrow: app/orders -> app/billing (http)
+docs/platform-architecture.md is stale
+run `baukit platform architecture --write` and commit the files
+```
+
+### Check the map in CI
+
+`--check` reads the locked commit of every app, so CI needs a clone of each app with that commit in its history. A
+shallow clone lacks it. Clone each app of `platform-map.lock` next to the GitOps repository:
+
+```sh
+git clone --no-checkout --single-branch --branch main https://git.example/acme/orders.git ../orders
+```
+
+CI also needs the charts. Cache `.helm-cache`, or pass `--charts fetch`.
+
+### Correct the map
+
+`platform-map.toml` in the root of the GitOps repository adds what no manifest says:
+
+```toml
+not_a_call = ["ORDERS__PUBLIC__URL"]
+
+[[member]]
+namespace = "orders-jobs"
+node = "app/orders"
+
+[groups]
+"platform/search" = "data"
+
+[kinds."widgets.example/Widget"]
+readers = ["widgets/widget-operator"]
+role = "request"
+```
+
+- `not_a_call` lists variables whose address the app never calls.
+- `[[member]]` gives a namespace, or with `workload` one workload in it, another node.
+- `[groups]` sets the group of a node in the JSON file.
+- `[kinds]` names the accounts, as `<namespace>/<account>`, that act on a kind baukit doesn't know. `role` is
+  `request`, `delivery` or `platform`, and the picture shows only requests. Without an entry the command fails and
+  names the kind and its file.
+
+### Get an alert for an unlisted destination
+
+Name a file in `platform-map.toml`, in a folder that Flux applies:
+
+```toml
+destinations_rule = "platform/declared-destinations.yaml"
+```
+
+`--write` then also writes a `PrometheusRule` there with the `[egress.<name>]` entries of every app, and `--check`
+fails when the file is missing or older than the locked inventories. Add the file to the `kustomization.yaml` of its
+folder, if there is one. The alert `BaukitEgressDestinationUndeclared` of the chart `baukit-platform-observability`
+fires when an app calls a destination without an entry. Until Flux has applied the file, the alert never fires. All
+of this works without a kubeconfig.
+
+### What the map can't show
+
+Without an `observed.json` in the root of the GitOps repository nobody has seen a call, so every arrow is dotted or
+dashed. `observed.json` has the format of the JSON file above with `"source": "observed"`. A call that its
+metrics or traces show gets a solid arrow. [`baukit platform observe`](#baukit-platform-observe) writes the file. When
+only the calling pod names the callee, the arrow has the text "reported by the caller" and stays dotted, or dashed
+grey if no file declares the call. A network flow that no file explains gets a dashed grey one.
+
+`## Gaps` in the page starts with what no render can know, such as an address that exists only in a Secret or a CI
+job that writes to Git. After it comes each gap of this platform with its file, such as a chart that isn't cached.
+An app that holds a public address only to name it gets one line with the variables and no arrow. An object of the
+GitOps repository that belongs to the whole cluster, such as a `ClusterIssuer`, has no owner. It gets neither an arrow
+nor a line.
+
+## `baukit platform observe`
+
+```sh
+baukit platform observe --kubeconfig FILE [--root DIR]
+```
+
+Asks the Prometheus of a cluster, through the Kubernetes API with `kubectl`, which calls were seen. It writes
+`observed.json` into the root of the GitOps repository and prints the comparison with
+`docs/platform-architecture.json`:
+
+```text
+declared and seen: 14
+declared, never seen: app/orders -> external/example-mail (mail)
+seen, not declared: app/billing -> external/unknown:rates (rates)
+wrote observed.json
+```
+
+| Flag | Default | Effect |
+| --- | --- | --- |
+| `--kubeconfig FILE` | required | The cluster. The command never uses the current context. A cluster without any app namespace of the map is an error. |
+| `--root DIR` | `.` | The checkout of the GitOps repository. |
+
+Run `baukit platform architecture --write` before it, for the declared calls, and again after it, to draw what was
+seen. `observed.json` holds no counts, times, pod names or IP addresses, so it changes only when a call appears or
+is 90 days old.
+
+The kubeconfig needs `get` on `services/proxy` in the namespace `observability`. The cluster needs the recording rules
+of the charts `baukit-observability` and `baukit-platform-observability`, which remember each call for 90 days. Until
+they have run for 90 days, "never seen" means "not since the rules were installed".
+
+| Source | Shows | Who says it |
+| --- | --- | --- |
+| `egress_requests_total` | Calls through `baukit-egress`, by destination | The calling pod. The namespace and container come from the Kubernetes API. |
+| `webhook_requests_total` with `outcome="success"` | Webhooks that an app accepted, by sender | The receiving pod, after it checked the signature. Refused calls don't count, because anyone can send one. |
+| Service graph, a span from both ends | Calls between workloads | The Kubernetes API names both ends. |
+| Service graph, a span from the caller | Calls to a host | The Kubernetes API names the caller, and the caller names the host. |
+
+The last row has the evidence `caller-report` in `observed.json`, because a pod can invent a host. It counts for one
+day, not for 90. When one workload reports more than 20 hosts that no file lists, the file has a gap with the name of
+the workload and none of the hosts.
+
+Nothing looks for other connections. A database call, or a process without `baukit-egress` and without traces, isn't
+in the comparison.
+
 ## The control catalog
 
 `compliance/controls.toml` lists baukit controls `BK-nn`. A product file adds its own controls with another prefix; see [Compliance](compliance.md). Each has a title, a statement, the
@@ -958,4 +1120,5 @@ committed file against it.
 - [Scaffold a product](scaffolding.md)
 - [ADR 0010: scaffolding lifecycle](../adr/0010-scaffolding-lifecycle.md)
 - [ADR 0013: code rules enforced by baukit check](../adr/0013-code-rules-enforced-by-baukit-check.md)
+- [ADR 0045: the map of a platform](../adr/0045-platform-map-from-manifests.md)
 - `cli/src/main.rs`, `cli/src/check/mod.rs`, `cli/src/doctor.rs`

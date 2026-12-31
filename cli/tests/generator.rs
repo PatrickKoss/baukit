@@ -1371,6 +1371,7 @@ fn assert_oidc_api_and_realm(first: &Path) -> anyhow::Result<()> {
     assert!(realm.contains("\"realmRoles\": [\"offline_access\"]"));
     assert!(realm.contains("snapshot-app-mobile"));
     assert!(realm.contains("\"loginTheme\": \"baukit-accessible\""));
+    assert!(realm.contains("\"emailTheme\": \"baukit-accessible\""));
     Ok(())
 }
 
@@ -1392,6 +1393,14 @@ fn assert_keycloak_theme_files(first: &Path, first_tree: &Tree) -> anyhow::Resul
             .join("keycloak/themes/baukit-accessible/login/resources/js/theme-preferences.js")
             .is_file()
     );
+    for file in ["theme.properties", "messages/messages_de.properties"] {
+        assert!(
+            first
+                .join("keycloak/themes/baukit-accessible/email")
+                .join(file)
+                .is_file()
+        );
+    }
     for language in ["de", "en"] {
         assert!(
             first
@@ -1458,6 +1467,7 @@ fn assert_oidc_compose_and_theme_runner(first: &Path) -> anyhow::Result<()> {
     assert!(theme_runner.contains("port keycloak 8080"));
     let reconcile = fs::read_to_string(first.join("keycloak/reconcile.json"))?;
     assert!(reconcile.contains("\"loginTheme\""));
+    assert!(reconcile.contains("\"emailTheme\""));
     Ok(())
 }
 
@@ -6533,7 +6543,7 @@ fn platform_generation_matches_golden_trees() -> anyhow::Result<()> {
 #[test]
 fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
-    for highest in [36_u64, 37, 9999] {
+    for highest in [45_u64, 46, 9999] {
         let root = parent.path().join(format!("existing-{highest}"));
         fs::create_dir_all(root.join("backend/migrations"))?;
         let existing = root.join(format!("backend/migrations/{highest:04}_product.sql"));
@@ -6555,7 +6565,7 @@ fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Re
             path
         );
         assert!(root.join(path).is_file());
-        assert!(!root.join("backend/migrations/0036_platform.sql").exists());
+        assert!(!root.join("backend/migrations/0045_platform.sql").exists());
     }
     Ok(())
 }
@@ -6586,8 +6596,8 @@ fn platform_existing_manifest_uses_its_migration_directory_without_platform_meta
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(root.join("baukit.toml"))?, source);
-    assert!(root.join("backend/schema/0036_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0036_platform.sql").exists());
+    assert!(root.join("backend/schema/0045_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0045_platform.sql").exists());
     Ok(())
 }
 
@@ -6598,7 +6608,7 @@ fn doctor_rejects_missing_platform_migration_and_capability_mismatch() -> anyhow
     generated.components.insert(Component::Platform);
     generated.baukit_path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rust"));
     let root = generate_new(&generated)?;
-    fs::remove_file(root.join("backend/migrations/0036_platform.sql"))?;
+    fs::remove_file(root.join("backend/migrations/0045_platform.sql"))?;
     let error = doctor(&root)
         .expect_err("missing platform migration")
         .to_string();
@@ -6628,7 +6638,7 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     let root = generate_new(&generated)?;
     let manifest_path = root.join("baukit.toml");
     let source =
-        fs::read_to_string(&manifest_path)?.replace("0036_platform.sql", "0037_platform.sql");
+        fs::read_to_string(&manifest_path)?.replace("0045_platform.sql", "0046_platform.sql");
     fs::remove_dir_all(&root)?;
     fs::create_dir(&root)?;
     fs::write(&manifest_path, &source)?;
@@ -6636,8 +6646,8 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(&manifest_path)?, source);
-    assert!(root.join("backend/migrations/0037_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0036_platform.sql").exists());
+    assert!(root.join("backend/migrations/0046_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0045_platform.sql").exists());
     Ok(())
 }
 
