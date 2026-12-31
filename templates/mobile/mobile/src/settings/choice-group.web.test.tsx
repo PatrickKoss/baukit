@@ -7,8 +7,9 @@ jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => `text of ${key}` }),
 }));
 jest.mock('../theme', () => {
-  const theme = jest.requireActual<typeof import('../theme')>('../theme');
-  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
+  const { textFaces: font } = jest.requireActual<typeof import('../text-faces')>('../text-faces');
+  const theme = { color: {}, font, space: { small: 8, medium: 16 }, radius: { button: 8 } };
+  return { useTheme: () => ({ theme }) };
 });
 
 import { ChoiceGroup } from './choice-group';
