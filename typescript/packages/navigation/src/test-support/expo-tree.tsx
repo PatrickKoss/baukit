@@ -127,11 +127,16 @@ const openOrders: Href = { pathname: '/orders', params: { filter: 'open' } };
 
 const hiddenHeader = { headerShown: false };
 
+function countAppStart(): void {
+  Reflect.set(globalThis, 'appStarts', Number(Reflect.get(globalThis, 'appStarts') ?? 0) + 1);
+}
+
 function RootLayout() {
   const [account, setAccount] = useState<string | undefined>(
     () => ('sessionStorage' in globalThis ? sessionStorage.getItem('account') : null) ?? 'ada',
   );
   const session = useMemo(() => ({ account, setAccount }), [account]);
+  useState(countAppStart);
   useWebHistorySnapshot();
   return (
     <SessionContext value={session}>

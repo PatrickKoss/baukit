@@ -204,6 +204,53 @@ describe('Back to the first page of a visit', () => {
   });
 });
 
+describe('the root layout', () => {
+  const appStarts = (): unknown => Reflect.get(app.window, 'appStarts');
+
+  async function reload(path: Path): Promise<void> {
+    app.window.location.reload();
+    await settle();
+    await expectStarted(app, screens[path], path);
+    ({ navigation } = app.window);
+  }
+
+  it('starts once on browser Back without a reload', async () => {
+    await start('/library/7');
+    await act('Open /plans', '/plans');
+    await browserBack('/library/7');
+    await settle();
+    expect(appStarts()).toBe(1);
+  });
+
+  it('stays when browser Back and Forward cross a reload', async () => {
+    await start('/library/7');
+    await act('Open /settings', '/settings');
+    await act('Open /plans', '/plans');
+    await reload('/plans');
+    await browserBack('/settings');
+    await browserBack('/library/7');
+    await browserForward('/settings');
+    await browserForward('/plans');
+    await settle();
+    expect(appStarts()).toBe(1);
+    expect(entry()).toBe(2);
+  });
+
+  it('keeps the entries of a visit that goes on after Back across a reload', async () => {
+    await start('/library/7');
+    await act('Open /plans', '/plans');
+    await reload('/plans');
+    await browserBack('/library/7');
+    await act('Open /orders', '/orders');
+    writeNote(app, 'kept');
+    await act('Open /plans', '/plans');
+    await browserBack('/orders');
+    expect(note(app)).toBe('kept');
+    await browserBack('/library/7');
+    expect(appStarts()).toBe(1);
+  });
+});
+
 describe('useGoBack', () => {
   it('opens the parent after a cold deep link and stays in the app', async () => {
     await start('/library/7');
