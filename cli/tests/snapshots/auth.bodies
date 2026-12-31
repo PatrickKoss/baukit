@@ -19342,7 +19342,7 @@ Reflect.deleteProperty(globalThis, 'BroadcastChannel');
 // React Native has no global `crypto` either. Code that needs it must fail here as on a device.
 Reflect.deleteProperty(globalThis, 'crypto');
 
-=== 2656 mobile/src/test/text-fonts.ts
+=== 3272 mobile/src/test/text-fonts.ts
 import { StyleSheet, type TextStyle } from 'react-native';
 import type { screen } from '@testing-library/react-native';
 
@@ -19365,6 +19365,14 @@ const DEFAULT_ALLOWED: readonly string[] = [
   'monospace',
 ];
 
+const BOLD_WEIGHT = 700;
+
+function isBold(style: unknown): boolean | undefined {
+  const { fontWeight } = StyleSheet.flatten(style as TextStyle) ?? {};
+  if (fontWeight === undefined) return undefined;
+  return fontWeight === 'bold' || Number(fontWeight) >= BOLD_WEIGHT;
+}
+
 function resolvedFontFamily(style: unknown): string | undefined {
   if (style === undefined || style === null) return undefined;
   const flattened = StyleSheet.flatten(style as TextStyle);
@@ -19382,24 +19390,28 @@ function collectMissing(
   node: Element,
   allowed: ReadonlySet<string>,
   inheritedFamily: string | undefined,
+  inheritedBold: boolean,
 ): string[] {
   const missing: string[] = [];
   if (node.type === 'Text') {
     const family = resolvedFontFamily(node.props['style']) ?? inheritedFamily;
+    const bold = isBold(node.props['style']) ?? inheritedBold;
     const text = directText(node.children);
     if (text.length > 0 && (family === undefined || !allowed.has(family))) {
       missing.push(text);
+    } else if (text.length > 0 && bold) {
+      missing.push(`bold:${text}`);
     }
     for (const child of node.children) {
       if (typeof child !== 'string') {
-        missing.push(...collectMissing(child, allowed, family));
+        missing.push(...collectMissing(child, allowed, family, bold));
       }
     }
     return missing;
   }
   if (node.type === 'TextInput') {
     const family = resolvedFontFamily(node.props['style']);
-    if (family === undefined || !allowed.has(family)) {
+    if (family === undefined || !allowed.has(family) || isBold(node.props['style']) === true) {
       const label: unknown =
         node.props['accessibilityLabel'] ?? node.props['placeholder'] ?? 'TextInput';
       missing.push(`TextInput:${String(label)}`);
@@ -19407,7 +19419,7 @@ function collectMissing(
   }
   for (const child of node.children) {
     if (typeof child !== 'string') {
-      missing.push(...collectMissing(child, allowed, undefined));
+      missing.push(...collectMissing(child, allowed, undefined, false));
     }
   }
   return missing;
@@ -19415,7 +19427,8 @@ function collectMissing(
 
 /**
  * Walks a rendered tree and returns every visible text or TextInput whose flattened style
- * (with inheritance from a parent Text) does not resolve to one of the allowed font families.
+ * (with inheritance from a parent Text) does not resolve to one of the allowed font families. A text
+ * with a weight of 700 or more counts too, as `bold:<text>`: Android has no bold variant of a loaded font.
  */
 export function textsWithoutFont(
   tree: Tree,
@@ -19424,7 +19437,7 @@ export function textsWithoutFont(
   const allowedSet = new Set(allowed);
   const roots = tree === null ? [] : [tree].flat();
   return roots.flatMap((root) =>
-    typeof root === 'string' ? [] : collectMissing(root, allowedSet, undefined),
+    typeof root === 'string' ? [] : collectMissing(root, allowedSet, undefined, false),
   );
 }
 
@@ -19475,13 +19488,22 @@ export async function untranslated(
   );
 }
 
-=== 663 mobile/src/text-faces.ts
+=== 905 mobile/src/text-faces.ts
 import type { Theme } from 'expo-router';
 
-export interface TextFace {
-  readonly fontFamily?: string;
-  readonly fontWeight?: Theme['fonts']['regular']['fontWeight'];
+type FontWeight = Theme['fonts']['regular']['fontWeight'];
+
+interface SystemFace {
+  readonly fontFamily?: undefined;
+  readonly fontWeight?: FontWeight;
 }
+
+interface LoadedFace {
+  readonly fontFamily: string;
+  readonly fontWeight?: 'normal';
+}
+
+export type TextFace = SystemFace | LoadedFace;
 
 export interface TextFaces {
   readonly regular: TextFace;
@@ -19491,8 +19513,8 @@ export interface TextFaces {
 
 /**
  * The fonts of every text in the app, the navigation included. For a font the app loads itself, give
- * each face its own file as `{ fontFamily: '...' }` and leave out `fontWeight`: Android would otherwise
- * draw the text in a system font.
+ * each face its own file as `{ fontFamily: '...' }`. It takes no other `fontWeight`, because from 700 on
+ * Android looks for a bold variant that `expo-font` never registers, and draws the text in a system font.
  */
 export const textFaces: TextFaces = {
   regular: {},
