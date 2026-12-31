@@ -189,10 +189,7 @@ fn generating_again_on_a_later_day_keeps_the_expiry_and_reports_other_changes() 
     generate_new(&options)?;
     ensure!(fs::read_to_string(&path)? == first);
 
-    fs::write(
-        &path,
-        first.clone() + "Policy: https://example.com/policy\n",
-    )?;
+    fs::write(&path, first + "Policy: https://example.com/policy\n")?;
     ensure!(generate_new(&options).is_err());
     ensure!(fs::read_to_string(root.join("baukit-conflicts.txt"))?.contains(WEB_FILE));
     Ok(())
