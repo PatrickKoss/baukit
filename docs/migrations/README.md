@@ -373,11 +373,12 @@ Without the CLI of your old version, compare the new render with your own files 
     choices too. With a backend and sign-in, also copy `mobile/src/permissions/`: its pages end above an open keyboard,
     and the first tap on a button works while the keyboard is open.
 42. Web and mobile apps: set `glob@13: 15.0.20`, `glob@14: 15.0.20`, `js-yaml@3: 3.15.3`, `js-yaml@4: 4.3.3`,
-    `minimatch@10: 11.0.31`, `minimatch@11: 11.0.31`, `ws@7: 7.5.15` and `ws@8: 8.23.4` under `overrides` in
+    `minimatch@10: 11.0.31`, `minimatch@11: 11.0.31`, `ws@7: 7.5.16` and `ws@8: 8.23.4` under `overrides` in
     `web/pnpm-workspace.yaml` and `mobile/pnpm-workspace.yaml`, then run `corepack pnpm install` in both folders. `osv`
     reports GHSA-c2rc-mfgr-7g6v, GHSA-hp5p-9wvv-f553 and GHSA-ph72-6qx5-m2gq for older glob versions,
-    GHSA-2xrw-5p2q-h55j for js-yaml, and GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr for ws. glob 15 needs
-    minimatch 11.0.31 and has no stream functions. If your app depends on glob 10.4 or newer directly, move it to 15 too.
+    GHSA-2xrw-5p2q-h55j for js-yaml, and GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-25qv-j4h4-x525 and
+    GHSA-8862-65x6-997w for ws. glob 15 needs minimatch 11.0.31 and has no stream functions. If your app depends on
+    glob 10.4 or newer directly, move it to 15 too.
     `anyMatchAsync` in `@expo/cli` 57.0.35 calls `globStream`, which glob 15 lacks. Nothing calls `anyMatchAsync` there,
     so check that again when you update Expo.
     - Mobile apps: also copy `mobile/scripts/qa/test_android.py`. A script call in it may take 60 s instead of 15 s.
