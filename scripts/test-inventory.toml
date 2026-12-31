@@ -414,7 +414,7 @@ step = "keycloak-browser"
 files = ["templates/backend/__auth__/scripts/keycloak-theme.browser.mjs"]
 evidence = [
   "scripts/keycloak-browser.sh",
-  { file = "templates/backend/__auth__/scripts/test-keycloak-theme-patches.sh", text = "node scripts/{name}" },
+  { file = "templates/backend/__auth__/scripts/test-keycloak-theme-patches.sh", text = "scripts/{name}" },
 ]
 
 [[run]]

@@ -1,4 +1,4 @@
-.PHONY: setup preflight fmt lint test test-scripts check{% if context.quality_strict %} ci{% endif %}{% if context.web %} check-web{% endif %}{% if context.mobile %} check-mobile qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android-engine qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down{% endif %} lockfiles sim sim-long mutants mutants-diff{% if context.web or context.mobile %} ts-mutants{% endif %} models-inductive contract-breaking run{% if context.worker %} run-worker{% endif %} migrate openapi openapi-client db-up db-down{% if context.auth_enabled %} dev{% endif %}{% if context.auth_enabled %} keycloak-policy keycloak-reconcile keycloak-test keycloak-theme-test{% if context.web or context.pwa %} keycloak-theme-browser-test{% endif %}{% endif %}
+.PHONY: setup preflight fmt lint test test-scripts check{% if context.quality_strict %} ci{% endif %}{% if context.web %} check-web{% endif %}{% if context.mobile %} check-mobile qa-setup qa-android-setup qa-ios-setup qa-android-build qa-ios-build qa-android-engine qa-android qa-ios e2e-mobile e2e-mobile-live e2e-android e2e-android-live e2e-ios e2e-ios-live qa-android-down qa-ios-down qa-down{% endif %} lockfiles sim sim-long mutants mutants-diff{% if context.web or context.mobile %} ts-mutants{% endif %} models-inductive contract-breaking run{% if context.worker %} run-worker{% endif %} migrate openapi openapi-client db-up db-down{% if context.auth_enabled %} dev{% endif %}{% if context.auth_enabled %} keycloak-policy keycloak-reconcile keycloak-test keycloak-theme-test keycloak-theme-browser-test{% endif %}
 
 BACKEND_MANIFEST := backend/Cargo.toml
 MIGRATE_DATABASE_URL ?= postgres://app:app@localhost:{{ context.postgres_host_port }}/{{ context.app_crate }}
@@ -150,12 +150,8 @@ keycloak-test:
 keycloak-theme-test:
 	node --test scripts/tests/keycloak_accessibility.test.mjs scripts/tests/keycloak_theme_preferences.test.mjs scripts/tests/keycloak_theme_product.test.mjs
 
-{% if context.web or context.pwa %}keycloak-theme-browser-test: keycloak-theme-test
-{% if context.web %}	cd web && corepack pnpm install --frozen-lockfile
-{% endif %}	node scripts/keycloak-theme-chromium.mjs
+keycloak-theme-browser-test: keycloak-theme-test
 	sh scripts/test-keycloak-theme-patches.sh
-
-{% endif %}
 
 keycloak-reconcile: keycloak-policy
 	docker compose up -d --wait keycloak

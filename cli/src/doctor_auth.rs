@@ -1,10 +1,10 @@
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use crate::{
     components::Components,
-    doctor_frontend::{PackageDependencies, web_renders_expo_routes},
+    doctor_frontend::web_renders_expo_routes,
     manifest::{AuthProvider, Manifest},
 };
 
@@ -83,45 +83,6 @@ pub(crate) fn validate_mobile_scheme(
             "{conflict}; set another `scheme` in mobile/app.config.ts"
         ));
     }
-    Ok(())
-}
-
-const THEME_BROWSER_TEST: &str = "scripts/keycloak-theme.browser.mjs";
-const PLAYWRIGHT_PACKAGE: &str = "@playwright/test";
-/// Where `scripts/keycloak-theme-product.mjs` looks for the product's Playwright.
-const PLAYWRIGHT_PACKAGE_FILES: [&str; 4] = [
-    "web/package.json",
-    "mobile/package.json",
-    "e2e/package.json",
-    "package.json",
-];
-
-/// Notes that the browser test of the Keycloak theme finds no Playwright in the product.
-pub(crate) fn theme_browser_test_notes(
-    root: &Path,
-    components: Components,
-    notes: &mut Vec<String>,
-) -> Result<()> {
-    let has_browser_client = components.web() || components.pwa();
-    if !has_browser_client || !root.join(THEME_BROWSER_TEST).is_file() {
-        return Ok(());
-    }
-    for relative in PLAYWRIGHT_PACKAGE_FILES {
-        let path = root.join(relative);
-        if !path.is_file() {
-            continue;
-        }
-        let package: PackageDependencies =
-            serde_json::from_str(&crate::doctor_layout::read_text(path)?)
-                .with_context(|| format!("could not parse {relative}"))?;
-        if package.lists(PLAYWRIGHT_PACKAGE) {
-            return Ok(());
-        }
-    }
-    notes.push(format!(
-        "note: `make keycloak-theme-browser-test` cannot run, because none of {} lists `{PLAYWRIGHT_PACKAGE}`; add it to the devDependencies of one of them",
-        PLAYWRIGHT_PACKAGE_FILES.map(|file| format!("`{file}`")).join(", ")
-    ));
     Ok(())
 }
 
@@ -285,56 +246,4 @@ pub(crate) fn carries_secret_api_key(line: &str) -> bool {
     };
     let value = value.trim().trim_matches(['"', '\'']);
     value.starts_with("sk_test_") || value.starts_with("sk_live_")
-}
-
-#[cfg(test)]
-mod tests {
-    use std::fs;
-
-    use super::*;
-    use crate::components::Component;
-
-    const WITH_PLAYWRIGHT: &str = r#"{"devDependencies": {"@playwright/test": "1.66.1"}}"#;
-
-    fn notes(components: &[Component], files: &[(&str, &str)]) -> Result<Vec<String>> {
-        let root = tempfile::tempdir()?;
-        for (path, source) in files {
-            let path = root.path().join(path);
-            fs::create_dir_all(path.parent().context("a file has a directory")?)?;
-            fs::write(path, source)?;
-        }
-        let components = components
-            .iter()
-            .fold(Components::default(), |all, component| all.with(*component));
-        let mut notes = Vec::new();
-        theme_browser_test_notes(root.path(), components, &mut notes)?;
-        Ok(notes)
-    }
-
-    #[test]
-    fn a_pwa_without_playwright_learns_that_the_theme_browser_test_cannot_run() -> Result<()> {
-        let files = [(THEME_BROWSER_TEST, ""), ("mobile/package.json", "{}")];
-        let found = notes(&[Component::Mobile, Component::Pwa], &files)?;
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert!(found[0].starts_with("note: `make keycloak-theme-browser-test` cannot run"));
-        assert!(found[0].contains("`mobile/package.json`"));
-        Ok(())
-    }
-
-    #[test]
-    fn playwright_in_any_directory_of_the_test_needs_no_note() -> Result<()> {
-        for package in PLAYWRIGHT_PACKAGE_FILES {
-            let files = [(THEME_BROWSER_TEST, ""), (package, WITH_PLAYWRIGHT)];
-            let found = notes(&[Component::Mobile, Component::Pwa], &files)?;
-            assert!(found.is_empty(), "{package}: {found:?}");
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn products_that_cannot_run_the_theme_browser_test_get_no_note() -> Result<()> {
-        assert!(notes(&[Component::Mobile], &[(THEME_BROWSER_TEST, "")])?.is_empty());
-        assert!(notes(&[Component::Mobile, Component::Pwa], &[])?.is_empty());
-        Ok(())
-    }
 }

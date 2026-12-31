@@ -5,10 +5,7 @@ use anyhow::{Context, Result, bail};
 use crate::{
     COMMON_TEMPLATE, EXPECTED_MOBILE_AUTH_DEPENDENCIES, EXPECTED_MOBILE_TYPESCRIPT_DEPENDENCIES,
     EXPECTED_WEB_AUTH_DEPENDENCIES, STRICT_GATE_TEMPLATE, TEMPLATE_VERSION,
-    doctor_auth::{
-        theme_browser_test_notes, validate_auth_provider, validate_mobile_qa_build_flag,
-        validate_mobile_scheme,
-    },
+    doctor_auth::{validate_auth_provider, validate_mobile_qa_build_flag, validate_mobile_scheme},
     doctor_backend::{
         validate_jobs_migration, validate_migrations, validate_openapi_paths, validate_remote_mcp,
     },
@@ -296,7 +293,6 @@ fn validate_backend(
     }
     if uses_bundled_keycloak(root, manifest)? {
         doctor_layout::validate_keycloak_realm_tools(root, manifest, host, successes, failures)?;
-        theme_browser_test_notes(root, components, successes)?;
     }
     if components.platform() {
         doctor_platform::validate(root, manifest, successes, failures)?;

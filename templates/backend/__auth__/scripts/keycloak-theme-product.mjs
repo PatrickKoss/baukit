@@ -1,33 +1,10 @@
 import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
-const PLAYWRIGHT_PACKAGE = '@playwright/test';
-const PLAYWRIGHT_DIRECTORIES = ['web', 'mobile', 'e2e', '.'];
 const OVERLAY_THEME_DIRECTORY = 'keycloak/themes/baukit-accessible-test';
 const PASSWORD_FIELDS = ['password', 'password-confirm'];
 const FORMAL_GERMAN = /(?<!\p{L})(?:Sie|Ihnen|Ihr(?:e[mnrs]?)?)(?!\p{L})/u;
 const TEXTS_ONLY_TEMPLATES_NAME = ['languages'];
-
-/** The path of the product's own Playwright, whichever app installs it. */
-export function playwrightEntry(root) {
-  for (const directory of PLAYWRIGHT_DIRECTORIES) {
-    try {
-      return createRequire(new URL(`${directory}/package.json`, root)).resolve(PLAYWRIGHT_PACKAGE);
-    } catch (error) {
-      if (error.code !== 'MODULE_NOT_FOUND') throw error;
-    }
-  }
-  throw new Error(
-    `${PLAYWRIGHT_PACKAGE} is not installed in ${PLAYWRIGHT_DIRECTORIES.join(', ')}. ` +
-      'Add it to the devDependencies of one of them and install',
-  );
-}
-
-/** The command line program of the Playwright that the browser test loads. */
-export function playwrightProgram(root) {
-  return fileURLToPath(new URL('cli.js', pathToFileURL(playwrightEntry(root))));
-}
 
 export function requireOverlayTheme(root) {
   const file = new URL(`${OVERLAY_THEME_DIRECTORY}/login/theme.properties`, root);
