@@ -2,9 +2,21 @@
 
 ## [Unreleased]
 
+## 0.55.0
+
 ### Fixed
 
 - `useWebHistorySnapshot` keeps the root layout mounted when browser Back or Forward leads to an entry from before a reload. Before, Expo Router started the whole app a second time there, and an app that starts its services in the root layout could stay on its loading page.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.55.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/a11y-core@0.55.0
+  - @baukit/ui-tokens@0.55.0
 
 ## 0.54.0
 

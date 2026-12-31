@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-31
+
 ## [0.54.0] - 2026-12-31
 
 - Keycloak's German e-mails use informal "du", matching the sign-in pages. The realm sets `emailTheme` to `baukit-accessible`, and the formal-German check covers the e-mail texts.

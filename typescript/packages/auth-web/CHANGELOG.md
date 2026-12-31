@@ -2,12 +2,25 @@
 
 ## Unreleased
 
+## 0.55.0
+
 ### Added
 
 - A session renewal refused with `profile_erased` (read from the backend error envelope) reports the erased account in `erased`. `BrowserSessionClient.onOtherProfileErased` notifies a page that closed too early on the next start.
 - `subscribeFailure(listener)` on the OIDC, Clerk and WorkOS clients reports each distinct failure once that a retry hides and that neither the network nor a sign-out explains. The report holds names, codes, a status and stack frames, never a message or a token. A request refused with a 4xx, such as a wrong issuer, is reported with its status. 401, 408, 425, 429, a used code and an answer that is not JSON stay silent.
 - `subscribeFailure` also tells about a 4xx without JSON, such as the page of a proxy (`OidcError refresh_failed 403 not_json`), a refused code (`OidcError token_exchange_failed 400`) and a 401 whose body names neither `session_expired` nor `profile_erased`. The sign-in behaves as before.
 - A sign-out answer of the wrong shape is reported as `OidcError invalid_logout_response`. The sign-out goes on.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.55.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/api-runtime@0.55.0
+  - @baukit/async@0.55.0
+  - @baukit/type-guards@0.55.0
 
 ## 0.54.0
 

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-31
+
 {% if context.mobile %}- The GitHub workflows install Java with `scripts/ci-java.sh`, a pinned archive with its SHA-256 in the repository. `actions/setup-java` asked Adoptium's API, so every job failed while that API was down.
 {% endif %}{% if context.web or context.mobile %}- `pnpm-workspace.yaml` allows ESLint 10 for the two accessibility plugins with `:peer` entries under `overrides`. pnpm 13 no longer reads `peerDependencyRules`, and pnpm 12 warned about it on every call.
 {% endif %}{% if context.mobile %}- `mobile/src/text-faces.ts` sets the font of every text, the navigation included. An app with its own font names its regular, semibold and bold file there. The type allows no bold weight next to a loaded font, because Android would draw the system font then. Before, the generated pages stayed in the system font.
@@ -13,6 +15,9 @@
 {% endif %}{% if context.backend and context.auth_enabled %}- Migration `0045_baukit_auth_erased_sessions.sql` adds the table `baukit_auth_erased_sessions`. The erasure calls `erase_profile_browser_sessions`, so a browser that heard nothing of the deletion learns of it. `data-inventory.toml` and the threat model name the table and its purge.
 - `scripts/keycloak_policy.py` rejects a realm file with `userProfile` and without the realm attribute `userProfileEnabled`, because keycloak-config-cli skips the profile without a message.
 {% endif %}{% if context.backend %}- `make contract-breaking` without a `v*` tag compared nothing and passed. It now compares with the merge base with `origin/main`, or with the first parent when `origin/main` already has `HEAD`. In a live product or from 1.0 it fails when there is no history to compare with.
+{% endif %}{% if context.backend and context.auth_enabled %}- The OpenAPI document states the limits that the server checks in token and grant requests: the names, the permissions, the chosen objects and the `ids` of `GET /selectable/{type}`. `writeLimitPerDay` and `spendLimitPerDay` are int64 up to 4294967295, which the server always took. Follow step 19 of the upgrade guide.
+{% endif %}{% if (context.web or context.mobile) and context.backend and context.auth_enabled %}- The stand-in servers of the permissions tests take the types of their answers from `generated/openapi.d.ts`, so an answer that no longer fits the API document fails `tsc`. They now send `askFirst` and `version`, as the API does.
+{% endif %}{% if context.quality_strict and context.backend %}- `scripts/nightly-issue.py` finds the open issue about red nightly runs again. Before, its search came back empty, so each red run opened another issue.
 {% endif %}{% if context.quality_strict %}- The gate ends when nothing reads its output any more, for example after `tee` in `gate | tee log` ended or a job runner stopped. It stops the running steps and exits with 130, as after Ctrl-C. Before, it could wait forever and keep its locks, and Ctrl-C could leave steps running. The gate also ends when an error in the gate itself stops one lane.
 {% endif %}
 

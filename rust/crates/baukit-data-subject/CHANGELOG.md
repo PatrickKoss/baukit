@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-31
+
+### Changed
+
+- The OpenAPI document states the length and the pattern of `action` in `GET /me/activity`, and the pattern of `cursor` in the result of an archive request. The server answers as before. Run `make openapi` and `make openapi-client`.
+
 ## [0.54.0] - 2026-12-31
 
 ### Breaking

@@ -1,6 +1,6 @@
 {
   "name": "@baukit/sync-client",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "Client-side scheduling, transport, status reporting, and ordering for offline-capable sync loops.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -79,8 +79,8 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "dependencies": {
-    "@baukit/async": "^0.54.0",
-    "@baukit/type-guards": "^0.54.0"
+    "@baukit/async": "^0.55.0",
+    "@baukit/type-guards": "^0.55.0"
   },
   "devDependencies": {
     "@baukit/api-runtime": "workspace:*",
@@ -88,7 +88,7 @@
     "@baukit/data-contracts-dexie": "workspace:*",
     "@baukit/data-contracts-expo-sqlite": "workspace:*",
     "@baukit/localization-core": "workspace:*",
-    "@baukit/trace-validation": "^0.54.0",
+    "@baukit/trace-validation": "^0.55.0",
     "@types/node": "26.6.4",
     "@vitest/browser-playwright": "5.0.5",
     "abort-controller": "catalog:",
@@ -102,9 +102,9 @@
     "vitest": "5.0.5"
   },
   "peerDependencies": {
-    "@baukit/api-runtime": "^0.54.0",
-    "@baukit/data-contracts": "^0.54.0",
-    "@baukit/localization-core": "^0.54.0",
+    "@baukit/api-runtime": "^0.55.0",
+    "@baukit/data-contracts": "^0.55.0",
+    "@baukit/localization-core": "^0.55.0",
     "expo-network": "^57.0.2",
     "react-native": "^0.86.3"
   },

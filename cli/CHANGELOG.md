@@ -2,11 +2,18 @@
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-31
+
 ### Added
 
 - `baukit check` knows the `baukit_auth_erased_sessions` table and its purge through `baukit_auth::purges`.
 - New platform products get `backend/migrations/0046_platform.sql`.
 - `baukit check security` reports a TimescaleDB policy whose hypertable or continuous aggregate belongs to a role that the migrations create with `NOLOGIN`, because TimescaleDB starts no job for such an owner.
+- `baukit check maintenance` knows the table `platform_member_people` and expects `baukit_suite::platform::member_copy::member_sweep` in the recurring jobs of the worker.
+
+### Changed
+
+- `baukit generate dockerfile`: in a product with a backend and sign-in, the web image also copies each `openapi.consumers` file outside `web/`, because the type check of the account pages' tests reads it. `--check` fails until you generate the files again.
 
 ## [0.54.0] - 2026-12-31
 
