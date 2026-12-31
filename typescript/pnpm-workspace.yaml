@@ -23,7 +23,7 @@ overrides:
   semver@7: 7.8.6
   terser@5: 5.51.4
   vite@8: 8.4.4
-  ws@7: 7.5.15
+  ws@7: 7.5.16
   ws@8: 8.23.4
 catalog:
   abort-controller: 3.0.0
