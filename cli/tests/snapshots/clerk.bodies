@@ -16155,6 +16155,107 @@ it('scrolls between the system bars and colors the whole screen', () => {
   expect(content).toMatchObject({ padding: createTheme('light').space.medium });
 });
 
+=== 2969 mobile/src/permissions/page-dialog.tsx
+import { useRef, type PropsWithChildren, type ReactElement } from 'react';
+import { Text, View } from 'react-native';
+import { Dialog, KeyboardAwareScrollView, KeyboardAwareView } from '@baukit/a11y-core/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { ActionButton } from '../action-button';
+import { Notice } from './notice';
+import { usePermissionStyles } from './styles';
+import { useTexts, type SectionFailure } from './texts';
+import type { ButtonRef } from './use-section';
+
+/** What a dialog needs to know about the change it asks for. */
+export interface DialogState {
+  readonly saving: boolean;
+  readonly failure: SectionFailure | undefined;
+  readonly opener: ButtonRef;
+  readonly onClose: () => void;
+}
+
+/** A dialog with the outcome of its change and the buttons to cancel and to submit. */
+export function PageDialog({
+  title,
+  submit,
+  onSubmit,
+  saving,
+  failure,
+  opener,
+  onClose,
+  children,
+}: PropsWithChildren<
+  DialogState & {
+    readonly title: string;
+    readonly submit: string;
+    readonly onSubmit: () => void;
+  }
+>): ReactElement {
+  const { t, failure: failureText } = useTexts();
+  const styles = usePermissionStyles();
+  const insets = useSafeAreaInsets();
+  const heading = useRef<Text>(null);
+  const edges = {
+    paddingTop: insets.top,
+    paddingBottom: insets.bottom,
+    paddingLeft: insets.left,
+    paddingRight: insets.right,
+  };
+  return (
+    <Dialog
+      label={title}
+      onClose={onClose}
+      testID="dialog"
+      titleRef={heading}
+      triggerRef={opener}
+      visible
+    >
+      <KeyboardAwareView style={[styles.backdrop, edges]} testID="dialog-backdrop">
+        <KeyboardAwareScrollView contentContainerStyle={styles.dialogScroll} testID="dialog-scroll">
+          <View style={styles.dialog}>
+            <Text
+              accessibilityRole="header"
+              aria-level={2}
+              ref={heading}
+              style={styles.sectionTitle}
+            >
+              {title}
+            </Text>
+            {children}
+            <Notice text={failure === undefined ? undefined : failureText(failure)} tone="error" />
+            <Notice text={saving ? t('saving') : undefined} tone="muted" />
+            <View style={styles.actions}>
+              <ActionButton label={t('cancel')} onPress={onClose} secondary />
+              <ActionButton label={submit} onPress={onSubmit} />
+            </View>
+          </View>
+        </KeyboardAwareScrollView>
+      </KeyboardAwareView>
+    </Dialog>
+  );
+}
+
+export function ConfirmDialog({
+  title,
+  text,
+  confirm,
+  onConfirm,
+  ...state
+}: DialogState & {
+  readonly title: string;
+  readonly text: string;
+  readonly confirm: string;
+  readonly onConfirm: () => void;
+}): ReactElement {
+  const styles = usePermissionStyles();
+  return (
+    <PageDialog {...state} onSubmit={onConfirm} submit={confirm} title={title}>
+      <Text style={styles.text}>{text}</Text>
+    </PageDialog>
+  );
+}
+
 === 1239 mobile/src/permissions/permission-labels.test.ts
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

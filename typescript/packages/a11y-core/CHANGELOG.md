@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `@baukit/a11y-core/native` exports `Dialog`, one dialog for iOS, Android and the browser. On iOS the next dialog waits until the closing one is off the screen, and a `nested` question is a view inside the open dialog, so both can close together. Opening a dialog beside one that stays open throws an error that names the fix.
+
 ## 0.55.0
 
 ### Added

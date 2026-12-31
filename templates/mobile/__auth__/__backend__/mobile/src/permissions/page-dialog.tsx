@@ -1,7 +1,6 @@
-import { useCallback, useRef, useState, type PropsWithChildren, type ReactElement } from 'react';
-import { Modal, Platform, Text, View } from 'react-native';
-import { focusAccessibilityElement, useOverlayA11y } from '@baukit/a11y-core';
-import { KeyboardAwareScrollView, KeyboardAwareView } from '@baukit/a11y-core/native';
+import { useRef, type PropsWithChildren, type ReactElement } from 'react';
+import { Text, View } from 'react-native';
+import { Dialog, KeyboardAwareScrollView, KeyboardAwareView } from '@baukit/a11y-core/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionButton } from '../action-button';
@@ -10,34 +9,12 @@ import { usePermissionStyles } from './styles';
 import { useTexts, type SectionFailure } from './texts';
 import type { ButtonRef } from './use-section';
 
-/** The `Modal` of React Native for Web is the dialog there. On iOS and Android the panel is it. */
-const IS_WEB = Platform.OS === 'web';
-
 /** What a dialog needs to know about the change it asks for. */
 export interface DialogState {
   readonly saving: boolean;
   readonly failure: SectionFailure | undefined;
   readonly opener: ButtonRef;
   readonly onClose: () => void;
-}
-
-/** Moves the focus to the title when the dialog is shown, and back to its opener at the end. */
-function useDialogFocus({ opener, onClose }: Pick<DialogState, 'opener' | 'onClose'>) {
-  const [shown, setShown] = useState(false);
-  const panel = useRef<View>(null);
-  const heading = useRef<Text>(null);
-  const focusHeading = useCallback(() => {
-    focusAccessibilityElement(heading);
-    return { cancel: () => undefined };
-  }, []);
-  const { containerProps } = useOverlayA11y({
-    active: shown,
-    containerRef: panel,
-    deferFocus: focusHeading,
-    onEscape: onClose,
-    triggerRef: opener,
-  });
-  return { containerProps, heading, panel, setShown };
 }
 
 /** A dialog with the outcome of its change and the buttons to cancel and to submit. */
@@ -60,35 +37,25 @@ export function PageDialog({
   const { t, failure: failureText } = useTexts();
   const styles = usePermissionStyles();
   const insets = useSafeAreaInsets();
-  const { containerProps, heading, panel, setShown } = useDialogFocus({ opener, onClose });
+  const heading = useRef<Text>(null);
   const edges = {
     paddingTop: insets.top,
     paddingBottom: insets.bottom,
     paddingLeft: insets.left,
     paddingRight: insets.right,
   };
-  const spoken = { 'aria-label': title };
   return (
-    <Modal
-      {...(IS_WEB ? spoken : {})}
-      animationType="none"
-      onRequestClose={onClose}
-      onShow={() => {
-        setShown(true);
-      }}
-      transparent
+    <Dialog
+      label={title}
+      onClose={onClose}
+      testID="dialog"
+      titleRef={heading}
+      triggerRef={opener}
       visible
     >
       <KeyboardAwareView style={[styles.backdrop, edges]} testID="dialog-backdrop">
         <KeyboardAwareScrollView contentContainerStyle={styles.dialogScroll} testID="dialog-scroll">
-          <View
-            {...containerProps}
-            {...(IS_WEB ? {} : { ...spoken, role: 'dialog' })}
-            accessibilityViewIsModal
-            ref={panel}
-            style={styles.dialog}
-            testID="dialog"
-          >
+          <View style={styles.dialog}>
             <Text
               accessibilityRole="header"
               aria-level={2}
@@ -107,7 +74,7 @@ export function PageDialog({
           </View>
         </KeyboardAwareScrollView>
       </KeyboardAwareView>
-    </Modal>
+    </Dialog>
   );
 }
 
