@@ -36,6 +36,7 @@
 
 ### Fixed
 
+- Running `baukit new` again on a later day no longer reports a `security.txt` that differs only in its `Expires` date as a conflict. The file keeps its date.
 - `baukit check data-inventory` no longer misses egress clients whose name is not a string literal or the `flagd` destination of `baukit-flags`. It ignores comments and test modules when reading egress destinations and resolves `npm:` aliases.
 - `baukit policy check` keeps `null` in the values of a `HelmRelease`, so removed chart defaults stay removed.
 - `baukit platform architecture` follows `ExternalName` services to their target and lists policies for namespaces that no manifest creates under "Gaps".

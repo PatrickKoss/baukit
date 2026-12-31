@@ -148,14 +148,10 @@ fn update_renews_an_expired_file_until_the_check_passes() -> Result<()> {
     Ok(())
 }
 
-fn generated(
-    components: &[Component],
-    issued_on: Option<CivilDate>,
-) -> Result<(tempfile::TempDir, std::path::PathBuf)> {
-    let parent = tempfile::tempdir()?;
-    let root = generate_new(&NewOptions {
+fn options(directory: &Path, components: &[Component], issued_on: Option<CivilDate>) -> NewOptions {
+    NewOptions {
         name: "disclosed".to_owned(),
-        directory: parent.path().to_path_buf(),
+        directory: directory.to_path_buf(),
         components: Components::from_iter(components.iter().copied()),
         auth: None,
         force: false,
@@ -165,8 +161,41 @@ fn generated(
         port_offset: 0,
         quality: QualityProfile::Standard,
         issued_on,
-    })?;
+    }
+}
+
+fn generated(
+    components: &[Component],
+    issued_on: Option<CivilDate>,
+) -> Result<(tempfile::TempDir, std::path::PathBuf)> {
+    let parent = tempfile::tempdir()?;
+    let root = generate_new(&options(parent.path(), components, issued_on))?;
     Ok((parent, root))
+}
+
+#[test]
+fn generating_again_on_a_later_day_keeps_the_expiry_and_reports_other_changes() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let mut options = options(
+        parent.path(),
+        &[Component::Backend, Component::Web],
+        CivilDate::new(2026, 3, 1).ok(),
+    );
+    let root = generate_new(&options)?;
+    let path = root.join(WEB_FILE);
+    let first = fs::read_to_string(&path)?;
+    options.force = true;
+    options.issued_on = CivilDate::new(2026, 3, 2).ok();
+    generate_new(&options)?;
+    ensure!(fs::read_to_string(&path)? == first);
+
+    fs::write(
+        &path,
+        first.clone() + "Policy: https://example.com/policy\n",
+    )?;
+    ensure!(generate_new(&options).is_err());
+    ensure!(fs::read_to_string(root.join("baukit-conflicts.txt"))?.contains(WEB_FILE));
+    Ok(())
 }
 
 #[test]

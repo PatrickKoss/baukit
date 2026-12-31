@@ -36,7 +36,7 @@ use crate::{
     manifest::{AuthProvider, Manifest, QualityProfile, ReleasedBy},
     openapi_client::{command_exists, run_checked},
     ports::{self, PortConfiguration},
-    security_txt::{CivilDate, expires_value},
+    security_txt::{CivilDate, differs_only_in_expiry, expires_value},
 };
 
 #[derive(Clone, Debug)]
@@ -346,7 +346,7 @@ fn gitops_context(options: &NewOptions, manifest: Option<&Manifest>) -> Result<G
 
 /// Writes new files and reports existing files whose content differs as conflicts. The
 /// template-files manifest is derived from the other files, and `baukit.toml` from the existing
-/// one, so both are always rewritten.
+/// one, so both are always rewritten. A `security.txt` keeps its own expiry date.
 fn write_rendered(destination: &Path, rendered: BTreeMap<PathBuf, Vec<u8>>) -> Result<()> {
     let mut conflicts = Vec::new();
     fs::create_dir_all(destination)
@@ -358,7 +358,7 @@ fn write_rendered(destination: &Path, rendered: BTreeMap<PathBuf, Vec<u8>>) -> R
         if output.exists() && !derived {
             let existing = fs::read(&output)
                 .with_context(|| format!("could not read existing file {}", output.display()))?;
-            if existing != bytes {
+            if existing != bytes && !differs_only_in_expiry(&relative, &existing, &bytes) {
                 conflicts.push(output.strip_prefix(destination)?.to_path_buf());
             }
             continue;
