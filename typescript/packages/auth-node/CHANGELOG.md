@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.55.0
+
+### Changed
+
+- The token cache no longer takes `tokens.json.lock` beside the numbered lock files, so it does not wait for a version up to 0.51 that uses the same cache at the same time. A `tokens.json.lock` left on disk has no effect.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.55.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.55.0
+  - @baukit/type-guards@0.55.0
+
 ## 0.54.0
 
 ### Added

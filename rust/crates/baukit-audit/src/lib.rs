@@ -81,7 +81,8 @@ pub use emit::{
 pub use error::AuditError;
 pub use event::{
     Actor, AuditEvent, BillingChange, BillingReference, Code, ConsentChange, DataClass,
-    EVENT_VERSION, GrantChange, LoginMethod, Outcome, RoleChange, SubjectRef, TenantId, Via,
+    EVENT_VERSION, GrantChange, LoginMethod, MAX_CODE_LEN, Outcome, RoleChange, SubjectRef,
+    TenantId, Via,
 };
 #[cfg(feature = "maintenance")]
 pub use job::{AuditMaintenanceJob, MAINTENANCE_JOB_TYPE};

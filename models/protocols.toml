@@ -84,3 +84,18 @@ name = "pending-action"
 table = "pending_actions"
 model = "PendingAction"
 test = "rust/crates/baukit-auth/tests/pending_action_trace.rs#pending_action_trace_matches_the_model"
+
+[[protocol]]
+name = "request-queue"
+functions = [
+  "typescript/packages/sync-client/src/requests/turn.ts#takeTurn",
+  "typescript/packages/sync-client/src/requests/notice.ts#openChangeNotice",
+]
+model = "RequestQueue"
+test = "typescript/packages/sync-client/src/requests-trace.property.test.ts#does each request at most once, whatever happens to two tabs and their requests"
+
+[[protocol]]
+name = "member-copy"
+table = "platform_member_requests"
+model = "MemberCopy"
+test = "rust/crates/baukit-suite/tests/member_copy/trace.rs#member_copy_trace_matches_the_model"

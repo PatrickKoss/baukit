@@ -19,3 +19,16 @@ export function reportLocalDataFailure(
     componentName: `local data ${state.reason}`,
   });
 }
+
+/** Reports that a new list of accounts replaced a damaged one. */
+export function reportDamagedRegistry(
+  error: Error,
+  telemetry: Pick<TelemetryClient, 'captureError'>,
+): void {
+  reportStorageFailure(telemetry, {
+    message:
+      'The list of accounts was damaged and is replaced. Marks of unfinished deletions are lost.',
+    error,
+    componentName: 'local data registry',
+  });
+}

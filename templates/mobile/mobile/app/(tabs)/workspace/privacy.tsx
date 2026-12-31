@@ -18,10 +18,12 @@ export default function PrivacyScreen(): ReactElement {
       ]}
     >
       <WorkspacePicker />
-      <Text accessibilityRole="header" style={{ color: theme.color.text }}>
+      <Text accessibilityRole="header" style={{ ...theme.font.regular, color: theme.color.text }}>
         {t('privacyPage.title')}
       </Text>
-      <Text style={{ color: theme.color.text }}>{t('privacyPage.detail')}</Text>
+      <Text style={{ ...theme.font.regular, color: theme.color.text }}>
+        {t('privacyPage.detail')}
+      </Text>
     </View>
   );
 }

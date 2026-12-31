@@ -55,6 +55,7 @@ function stubClient(): SignInClient {
     initialize: jest.fn(() => Promise.resolve(undefined)),
     subscribe: jest.fn(() => () => undefined),
     subscribeSessionExpired: jest.fn(() => () => undefined),
+    subscribeFailure: jest.fn(() => () => undefined),
     accessToken: jest.fn(() => Promise.resolve(undefined)),
     signIn: jest.fn(() =>
       Promise.resolve({
@@ -201,6 +202,21 @@ describe('QA session bootstrap', () => {
     await wrapped.signOut();
     expect(wrapped.session()).toBeUndefined();
     unsubscribe();
+  });
+
+  it('passes on the failures that the client hides', () => {
+    const subscribeFailure = () => () => undefined;
+    const wrapped = decorateSignInClient(
+      { ...stubClient(), subscribeFailure },
+      {
+        storage: memoryStorage(),
+        storageKeyPrefix: 'app.local-oidc',
+        scheme: 'app',
+        enabled: true,
+      },
+    );
+
+    expect(wrapped.subscribeFailure).toBe(subscribeFailure);
   });
 
   it.each(['signOut', 'clearSession'] as const)(

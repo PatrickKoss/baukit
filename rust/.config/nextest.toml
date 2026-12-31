@@ -13,3 +13,12 @@ inherits = "gate"
 
 [profile.model-traces.junit]
 path = "junit.xml"
+
+# rust/.cargo/mutants.toml selects this profile. A mutant's run stops at the first failing test but
+# waits for those already running. The late_store tests sit through 30 s limits of a real server, so
+# they start after the fast tests that catch most mutants.
+[profile.mutants]
+
+[[profile.mutants.overrides]]
+filter = 'package(baukit-auth) & test(/::late_store::/)'
+priority = -50

@@ -111,7 +111,15 @@ const STARTS = {
     await recovers(app);
   },
   deviceOffline: async (storage) => recovers(await startOffline(storage)),
-  pendingSession: async (storage) => recovers(await startOffline(storage), 'pendingSession'),
+  pendingSession: async (storage) => {
+    const app = await startOffline(storage);
+    const expired = expiries(app.client);
+    app.changeNetwork('pendingSession');
+    await until(() => app.requests.some((path) => path.endsWith('/touch')), RECOVERY_LIMIT_MS);
+    assert.deepEqual(expired, []);
+    assert.equal(app.client.session()?.accessToken, app.session.accessToken);
+    await assert.rejects(app.client.accessToken(), { code: 'refresh_failed', retryable: true });
+  },
   activationRefused: async (storage) => recovers(await startOffline(storage), 'activationRefused'),
   activationFails: async (storage) => {
     const app = await startOffline(storage);

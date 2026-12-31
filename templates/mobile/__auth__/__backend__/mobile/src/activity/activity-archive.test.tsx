@@ -1,13 +1,12 @@
 import type { RefObject } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react-native';
-import type { ActivityEntry } from '@baukit/api-runtime/activity';
 import { router, Stack } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
 
 import ActivityRoute from '../../app/settings/activity';
 import { initializeI18n } from '../localization/i18n';
-import { activityAnswer } from '../test/activity-api';
+import { activityAnswer, type SentEntry } from '../test/activity-api';
 import { FakeApi, refusal } from '../test/permissions-api';
 import { untranslated } from '../test/untranslated';
 
@@ -52,7 +51,7 @@ const DAY_MS = 86_400_000;
 const PERIOD = 'January 1, 2026 to January 31, 2026';
 
 const startOf = (day: string): string => new Date(`${day}T00:00:00`).toISOString();
-const entry = (label: string, days: number): ActivityEntry => ({
+const entry = (label: string, days: number): SentEntry => ({
   id: label.toLowerCase(),
   occurredAt: new Date(Date.now() - days * DAY_MS).toISOString(),
   action: 'item.created',
@@ -79,7 +78,7 @@ const page = (items: readonly unknown[], nextCursor: string | null = null) => ({
 let api: FakeApi;
 let appStateListeners: ((state: AppStateStatus) => void)[] = [];
 
-function serve(entries: readonly ActivityEntry[]): void {
+function serve(entries: readonly SentEntry[]): void {
   const next = new FakeApi();
   next.set(FEED, activityAnswer(entries));
   api = next;
@@ -88,7 +87,7 @@ function serve(entries: readonly ActivityEntry[]): void {
 }
 
 function listRequests(...items: readonly unknown[]): void {
-  api.set(LIST, { status: 200, body: { items } });
+  api.setUnlisted(LIST, { status: 200, body: { items } });
 }
 
 async function signIn(subject: string): Promise<void> {
@@ -159,7 +158,7 @@ it('says at the end of the feed that older entries are archived', async () => {
 
 it('asks for whole days and shows the request as queued', async () => {
   await openPage();
-  api.set(ASK, { status: 202, body: request('queued') });
+  api.setUnlisted(ASK, { status: 202, body: request('queued') });
   listRequests(request('queued'));
   await ask();
   expect(await screen.findByText(PERIOD)).toBeOnTheScreen();
@@ -183,7 +182,7 @@ it.each([
 
 it('keeps the period over a new sign-in', async () => {
   await openPage();
-  api.set(ASK, refusal(403, 'recent_sign_in_required'));
+  api.setUnlisted(ASK, refusal(403, 'recent_sign_in_required'));
   await ask();
   await screen.findByText(/last 15 minutes/u);
   mockSignIn.mockResolvedValueOnce({ status: 'cancelled' });
@@ -209,7 +208,10 @@ it('takes a period that a sign-in brought back out of the address', async () => 
 it('says from when a new request is possible and sends none before', async () => {
   await openPage();
   const wait = String((3 * DAY_MS) / 1000);
-  api.set(ASK, { ...refusal(429, 'activity_request_limit'), headers: { 'retry-after': wait } });
+  api.setUnlisted(ASK, {
+    ...refusal(429, 'activity_request_limit'),
+    headers: { 'retry-after': wait },
+  });
   await ask();
   const day = new Intl.DateTimeFormat('en', { dateStyle: 'long' }).format(Date.now() + 3 * DAY_MS);
   expect(await screen.findByText(new RegExp(`again from ${day}`, 'u'))).toBeOnTheScreen();
@@ -224,7 +226,7 @@ it('shows the request of another device when the server refuses a second one', a
   await waitFor(() => {
     expect(api.sent(LIST)).toHaveLength(1);
   });
-  api.set(ASK, refusal(409, 'activity_request_open'));
+  api.setUnlisted(ASK, refusal(409, 'activity_request_open'));
   listRequests(request('queued'));
   await ask();
   expect(await screen.findByText(/^You already have a request/u)).toBeOnTheScreen();
@@ -255,7 +257,7 @@ it.each([
 
 it('shows the pages of a result, also after a page without entries', async () => {
   listRequests(request('ready'));
-  api.set(RESULT, (query) => {
+  api.setUnlisted(RESULT, (query) => {
     switch (query.get('cursor')) {
       case null:
         return page([entry('OLD', 100)], 'empty');
@@ -280,7 +282,7 @@ it('shows the pages of a result, also after a page without entries', async () =>
 
 it('takes the entries away when the open result expires', async () => {
   listRequests(request('ready'));
-  api.set(RESULT, page([entry('OLD', 100)]));
+  api.setUnlisted(RESULT, page([entry('OLD', 100)]));
   await openPage();
   await screen.findByText(/^Ready until/u);
   await press(/^Show the entries/u);
@@ -294,7 +296,7 @@ it('takes the entries away when the open result expires', async () => {
 
 it('says that a result is gone when the server no longer has it', async () => {
   listRequests(request('ready'));
-  api.set(RESULT, refusal(404, 'not_found'));
+  api.setUnlisted(RESULT, refusal(404, 'not_found'));
   await openPage();
   await screen.findByText(/^Ready until/u);
   await press(/^Show the entries/u);
@@ -303,7 +305,7 @@ it('says that a result is gone when the server no longer has it', async () => {
 
 it('shows a second account nothing of the first', async () => {
   listRequests(request('ready'));
-  api.set(RESULT, page([entry('ALICES', 100)]));
+  api.setUnlisted(RESULT, page([entry('ALICES', 100)]));
   await openPage();
   await fill('2026-01-01', '2026-01-31');
   await screen.findByText(/^Ready until/u);
@@ -325,8 +327,8 @@ it('translates the archive', async () => {
     request('ready'),
     ...['queued', 'failed', 'expired', 'paused'].map((state) => request(state, { id: state })),
   );
-  api.set(RESULT, page([entry('OLD', 100)]));
-  api.set(ASK, refusal(403, 'recent_sign_in_required'));
+  api.setUnlisted(RESULT, page([entry('OLD', 100)]));
+  api.setUnlisted(ASK, refusal(403, 'recent_sign_in_required'));
   const show = async () => {
     const view = await openPage();
     await screen.findByText(/^(?:Ready until|Bereit bis)/u);

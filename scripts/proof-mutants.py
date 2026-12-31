@@ -44,7 +44,9 @@ EQUIVALENCE = Path("verus/equivalence")
 TEST_RESULT = re.compile(
     r"^test (?P<path>\S+)(?: - should panic)? \.\.\. (?P<result>ok|FAILED)$", re.MULTILINE
 )
-REJECTED_TRACE = re.compile(r"^FAIL .*, got (?:rejected|invalid) at line \d+$", re.MULTILINE)
+REJECTED_TRACE = re.compile(
+    r"^FAIL .*, got (?:rejected|invalid) at line \d+(?:: .*)?$", re.MULTILINE
+)
 
 
 def package_directory(path: Path) -> Path:

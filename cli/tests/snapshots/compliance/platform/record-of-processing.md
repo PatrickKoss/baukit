@@ -21,6 +21,7 @@ Sign users in, keep their sessions and erase their account on request.
 | `baukit_auth_browser_sessions.refresh_token` | credential | Art. 6(1)(b) GDPR | until the session's absolute expiry, then purged |
 | `baukit_auth_browser_sessions.secret_hash` | credential | Art. 6(1)(b) GDPR | until the session's absolute expiry, then purged |
 | `baukit_auth_browser_sessions.subject` | user id | Art. 6(1)(b) GDPR | until the session's absolute expiry, then purged |
+| `baukit_auth_erased_sessions.secret_hash` | credential | Art. 6(1)(f) GDPR | until the idle or the absolute end of the erased session, whichever is first, a sign-out or the next sign-in, then purged |
 | `client_grants.label` | user content | Art. 6(1)(b) GDPR | until the account is erased, so a revoked OAuth client stays out |
 | `client_grants.owner_id` | user id | Art. 6(1)(b) GDPR | until the account is erased, so a revoked OAuth client stays out |
 | `credential_usage.owner_id` | user id | Art. 6(1)(b) GDPR | 30 days after the day it counts, then purged by the daily maintenance run |
@@ -124,7 +125,8 @@ Store and return the items a user saves.
 | `baukit_audit_archived_consents` | exempt: the rows hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so they no longer link to the person | exempt: pseudonymous security records; the rows hold no data the user provided |
 | `baukit_audit_entries` | exempt: entries hold only pseudonym UUIDs; erasure deletes the pseudonym mapping in baukit_audit_subjects, so the entries no longer link to the person and the hash chain still verifies | exempt: pseudonymous security records; the entries hold no data the user provided |
 | `baukit_audit_subjects` | deleted by `ErasureService<Arc<IdentityDeleter>, ProductAuditEvents>` | exempt: maps the account subject to a random pseudonym; GET /me already returns the subject |
-| `baukit_auth_browser_sessions` | deleted by `erase_subject_browser_sessions` | exempt: encrypted credentials; returning them would hand out live tokens |
+| `baukit_auth_browser_sessions` | deleted by `erase_profile_browser_sessions` | exempt: encrypted credentials; returning them would hand out live tokens |
+| `baukit_auth_erased_sessions` | exempt: written by the erasure without the subject, so that each browser learns to delete its data | exempt: holds no data about a living account |
 | `client_grants` | deleted by `erase_owner_client_grants` | `GET /me/export` |
 | `consent_records` | deleted by `withdraw_and_erase_consents` | `GET /me/export` |
 | `credential_usage` | deleted by `erase_owner_credential_usage` | exempt: daily counters of writes and spending; the export has the writes themselves in the activity feed |

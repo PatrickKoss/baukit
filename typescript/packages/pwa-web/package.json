@@ -1,6 +1,6 @@
 {
   "name": "@baukit/pwa-web",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "Cache strategy, cleanup, and a classic worker artifact for web PWAs.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -50,7 +50,7 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "dependencies": {
-    "@baukit/type-guards": "^0.54.0"
+    "@baukit/type-guards": "^0.55.0"
   },
   "devDependencies": {
     "@types/node": "26.6.4",

@@ -2277,27 +2277,27 @@ publish = false
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
-baukit-core = "0.54.0"
-baukit-config = "0.54.0"
-baukit-egress = "0.54.0"
-baukit-flags = "0.54.0"
-baukit-http = "0.54.0"
-baukit-openapi = "0.54.0"
-baukit-ops = "0.54.0"
-baukit-ratelimit = "0.54.0"
-baukit-runtime = "0.54.0"
-baukit-sim = "0.54.0"
-baukit-sync = "0.54.0"
-baukit-telemetry = "0.54.0"
-baukit-test = "0.54.0"
-baukit-trace = "0.54.0"
-baukit-audit = "0.54.0"
-baukit-auth = "0.54.0"
-baukit-credential-vault = "0.54.0"
-baukit-data-subject = "0.54.0"
-baukit-erasure = "0.54.0"
-baukit-jobs = "0.54.0"
-baukit-suite = "0.54.0"
+baukit-core = "0.55.0"
+baukit-config = "0.55.0"
+baukit-egress = "0.55.0"
+baukit-flags = "0.55.0"
+baukit-http = "0.55.0"
+baukit-openapi = "0.55.0"
+baukit-ops = "0.55.0"
+baukit-ratelimit = "0.55.0"
+baukit-runtime = "0.55.0"
+baukit-sim = "0.55.0"
+baukit-sync = "0.55.0"
+baukit-telemetry = "0.55.0"
+baukit-test = "0.55.0"
+baukit-trace = "0.55.0"
+baukit-audit = "0.55.0"
+baukit-auth = "0.55.0"
+baukit-credential-vault = "0.55.0"
+baukit-data-subject = "0.55.0"
+baukit-erasure = "0.55.0"
+baukit-jobs = "0.55.0"
+baukit-suite = "0.55.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -2428,7 +2428,7 @@ RUN --mount=type=cache,id=snapshot-app-cargo-registry,target=/usr/local/cargo/re
 FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
-LABEL dev.baukit.version="0.54.0"
+LABEL dev.baukit.version="0.55.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2437,13 +2437,13 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.54.0"
+LABEL dev.baukit.version="0.55.0"
 ENTRYPOINT ["/app/migrate"]
 
 FROM ${RUNTIME_IMAGE} AS worker
 WORKDIR /app
 COPY --from=builder /out/worker /app/worker
-LABEL dev.baukit.version="0.54.0"
+LABEL dev.baukit.version="0.55.0"
 ENTRYPOINT ["/app/worker"]
 
 === 413 backend/activity-actions.json
@@ -5058,7 +5058,34 @@ ALTER TABLE IF EXISTS api_tokens
     ADD COLUMN IF NOT EXISTS resources JSONB NOT NULL DEFAULT '{}'
     CHECK (jsonb_typeof(resources) = 'object');
 
-=== 828 backend/migrations/0045_platform.sql
+=== 1255 backend/migrations/0045_baukit_auth_erased_sessions.sql
+-- Reference schema for the browser sessions that ended because their profile was erased, which
+-- baukit-auth's browser session backend reads. Copy it after 0002_baukit_auth_browser_sessions.sql.
+--
+-- erase_profile_browser_sessions keeps a row for each cookie that a browser may still send, so that
+-- its next refresh answers profile_erased. A row holds two random ids and SHA-256 of the random
+-- cookie secret, and names neither a subject nor a profile. expires_at is the earlier
+-- one of the idle end and the absolute end of the session. The purge deletes the row after that.
+
+SET lock_timeout = '5s';
+SET statement_timeout = '1min';
+
+CREATE TABLE IF NOT EXISTS baukit_auth_erased_sessions (
+    id UUID PRIMARY KEY,
+    family_id UUID NOT NULL,
+    secret_hash BYTEA NOT NULL CHECK (octet_length(secret_hash) = 32),
+    expires_at TIMESTAMPTZ NOT NULL
+);
+
+COMMENT ON TABLE baukit_auth_erased_sessions IS
+    'Cookies of browser sessions that a profile erasure ended; secret_hash is SHA-256 of the cookie secret';
+
+CREATE INDEX IF NOT EXISTS baukit_auth_erased_sessions_family_idx
+    ON baukit_auth_erased_sessions (family_id);
+CREATE INDEX IF NOT EXISTS baukit_auth_erased_sessions_expires_at_idx
+    ON baukit_auth_erased_sessions (expires_at);
+
+=== 828 backend/migrations/0046_platform.sql
 -- Independent of peer-link tables. Copy into the product's forward migrations.
 CREATE TABLE platform_inbound_receipts (
     event_id text PRIMARY KEY,
@@ -5107,7 +5134,7 @@ CREATE TABLE platform_entitlement_cache (
   "version": 1
 }
 
-=== 1221 backend/tests/browser_session_erasure.rs
+=== 1426 backend/tests/browser_session_erasure.rs
 use std::error::Error;
 
 use baukit_erasure::ProductErasure as _;
@@ -5145,6 +5172,11 @@ async fn profile_erasure_deletes_only_the_erased_subjects_browser_sessions()
             .fetch_all(&pool)
             .await?;
     assert_eq!(subjects, [KEPT]);
+    let told_of_the_erasure: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM baukit_auth_erased_sessions")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(told_of_the_erasure, 2);
     Ok(())
 }
 
@@ -6995,7 +7027,7 @@ runbooks = "docs/runbooks"
 
 === 868 baukit.toml
 schema_version = 1
-template_version = "0.54.0"
+template_version = "0.55.0"
 
 [app]
 name = "snapshot-app"
@@ -7021,14 +7053,14 @@ auth = "oidc"
 
 [dependencies.baukit]
 source = "registry"
-version = "0.54.0"
+version = "0.55.0"
 
 [openapi]
 schema = "backend/openapi.json"
 consumers = ["generated/openapi.d.ts"]
 
 [platform]
-migration = "backend/migrations/0045_platform.sql"
+migration = "backend/migrations/0046_platform.sql"
 
 [gitops]
 domain = "lab.example.com"
@@ -7104,7 +7136,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.54.0
+    tag: v0.55.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -7819,12 +7851,12 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -8100,7 +8132,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.54.0 --depth 1 \
+git clone --branch v0.55.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -8814,7 +8846,7 @@ if __name__ == "__main__":
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.54.0
+version=v0.55.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {
@@ -8860,89 +8892,6 @@ PATH="$BAUKIT_TOOLS_DIR/bin:$PATH" cargo run --quiet --locked \
   --manifest-path "$BAUKIT_ROOT/cli/Cargo.toml" --bin baukit -- \
   release check --root "$repo_root" --baukit-root "$BAUKIT_ROOT" \
   ${BAUKIT_REGISTRY_ADDRESS:+--registry-address "$BAUKIT_REGISTRY_ADDRESS"} "$@"
-
-=== 3230 scripts/contract-breaking.test.py
-#!/usr/bin/env python3
-
-import importlib.util
-import sys
-import unittest
-from pathlib import Path
-
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).parent))
-SPEC = importlib.util.spec_from_file_location(
-    "contract_breaking", Path(__file__).with_name("contract-breaking.py")
-)
-contract = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = contract
-SPEC.loader.exec_module(contract)
-
-DROPPED = (
-    "error at released.json, in API GET /items removed the required property `items/name` "
-    "from the response with the `200` status [response-required-property-removed]."
-)
-WAIVER = {
-    "id": "response-required-property-removed",
-    "operation": "GET /items",
-    "reason": "no client reads name since the 0.4 web release",
-    "date": "2026-12-11",
-}
-
-
-class VerdictTest(unittest.TestCase):
-    def test_a_dropped_field_reports_and_passes_during_0x(self) -> None:
-        lines, status = contract.verdict([DROPPED], {}, "0.3.0")
-        self.assertEqual(status, 0)
-        self.assertIn(f"breaking {DROPPED}", lines)
-
-    def test_a_dropped_field_fails_once_the_product_is_live(self) -> None:
-        lines, status = contract.verdict([DROPPED], {"release": {"live": True}}, "0.3.0")
-        self.assertEqual(status, 1)
-        self.assertIn("[release] live is set", lines[-1])
-
-    def test_a_dropped_field_fails_from_1_0(self) -> None:
-        _, status = contract.verdict([DROPPED], {}, "1.0.0")
-        self.assertEqual(status, 1)
-
-    def test_a_waiver_lets_a_live_product_pass(self) -> None:
-        manifest = {"release": {"live": True}, "openapi": {"breaking_waivers": [WAIVER]}}
-        lines, status = contract.verdict([DROPPED], manifest, "1.2.0")
-        self.assertEqual(status, 0)
-        self.assertTrue(lines[0].startswith("waived (2026-12-11: no client reads name"))
-
-    def test_a_waiver_for_another_operation_does_not_cover_the_change(self) -> None:
-        other = {**WAIVER, "operation": "GET /orders"}
-        manifest = {"release": {"live": True}, "openapi": {"breaking_waivers": [other]}}
-        _, status = contract.verdict([DROPPED], manifest, "0.3.0")
-        self.assertEqual(status, 1)
-
-    def test_a_waiver_without_reason_or_date_is_refused(self) -> None:
-        for broken in ({**WAIVER, "reason": " "}, {**WAIVER, "date": "soon"}):
-            with self.assertRaises(SystemExit):
-                contract.waivers({"openapi": {"breaking_waivers": [broken]}})
-
-    def test_no_changes_pass(self) -> None:
-        self.assertEqual(contract.verdict([], {"release": {"live": True}}, "2.0.0")[1], 0)
-
-
-class NamedSidesTest(unittest.TestCase):
-    def test_both_sides_print_without_absolute_paths(self) -> None:
-        released = Path("work") / "released.json"
-        line = (
-            f"error at {released}, in API GET /items removed `name` "
-            f"(working tree {contract.ROOT / 'backend/openapi.json'})"
-        )
-        named = contract.with_named_sides(line, released, "v1.2.0", "backend/openapi.json")
-        self.assertEqual(
-            named,
-            "error at v1.2.0:backend/openapi.json, in API GET /items removed `name` "
-            "(working tree backend/openapi.json)",
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 === 2509 scripts/docker-retry.sh
 #!/usr/bin/env bash
@@ -10375,7 +10324,7 @@ test-results/
 reports/
 .stryker-tmp/
 
-=== 2328 web/Dockerfile
+=== 2386 web/Dockerfile
 # syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # Generated by Baukit. Edit web.image in baukit.toml, then run baukit generate dockerfile.
 # Build from the repository root: docker build -f web/Dockerfile .
@@ -10402,6 +10351,7 @@ WORKDIR ${BAUKIT_WORKSPACE}
 COPY --from=baukit-typescript / ${BAUKIT_TYPESCRIPT_PACKAGES}/
 COPY limits.json limits.json
 COPY tests/fixtures/resource-budget-measurements-v1.json tests/fixtures/resource-budget-measurements-v1.json
+COPY ["generated/openapi.d.ts", "generated/openapi.d.ts"]
 COPY web/ web/
 # corepack picks pnpm from the packageManager field of the working directory's package.json.
 WORKDIR ${BAUKIT_WORKSPACE}/web
@@ -10420,14 +10370,15 @@ COPY --from=build ${BAUKIT_WORKSPACE}/web/dist/ /usr/share/nginx/html/
 RUN mv /usr/share/nginx/html/csp-template.txt /etc/nginx/baukit-web/csp-template.txt
 USER 101
 EXPOSE 8080
-LABEL dev.baukit.version="0.54.0"
+LABEL dev.baukit.version="0.55.0"
 
-=== 272 web/Dockerfile.dockerignore
+=== 296 web/Dockerfile.dockerignore
 # Generated by Baukit with web/Dockerfile. The image build reads only these paths.
 *
 !limits.json
 !tests/fixtures/resource-budget-measurements-v1.json
 !web/
+!generated/openapi.d.ts
 web/.env
 web/.env.*
 web/coverage
@@ -11805,6 +11756,62 @@ export const stack = keycloakStack({
   url: 'http://localhost:8081',
   realm: PRODUCT_NAME,
   webClientId: `${PRODUCT_NAME}-web`,
+});
+
+=== 2263 web/e2e/stack/lost-deletion.spec.ts
+import { randomUUID } from 'node:crypto';
+
+import { recordIssuedTokens } from '@baukit/auth-node/session-testing';
+import { isRecord, isString } from '@baukit/type-guards';
+import { expect, test, type Page } from '@playwright/test';
+
+import { PRODUCT_NAME } from '../../src/product';
+import { apiUrl, refreshUrl, signedIn, signInButton, signInNewUser } from './session';
+
+const REGISTRY_KEY = `${PRODUCT_NAME}:local-data-registry:v1`;
+
+/** Signs a new user in and returns them with the access token and the profile of their session. */
+async function openAccount(page: Page) {
+  const issuedTokens = recordIssuedTokens(page.context(), apiUrl);
+  const user = await signInNewUser(page);
+  const headers = { authorization: `Bearer ${(await issuedTokens()).at(-1) ?? ''}` };
+  const response = await page.request.get(`${apiUrl}/me`, { headers });
+  const profile: unknown = await response.json();
+  if (!isRecord(profile) || !isString(profile['id'])) throw new Error('the profile has no id');
+  return { user, headers, profileId: profile['id'] };
+}
+
+function registry(page: Page): Promise<string> {
+  return page.evaluate((key) => localStorage.getItem(key) ?? '', REGISTRY_KEY);
+}
+
+test('a browser that heard nothing of the deletion deletes its data at the next start', async ({
+  browser,
+  page,
+}) => {
+  const other = await browser.newPage();
+  const { user: otherUser, profileId: otherProfile } = await openAccount(other);
+  const { headers, profileId } = await openAccount(page);
+  await expect.poll(() => registry(page)).toContain(profileId);
+  await page.goto('about:blank');
+
+  const erased = await page.request.delete(`${apiUrl}/me`, {
+    headers: { ...headers, 'idempotency-key': `erase-${randomUUID()}` },
+  });
+  expect([200, 202]).toContain(erased.status());
+  const refusal = page.waitForResponse(refreshUrl);
+  await page.goto('/');
+
+  const answer = await refusal;
+  expect(answer.status()).toBe(401);
+  expect(await answer.text()).toContain('"profile_erased"');
+  await expect(signInButton(page)).toBeVisible();
+  await expect.poll(() => registry(page)).not.toContain(profileId);
+
+  await other.reload();
+  await expect(signedIn(other, otherUser)).toBeVisible();
+  expect(await registry(other)).toContain(otherProfile);
+  await other.close();
 });
 
 === 1788 web/e2e/stack/session.ts
@@ -13323,29 +13330,29 @@ add_header Referrer-Policy "no-referrer" always;
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.54.0",
-    "@baukit/analytics-core": "0.54.0",
-    "@baukit/api-runtime": "0.54.0",
-    "@baukit/data-contracts": "0.54.0",
-    "@baukit/navigation": "0.54.0",
-    "@baukit/ui-tokens": "0.54.0",
-    "@baukit/preferences-core": "0.54.0",
-    "@baukit/auth-web": "0.54.0",
-    "@baukit/telemetry-web": "0.54.0",
-    "@baukit/type-guards": "0.54.0",
-    "@baukit/flags-core": "0.54.0",
-    "@baukit/async": "0.54.0",
-    "@baukit/integrations-client": "0.54.0",
-    "@baukit/localization-core": "0.54.0",
-    "@baukit/suite-client": "0.54.0",
+    "@baukit/a11y-core": "0.55.0",
+    "@baukit/analytics-core": "0.55.0",
+    "@baukit/api-runtime": "0.55.0",
+    "@baukit/data-contracts": "0.55.0",
+    "@baukit/navigation": "0.55.0",
+    "@baukit/ui-tokens": "0.55.0",
+    "@baukit/preferences-core": "0.55.0",
+    "@baukit/auth-web": "0.55.0",
+    "@baukit/telemetry-web": "0.55.0",
+    "@baukit/type-guards": "0.55.0",
+    "@baukit/flags-core": "0.55.0",
+    "@baukit/async": "0.55.0",
+    "@baukit/integrations-client": "0.55.0",
+    "@baukit/localization-core": "0.55.0",
+    "@baukit/suite-client": "0.55.0",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.54.0",
-    "@baukit/eslint-config": "0.54.0",
-    "@baukit/auth-node": "0.54.0",
+    "@baukit/csp": "0.55.0",
+    "@baukit/eslint-config": "0.55.0",
+    "@baukit/auth-node": "0.55.0",
     "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.66.1",
@@ -13371,7 +13378,7 @@ add_header Referrer-Policy "no-referrer" always;
   "packageManager": "pnpm@12.30.1"
 }
 
-=== 493 web/pnpm-workspace.yaml
+=== 458 web/pnpm-workspace.yaml
 packages:
   - .
 
@@ -13380,6 +13387,8 @@ allowBuilds:
   core-js: false
 
 overrides:
+  'eslint-plugin-jsx-a11y>eslint:peer': '10'
+  'eslint-plugin-react-native-a11y>eslint:peer': '10'
   cross-spawn@7: 7.1.2
   glob@13: 15.0.20
   glob@14: 15.0.20
@@ -13394,11 +13403,6 @@ overrides:
   terser@5: 5.51.4
   ws@7: 7.5.16
   ws@8: 8.23.4
-
-peerDependencyRules:
-  allowedVersions:
-    'eslint-plugin-jsx-a11y>eslint': '10'
-    'eslint-plugin-react-native-a11y>eslint': '10'
 
 === 530 web/public/.well-known/security.txt
 # RFC 9116 security contact for snapshot-app. `baukit check security-txt` fails 30 days
@@ -14026,22 +14030,15 @@ interface ActivityPageOptions {
 
 export const ACTIVITY_PAGE: ActivityPageOptions = { archive: false };
 
-=== 1586 web/src/activity/test-feed.ts
-import { FakeApi } from '../permissions/test-api';
+=== 1758 web/src/activity/test-feed.ts
+import { FakeApi, type Body } from '../permissions/test-api';
 
-interface Entry {
-  readonly occurredAt: string;
-  readonly [field: string]: unknown;
-}
+type Entry = Body<'GET /me/activity'>['items'][number];
 
 export const FEED = 'GET /me/activity';
 
 /** An entry of the signed-in person about an item, at local noon some days ago. */
-export function feedEntry(
-  id: string,
-  daysAgo = 0,
-  entry: Readonly<Record<string, unknown>> = {},
-): Entry {
+export function feedEntry(id: string, daysAgo = 0, entry: Partial<Entry> = {}): Entry {
   const occurredAt = new Date();
   occurredAt.setHours(12, 0, 0, 0);
   occurredAt.setDate(occurredAt.getDate() - daysAgo);
@@ -14058,22 +14055,28 @@ export function feedEntry(
   };
 }
 
+/** An entry of another server version, which the API document of this one does not describe. */
+export const foreignEntry = (id: string, fields: Readonly<Record<string, unknown>>): Entry => ({
+  ...feedEntry(id),
+  ...fields,
+});
+
 /** Answers each request with the entries of its period, as the server does. */
 export function answerFeed(
   api: FakeApi,
   items: readonly Entry[],
   nextCursor: string | null = null,
 ): void {
-  api.set(FEED, {
-    status: 200,
-    bodyFor: (query) => {
-      const inPeriod = items.filter(
-        ({ occurredAt }) =>
-          Date.parse(occurredAt) >= Date.parse(query.get('from') ?? '') &&
-          Date.parse(occurredAt) < Date.parse(query.get('to') ?? ''),
-      );
-      return { items: inPeriod, nextCursor: inPeriod.length === 0 ? null : nextCursor };
-    },
+  api.set(FEED, (query) => {
+    const inPeriod = items.filter(
+      ({ occurredAt }) =>
+        Date.parse(occurredAt) >= Date.parse(query.get('from') ?? '') &&
+        Date.parse(occurredAt) < Date.parse(query.get('to') ?? ''),
+    );
+    return {
+      status: 200,
+      body: { items: inPeriod, nextCursor: inPeriod.length === 0 ? null : nextCursor },
+    };
   });
 }
 
@@ -14871,7 +14874,7 @@ describe('currentUser', () => {
   });
 });
 
-=== 2502 web/src/api.ts
+=== 2620 web/src/api.ts
 import {
   OriginCooldown,
   type AccountBoundFetch,
@@ -14902,6 +14905,9 @@ export interface CurrentUser {
 export const apiCooldown = new OriginCooldown({}, Date.now);
 
 export const telemetry = createAppTelemetry(apiBaseUrl);
+authClient.subscribeFailure?.((failure) => {
+  void telemetry.captureError(failure, { componentName: 'SignIn' });
+});
 
 const api = createAuthenticatedApiRuntime({
   auth: authClient,
@@ -16103,7 +16109,7 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
 
-=== 3037 web/src/identity-panel.tsx
+=== 3085 web/src/identity-panel.tsx
 import type { ReactElement } from 'react';
 
 import { DELETE_PROFILE_HREF } from './account-deletion-link';
@@ -16172,7 +16178,7 @@ function LocalDataBlocked({
 }: Pick<AuthSession, 'localData'>): ReactElement | null {
   const copy = useCatalog().account;
   if (state.status !== 'blocked') return null;
-  if (state.reason === 'initialization-failed') {
+  if (state.reason === 'initialization-failed' || state.reason === 'unfinished-erasure-failed') {
     return <LoadFailure onRetry={retry}>{copy.localDataNotOpened}</LoadFailure>;
   }
   return (
@@ -16196,11 +16202,12 @@ export function IdentityPanel({ session }: { readonly session: AuthSession }): R
   );
 }
 
-=== 2501 web/src/local-data.ts
+=== 3299 web/src/local-data.ts
 import { useCallback, useMemo } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { ignoreFailure } from '@baukit/async';
 import {
+  accountStores,
   type ScopedPersistenceLifecycleState,
   WebStorageScopedPersistenceRegistryStore,
 } from '@baukit/data-contracts';
@@ -16211,6 +16218,7 @@ import {
 } from '@baukit/data-contracts/react';
 
 import { analytics } from './analytics';
+import { telemetry } from './api';
 import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { accountConsent } from './consent';
 import { PRODUCT_NAME } from './product';
@@ -16224,13 +16232,17 @@ const registry = new WebStorageScopedPersistenceRegistryStore(
   `${PRODUCT_NAME}:local-data-registry:v1`,
 );
 
+function reportDamagedRegistry(error: Error): void {
+  void telemetry.captureError(error, { componentName: 'local data registry' });
+}
+
 interface CachePartition {
   close(): Promise<void>;
 }
 
 export type LocalDataState = ScopedPersistenceLifecycleState<CachePartition>;
 export interface AuthenticatedLocalData extends SessionPersistence<CachePartition> {
-  /** Opens the partition again after it failed with "initialization-failed". */
+  /** Opens the partition again after "initialization-failed" or "unfinished-erasure-failed". */
   readonly retry: () => void;
 }
 
@@ -16239,25 +16251,49 @@ export function useAuthenticatedLocalData(
   session: PersistenceSession,
   queryClient: QueryClient,
 ): AuthenticatedLocalData {
-  const lifecycle = useMemo(
-    () =>
-      createProductPersistenceLifecycle<CachePartition>({
-        registry,
-        erasureMarker: profileErasureMarker,
-        open: () => Promise.resolve({ close: () => Promise.resolve() }),
-        erase: async ({ subject }) => {
-          accountConsent.forget(subject);
+  const lifecycle = useMemo(() => {
+    const stores = accountStores([
+      {
+        name: 'query-cache',
+        signedOut: () => {
           queryClient.clear();
-          await eraseSuiteConnection(subject);
-          await forgetErasureRequest(subject);
         },
-        resetUserScopedState: () => {
+        erased: () => {
           queryClient.clear();
+        },
+      },
+      {
+        name: 'analytics',
+        signedOut: () => {
           analytics.reset();
         },
-      }),
-    [queryClient],
-  );
+        erased: 'nothing-stored',
+      },
+      {
+        name: 'account-consent',
+        signedOut: 'kept',
+        erased: ({ subject }) => {
+          accountConsent.forget(subject);
+        },
+      },
+      {
+        name: 'suite-connection',
+        signedOut: 'kept',
+        erased: ({ subject }) => eraseSuiteConnection(subject),
+      },
+    ]);
+    return createProductPersistenceLifecycle<CachePartition>({
+      registry,
+      repairDamagedRegistry: { report: reportDamagedRegistry },
+      erasureMarker: profileErasureMarker,
+      open: () => Promise.resolve({ close: () => Promise.resolve() }),
+      erase: async (context) => {
+        await stores.erase(context);
+        await forgetErasureRequest(context.subject);
+      },
+      resetUserScopedState: stores.resetUserScopedState,
+    });
+  }, [queryClient]);
   const { profileId, account } = session;
   const retry = useCallback(() => {
     if (profileId === undefined) return;
@@ -16518,7 +16554,7 @@ async function start(root: Root): Promise<void> {
 followSettings(document.documentElement, window.matchMedia('(prefers-color-scheme: dark)'));
 void start(createRoot(element));
 
-=== 2363 web/src/permissions/access-fields.tsx
+=== 2487 web/src/permissions/access-fields.tsx
 import type { ReactElement, RefObject } from 'react';
 import {
   usablePermissions,
@@ -16558,10 +16594,11 @@ export function AccessFields({
   readonly firstPermission?: RefObject<HTMLInputElement | null>;
 }): ReactElement {
   const saved = { ...form, permissions: usablePermissions(known, form) };
+  const isPermissionMissing = saved.permissions.length === 0 || isRefused('permissions');
   return (
     <>
       <PermissionFields
-        error={errorOf('permissions', permissionsError)}
+        error={isPermissionMissing ? errorOf('permissions', permissionsError) : undefined}
         {...(firstPermission === undefined ? {} : { firstRef: firstPermission })}
         held={credential?.permissions ?? []}
         known={known}
@@ -19471,7 +19508,60 @@ it('opens the sign-in page of the next visit in the last used mode', async () =>
   await expect(sentState(nextVisit.createSignInPort)).resolves.toMatch(/^ap1\.d\./u);
 });
 
-=== 1811 web/src/sign-in/port.ts
+=== 1700 web/src/sign-in/failure.test.ts
+// @vitest-environment jsdom
+import { BrowserSessionClient } from '@baukit/auth-web';
+import { expect, it, vi } from 'vitest';
+
+import { createSignInPort } from './provider-client';
+
+const APP = 'https://app.example.test/';
+
+function openTab(answer: () => Response) {
+  const create = vi.fn(
+    () =>
+      new BrowserSessionClient(
+        {
+          apiBaseUrl: 'https://api.example.test',
+          issuer: 'https://login.example.test/realms/product',
+          clientId: 'product-web',
+          redirectUri: APP,
+        },
+        {
+          fetch: () => Promise.resolve(answer()),
+          crypto: globalThis.crypto,
+          localStorage,
+          sessionStorage,
+          currentUrl: () => APP,
+          navigate: () => undefined,
+          replaceUrl: () => undefined,
+          now: () => Date.now(),
+        },
+      ),
+  );
+  return { port: createSignInPort('test provider', create), create };
+}
+
+it.each([
+  ['an answer of the wrong shape once', () => Response.json({}), 1],
+  ['no login page of a network', () => new Response('<html>Sign in</html>'), 0],
+  ['no outage', () => new Response('{}', { status: 503 }), 0],
+])('tells %s, also to a listener from before the first use', async (_what, answer, times) => {
+  const { port, create } = openTab(answer);
+  const listener = vi.fn();
+  const stopped = vi.fn();
+  port.subscribeFailure?.(listener);
+  port.subscribeFailure?.(stopped)();
+  expect(create).not.toHaveBeenCalled();
+
+  await expect(port.signIn()).rejects.toMatchObject({ name: 'OidcError' });
+  await expect(port.signIn()).rejects.toMatchObject({ name: 'OidcError' });
+
+  expect(listener).toHaveBeenCalledTimes(times);
+  expect(stopped).not.toHaveBeenCalled();
+});
+
+=== 2093 web/src/sign-in/port.ts
 import type { SignInSession } from '@baukit/api-runtime';
 import type {
   BrowserLoginOptions,
@@ -19509,10 +19599,15 @@ export interface SignInPort {
   }) => Promise<string | undefined>;
   readonly session: () => Promise<SignInSession | undefined>;
   readonly subscribeSessionExpired: (listener: (event: SessionExpiredEvent) => void) => () => void;
+  /**
+   * Tells once about each distinct failure that the client hides behind its retries and that neither the
+   * network nor a sign-out explains. The error holds no message of the provider.
+   */
+  readonly subscribeFailure?: (listener: (failure: Error) => void) => () => void;
   readonly clearSession: (options?: ClearSessionOptions) => void;
 }
 
-=== 3545 web/src/sign-in/provider-client.ts
+=== 3953 web/src/sign-in/provider-client.ts
 import { unverifiedSignInSessionFromJwt } from '@baukit/api-runtime';
 import {
   appearanceStateDecoration,
@@ -19541,6 +19636,7 @@ export interface ProviderClient {
   handleCallback(): Promise<boolean>;
   accessToken(options?: { readonly forceRefresh?: boolean }): Promise<string | undefined>;
   subscribeSessionExpired(listener: (event: SessionExpiredEvent) => void): () => void;
+  subscribeFailure?(listener: (failure: Error) => void): () => void;
   /** Left out by the vendor SDKs, which send no erasure to other tabs. */
   onOtherProfileErased?(listener: (erased: ErasedProfile) => void): () => void;
   /** The vendor SDKs take only `onSignedOut`, WorkOS also `thenLogin` without its `entry`. */
@@ -19565,9 +19661,13 @@ function withAppMode(options: LogoutOptions = {}): LogoutOptions {
 /** Builds the client on first use in a browser and maps it onto the port. */
 export function createSignInPort(providerLabel: string, create: () => ProviderClient): SignInPort {
   let instance: ProviderClient | undefined;
+  const failureListeners = new Set<(failure: Error) => void>();
   const open = (): ProviderClient => {
     const opened = create();
     opened.onOtherProfileErased?.(otherErasures.report);
+    opened.subscribeFailure?.((failure) => {
+      for (const listener of failureListeners) listener(failure);
+    });
     return opened;
   };
   const client = (): ProviderClient => (instance ??= open());
@@ -19590,6 +19690,12 @@ export function createSignInPort(providerLabel: string, create: () => ProviderCl
     },
     subscribeSessionExpired: (listener) =>
       inBrowser() ? client().subscribeSessionExpired(listener) : () => undefined,
+    subscribeFailure: (listener) => {
+      failureListeners.add(listener);
+      return () => {
+        failureListeners.delete(listener);
+      };
+    },
     clearSession: (options) => {
       client().clearSession(options);
     },
@@ -19697,6 +19803,26 @@ export function SignInChoice({
     </>
   );
 }
+
+=== 706 web/src/sign-in-failure.test.ts
+import { expect, it, vi } from 'vitest';
+
+type Listener = (failure: Error) => void;
+
+const app = vi.hoisted(() => ({ listeners: [] as Listener[], captureError: vi.fn() }));
+vi.mock('./auth', () => ({
+  authClient: { subscribeFailure: (listener: Listener) => app.listeners.push(listener) },
+}));
+vi.mock('./telemetry', () => ({
+  createAppTelemetry: () => ({ captureError: app.captureError }),
+}));
+
+it('reports a failure that the sign-in client hides behind its retries', async () => {
+  await import('./api');
+  const failure = new Error('unexpected');
+  for (const listener of app.listeners) listener(failure);
+  expect(app.captureError.mock.calls).toEqual([[failure, { componentName: 'SignIn' }]]);
+});
 
 === 2147 web/src/sign-in-refusal.ts
 import { useSyncExternalStore } from 'react';

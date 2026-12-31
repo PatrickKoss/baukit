@@ -954,11 +954,8 @@ fn strict_generation_is_capability_driven_and_matches_golden_tree() -> anyhow::R
             backend
         );
         assert_eq!(workflow.contains("playwright install --with-deps"), web);
-        assert_eq!(
-            workflow
-                .contains("actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1"),
-            mobile
-        );
+        assert_eq!(workflow.contains("run: bash scripts/ci-java.sh"), mobile);
+        assert_eq!(root.join("scripts/ci-java.sh").is_file(), mobile);
     }
 
     let parent = tempfile::tempdir()?;
@@ -6543,7 +6540,7 @@ fn platform_generation_matches_golden_trees() -> anyhow::Result<()> {
 #[test]
 fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
-    for highest in [45_u64, 46, 9999] {
+    for highest in [46_u64, 47, 9999] {
         let root = parent.path().join(format!("existing-{highest}"));
         fs::create_dir_all(root.join("backend/migrations"))?;
         let existing = root.join(format!("backend/migrations/{highest:04}_product.sql"));
@@ -6565,7 +6562,7 @@ fn platform_existing_product_uses_the_next_free_migration_number() -> anyhow::Re
             path
         );
         assert!(root.join(path).is_file());
-        assert!(!root.join("backend/migrations/0045_platform.sql").exists());
+        assert!(!root.join("backend/migrations/0046_platform.sql").exists());
     }
     Ok(())
 }
@@ -6596,8 +6593,8 @@ fn platform_existing_manifest_uses_its_migration_directory_without_platform_meta
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(root.join("baukit.toml"))?, source);
-    assert!(root.join("backend/schema/0045_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0045_platform.sql").exists());
+    assert!(root.join("backend/schema/0046_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0046_platform.sql").exists());
     Ok(())
 }
 
@@ -6608,7 +6605,7 @@ fn doctor_rejects_missing_platform_migration_and_capability_mismatch() -> anyhow
     generated.components.insert(Component::Platform);
     generated.baukit_path = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rust"));
     let root = generate_new(&generated)?;
-    fs::remove_file(root.join("backend/migrations/0045_platform.sql"))?;
+    fs::remove_file(root.join("backend/migrations/0046_platform.sql"))?;
     let error = doctor(&root)
         .expect_err("missing platform migration")
         .to_string();
@@ -6638,7 +6635,7 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     let root = generate_new(&generated)?;
     let manifest_path = root.join("baukit.toml");
     let source =
-        fs::read_to_string(&manifest_path)?.replace("0045_platform.sql", "0046_platform.sql");
+        fs::read_to_string(&manifest_path)?.replace("0046_platform.sql", "0047_platform.sql");
     fs::remove_dir_all(&root)?;
     fs::create_dir(&root)?;
     fs::write(&manifest_path, &source)?;
@@ -6646,8 +6643,8 @@ fn platform_rerender_uses_the_declared_product_migration_path() -> anyhow::Resul
     generated.directory = root.clone();
     assert_eq!(generate_new(&generated)?, root);
     assert_eq!(fs::read_to_string(&manifest_path)?, source);
-    assert!(root.join("backend/migrations/0046_platform.sql").is_file());
-    assert!(!root.join("backend/migrations/0045_platform.sql").exists());
+    assert!(root.join("backend/migrations/0047_platform.sql").is_file());
+    assert!(!root.join("backend/migrations/0046_platform.sql").exists());
     Ok(())
 }
 

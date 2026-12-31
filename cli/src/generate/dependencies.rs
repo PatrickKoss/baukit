@@ -242,8 +242,9 @@ fn path_dependency_context(
     };
     let pnpm_overrides = LOCAL_TRANSITIVE_PACKAGES
         .iter()
-        .map(|package| format!("  '{package}': '{}'\n", local_specifier(package)))
-        .collect();
+        .map(|package| format!("  '{package}': '{}'", local_specifier(package)))
+        .collect::<Vec<_>>()
+        .join("\n");
     Ok(DependencyContext {
         cargo,
         web_typescript: render_typescript(&with_transitive(&packages.web)),

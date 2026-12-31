@@ -476,6 +476,7 @@ it('deletes a started suite connection when a deletion succeeds after an outage'
   expect(await suiteConnectionStorage('profile-h').load()).toEqual(STARTED_CONNECTION);
   expect((await deleteAccount()).status).toBe('local-failure');
   expect(await suiteConnectionStorage('profile-h').load()).toBeNull();
+  await act(() => localData.current?.clear());
 });
 
 it('deletes the erased account when the next session arrives before the end is rendered', async () => {

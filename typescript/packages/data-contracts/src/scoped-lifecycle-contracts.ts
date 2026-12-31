@@ -3,6 +3,7 @@ export type { ErasedProfile, TokenAccount } from '@baukit/api-runtime';
 import type { MaybePromise } from './contracts.js';
 import type { ProfileErasureMarkerStore } from './erasure-marker.js';
 import type { ResolveScopedStoreOptions, ScopedPersistenceResolver } from './identity.js';
+import type { DamagedRegistryRepair } from './registry-repair.js';
 import type { ScopedPartitionStorage } from './signed-out-partitions.js';
 
 export interface ClosableScopedPersistence {
@@ -58,7 +59,29 @@ export type ScopedPersistenceLifecycleState<TPersistence extends ClosableScopedP
     }
   | {
       readonly status: 'blocked';
-      readonly reason: 'identity-mismatch' | 'initialization-failed' | 'session-expired';
+      /** `registry-damaged`: the stored list of accounts cannot be parsed. See `repairDamagedRegistry`. */
+      readonly reason:
+        'identity-mismatch' | 'registry-damaged' | 'initialization-failed' | 'session-expired';
+      readonly error: Error;
+    }
+  | {
+      readonly status: 'blocked';
+      /**
+       * The partition of `subject` did not open because an earlier run left its deletion unfinished, and it
+       * failed again. The next `selectSubject` tries again.
+       */
+      readonly reason: 'unfinished-erasure-failed';
+      readonly subject: string;
+      readonly error: Error;
+    }
+  | {
+      readonly status: 'blocked';
+      /**
+       * `handleAccountErased` could not delete the partition of `subject`. The next transition tries again.
+       * `subject` is missing when neither the report nor the registry names the profile.
+       */
+      readonly reason: 'account-erasure-failed';
+      readonly subject: string | undefined;
       readonly error: Error;
     }
   | {
@@ -73,9 +96,20 @@ export interface ScopedPersistenceLifecycleOptions<
 > extends Omit<ResolveScopedStoreOptions, 'subject'> {
   /** Overrides registry resolution while retaining lifecycle transition guarantees. */
   readonly resolveStore?: ScopedPersistenceResolver;
+  /**
+   * Replaces a damaged registry instead of blocking every account. The store keeps the damaged text aside, and
+   * only the signed-in account gets an entry, with the derived store name. The other partitions stay on the
+   * device, unlisted, until their account signs in. Not with `resolveStore`, whose names are not derived.
+   */
+  readonly repairDamagedRegistry?: DamagedRegistryRepair;
   readonly open: (context: OpenScopedPersistenceContext) => Promise<TPersistence>;
   /** Deletes a closed partition. Every method that erases local data requires it. */
   readonly erase?: ScopedPartitionStorage['erase'];
+  /**
+   * Deletes only the store that `replaceDamaged` replaces. The account stays, so keep its consent, links and
+   * other settings. Pass the `erase` hook when it deletes nothing but the store.
+   */
+  readonly deleteDamagedStore?: ScopedPartitionStorage['erase'];
   /** Without it every signed-out partition counts as unreadable, so a purge keeps them all. */
   readonly countUnsentChanges?: ScopedPartitionStorage['countUnsentChanges'];
   readonly resetUserScopedState: () => MaybePromise<void>;

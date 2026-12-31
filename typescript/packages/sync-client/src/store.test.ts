@@ -359,6 +359,40 @@ describe('SyncStatusStore', () => {
     store.setIdle(firstSuccessAt);
     expect(listener).toHaveBeenCalledTimes(1);
   });
+
+  it('updates only pendingCount and notifies listeners only when it changes', () => {
+    const store = new SyncStatusStore();
+    store.setIdle(firstSuccessAt);
+    store.setSyncing(failedAttemptAt);
+    const before = store.getSnapshot();
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    store.setPendingCount(3);
+    expect(store.getSnapshot()).toEqual({ ...before, pendingCount: 3 });
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    store.setPendingCount(3);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    store.setPendingCount(0);
+    expect(store.getSnapshot()).toEqual({ ...before, pendingCount: 0 });
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    'rejects invalid pendingCount %s',
+    (invalid) => {
+      const store = new SyncStatusStore();
+      const listener = vi.fn();
+      store.subscribe(listener);
+
+      expect(() => {
+        store.setPendingCount(invalid);
+      }).toThrow(RangeError);
+      expect(listener).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('deriveLocalStoreReadiness', () => {

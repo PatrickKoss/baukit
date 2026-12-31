@@ -371,6 +371,13 @@ With no rule it runs all of them, in the order below. It prints one line per fin
   table may give the login of the archive job the rights that the job needs. The rule replays the
   migrations in order, so a table created after the default privileges needs its own `REVOKE`. The message
   has the statement. Migrations without grants pass.
+- A TimescaleDB hypertable or continuous aggregate with a policy whose owner is a role that a migration
+  created with `NOLOGIN`. TimescaleDB starts no job for such an owner. A table created with
+  `WITH (tsdb.hypertable)` has a columnstore policy unless it sets `tsdb.columnstore=false`. It passes once a
+  migration gives the table or the role a login, or removes the policy and adds its job with `add_job` as a
+  role that may log in. The rule replays the migrations and says nothing about a role that another file
+  creates, a table that belongs to such a role through `SET ROLE`, or a table name that a `DO` block puts
+  together.
 - A manifest that passes a secret through the environment, mounts one with `subPath`, projects a
   ServiceAccount token without an audience or for more than an hour, or holds a database URL without
   `sslmode=verify-full`.

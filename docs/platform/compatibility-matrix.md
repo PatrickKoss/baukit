@@ -11,11 +11,11 @@ The CHANGELOGs record what each release changed. This page records only the curr
 
 | Tool | Tested baseline | Notes |
 |---|---|---|
-| Baukit | 0.54.0 | Crates, packages, templates and the chart release together at this version |
+| Baukit | 0.55.0 | Crates, packages, templates and the chart release together at this version |
 | Rust | 1.95.0 MSRV | CI-enforced with Rust 1.95; CI and the local gate pin 1.100.1 from `mise.toml` |
 | Node | 26.15.1 | pinned via `mise.toml` and `typescript/.nvmrc`; Node types use major 26. Package engines still accept Node 24 and later. |
 | Corepack | 0.37.0 | installed through mise locally and npm in CI; Node 26 does not bundle it |
-| Java | Temurin 25.0.4.1+1 | `mise.toml`, every Android CI job and the TLA+ models job pin the same build as `25.0.4+101.0.LTS`, the Adoptium API version. Generated builds and Expo conformance builds grant native access to Android's Prefab tool. |
+| Java | Temurin 25.0.4.1+1 | `mise.toml` pins `25.0.4+101.0.LTS` (the Adoptium API version); every Android CI job and the TLA+ models job install `25.0.4.1+1` via `scripts/ci-java.sh` from the GitHub release archive with a pinned SHA-256. Generated builds and Expo conformance builds grant native access to Android's Prefab tool. |
 | Swift | 6.4.0 | pinned via `mise.toml`; compiler version checked on Linux |
 | xtool | 1.20.1 | pinned via `mise.toml`; version checked on Linux, without a Darwin SDK or simulator |
 | pnpm | 12.30.1 | pinned via `packageManager`; fresh generated web, mobile, and MCP lockfiles pass `--frozen-lockfile` |
@@ -86,7 +86,7 @@ columns. See the [PostgreSQL 18 release notes](https://www.postgresql.org/docs/1
 | Preference behavior | `@baukit/preferences-core` | 0.32.0 | Identity guard and repository store, with `null` repository records treated as missing. |
 | Node device authentication | `@baukit/auth-node` | 0.32.0 | Node 24 OIDC device authorization with S256 PKCE, bounded responses and timeouts, refresh rotation, and a locked local profile cache. Plain HTTP requires an explicit loopback-only development policy. The `/keycloak-testing` entry holds Keycloak e2e helpers. |
 | Provider registry | `@baukit/integrations-client` | 0.32.0 | Typed product connectors, stable registration order, and immutable connection-state overlays. |
-| Client sync primitives | `@baukit/sync-client` | 0.32.0 | Scheduler with optional retry, request-function and HTTP transports, status store with a count of refused rows, push-batch ranking, a persisted hybrid logical clock, and conformance cases for refused rows and tombstone horizons. The optional `@baukit/sync-client/messages` entry needs `@baukit/localization-core`. The optional `@baukit/sync-client/expo` entry uses Expo Network 57.0.2 and React Native 0.86.3; the root entry has no runtime dependencies and no React. |
+| Client sync primitives | `@baukit/sync-client` | 0.32.0 | Scheduler with optional retry, request-function and HTTP transports, status store with a count of refused rows, push-batch ranking, a persisted hybrid logical clock, and conformance cases for refused rows and tombstone horizons. The optional `@baukit/sync-client/messages` entry needs `@baukit/localization-core`. The optional `@baukit/sync-client/expo` entry uses Expo Network 57.0.2 and React Native 0.86.3. The optional `@baukit/sync-client/requests` entry keeps single requests until the server has done them and needs `@baukit/api-runtime` and `@baukit/data-contracts`. The root entry loads none of them and no React. |
 | PWA cache strategy | `@baukit/pwa-web` | 0.32.0 | ESM and CJS builds, request classification, `navigationFallback`, and strategy execution and storage of first-visit files for a product-owned service worker; depends only on `@baukit/type-guards` and uses no service-worker globals. |
 | MCP server | `rmcp` | 3.9.0 | `--mcp --backend --auth oidc` generates Rust Streamable HTTP with resource OAuth and service ports. |
 | Web build | Vite | 8.3.3 | |
@@ -96,7 +96,7 @@ columns. See the [PostgreSQL 18 release notes](https://www.postgresql.org/docs/1
 | Copy of a new API token on phones | `expo-clipboard` | 57.0.2 | Only products with a backend and sign-in; Android and iOS get no mark that hides the text from the clipboard preview |
 | Hidden picture in Android's list of recent apps | Expo local module `recent-apps-picture` | in the product | Only products with a backend and sign-in, while the secret of a new API token is shown. `setRecentsScreenshotEnabled` from Android 13, `FLAG_SECURE` before |
 | Shared and picked file copies on phones | `expo-file-system` / `expo-sharing` | 57.0.7 / 57.0.27 | Optional peers of `@baukit/data-contracts/shared-files-expo` |
-| Native accessibility lint | `eslint-plugin-react-native-a11y` + `@eslint/compat` | 3.5.1 + 2.1.1 | Generated mobile template lint baseline on ESLint 10; the plugin declares an ESLint 8 peer, so the template allows ESLint 10 through `peerDependencyRules` |
+| Native accessibility lint | `eslint-plugin-react-native-a11y` + `@eslint/compat` | 3.5.1 + 2.1.1 | Generated mobile template lint baseline on ESLint 10; the plugin declares an ESLint 8 peer, so the template allows ESLint 10 through `:peer` overrides in `pnpm-workspace.yaml` |
 | Web accessibility checks | axe-core | 4.13.0 | Serious/critical jsdom scan seam; contrast remains a real-browser check |
 | Web e2e | Playwright | 1.66.1 | Chromium 161.0.8219.4 (revision 1260) and WebKit 27.2 (revision 2413) |
 | Android native compile | Expo prebuild + Gradle | API 36, build-tools 36.0.0, Temurin 25.0.4.1+1 | Blocking for relevant generated-product and Baukit fixture changes |

@@ -412,7 +412,9 @@ Its redirect rules cap the redirects per public client, allow or refuse loopback
 HTTP and list product application schemes. The validator requires disabled
 direct-access grants on every client and PKCE S256 on public clients. A redirect
 wildcard may only be a trailing path `/*`. Plain HTTP passes only for a loopback
-address under a development policy.
+address under a development policy. A realm file with `userProfile` needs the realm
+attribute `userProfileEnabled` set to `"true"`, because keycloak-config-cli skips
+the profile without a message otherwise.
 
 `make dev` runs the policy check, starts Keycloak, runs
 `scripts/reconcile_keycloak.py` and then starts Redis. `make keycloak-reconcile`

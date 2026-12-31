@@ -27,6 +27,15 @@ pending row for the same entity visible. Network, server, cancellation, and loca
 leave uncertain work pending. Keep accepted-revision stamping product-owned and never let an older
 stamp replace a newer local payload.
 
+## Queue single requests
+
+If the app only has to deliver requests later and syncs no rows, do not build an outbox. Use
+`createRequestQueue` from `@baukit/sync-client/requests` and follow `<baukit>/docs/guide/offline-requests.md`.
+The route must take an idempotency key. Pass `account` on as `expectedAccount` in `send` and `isApplied`, let the
+errors of `@baukit/api-runtime` through, keep `repeatForMs` below the server's `forget_at`, and count the list
+with `countUnsentRequests` in `countUnsentChanges`. Register `createRequestQueueConformanceTests` on the
+app's real storage.
+
 ## Check the timestamps of a push
 
 If the merge compares client timestamps, take them as `baukit_sync::hlc::ClientTimestamp` in the request and
@@ -62,7 +71,8 @@ The server decides whether a client can miss a row. In the pull handler:
    tables as the cursor: a table that filled its limit earlier loses rows.
 
 Prove it with `baukit_test::check_pull_conformance` against PostgreSQL. It uses two tables, a limit of one per
-table and writes while it pages. `<baukit>/docs/migrations/sync-pull-window.md` has the SQL and the change for
+table and writes while it pages. For another number of tables use `check_pull_conformance_with` with
+`PullConformanceOptions::default().with_tables(n)`, and give the adapter every table that the page merges. `<baukit>/docs/migrations/sync-pull-window.md` has the SQL and the change for
 an endpoint with the old cursor.
 
 ## Make replay and deletion converge

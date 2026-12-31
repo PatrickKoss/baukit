@@ -26,7 +26,9 @@ export default function TabLayout(): ReactElement {
             label: t('menu.settings'),
             initials: 'A',
             renderAvatar: ({ size }) => (
-              <Text style={{ color: theme.color.text, fontSize: size }}>⚙</Text>
+              <Text style={{ ...theme.font.regular, color: theme.color.text, fontSize: size }}>
+                ⚙
+              </Text>
             ),
             href: '/settings',
           }}

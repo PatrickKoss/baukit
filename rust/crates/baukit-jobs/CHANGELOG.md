@@ -4,6 +4,12 @@ All notable changes to `baukit-jobs` are documented here.
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-31
+
+### Fixed
+
+- `spawn_enqueue_listener` wakes the runner each time it starts to listen, so a job queued just before that no longer waits for the next poll.
+
 ## [0.54.0] - 2026-12-31
 
 ### Breaking

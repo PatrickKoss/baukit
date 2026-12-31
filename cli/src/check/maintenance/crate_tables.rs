@@ -8,6 +8,8 @@ pub(super) enum PurgeCall {
     Method(&'static str, &'static str),
     /// A call of a method that the crate defines on its store. The store may come from another file.
     StoreMethod(&'static str, &'static str),
+    /// A path like `Function` that makes a recurring job, which purges the table in the worker.
+    RecurringJob(&'static str, &'static str),
 }
 
 pub(super) struct CrateTable {
@@ -20,7 +22,7 @@ pub(super) struct CrateTable {
     pub(super) calls: &'static [PurgeCall],
 }
 
-pub(super) const CRATE_TABLES: [CrateTable; 18] = [
+pub(super) const CRATE_TABLES: [CrateTable; 20] = [
     CrateTable {
         table: "baukit_auth_browser_sessions",
         columns: &[
@@ -46,6 +48,12 @@ pub(super) const CRATE_TABLES: [CrateTable; 18] = [
             PurgeCall::Function("baukit_auth", "purges"),
             PurgeCall::Function("baukit_auth", "purge_browser_sessions"),
         ],
+    },
+    CrateTable {
+        table: "baukit_auth_erased_sessions",
+        columns: &["id", "family_id", "secret_hash", "expires_at"],
+        purge: "baukit_auth::purges",
+        calls: &[PurgeCall::Function("baukit_auth", "purges")],
     },
     CrateTable {
         table: "api_tokens",
@@ -193,6 +201,12 @@ pub(super) const CRATE_TABLES: [CrateTable; 18] = [
             PurgeCall::Function("baukit_suite", "purges"),
             PurgeCall::StoreMethod("baukit_suite", "purge_received_before"),
         ],
+    },
+    CrateTable {
+        table: "platform_member_people",
+        columns: &["suite_subject", "read_at", "read_time"],
+        purge: "baukit_suite::platform::member_copy::member_sweep",
+        calls: &[PurgeCall::RecurringJob("baukit_suite", "member_sweep")],
     },
     CrateTable {
         table: "data_subject_operations",

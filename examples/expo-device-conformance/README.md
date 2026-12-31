@@ -23,6 +23,20 @@ emulator or Simulator session. On Android the same build also shows the keyboard
   and compares the bounds of each field and button with the keyboard's frame. It taps submit once,
   closes the keyboard and expects the frames from before. It repeats this after a rotation and, for
   the dialog, on a short screen with large text. Each screen has to fail without the wrapper.
+  The layouts `group` and `list` show a field that grows with its text, in a `KeyboardGroup` with the
+  button below it, once in a `KeyboardAwareScrollView` and once in a `FlatList`. The button
+  `add-above` adds content above the field. The script focuses the field, adds three lines and adds
+  content above, and after each step the field and its button must be above the keyboard. Then it
+  scrolls to the top by hand and types one character, which must bring the whole group back, and adds
+  one more line. With `off` every one of these checks must fail. The probe runs `off`
+  only for `group`, because without the wrappers both layouts are plain scroll views.
+- **Keyboard group on iOS.** `maestro/keyboard-group.yaml` does the same steps on the layout `group`,
+  first `off`, then `on`. iOS asks before it opens a link, so the run script leaves the link in the
+  app's `conformance-link.txt`. The page writes its scroll offset, the frames of the field and the
+  button and the keyboard's top edge to the result file whenever one of them changes, and shows the
+  current step as text for Maestro. `scripts/expo_ios_keyboard_probe.py` judges these numbers and
+  prints them in every run. With `off` every check must fail. The recorded samples and a screenshot
+  are in `artifacts/keyboard-group-*`.
 
 On Linux with Temurin 25.0.4.1+1 and KVM available:
 

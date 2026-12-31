@@ -36,6 +36,8 @@ mod hub_organizations_trace;
 mod job_failure_codes;
 #[cfg(feature = "jobs")]
 mod job_lock_order;
+#[cfg(feature = "test-support")]
+mod member_copy;
 #[cfg(feature = "delivery")]
 mod peer_breaker;
 #[cfg(feature = "platform")]

@@ -266,7 +266,8 @@
           },
           "spendLimitPerDay": {
             "description": "Most units to spend on one day in UTC. Without it there is no limit.",
-            "format": "int32",
+            "format": "int64",
+            "maximum": 4294967295,
             "minimum": 1,
             "type": [
               "integer",
@@ -275,7 +276,8 @@
           },
           "writeLimitPerDay": {
             "description": "Most writes on one day in UTC. Without it there is no limit.",
-            "format": "int32",
+            "format": "int64",
+            "maximum": 4294967295,
             "minimum": 1,
             "type": [
               "integer",
@@ -367,7 +369,8 @@
           },
           "spendLimitPerDay": {
             "description": "Most units to spend on one day in UTC. Without it there is no limit.",
-            "format": "int32",
+            "format": "int64",
+            "maximum": 4294967295,
             "minimum": 1,
             "type": [
               "integer",
@@ -376,7 +379,8 @@
           },
           "writeLimitPerDay": {
             "description": "Most writes on one day in UTC. Without it there is no limit.",
-            "format": "int32",
+            "format": "int64",
+            "maximum": 4294967295,
             "minimum": 1,
             "type": [
               "integer",
@@ -439,7 +443,7 @@
           "askFirst": {
             "description": "The permissions whose every use needs the approval of the user. Without it they stay.",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/PermissionName"
             },
             "maxItems": 64,
             "type": [
@@ -456,6 +460,7 @@
           "label": {
             "maxLength": 100,
             "minLength": 1,
+            "pattern": "^[^\\u0000]*[^\\s\\u0000\\u0085][^\\u0000]*$",
             "type": [
               "string",
               "null"
@@ -463,32 +468,27 @@
           },
           "permissions": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/PermissionName"
             },
             "maxItems": 64,
             "type": "array",
             "uniqueItems": true
           },
           "resources": {
-            "additionalProperties": {
-              "items": {
-                "format": "uuid",
-                "type": "string"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChosenResources",
+                "description": "1 to 100 objects for each type that `permissions` can be limited to. Without it the objects stay,\nand `null` removes the limit."
               },
-              "type": "array"
-            },
-            "description": "1 to 100 objects for each type that `permissions` can be limited to. Without it the objects stay,\nand `null` removes the limit.",
-            "propertyNames": {
-              "type": "string"
-            },
-            "type": [
-              "object",
-              "null"
+              {
+                "type": "null"
+              }
             ]
           },
           "spendLimitPerDay": {
             "description": "Most units to spend on one day in UTC. Without it the limit stays, and `null` removes it.",
-            "format": "int32",
+            "format": "int64",
+            "maximum": 4294967295,
             "minimum": 1,
             "type": [
               "integer",
@@ -497,7 +497,8 @@
           },
           "writeLimitPerDay": {
             "description": "Most writes on one day in UTC. Without it the limit stays, and `null` removes it.",
-            "format": "int32",
+            "format": "int64",
+            "maximum": 4294967295,
             "minimum": 1,
             "type": [
               "integer",
@@ -509,6 +510,25 @@
           "permissions",
           "expiresAt"
         ],
+        "type": "object"
+      },
+      "ChosenResources": {
+        "additionalProperties": {
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "type": "array"
+        },
+        "description": "1 to 100 objects for each type",
+        "minProperties": 1,
+        "propertyNames": {
+          "maxLength": 64,
+          "pattern": "^[a-z0-9._-]+$",
+          "type": "string"
+        },
         "type": "object"
       },
       "ConsentDecisionDto": {
@@ -628,7 +648,7 @@
           "askFirst": {
             "description": "The permissions whose every use needs the approval of the user. Without it the product\ndecides.",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/PermissionName"
             },
             "maxItems": 64,
             "type": [
@@ -647,11 +667,12 @@
           "name": {
             "maxLength": 100,
             "minLength": 1,
+            "pattern": "^[^\\u0000]*[^\\s\\u0000\\u0085][^\\u0000]*$",
             "type": "string"
           },
           "permissions": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/PermissionName"
             },
             "maxItems": 64,
             "minItems": 1,
@@ -659,25 +680,20 @@
             "uniqueItems": true
           },
           "resources": {
-            "additionalProperties": {
-              "items": {
-                "format": "uuid",
-                "type": "string"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChosenResources",
+                "description": "1 to 100 objects for each type that `permissions` can be limited to. Without it the token reaches\nevery object."
               },
-              "type": "array"
-            },
-            "description": "1 to 100 objects for each type that `permissions` can be limited to. Without it the token reaches\nevery object.",
-            "propertyNames": {
-              "type": "string"
-            },
-            "type": [
-              "object",
-              "null"
+              {
+                "type": "null"
+              }
             ]
           },
           "spendLimitPerDay": {
             "description": "Most units to spend on one day in UTC. Without it there is no limit.",
-            "format": "int32",
+            "format": "int64",
+            "maximum": 4294967295,
             "minimum": 1,
             "type": [
               "integer",
@@ -686,7 +702,8 @@
           },
           "writeLimitPerDay": {
             "description": "Most writes on one day in UTC. Without it there is no limit.",
-            "format": "int32",
+            "format": "int64",
+            "maximum": 4294967295,
             "minimum": 1,
             "type": [
               "integer",
@@ -759,7 +776,8 @@
           },
           "spendLimitPerDay": {
             "description": "Most units to spend on one day in UTC. Without it there is no limit.",
-            "format": "int32",
+            "format": "int64",
+            "maximum": 4294967295,
             "minimum": 1,
             "type": [
               "integer",
@@ -772,7 +790,8 @@
           },
           "writeLimitPerDay": {
             "description": "Most writes on one day in UTC. Without it there is no limit.",
-            "format": "int32",
+            "format": "int64",
+            "maximum": 4294967295,
             "minimum": 1,
             "type": [
               "integer",
@@ -1128,6 +1147,12 @@
           "permissions"
         ],
         "type": "object"
+      },
+      "PermissionName": {
+        "description": "The `scope` of a permission that `GET /permissions` lists",
+        "maxLength": 64,
+        "pattern": "^[a-z0-9._-]+:(read|write|delete|send|spend|fetch)$",
+        "type": "string"
       },
       "RefusedSendDto": {
         "description": "An approved send that did not go out, because the token or client lost its access before.",
@@ -4392,12 +4417,14 @@
             }
           },
           {
-            "description": "Only these action codes. Repeat the parameter for more than one.",
             "in": "query",
             "name": "action",
             "required": false,
             "schema": {
+              "description": "Only these action codes. Repeat the parameter for more than one.",
               "items": {
+                "maxLength": 64,
+                "pattern": "^[a-z0-9._:-]+$",
                 "type": "string"
               },
               "maxItems": 32,
@@ -6637,11 +6664,13 @@
             }
           },
           {
-            "description": "At most 100 ids, separated by commas. The answer has the names of those that still exist, on one\npage.",
             "in": "query",
             "name": "ids",
             "required": false,
             "schema": {
+              "description": "At most 100 ids, separated by commas. The answer has the names of those that still exist, on one page.",
+              "maxLength": 3699,
+              "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(,[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})*$",
               "type": "string"
             }
           },

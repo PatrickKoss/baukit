@@ -76,6 +76,18 @@ class KeycloakPolicyTests(unittest.TestCase):
         self.assertTrue(any("wildcard the host" in failure for failure in failures))
         self.assertTrue(any("outside an allowed" in failure for failure in failures))
 
+    def test_a_user_profile_that_the_import_would_skip_is_rejected(self):
+        policy = self.fixture("development-policy.json")
+        for enabled, passes in ((None, False), ("false", False), ("true", True)):
+            with self.subTest(enabled=enabled):
+                realm = self.fixture("development-realm.json")
+                realm["userProfile"] = {"attributes": [{"name": "email"}]}
+                if enabled is not None:
+                    realm.setdefault("attributes", {})["userProfileEnabled"] = enabled
+                failures = keycloak_policy.validate_realm(realm, policy, "development")
+                named = any("userProfileEnabled" in failure for failure in failures)
+                self.assertEqual(named, not passes)
+
     def admin_api_realm(self):
         realm = self.fixture("development-realm.json")
         realm["users"] = [

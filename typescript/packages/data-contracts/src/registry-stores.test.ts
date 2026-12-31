@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  PersistenceIdentityMismatchError,
+  PersistenceRegistryDamagedError,
   SecureStoreScopedPersistenceRegistryStore,
   type SecureItemStore,
   WebStorageScopedPersistenceRegistryStore,
@@ -16,6 +16,9 @@ function itemStorage() {
     getItem: (key: string) => items.get(key) ?? null,
     setItem: (key: string, value: string) => {
       items.set(key, value);
+    },
+    removeItem: (key: string) => {
+      items.delete(key);
     },
   };
 }
@@ -114,7 +117,7 @@ describe('SecureStoreScopedPersistenceRegistryStore', () => {
     storage.items.set(`${KEY}.chunks`, '1');
     const registry = new SecureStoreScopedPersistenceRegistryStore(storage, KEY);
 
-    await expect(registry.read()).rejects.toThrow(PersistenceIdentityMismatchError);
+    await expect(registry.read()).rejects.toThrow(PersistenceRegistryDamagedError);
   });
 
   const OLD = 'o'.repeat(1_200);
@@ -150,6 +153,6 @@ describe('SecureStoreScopedPersistenceRegistryStore', () => {
     const storage = secureStorage(new Map([[`${KEY}.chunks`, 'c.1']]));
     const registry = new SecureStoreScopedPersistenceRegistryStore(storage, KEY);
 
-    await expect(registry.read()).rejects.toThrow(PersistenceIdentityMismatchError);
+    await expect(registry.read()).rejects.toThrow(PersistenceRegistryDamagedError);
   });
 });

@@ -71,6 +71,7 @@ function phoneWithLateRegistry() {
     {
       read: () => store.read(),
       write: (serialized) => late.failure?.() ?? store.write(serialized),
+      withLock: (operation) => operation(),
     },
   );
   return { phone, late };

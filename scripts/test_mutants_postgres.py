@@ -14,6 +14,7 @@ import tempfile
 import time
 import unittest
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Self
 
@@ -25,7 +26,7 @@ COPIED = (
     "mutant-survivors.py",
     "proof_headers.py",
     "process_runner.py",
-    "shared-postgres.sh",
+    "shared-server.sh",
     "nextest-postgres.sh",
     "nextest-redis.sh",
     "nextest-keycloak.sh",
@@ -224,6 +225,7 @@ run = {
     "package": package,
     "features": arguments[arguments.index("--features") + 1].split(","),
     "url": os.environ.get("BAUKIT_TEST_POSTGRES_SERVER_URL"),
+    "keycloak": [value for name, value in sorted(os.environ.items()) if "TEST_KEYCLOAK" in name],
     "servers": len(list(state.glob("server-*"))),
 }
 tasks = "none"
@@ -311,7 +313,15 @@ def exit_of(mutant):
 passed = "        PASS [   0.010s] (1/1) store ok\\n"
 without_tests = (state / "baseline-runs-no-test").exists()
 (output / "baseline.log").write_text("" if without_tests else passed)
-outcomes = [{"scenario": "Baseline", "summary": "Success", "log_path": "baseline.log"}]
+baseline_seconds = (
+    float((state / "baseline-seconds").read_text())
+    if (state / "baseline-seconds").exists()
+    else 0
+)
+baseline = {"scenario": "Baseline", "summary": "Success", "log_path": "baseline.log"}
+if baseline_seconds:
+    baseline["phase_results"] = [{"duration": baseline_seconds}]
+outcomes = [baseline]
 outcomes += [
     {
         "scenario": {"Mutant": mutant},
@@ -379,6 +389,7 @@ class MutationRun(unittest.TestCase):
         programs.mkdir()
         for name, text in (
             ("docker", FAKE_DOCKER),
+            ("curl", "#!/bin/sh\n"),
             ("cargo", FAKE_CARGO.replace("INTERPRETER", sys.executable)),
             ("rustc", "#!/bin/sh\necho rustc 1\n"),
         ):
@@ -469,7 +480,7 @@ class ServerHolderTest(MutationRun):
     So every signal arrives at a known command, on a loaded host too.
     """
 
-    def stop_at(self, *commands: int) -> tuple[int, int]:
+    def stop_at(self, kind: str, *commands: int) -> tuple[int, int]:
         """The commands traced and the servers left, with SIGTERM at the named commands."""
         for path in self.state.iterdir():
             path.unlink()
@@ -479,7 +490,7 @@ class ServerHolderTest(MutationRun):
             "STOP_AT": " ".join(map(str, commands)),
         }
         run_process(
-            ["sh", "-x", "scripts/shared-postgres.sh", "one"],
+            ["sh", "-x", "scripts/shared-server.sh", kind, "one"],
             cwd=self.root,
             env=environment,
             stdin=subprocess.DEVNULL,
@@ -492,12 +503,16 @@ class ServerHolderTest(MutationRun):
         program = Path(self.environment["PATH"].split(os.pathsep)[0], "signal_at")
         program.write_text(SIGNAL_AT)
         program.chmod(0o755)
-        count, _ = self.stop_at()
-        self.assertIn("rm one", self.docker_calls())
-        for first in range(1, count + 1):
-            for second in range(first, first + 4):
-                with self.subTest(first=first, second=second):
-                    self.assertEqual(self.stop_at(first, second)[1], 0)
+        kinds = ("postgres", "keycloak")
+        with ThreadPoolExecutor() as pool:
+            left = pool.map(lambda kind: self.copy(kind).stops_that_leave_a_server(kind), kinds)
+            self.assertEqual(dict(zip(kinds, left, strict=True)), {kind: [] for kind in kinds})
+
+    def stops_that_leave_a_server(self, kind: str) -> list[tuple[int, int]]:
+        count, _ = self.stop_at(kind)
+        self.assertEqual(self.docker_calls(), ["run", "rm one"])
+        stops = [(at, second) for at in range(1, count + 1) for second in range(at, at + 4)]
+        return [stop for stop in stops if self.stop_at(kind, *stop)[1]]
 
 
 class SharedServerTest(MutationRun):
@@ -514,7 +529,13 @@ class SharedServerTest(MutationRun):
         self.assertEqual(
             sorted(self.runs(), key=lambda run: run["package"]),
             [
-                {"package": name, "features": features, "url": url, "servers": 1}
+                {
+                    "package": name,
+                    "features": features,
+                    "url": url,
+                    "keycloak": [],
+                    "servers": 1,
+                }
                 for name, features in (
                     ("api", ["api/default", "api/postgres"]),
                     ("store", ["store/default", "store/postgres"]),
@@ -538,6 +559,17 @@ class SharedServerTest(MutationRun):
         self.assertRegex(pulls[0], r"^pull redis:\S+@sha256:")
         self.assertEqual(pulls[1], pulls[0])
         self.assertFalse((self.state / "missing-images").exists())
+
+    def test_the_tests_of_every_package_that_starts_keycloak_share_one(self) -> None:
+        settings = self.root / "scripts/nextest-keycloak.sh"
+        settings.write_text(settings.read_text().replace("baukit-erasure", "store"))
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        found = {run["package"]: (run["keycloak"], run["servers"]) for run in self.runs()}
+        server = ["baukit-test-admin", "admin", f"http://127.0.0.1:{PORT}"]
+        self.assertEqual(found["store"], (server, 2))
+        self.assertEqual(found["api"][0], [])
+        self.assertEqual(self.servers(), [])
 
     def test_the_budgeted_diff_shares_one_server_and_removes_it(self) -> None:
         status, output = self.step()
@@ -724,7 +756,7 @@ class SharedServerTest(MutationRun):
         (self.state / "never-ready").touch()
         status, output = self.step("rust-diff", "--base", "HEAD", "--budget", "1")
         self.assertEqual((status, self.runs()), (0, []), output)
-        reason = "0 mutants tested, the shared PostgreSQL server was not ready in 900 s"
+        reason = "0 mutants tested, the shared test servers were not ready in 900 s"
         self.assertIn(reason, output.splitlines()[-1])
         self.assertEqual(self.servers(), [])
 

@@ -5,17 +5,19 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useSyncExternalStore,
   type ReactElement,
 } from 'react';
 import { DarkTheme, DefaultTheme, ThemeProvider as NavigationThemeProvider } from 'expo-router';
 import type { Theme as NavigationTheme } from 'expo-router';
 import { NavigationBar } from 'expo-navigation-bar';
-import { Appearance, Platform, StatusBar, useColorScheme } from 'react-native';
+import { Appearance, Platform, StatusBar } from 'react-native';
 import type { AppearanceValues } from '@baukit/preferences-core';
 import { deriveAccentRoles, parseTokens, type DesignTokens } from '@baukit/ui-tokens';
 
 import type { ThemePreference } from './app-preferences';
 import { defaultAppearance, presetColor } from './settings/appearance';
+import { textFaces, type TextFace, type TextFaces } from './text-faces';
 import { tokens } from './tokens';
 
 export type ResolvedThemeScheme = Exclude<ThemePreference, 'system'>;
@@ -51,6 +53,7 @@ export interface AppTheme {
     readonly button: number;
     readonly card: number;
   };
+  readonly font: TextFaces;
 }
 
 export interface ThemeContextValue {
@@ -165,17 +168,60 @@ export function createTheme(
       button: tokens.radius.small,
       card: 12,
     },
+    font: textFaces,
   };
+}
+
+function darkDevice(): MediaQueryList {
+  return window.matchMedia('(prefers-color-scheme: dark)');
+}
+
+function subscribeToDeviceScheme(onChange: () => void): () => void {
+  if (Platform.OS === 'web') {
+    const query = darkDevice();
+    query.addEventListener('change', onChange);
+    return () => {
+      query.removeEventListener('change', onChange);
+    };
+  }
+  const subscription = Appearance.addChangeListener(onChange);
+  return () => {
+    subscription.remove();
+  };
+}
+
+function deviceScheme(): ReturnType<typeof Appearance.getColorScheme> {
+  if (Platform.OS === 'web') {
+    return darkDevice().matches ? 'dark' : 'light';
+  }
+  return Appearance.getColorScheme();
+}
+
+/**
+ * The look of the device. In a browser every subscriber watches a query of its own that nothing reads, because Chromium
+ * sends no change event on a query whose `matches` was read after the change and before the next frame
+ * (https://chromium.googlesource.com/chromium/src/+/refs/heads/main/third_party/blink/renderer/core/css/media_query_list.cc).
+ * `Appearance` and `useColorScheme` of React Native for Web read and watch one query for the whole app.
+ */
+export function useDeviceScheme(): ReturnType<typeof Appearance.getColorScheme> {
+  return useSyncExternalStore(subscribeToDeviceScheme, deviceScheme);
 }
 
 export function resolveThemeScheme(
   mode: ThemePreference,
-  systemScheme: ReturnType<typeof useColorScheme>,
+  systemScheme: ReturnType<typeof Appearance.getColorScheme>,
 ): ResolvedThemeScheme {
   if (mode !== 'system') {
     return mode;
   }
   return systemScheme === 'dark' ? 'dark' : 'light';
+}
+
+type NavigationFont = NavigationTheme['fonts']['regular'];
+
+function navigationFont(face: TextFace, fallback: NavigationFont): NavigationFont {
+  if (face.fontFamily === undefined) return fallback;
+  return { fontFamily: face.fontFamily, fontWeight: face.fontWeight ?? 'normal' };
 }
 
 export function createNavigationTheme(theme: AppTheme): NavigationTheme {
@@ -189,6 +235,12 @@ export function createNavigationTheme(theme: AppTheme): NavigationTheme {
       text: theme.color.text,
       border: theme.color.border,
       notification: theme.color.error,
+    },
+    fonts: {
+      regular: navigationFont(theme.font.regular, base.fonts.regular),
+      medium: navigationFont(theme.font.semibold, base.fonts.medium),
+      bold: navigationFont(theme.font.bold, base.fonts.bold),
+      heavy: navigationFont(theme.font.bold, base.fonts.heavy),
     },
   };
 }
@@ -224,7 +276,7 @@ export function AppThemeProvider({
   children,
   persistAppearance,
 }: AppThemeProviderProps): ReactElement {
-  const systemScheme = useColorScheme();
+  const systemScheme = useDeviceScheme();
   const { mode, primary, secondary } = appearance;
   const resolvedScheme = resolveThemeScheme(mode, systemScheme);
   const theme = useMemo(

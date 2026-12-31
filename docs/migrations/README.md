@@ -3,6 +3,131 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.54.0 to 0.55.0
+
+Follow [Upgrading](../guide/upgrading.md) for the pins, the CLI and the files that the template owns. The steps below
+name what changes in the files that your product owns. Where a step says to copy a file under `scripts/`,
+`mobile/scripts/` or `.github/workflows/`, `baukit check template-files --update` does it, unless you changed that
+file. To merge a changed file of your own, compare two renders as the
+[next section](#upgrading-0530-to-0540) describes. Work on a branch and apply migrations before deploying new binaries.
+
+1. Backends with browser sessions: apply `baukit-auth` `0011_baukit_auth_erased_sessions.sql` (template
+   `0045_baukit_auth_erased_sessions.sql`) before the new binary serves. Without `baukit_auth_erased_sessions`, a
+   refresh with an ended session fails with HTTP 503.
+   - Platform products: keep your existing platform migration file and its path in `baukit.toml`. Only newly generated
+     platform products use `0046_platform.sql`.
+   - If your product already uses the number 0045, give the file your next free number. This is the case for every
+     platform product generated with 0.54.0, which has `0045_platform.sql`. sqlx refuses two migrations with one
+     version. Then correct the file name in `docs/threat-model.md` and in your own docs.
+2. Backends with browser sessions: call `erase_profile_browser_sessions` instead of `erase_subject_browser_sessions`
+   in `ProductErasure`, and keep `erase_subject_browser_sessions` for "sign out everywhere". Run `baukit_auth::purges`
+   and copy the `baukit_auth_erased_sessions` entry from `templates/common/data-inventory.toml` into your
+   `data-inventory.toml`. In your `docs/threat-model.md`, add the asset row "Cookies of erased sessions" and take over
+   row A-04 from `templates/common/docs/threat-model.md`.
+3. Platform operators using `deploy/platform`: apply `cluster-baseline` before `postgres-cluster` and
+   `netpol-ipset-check`. Without the `platform-batch` PriorityClass, Kubernetes rejects their pods. If your overlay
+   defines its own CronJobs or patches the PriorityClass of these two, set `priorityClassName: platform-batch`,
+   including in manifests that their scripts apply. On a node without 1 GiB of free memory requests, the monthly
+   restore test now waits and fails instead of evicting a pod; free memory and run it by hand with
+   `kubectl -n postgres create job --from=cronjob/postgres-restore-test restore-test-manual`.
+4. Web and mobile apps with a custom `ScopedPersistenceRegistryStore`: switch to
+   `KeyValueScopedPersistenceRegistryStore` (its `RegistryItemStorage` requires `delete`), or add
+   `withLock: (op) => withWebLock(KEY, op)`. If you pass a custom storage object to
+   `WebStorageScopedPersistenceRegistryStore`, add `removeItem` to it.
+5. Web and mobile apps using `ScopedPersistenceLifecycle`: handle the three new blocked reasons `registry-damaged`
+   (replaces `identity-mismatch` for an unparseable registry), `unfinished-erasure-failed` and
+   `account-erasure-failed`. Offer a retry for `unfinished-erasure-failed`.
+6. Web apps using `@baukit/auth-web`: upgrade `@baukit/auth-web` and connect `onOtherProfileErased` before the first
+   render so a browser that missed an account deletion removes its local data at the next start.
+7. Web apps and mobile web builds with sign-in: forward hidden sign-in failures to telemetry. In a web app, copy
+   `web/src/sign-in-failure.test.ts` and `web/src/sign-in/failure.test.ts`, add `subscribeFailure` to `SignInPort` in
+   `web/src/sign-in/port.ts`, merge `web/src/sign-in/provider-client.ts`, and call `authClient.subscribeFailure` in
+   `web/src/api.ts`. In a mobile web build without a separate web app, copy `mobile/src/sign-in/browser-client.ts` and
+   `mobile/src/sign-in/browser-client-failure.test.ts`. If you map every `OidcErrorCode` in a `Record`, add
+   `invalid_logout_response`.
+8. Mobile apps with sign-in: copy `port.ts`, `qa-bootstrap.ts` and `qa-bootstrap.test.ts` from `mobile/src/sign-in/`.
+   `SignInClient` now requires the key `subscribeFailure`. A wrapper of your own passes on `base.subscribeFailure`,
+   and a typed fake may set it to `undefined`.
+9. Mobile apps with Clerk: give the fake of `useClerk` in `mobile/src/sign-in/production.test.tsx` a session with a
+   user, `session: { user: { id: 'user_clerk' }, getToken }`. The native client reads the account from the session.
+10. Products with a Keycloak realm file: copy `scripts/keycloak_policy.py`. If the file has `userProfile`, set the realm
+    attribute `userProfileEnabled` to `"true"`. Without it, keycloak-config-cli never applied the profile, so compare
+    the profile with the realm before you turn it on.
+11. Web apps with browser sessions: error reports can show new names such as `OidcError token_exchange_failed 400` or
+    `OidcError refresh_failed 403 not_json`. A test server that answers a refresh or a sign-out with 401 should send the
+    API error body with the code `session_expired` or `profile_erased`. Otherwise the app reports the 401 as a failure.
+12. Strict products with a phone app: the new gate step `native-unit` runs the JVM unit tests of your Expo modules. Add
+    `testImplementation 'junit:junit:4.13.2'` to the `build.gradle` of each module with tests, and remove a step of your
+    own for them from `scripts/quality-gate.local.sh`. Tests that never ran in the gate run now, so expect old failures.
+    If you changed `scripts/quality-gate.sh`, take over the `native-unit` line of the step table, `module_test_files`
+    and `step_native_unit`. Copy `scripts/gate_counts.py`, `scripts/gate_remote.py`,
+    `mobile/scripts/qa/build-android.sh` and `mobile/scripts/qa/module-tests.init.gradle`.
+13. Web and mobile apps: in each `pnpm-workspace.yaml` remove `peerDependencyRules` and add
+    `'eslint-plugin-jsx-a11y>eslint:peer': '10'` and `'eslint-plugin-react-native-a11y>eslint:peer': '10'` under
+    `overrides`. Then run `corepack pnpm install --lockfile-only`. No package version changes.
+14. Backends with TimescaleDB: if `baukit check security` reports a policy, give the table an owner that may log in, or
+    remove the policy and add its job with `add_job` as a role that may. Never revoke `USAGE` on
+    `_timescaledb_internal` from the app login, every query of it would fail. The GitOps README has the details.
+15. Products with a phone app: copy `scripts/ci-java.sh` and replace each `actions/setup-java` step, with
+    `run: bash scripts/ci-java.sh` in `.github/workflows/ci.yml` and `run: bash ../scripts/ci-java.sh` in
+    `.github/workflows/native.yml`. The script knows only Linux x86_64 on GitHub's runners and stops elsewhere.
+16. Mobile apps, and web apps with a `PreferenceController` of their own: in `mobile/src/app-preference-state.ts`, pass
+    `runtime.savedPreferences` to `lastUsed.write`, and copy `savedPreferences` from `mobile/src/app-preferences.ts`.
+    Without it, the start page keeps the colors of a change that was never saved. A `PreferenceController` of your own
+    must implement `getStoredValues`.
+17. Web and mobile apps with sign-in: copy the `error` property of the permission list from
+    `src/permissions/access-fields.tsx`, so that "Choose at least one permission" goes away after a choice.
+18. Phone apps that also run in the browser: copy `mobile/src/screen-marker.tsx` and its test, and take over
+    `useDeviceScheme` from `mobile/src/theme.ts` with its use in `mobile/src/app-shell.tsx`. Replace your own calls of
+    `useColorScheme()` with it. In a browser, `useColorScheme()` can miss a change between dark and light, also when
+    another component renders between the change and the next frame.
+19. Backends with sign-in: take over the `schema` attributes and the schema types from `credentials.rs` and
+    `selectable.rs` of the API crate, then run `make openapi` and `make openapi-client` and commit the results. The
+    document now states limits that the server already checked. Clients read `writeLimitPerDay` and `spendLimitPerDay`
+    as int64. The document asks for UUIDs with hyphens in `ids`, and the server still takes the other forms.
+    `make contract-breaking` can list the new limits as breaking changes. A live product waives them with
+    [`breaking_waivers`](../guide/manifest.md).
+20. Web apps with a backend and sign-in: commit `generated/openapi.d.ts`, run `baukit generate dockerfile` and commit
+    `web/Dockerfile` and `web/Dockerfile.dockerignore`. The web image now copies the API types. To get typed answers
+    in your tests, copy `web/src/permissions/test-api.ts`, `web/src/activity/test-feed.ts`, `web/e2e/qa-permissions.ts`
+    and the tests that use them. In a phone app, copy `permissions-api.ts` and `activity-api.ts` from
+    `mobile/src/test/` with their tests.
+21. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
+    a damaged registry. Custom registry stores also need `setAside` and should add the optional `dropAside` so the
+    damaged copy is removed on the next account deletion or `purgeSignedOutPartitions` run.
+22. Optional: web and mobile apps using `ScopedPersistenceLifecycle` can set `deleteDamagedStore` and offer
+    `replaceDamaged` to recover from a damaged store. Check `state.error` first, because a failed migration or a newer
+    database version also counts as damaged.
+23. Optional: web apps with a custom `Dexie` subclass can call `classifyDexieOpenFailure` in the catch of `open()` to
+    report a full disk on WebKit as `storage_quota_exceeded`, and wrap `.upgrade()` callbacks that add a unique index
+    in `reportIndexFailure`. Apps using `openDexieStore` get this without changes.
+24. Optional: apps adopting the offline request queue from `@baukit/sync-client/requests` must install the optional
+    peer dependencies `@baukit/api-runtime` and `@baukit/data-contracts`, use `countUnsentRequests` in
+    `countUnsentChanges`, and keep `repeatForMs` below the server's receipt retention window. See
+    [Offline requests](../guide/offline-requests.md).
+25. Optional: mobile apps using `@baukit/a11y-core/native` that want pages to follow a growing text field can replace
+    `<ScrollView {...keyboardAwareScrollProps}>` with `<KeyboardAwareScrollView>`, wrap the field and its button in
+    `<KeyboardGroup>`, and remove custom scroll-to-field code. Give a multiline field its text as `value`, because on
+    iOS an empty field without `value` never grows.
+26. Optional: backends tracing transactions that take several sync revisions can call `SyncTrace::commit_writes` with
+    one `RevisionWrite` per revision. Backends whose pull merges more than two tables can call
+    `check_pull_conformance_with` or `assert_pull_conformance_with` with `PullConformanceOptions`.
+27. Optional: web and mobile apps with sign-in can list the stores of an account with `accountStores` in `local-data.ts`
+    instead of writing `resetUserScopedState` and `erase` by hand. Keep `forgetErasureRequest` after `erase`.
+28. Optional: backends that need to know who may use the product in which hub organization can use
+    `baukit_suite::platform::member_copy` with the feature `member-copy`, see the
+    [guide](../platform/member-copy.md). Copy `014_platform_member_copy.sql` into a forward migration, after those of
+    baukit-jobs and baukit-erasure. Register `MemberJobs` and `member_sweep()` in the worker, call `erase` in
+    `ProductErasure::erase`, and share one rate limit store between all processes. With `only_local_accounts`, call
+    `read_person` after every sign-in that creates an account. `baukit check` reports a product that has the tables but
+    not the sweep. The alert `BaukitMemberCopyBehind` comes with the shared rules.
+29. Optional: phone apps with a font of their own can set it once in `mobile/src/text-faces.ts`. Copy that file, `font`
+    in `createTheme`, `navigationFont` and the `fonts` of `createNavigationTheme` from `mobile/src/theme.ts`, and
+    `navigationTypography` from `mobile/src/navigation-shell.tsx`. Then replace each `fontWeight` in a text style with
+    `...theme.font.semibold` or `...theme.font.bold`, and add `...theme.font.regular` to the others. The tests
+    `*-fonts.test.tsx` name each text that still has the system font, or a weight of 700 or more. With that weight
+    Android draws a loaded font as the system font.
+
 ## Upgrading 0.53.0 to 0.54.0
 
 Follow [Upgrading](../guide/upgrading.md) for the pins, the CLI and the files that the template owns. The steps below

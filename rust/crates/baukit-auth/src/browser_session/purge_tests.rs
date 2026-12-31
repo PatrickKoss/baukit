@@ -125,13 +125,13 @@ async fn a_purge_without_an_answer_fails_and_gives_its_place_back() -> TestResul
         .await?;
     let mut locked = holder.begin().await?;
     sqlx::raw_sql(
-        "LOCK TABLE api_tokens, baukit_auth_browser_sessions, credential_usage, pending_actions,
-             spend_holds",
+        "LOCK TABLE api_tokens, baukit_auth_browser_sessions, baukit_auth_erased_sessions,
+             credential_usage, pending_actions, spend_holds",
     )
     .execute(&mut *locked)
     .await?;
     let purges = crate::purges(&pool);
-    assert_eq!(purges.as_slice().len(), 5);
+    assert_eq!(purges.as_slice().len(), 6);
     for purge in purges.as_slice() {
         drop(pool.acquire().await?);
         while pool.num_idle() == 0 {

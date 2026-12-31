@@ -26,6 +26,7 @@ export default function TabLayout(): ReactElement {
           accessibilityRole={signingOut ? undefined : 'alert'}
           accessibilityLiveRegion="polite"
           style={{
+            ...theme.font.regular,
             backgroundColor: theme.color.background,
             color: signingOut ? theme.color.text : theme.color.error,
             padding: theme.space.medium,

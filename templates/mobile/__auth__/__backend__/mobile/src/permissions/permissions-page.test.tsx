@@ -5,7 +5,15 @@ import { renderRouter } from 'expo-router/testing-library';
 
 import PermissionsRoute from '../../app/settings/permissions';
 import { initializeI18n } from '../localization/i18n';
-import { AGENT, FakeApi, refusal, REVOKED_AGENT, SECRET, TOKEN } from '../test/permissions-api';
+import {
+  AGENT,
+  FakeApi,
+  refusal,
+  REVOKED_AGENT,
+  SECRET,
+  TOKEN,
+  unreadable,
+} from '../test/permissions-api';
 import { untranslated } from '../test/untranslated';
 
 const mockFetch = jest.fn<unknown, unknown[]>();
@@ -222,6 +230,8 @@ it('keeps the token form open and names what is missing', async () => {
     expect.stringMatching(/name/u),
   );
   expect(api.sent('POST /api-tokens')).toEqual([]);
+  await fireEvent.press(box('See your items'));
+  expect(dialog().queryByText('Choose at least one permission.')).toBeNull();
 });
 
 it('keeps the form and the reason when the server refuses a token', async () => {
@@ -236,7 +246,7 @@ it('keeps the form and the reason when the server refuses a token', async () => 
 });
 
 it('says that a token may exist when its answer is unreadable', async () => {
-  api.set('POST /api-tokens', { status: 201, body: { id: 'token-1' } });
+  api.set('POST /api-tokens', unreadable(201, { id: 'token-1' }));
   await openPage();
   await openDialog('New token');
   await fireEvent.changeText(dialog().getByLabelText('Token name'), 'NEW');
@@ -377,7 +387,7 @@ it.each([
   ['GET /permissions', 'Could not load the list of permissions.'],
   ['GET /agent-grants', 'Could not load your assistants.'],
   ['GET /api-tokens', 'Could not load your API tokens.'],
-])('offers a retry when %s fails and keeps the rest', async (call, text) => {
+] as const)('offers a retry when %s fails and keeps the rest', async (call, text) => {
   api.set(call, refusal(500, 'internal'));
   await showPage();
   expect(await screen.findByText(text)).toBeOnTheScreen();
@@ -455,7 +465,7 @@ it.each([
 });
 
 it('translates the failures of the page', async () => {
-  for (const call of ['GET /permissions', 'GET /agent-grants', 'GET /api-tokens']) {
+  for (const call of ['GET /permissions', 'GET /agent-grants', 'GET /api-tokens'] as const) {
     api.set(call, refusal(500, 'internal'));
   }
   const showFailures = async () => {

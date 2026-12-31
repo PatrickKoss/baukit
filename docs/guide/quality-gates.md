@@ -108,7 +108,8 @@ with a backend and web app:
 | lint-audit | ts-format, ts-unused, ts-duplicates, lint-audit |
 
 A mobile product adds the mobile lane. Its `maestro-lint` and `native-lint` steps check the Maestro
-flows and the product's own Kotlin code before the emulators boot. `--list-steps` on your product is the real
+flows and the product's own Kotlin code before the emulators boot, and `native-unit` runs the JVM unit
+tests of its Expo modules under `mobile/modules/<name>/android/src/test`. `--list-steps` on your product is the real
 list. `baukit doctor` fails when it lacks a template step for a declared capability. A changed Maestro flow
 runs only the steps that read flows, through
 [`affected_replaces`](manifest.md#globs-that-replace-wider-ones).

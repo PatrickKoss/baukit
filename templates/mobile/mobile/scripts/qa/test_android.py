@@ -1066,6 +1066,35 @@ touch "$apk"
         self.assertLess(events.index(bundle), events.index(check))
         self.assertLess(events.index(check), events.index(gradle[0]))
 
+    def test_unit_tests_of_modules_run_without_a_bundle_or_an_app(self) -> None:
+        self.fake_build_tools()
+        self.environment["BAUKIT_QA_UNIT_TEST_MODULES"] = "modules/guard modules/clock"
+        self.executable(
+            self.root / "mobile/android/gradlew",
+            'printf "gradle %s for %s\\n" "$*" "$BAUKIT_QA_UNIT_TEST_MODULES" >> "$EVENTS"\n',
+        )
+        self.run_script("build-android.sh")
+        events = self.events.read_text().splitlines()
+        self.assertEqual([event for event in events if "export:embed" in event], [])
+        gradle = [event for event in events if event.startswith("gradle")]
+        self.assertEqual(len(gradle), 1)
+        self.assertIn(f"--init-script {self.scripts}/module-tests.init.gradle", gradle[0])
+        self.assertTrue(gradle[0].endswith(":testLocalModules for modules/guard modules/clock"))
+
+    def test_a_changed_module_test_keeps_the_generated_android_project(self) -> None:
+        self.fake_build_tools()
+        module = self.root / "mobile/modules/guard/android/src"
+        for source, prebuilds in (("test/GuardTest.kt", 1), ("main/Guard.kt", 2)):
+            with self.subTest(source=source):
+                self.run_script("build-android.sh")
+                (module / source).parent.mkdir(parents=True, exist_ok=True)
+                (module / source).write_text("changed")
+                self.run_script("build-android.sh")
+                events = self.events.read_text().splitlines()
+                self.assertEqual(
+                    sum(event.startswith("expo prebuild") for event in events), prebuilds
+                )
+
     def test_debug_build_stops_when_hermes_would_break_the_bundle(self) -> None:
         self.fake_build_tools()
         self.executable(

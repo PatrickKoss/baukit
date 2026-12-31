@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-31
+
+### Added
+
+- PriorityClass `platform-batch` (value 1000, `preemptionPolicy: Never`) for scheduled checks that can wait. `require-priorityclass` accepts it.
+
+### Changed
+
+- The convention rule `priority-class` fails a CronJob whose pods, or the pods its script creates, use another class than `platform-batch`.
+
+### Fixed
+
+- The restore test, the cluster it restores and `netpol-ipset-check` no longer evict product pods on a full node. They wait for room and are evicted before product pods, and the restore test names missing room when the restored cluster does not become Ready.
+
 ## [0.54.0] - 2026-12-31
 
 ### Added

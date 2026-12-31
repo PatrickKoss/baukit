@@ -41,7 +41,7 @@ afterEach(() => {
 });
 
 const offerAskFirst = (): void => {
-  api.set('GET /permissions', { status: 200, body: { permissions: ASKABLE } });
+  api.set('GET /permissions', { status: 200, body: { version: 1, permissions: ASKABLE } });
 };
 const answerAgent = (fields: object): void => {
   api.set('GET /agent-grants', { status: 200, body: [{ ...AGENT, ...fields }, REVOKED_AGENT] });
@@ -114,9 +114,9 @@ it('shows which permissions ask and keeps one that this version does not know', 
 
 it.each([
   ['the list of permissions', PERMISSIONS, { askFirst: [] }],
-  ['the assistant', ASKABLE, {}],
+  ['the assistant', ASKABLE, { askFirst: undefined }],
 ])('offers nothing when %s comes from a server without the question', async (_, known, fields) => {
-  api.set('GET /permissions', { status: 200, body: { permissions: known } });
+  api.set('GET /permissions', { status: 200, body: { version: 1, permissions: known } });
   answerAgent(fields);
   const form = await openChange();
   form.toggle('Delete items');

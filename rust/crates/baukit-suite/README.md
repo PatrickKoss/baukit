@@ -67,6 +67,10 @@ and must call `PlatformEventHandler::prepare` before claiming a receipt. The
 receiver passes its clock through the additive `prepare_at(event, now)` hook;
 its default calls existing `prepare` implementations.
 
+`platform::member_copy` (feature `member-copy`) keeps a copy of who may use the product in which
+organization. `MemberCopyHandler` stores a request per event, and `MemberJobs` reads the hub in the worker.
+See [member copy](../../../docs/platform/member-copy.md).
+
 See [platform adoption](../../../docs/platform/platform-receiver.md) for migration,
 configuration, secret rotation and offline ticket verification.
 
@@ -87,6 +91,8 @@ Use `default-features = false` in domain and ports crates.
 | `delivery` | `ReqwestSuitePeerClient` with guarded HTTP egress | `runtime` |
 | `http` | Axum router and `SuiteOpenApi` with the suite routes | `runtime` |
 | `platform` | Hub receiver, typed events, ticket verification, memory adapters and entitlement reads. PostgreSQL adapters also require `postgres`. | None |
+| `member-copy` | `platform::member_copy`, the copy of the members of an organization | `platform`, `postgres` |
+| `test-support` | `platform::member_copy::FakeDirectory` for tests | `member-copy` |
 | `jobs` | `SuiteJobHandler` and `run_hourly_cleanup` | `runtime` |
 
 Ports that name `PgConnection` require `postgres`. Other ports and serde types
@@ -99,9 +105,9 @@ Use `runtime` with a product-owned `SuitePeerClient` to omit the supplied delive
 
 ```toml
 # Domain and ports crates:
-baukit-suite = { version = "0.54", default-features = false }
+baukit-suite = { version = "0.55", default-features = false }
 # Product adapter crate:
-baukit-suite = { version = "0.54", features = ["http", "jobs", "delivery"] }
+baukit-suite = { version = "0.55", features = ["http", "jobs", "delivery"] }
 ```
 
 ## Product composition
@@ -374,11 +380,8 @@ lock lets one replica run cleanup while the others skip the concurrent run.
 
 ## Packaging
 
-The crate archive includes `migrations/001_suite.sql` and
-`migrations/002_suite_runtime.sql`, `migrations/003_suite_lock_order.sql`,
-`migrations/004_platform.sql`, `migrations/005_suite_record_ids.sql`,
-`migrations/006_suite_delivery_probes.sql` and
-`migrations/007_suite_validate_link_checks.sql`.
+The crate archive includes every file in `migrations/`, from `001_suite.sql` to
+`014_platform_member_copy.sql`.
 These are the only embedded runtime files.
 Protocol fixtures ship with `baukit-test` under its `suite` feature; products
 provide their own peers and catalog at runtime.

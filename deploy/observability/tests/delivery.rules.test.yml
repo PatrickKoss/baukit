@@ -178,3 +178,44 @@ tests:
               summary: Suite events were dropped before the outbox
               description: 'Suite events from fixture-api in fixture were not written to the outbox in the last 15 minutes (storage). Peers never receive them.'
               runbook_url: RUNBOOK_BASE_URL/suite-emission-skipped
+
+  - name: an old member request fires BaukitMemberCopyBehind
+    interval: 1m
+    input_series:
+      - series: 'platform_member_requests_oldest_age_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="10.0.0.1:9000"}'
+        values: '3000+60x40'
+      - series: 'platform_member_requests_checked_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="10.0.0.1:9000"}'
+        values: '0+60x40'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: BaukitMemberCopyBehind
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: BaukitMemberCopyBehind
+        exp_alerts:
+          - exp_labels:
+              product: fixture
+              service: fixture-worker
+              environment: test
+              namespace: fixture
+              severity: warning
+            exp_annotations:
+              summary: The copy of the hub's members is out of date
+              description: 'Member changes that fixture-worker in fixture still has to read from the hub are older than an hour. People who lost access may still have it there.'
+              runbook_url: RUNBOOK_BASE_URL/member-copy-behind
+
+  - name: the old value of a worker that no longer sweeps keeps BaukitMemberCopyBehind quiet
+    interval: 1m
+    input_series:
+      - series: 'platform_member_requests_oldest_age_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="10.0.0.1:9000"}'
+        values: '7200x60'
+      - series: 'platform_member_requests_checked_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="10.0.0.1:9000"}'
+        values: '0x60'
+      - series: 'platform_member_requests_oldest_age_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="10.0.0.2:9000"}'
+        values: '0x60'
+      - series: 'platform_member_requests_checked_timestamp_seconds{product="fixture",service="fixture-worker",environment="test",namespace="fixture",job="fixture-worker",instance="10.0.0.2:9000"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: BaukitMemberCopyBehind
+        exp_alerts: []

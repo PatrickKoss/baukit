@@ -119,7 +119,8 @@ Where the product gets baukit crates and packages. `source` picks the shape:
 | `breaking_waivers` | list of tables | `[]` | `make contract-breaking`. Each entry accepts one oasdiff breaking change and needs `id` (the oasdiff rule, such as `response-required-property-removed`), `operation` (`GET /items`), a non-empty `reason` and `date` (`YYYY-MM-DD`). `baukit` refuses an entry that lacks one. |
 
 `make contract-breaking` compares `schema` with the same file at the newest `v*` tag below `HEAD`,
-using oasdiff 1.43.0, which it downloads into `.tools/` on first use. While the product version is
+using oasdiff 1.43.0, which it downloads into `.tools/` on first use. Without a tag it compares with
+the merge base with `origin/main`, or with the first parent when `origin/main` already has `HEAD`. While the product version is
 0.x and `[release] live` is unset, it lists the breaking changes and passes. From 1.0, or once
 `live` is set, every breaking change without a matching waiver fails it:
 
@@ -805,7 +806,9 @@ renders the Expo routes gets no web image.
 extra_inputs = ["backend/openapi.json", "generated/"]
 ```
 
-The build always copies `limits.json` and `tests/fixtures/resource-budget-measurements-v1.json`.
+The build always copies `limits.json` and `tests/fixtures/resource-budget-measurements-v1.json`. In a
+product with a backend and sign-in it also copies each `openapi.consumers` file outside `web/`, because the type
+check of the account pages' tests reads it.
 Each extra input is copied to the same path in the build stage and re-included in the
 dockerignore, which still drops `node_modules`, `target` and `.git` below it. Entries use the
 backend path rules, with no `..`, no leading `/`, no empty or `.` segments and no repeats. The table

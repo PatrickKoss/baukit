@@ -1,0 +1,2 @@
+{"v":1,"model":"SyncPull","seq":1,"clock":1,"node":"writer","event":"WriteRevs","args":{"live":[true,true,true,false],"revs":[1,2,2,3],"rows":[2,1,4,2],"tables":[1,2,1,1]},"state":{"counter":3}}
+{"v":1,"model":"SyncPull","seq":2,"clock":2,"node":"writer","event":"WriteRevs","args":{"live":[true,true],"revs":[4,6],"rows":[4,1],"tables":[1,2]},"state":{"counter":6}}

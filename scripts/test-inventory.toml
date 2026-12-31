@@ -195,7 +195,7 @@ step = "ts-browser"
 files = ["typescript/packages/**/*.browser.test.{ts,tsx}"]
 evidence = [
   "scripts/ts-browser.sh",
-  "{package}",
+  { file = "scripts/ts-browser.sh", text = "{package}" },
   { nearest = "package.json", text = "vitest run --config vitest.browser.config.ts" },
   { nearest = "vitest.browser.config.ts", text = "include: ['src/**/*.browser.test.ts" },
 ]
@@ -255,6 +255,11 @@ evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/protoco
 step = "model-traces"
 files = ["rust/crates/baukit-suite/tests/support/delivery_trace.rs"]
 evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/protocol::delivery_probe::{stem}" }]
+
+[[run]]
+step = "model-traces"
+files = ["rust/crates/baukit-suite/tests/member_copy/trace.rs"]
+evidence = [{ file = "scripts/ci-gate.sh", text = "{package}:integration/member_copy::{stem}" }]
 
 [[run]]
 step = "model-traces"

@@ -36,12 +36,37 @@ const extraTsconfigs = [
     },
   },
   {
+    files: ['packages/sync-client/src/**/*.browser.test.ts'],
+    languageOptions: {
+      parserOptions: { project: ['./packages/sync-client/tsconfig.browser.json'] },
+    },
+  },
+  {
     files: ['packages/sync-client/type-tests/**'],
     languageOptions: {
       parserOptions: { project: ['./packages/sync-client/tsconfig.exports.json'] },
     },
   },
 ];
+
+const signInBundle = {
+  files: ['packages/auth-web/src/!(*.test).ts'],
+  rules: {
+    '@typescript-eslint/no-restricted-imports': [
+      'error',
+      {
+        paths: [
+          {
+            name: '@baukit/api-runtime',
+            allowTypeImports: true,
+            message:
+              'The main entry loads openapi-fetch into every sign-in page. Import the value from a subpath, such as @baukit/api-runtime/errors.',
+          },
+        ],
+      },
+    ],
+  },
+};
 
 export default defineConfig(
   ...reactWeb({
@@ -55,4 +80,5 @@ export default defineConfig(
   }),
   ...ownTsconfigs,
   ...extraTsconfigs,
+  signInBundle,
 );

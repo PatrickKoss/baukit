@@ -1,0 +1,6 @@
+{"v":1,"model":"RequestQueue","seq":1,"clock":1,"node":"a","event":"TakeTurn","args":{"tab":"a"},"state":{}}
+{"v":1,"model":"RequestQueue","seq":2,"clock":2,"node":"a","event":"CallSend","args":{"key":1,"tab":"a"},"state":{}}
+{"v":1,"model":"RequestQueue","seq":3,"clock":3,"node":"server","event":"Commit","args":{"send":0},"state":{"effects":1}}
+{"v":1,"model":"RequestQueue","seq":4,"clock":4,"node":"a","event":"Withdraw","args":{},"state":{"key":1,"state":"withdrawn"}}
+{"v":1,"model":"RequestQueue","seq":5,"clock":5,"node":"a","event":"EndRun","args":{"tab":"a"},"state":{}}
+{"v":1,"model":"RequestQueue","seq":6,"clock":6,"node":"server","event":"Forget","args":{"key":1},"state":{}}

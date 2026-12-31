@@ -25,6 +25,8 @@ export interface SerializedPreferenceControllerState<
 
 export interface PreferenceController<TValues extends object> {
   getState(): PreferenceControllerState<TValues>;
+  /** The values that the store last answered, without unsaved optimistic writes. */
+  getStoredValues(): TValues;
   hydrate(): Promise<TValues>;
   /**
    * Reads the store again and shows what something else wrote to it, such as a sync. An update that
@@ -91,6 +93,10 @@ class DefaultPreferenceController<TValues extends object> implements PreferenceC
 
   getState(): PreferenceControllerState<TValues> {
     return this.#state;
+  }
+
+  getStoredValues(): TValues {
+    return this.#values.stored;
   }
 
   async hydrate(): Promise<TValues> {

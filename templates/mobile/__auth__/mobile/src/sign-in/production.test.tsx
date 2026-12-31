@@ -62,7 +62,10 @@ jest.mock('@clerk/expo', () => ({
     on: () => undefined,
     off: () => undefined,
     user: { id: 'user_clerk' },
-    session: { getToken: (options: unknown) => mockSdk.getToken(options) },
+    session: {
+      user: { id: 'user_clerk' },
+      getToken: (options: unknown) => mockSdk.getToken(options),
+    },
     client: { signedInSessions: [] },
     signOut: () => mockSdk.signOut(),
   }),

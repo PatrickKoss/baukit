@@ -2,9 +2,11 @@
 # Fuzzes the generated platform fixture backend with Schemathesis: renders the fixture, builds its
 # api and migrate binaries, starts its compose PostgreSQL, Redis and Keycloak, signs in the test
 # user through the web client's PKCE flow and runs the stateless phases with a fixed seed against
-# the backend's committed openapi.json. scripts/schemathesis/api.toml fuzzes every operation but the
+# the backend's committed openapi.json. scripts/schemathesis/seed.sql gives that user the clients and
+# pending actions that only an agent creates. scripts/schemathesis/api.toml fuzzes every operation but the
 # account erasure, then scripts/schemathesis/erasure.toml erases the account and
-# fuzzes the operations of the erasure.
+# fuzzes the operations of the erasure. scripts/schemathesis/refusals.py lists the 400 answers that
+# the schema cannot foretell.
 # Reports land in .ci-gate/contract-fuzz/{api,erasure}/.
 set -eu
 
@@ -40,7 +42,9 @@ backend_environment() {
 }
 
 fuzz() {
-  st --config-file "$repo_root/scripts/schemathesis/$1.toml" run "$fixture/backend/openapi.json" \
+  PYTHONPATH="$repo_root/scripts/schemathesis" \
+    SCHEMATHESIS_HOOKS="$repo_root/scripts/schemathesis/hooks.py" \
+    st --config-file "$repo_root/scripts/schemathesis/$1.toml" run "$fixture/backend/openapi.json" \
     --url "http://localhost:$api_port" \
     --header "Authorization: Bearer $token" \
     --phases "$phases" \
@@ -59,12 +63,16 @@ stop_api() {
   wait "$api_pid" 2>/dev/null || true
 }
 
+migrate_inside() {
+  backend_environment
+  env "${env_prefix}__DATABASE__URL=postgres://app:app@postgres:5432/$database" "$1/migrate"
+}
+
 # Runs inside the Schemathesis container, which shares its network namespace with Keycloak, so
 # the fixture's default issuer http://localhost:8081 resolves for the backend and the login alike.
 run_inside() {
   repo_root=$1 fixture=$2 binaries=$3 report_dir=$4
   backend_environment
-  env "${env_prefix}__DATABASE__URL=postgres://app:app@postgres:5432/$database" "$binaries/migrate"
   "$binaries/api" >"$report_dir/api.log" 2>&1 &
   api_pid=$!
   trap stop_api EXIT
@@ -198,6 +206,9 @@ run() {
   trap 'remove_stack 130' INT
   trap 'remove_stack 143' TERM
   start_stack
+  compose exec --no-TTY fuzz sh "$repo_root/scripts/schemathesis-nightly.sh" --migrate "$binaries"
+  compose exec --no-TTY postgres psql --quiet --set ON_ERROR_STOP=1 --username app \
+    --dbname "$database" <"$repo_root/scripts/schemathesis/seed.sql"
   compose exec --no-TTY --env "BAUKIT_CONTRACT_FUZZ_SEED=$seed" \
     --env "BAUKIT_CONTRACT_FUZZ_EXAMPLES=$max_examples" --env "BAUKIT_CONTRACT_FUZZ_PHASES=$phases" \
     fuzz sh "$repo_root/scripts/schemathesis-nightly.sh" --inside \
@@ -206,6 +217,7 @@ run() {
 
 case "${1:-}" in
   --inside) shift; run_inside "$@" ;;
+  --migrate) shift; migrate_inside "$@" ;;
   "") run ;;
   *) echo "usage: scripts/schemathesis-nightly.sh" >&2; exit 2 ;;
 esac

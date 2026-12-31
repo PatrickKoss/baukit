@@ -3,14 +3,17 @@
 
 use std::{
     fs,
+    future::{Future as _, poll_fn},
     io::{self, Write},
     os::unix::fs::symlink,
     path::{Path, PathBuf},
+    pin::pin,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
     },
-    thread,
+    task::Poll,
     time::Duration,
 };
 
@@ -686,59 +689,123 @@ async fn a_file_without_a_usable_jwt_is_a_configuration_fault() {
     assert_eq!(server.requests().len(), 0);
 }
 
+/// A directory that the kubelet fills as a projected volume:
+/// <https://github.com/kubernetes/kubernetes/blob/v1.34.0/pkg/volume/util/atomic_writer.go>.
+struct ProjectedVolume {
+    root: TempDir,
+    tokens: [String; 2],
+}
+
+impl ProjectedVolume {
+    /// Publishes version 0. Even and odd versions have different tokens.
+    fn start() -> Self {
+        let tokens = [0, 8000].map(|padding| {
+            let padding = "x".repeat(padding);
+            jwt(&format!(r#"{{"pad":"{padding}","exp":1900000000}}"#))
+        });
+        let root = TempDir::new().expect("volume");
+        let volume = Self { root, tokens };
+        volume.write(0);
+        volume.link(0);
+        symlink("..data/token", volume.token()).expect("link");
+        volume
+    }
+
+    fn token(&self) -> PathBuf {
+        self.root.path().join("token")
+    }
+
+    fn version(&self, number: usize) -> PathBuf {
+        self.root.path().join(format!("..version_{number}"))
+    }
+
+    fn write(&self, number: usize) {
+        fs::create_dir(self.version(number)).expect("version");
+        fs::write(self.version(number).join("token"), &self.tokens[number % 2]).expect("token");
+    }
+
+    fn link(&self, number: usize) {
+        let new_link = self.root.path().join("..data_tmp");
+        symlink(self.version(number), &new_link).expect("link");
+        fs::rename(&new_link, self.root.path().join("..data")).expect("swap");
+    }
+
+    fn remove(&self, number: usize) {
+        fs::remove_dir_all(self.version(number)).expect("remove");
+    }
+}
+
+#[test]
+fn a_token_that_a_swap_removed_during_the_read_is_read_again() {
+    let one_file_task_at_a_time = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .expect("runtime");
+    one_file_task_at_a_time.block_on(async {
+        let server = Server::start(accept).await;
+        let volume = ProjectedVolume::start();
+        let client = client(ClientAuth::ClientAssertionFile {
+            path: volume.token(),
+        });
+        volume.write(1);
+        volume.remove(0);
+
+        let (release, released) = mpsc::channel();
+        let hold_file_tasks = tokio::task::spawn_blocking(move || released.recv());
+
+        let mut call = pin!(client.post_form(&server.endpoint, GRANT));
+        assert!(
+            poll_fn(|context| Poll::Ready(call.as_mut().poll(context)))
+                .await
+                .is_pending()
+        );
+        let swap_after_first_read = tokio::task::spawn_blocking(move || {
+            volume.link(1);
+            volume
+        });
+        release.send(()).expect("the file tasks wait");
+        hold_file_tasks
+            .await
+            .expect("the held task ends")
+            .expect("the release arrives");
+        let volume = swap_after_first_read.await.expect("the swap");
+        call.await.expect("the second read");
+
+        let request = server.requests().pop().expect("a request");
+        assert!(request.ends_with(&format!("client_assertion={}", volume.tokens[1])));
+    });
+}
+
+/// The kubelet swaps a volume at most once per sync, so each request meets one swap.
 #[tokio::test]
 async fn a_swap_of_the_projected_volume_never_sends_half_a_token() {
     const REQUESTS: usize = 300;
-    let tokens = [0, 8000].map(|padding| {
-        let padding = "x".repeat(padding);
-        jwt(&format!(r#"{{"pad":"{padding}","exp":1900000000}}"#))
-    });
-    let volume = TempDir::new().expect("volume");
-    let publish = {
-        let root = volume.path().to_owned();
-        let tokens = tokens.clone();
-        move |number: usize| {
-            let version = format!("..version_{number}");
-            fs::create_dir(root.join(&version)).expect("version");
-            fs::write(root.join(&version).join("token"), &tokens[number % 2]).expect("token");
-            symlink(&version, root.join("..data_tmp")).expect("link");
-            fs::rename(root.join("..data_tmp"), root.join("..data")).expect("swap");
-            if let Some(old) = number.checked_sub(1) {
-                fs::remove_dir_all(root.join(format!("..version_{old}"))).expect("remove");
-            }
-        }
-    };
-    publish(0);
-    symlink("..data/token", volume.path().join("token")).expect("link");
-    let stop = Arc::new(AtomicBool::new(false));
-    let kubelet = thread::spawn({
-        let stop = Arc::clone(&stop);
-        move || {
-            let mut number = 1;
-            while !stop.load(Ordering::Relaxed) {
-                publish(number);
-                number += 1;
-                thread::park_timeout(Duration::from_millis(1));
-            }
-        }
-    });
     let server = Server::start(accept).await;
+    let volume = Arc::new(ProjectedVolume::start());
     let client = client(ClientAuth::ClientAssertionFile {
-        path: volume.path().join("token"),
+        path: volume.token(),
     });
-    for _ in 0..REQUESTS {
+    for number in 1..=REQUESTS {
+        volume.write(number);
+        let kubelet = tokio::task::spawn_blocking({
+            let volume = Arc::clone(&volume);
+            move || {
+                volume.link(number);
+                volume.remove(number - 1);
+            }
+        });
         client
             .post_form(&server.endpoint, GRANT)
             .await
             .expect("a whole token");
+        kubelet.await.expect("kubelet");
     }
-    stop.store(true, Ordering::Relaxed);
-    kubelet.join().expect("kubelet");
 
     let mut sent = [0; 2];
     for request in server.requests() {
         let (_, assertion) = request.split_once("client_assertion=").expect("sent");
-        let version = tokens.iter().position(|token| token == assertion);
+        let version = volume.tokens.iter().position(|token| token == assertion);
         sent[version.expect("one whole version")] += 1;
     }
     assert!(sent.iter().all(|count| *count > 0), "{sent:?}");

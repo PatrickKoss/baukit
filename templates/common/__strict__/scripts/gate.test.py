@@ -1502,6 +1502,7 @@ pause() {
 case "$2" in
   android-e2e) pause "${E2E_SECONDS:-0}" ;;
   long) pause "${LONG_SECONDS:-0}" ;;
+  middle) pause 2 ;;
   broken) exit 3 ;;
   android-stop) exit "${STOP_STATUS:-0}" ;;
 esac
@@ -1538,24 +1539,32 @@ class InterruptDuringStartTests(unittest.TestCase):
 
 
 class LaneEndTests(unittest.TestCase):
-    def runner(self):
+    def runner(self, steps=STEPS):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        planned = gate.plan(STEPS, gate.Selection(True, []))
+        planned = gate.plan(steps, gate.Selection(True, []))
         budget = gate.CoreBudget(24, None, 1024, gate.EmulatorReserve(2))
         context = gate.RunContext([], Path(directory.name), {})
         return gate.Runner(planned, context, budget=budget)
 
-    def test_a_lane_that_fails_counts_as_ended(self):
-        def fail(_lane, _steps):
-            raise ValueError("broken")
+    def test_a_lane_that_dies_ends_the_gate_and_the_lanes_that_wait_for_its_steps(self):
+        steps = gate.parse_steps("install web - selected -\nbuild mobile install selected -\n")
+        runner = self.runner(steps)
+        run_steps = runner.run_steps
 
-        lanes = gate.LaneThreads(fail)
-        with self.assertRaises(ValueError):
-            lanes.run("web", [])
-        self.assertFalse(lanes.running())
-        self.assertTrue(lanes.change.is_set())
-        self.assertTrue(lanes.over(1, 0))
+        def die_in_web(lane, *rest):
+            if lane == "web":
+                raise OSError("no space left")
+            return run_steps(lane, *rest)
+
+        runner.run_steps = die_in_web
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as output,
+            self.assertRaisesRegex(gate.LaneDiedError, "the lane web died of OSError"),
+        ):
+            runner.run()
+        self.assertIn("stopping running steps", output.getvalue())
+        self.assertEqual(runner.status["build"], gate.INTERRUPTED)
 
     def test_an_interrupted_run_ends_after_its_lanes_recorded_their_steps(self):
         runner = self.runner()
@@ -1861,6 +1870,29 @@ class TeardownTests(unittest.TestCase):
             self.assertNotIn("ran android-e2e", ran)
             self.assertEqual(ran.count("ran android-stop"), 1, output)
             self.assert_all_gone(self.pids(root))
+
+    def test_a_gate_whose_output_nobody_reads_ends_its_steps(self):
+        for then_signal in (None, signal.SIGINT):
+            with self.subTest(then_signal), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                process = self.gate_process(
+                    root,
+                    [
+                        "middle web - selected -",
+                        "after other middle selected -",
+                        "long mobile - selected -",
+                    ],
+                    {"LONG_SECONDS": "60"},
+                )
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline and len(self.pids(root)) < 4:
+                    time.sleep(0.05)
+                self.addCleanup(process.kill)
+                process.stdout.close()
+                if then_signal is not None:
+                    process.send_signal(then_signal)
+                self.assertEqual(process.wait(timeout=30), gate.INTERRUPTED_EXIT)
+                self.assert_all_gone(self.pids(root))
 
     def test_sigterm_to_the_gate_ends_every_step_in_its_own_session(self):
         with tempfile.TemporaryDirectory() as directory:

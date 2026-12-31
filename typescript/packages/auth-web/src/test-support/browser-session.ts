@@ -174,8 +174,10 @@ export function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+/** An error of the backend, as `baukit-http` writes it. */
 export function problem(status: number, code: string): Response {
-  return jsonResponse({ code, message: 'problem' }, status);
+  const error = { code, message: 'problem', requestId: 'request-1', details: {} };
+  return jsonResponse({ error }, status);
 }
 
 export function discoveryResponse(): Response {

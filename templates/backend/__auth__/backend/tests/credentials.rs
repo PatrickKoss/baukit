@@ -160,10 +160,15 @@ async fn credentials_of_another_account_answer_like_an_unused_id() -> TestResult
     for ((method, path, body), (_, unused, _)) in
         foreign.into_iter().zip(id_requests(&unused, &unused))
     {
+        let expected_code = if path.starts_with("/api-tokens/") {
+            "api_token_not_found"
+        } else {
+            "agent_grant_not_found"
+        };
         let answer = world
             .send(&stranger, method.clone(), &path, body.clone())
             .await?;
-        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{method} {path}");
+        answer.assert(StatusCode::NOT_FOUND, expected_code);
         let unused = world.send(&stranger, method, &unused, body).await?;
         assert_eq!(answer.code(), unused.code(), "{path}");
         assert_eq!(answer.status, unused.status, "{path}");

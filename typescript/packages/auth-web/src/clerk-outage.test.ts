@@ -167,7 +167,9 @@ async function openApp() {
   });
   const reasons: string[] = [];
   client.subscribeSessionExpired(({ reason }) => reasons.push(reason));
-  return { client, reasons };
+  const told: string[] = [];
+  client.subscribeFailure(({ name }) => told.push(name));
+  return { client, reasons, told };
 }
 
 /** A page of a browser in which Alice signed in before. */
@@ -221,6 +223,37 @@ it.each(OUTAGES)(
     expect(reasons).toEqual([]);
   },
 );
+
+const page = () => Promise.resolve(new Response('<html></html>', { status: 403 }));
+const hostInvalid = () => json(400, { errors: [{ code: 'host_invalid' }] });
+
+it.each([
+  [
+    'a refusal of Clerk at the first load',
+    hostInvalid,
+    [expect.stringMatching(/ 400 host_invalid$/u)],
+  ],
+  ['nothing when no request gets through', unreachable, []],
+  ['nothing when a firewall answers with a page, which the SDK reports without a status', page, []],
+])('tells about %s', async (_, first, expected) => {
+  const { client, told } = await openAsAlice((path) =>
+    path.endsWith('/environment') ? json(200, ENVIRONMENT) : first(),
+  );
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await expect(settled(client.handleCallback())).rejects.toMatchObject({ retryable: true });
+  }
+  expect(told).toEqual(expected);
+});
+
+it('tells at the second attempt about a client of the wrong shape, which the SDK hides at the first', async () => {
+  const { client, told } = await openAsAlice((path) =>
+    json(200, path.endsWith('/environment') ? ENVIRONMENT : { response: { sessions: 7 } }),
+  );
+  await expect(settled(client.handleCallback())).rejects.toMatchObject({ retryable: true });
+  expect(told).toEqual([]);
+  await expect(settled(client.handleCallback())).rejects.toMatchObject({ retryable: true });
+  expect(told).toEqual(['TypeError']);
+});
 
 it('goes on with the session once Clerk answers', async () => {
   const { client, reasons } = await openAsAlice(unreachable);

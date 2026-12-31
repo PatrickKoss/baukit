@@ -354,6 +354,9 @@ async fn concurrent_session_requests_and_erasures_never_deadlock() -> TestResult
     Ok(())
 }
 
+#[path = "erased_session_tests.rs"]
+mod erased_sessions;
+
 #[path = "erasure_transaction_tests.rs"]
 mod transactions;
 

@@ -140,7 +140,7 @@ class RustDiffBudgetTest(unittest.TestCase):
         budgeted = mock.Mock(return_value=0)
         with (
             mock.patch.object(mutants, "rust_candidates", return_value=[]),
-            mock.patch.object(mutants, "shared_postgres"),
+            mock.patch.object(mutants, "shared_servers"),
             mock.patch.object(mutants.BudgetedRun, "run", budgeted),
         ):
             status, output = self.run_step("--no-defer", "--budget", "50")

@@ -2,13 +2,12 @@ import type { RefObject } from 'react';
 import { Text } from 'react-native';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { NetworkError } from '@baukit/api-runtime';
-import type { ActivityEntry } from '@baukit/api-runtime/activity';
 import { router, Stack } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
 
 import ActivityRoute from '../../app/settings/activity';
 import { initializeI18n } from '../localization/i18n';
-import { activityAnswer } from '../test/activity-api';
+import { activityAnswer, type SentEntry } from '../test/activity-api';
 import { AGENT, FakeApi, refusal, REVOKED_AGENT, TOKEN } from '../test/permissions-api';
 import { untranslated } from '../test/untranslated';
 
@@ -42,7 +41,7 @@ const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 const NOON = new Date().setHours(12, 0, 0, 0);
 
-const entry = (id: string, age: number, change: Partial<ActivityEntry> = {}): ActivityEntry => ({
+const entry = (id: string, age: number, change: Partial<SentEntry> = {}): SentEntry => ({
   id,
   occurredAt: new Date(NOON - age).toISOString(),
   action: 'item.created',
@@ -53,8 +52,8 @@ const entry = (id: string, age: number, change: Partial<ActivityEntry> = {}): Ac
   count: 1,
   ...change,
 });
-const byToken = { kind: 'api_token', id: TOKEN.id, label: TOKEN.name, active: true };
-const byAgent = { kind: 'oauth_client', id: AGENT.id, label: AGENT.label, active: true };
+const byToken = { kind: 'api_token' as const, id: TOKEN.id, label: TOKEN.name, active: true };
+const byAgent = { kind: 'oauth_client' as const, id: AGENT.id, label: AGENT.label, active: true };
 
 const ENTRIES = [
   entry('mine', 0),
@@ -71,7 +70,7 @@ const ENTRIES = [
   ...each,
   ...(each.action.startsWith('item') ? { target } : {}),
   ...(each.actor.kind === 'self' ? { via } : {}),
-})) as readonly ActivityEntry[];
+})) as readonly SentEntry[];
 
 let api: FakeApi;
 
@@ -82,7 +81,7 @@ function serve(next: FakeApi): void {
   );
 }
 
-function serveEntries(entries: readonly ActivityEntry[], pageSize?: number): void {
+function serveEntries(entries: readonly SentEntry[], pageSize?: number): void {
   const next = new FakeApi();
   next.set(FEED, activityAnswer(entries, pageSize));
   serve(next);
@@ -192,8 +191,8 @@ it.each([
   ['a member', { actor: { kind: 'member', label: 'ROBIN' } }, 'by ROBIN.'],
   ['support staff with a name', { actor: { kind: 'support', label: 'ROBIN' } }, 'by Support.'],
   ['an unknown action', { action: 'moon.landed', target: { kind: 'moon' } }, 'Other action. At'],
-])('has words for %s', async (_what, change, text) => {
-  serveEntries([entry('odd', 0, change)]);
+])('has words for %s', async (_what, fields: Readonly<Record<string, unknown>>, text) => {
+  serveEntries([{ ...entry('odd', 0), ...fields }]);
   await showPage();
   expect(await screen.findByTestId('activity-odd')).toHaveTextContent(text, { exact: false });
 });

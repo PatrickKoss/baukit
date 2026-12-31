@@ -41,7 +41,9 @@ kernel file that has such code, a second call tests it with the feature on, and 
 
 What the package's own tests miss then faces the tests of every package in the workspace, in one
 last call with the test timeout that cargo-mutants measures on them. That result counts too. Within
-a budget these mutants go last, and a run names each one it had no time for.
+a budget these mutants go last, and a diff run names each one it had no time for. In a shard run,
+the workspace repeat is skipped when less time is left than the package's own unmutated run took,
+and a mutant it did not get to keeps its missed outcome while the shard still counts as covered.
 
 A failing test counts only when it passes without the mutant. After each cargo-mutants call the
 tests that failed run again on the unmutated code, against the server the mutants used: at least
@@ -102,7 +104,12 @@ from mutants_build import (
 )
 from mutants_progress import InUse, recorded_process
 from process_runner import run_process, running_process, wait_for_end
-from shared_postgres import URL_VARIABLE, SharedPostgres, remove_leftover_containers
+from shared_postgres import (
+    URL_VARIABLE,
+    SharedFixture,
+    SharedPostgres,
+    remove_leftover_containers,
+)
 from step_count import environment_without_counts, note
 from stryker_results import (
     job_summary,
@@ -193,7 +200,7 @@ NIGHT_LIMIT_SECONDS = 330 * 60
 CRITICAL_NIGHT_LIMIT_SECONDS = 15 * 60
 # On a hosted runner, by package: the seconds until the first mutant and those of one mutant.
 CRITICAL_SECONDS = {
-    "baukit-auth": (320, 45),
+    "baukit-auth": (230, 60),
     "baukit-core": (110, 5),
     "baukit-data-subject": (130, 27),
     "baukit-egress": (130, 25),
@@ -747,10 +754,49 @@ class CargoRun:
         return ROOT / self.workspace / "target" / "mutants" / self.label / "copy"
 
 
-def shared_postgres() -> SharedPostgres:
-    name = f"baukit-mutants-postgres-{os.getpid()}-{secrets.token_hex(4)}"
-    command = ["sh", "scripts/shared-postgres.sh", name]
-    return SharedPostgres(command, ROOT)
+def server_holder(kind: str) -> list[str]:
+    name = f"baukit-mutants-{kind}-{os.getpid()}-{secrets.token_hex(4)}"
+    return ["sh", "scripts/shared-server.sh", kind, name]
+
+
+@cache
+def packages_that_start_keycloak() -> set[str]:
+    listing = ". scripts/nextest-keycloak.sh && packages_that_start_keycloak"
+    return set(
+        run_process(
+            ["sh", "-c", listing], cwd=ROOT, capture_output=True, text=True, check=True
+        ).stdout.split()
+    )
+
+
+@dataclass(frozen=True)
+class SharedServers:
+    """The servers the tests of every package share. Each starts when a package first needs it.
+
+    Tests that each start their own Keycloak do so at the same time and take minutes.
+    """
+
+    postgres: SharedPostgres
+    keycloak: SharedFixture
+
+    def environment(self, package: str | None, deadline: float | None) -> dict[str, str] | None:
+        """The variables of the package's tests, or None when a server is not ready in time."""
+        address = self.postgres.url(deadline)
+        if address is None:
+            return None
+        if package is not None and package not in packages_that_start_keycloak():
+            return {URL_VARIABLE: address}
+        keycloak = self.keycloak.environment(deadline)
+        return None if keycloak is None else {URL_VARIABLE: address, **keycloak}
+
+
+@contextlib.contextmanager
+def shared_servers() -> Iterator[SharedServers]:
+    with (
+        SharedPostgres(server_holder("postgres"), ROOT) as postgres,
+        SharedFixture(server_holder("keycloak"), ROOT, "Keycloak") as keycloak,
+    ):
+        yield SharedServers(postgres, keycloak)
 
 
 def pull_test_images(package: str | None, deadline: float | None) -> None:
@@ -881,7 +927,7 @@ def wait_for_mutants(
 
 
 def run_cargo_mutants(
-    database: SharedPostgres, run: CargoRun, budget: Budget | None = None
+    servers: SharedServers, run: CargoRun, budget: Budget | None = None
 ) -> int | None:
     workspace, copy = run.workspace, run.copy
     sync_copy(copy)
@@ -889,13 +935,13 @@ def run_cargo_mutants(
     run.output.parent.mkdir(parents=True, exist_ok=True)
     environment = cargo_environment(run)
     if workspace == DATABASE_WORKSPACE:
-        address = database.url(end_of(budget))
-        if address is None:
+        variables = servers.environment(run.package, end_of(budget))
+        if variables is None:
             if not budget.started:
-                budget.late = f"the shared PostgreSQL server was not ready in {budget.limit:.0f} s"
-            print("mutants: the shared PostgreSQL server was not ready in time", file=sys.stderr)
+                budget.late = f"the shared test servers were not ready in {budget.limit:.0f} s"
+            print("mutants: the shared test servers were not ready in time", file=sys.stderr)
             return None
-        environment[URL_VARIABLE] = address
+        environment.update(variables)
         pull_test_images(run.package, end_of(budget))
     if workspace == POLICY_WORKSPACE:
         environment.update(policy_tools())
@@ -1044,8 +1090,10 @@ def survivors_behind_left_out_features(run: CargoRun) -> dict[str, tuple[str, tu
     return found
 
 
-def replace_outcomes(path: Path, names: set[str], second: Path) -> None:
-    """Give each of `names` its outcome in `second`, or none when that run did not get to it."""
+def replace_outcomes(
+    path: Path, names: set[str], second: Path, *, keep_untested: bool = False
+) -> None:
+    """Give each of `names` its outcome in `second`, or none unless `keep_untested` is set."""
     report = json.loads(path.read_text())
     again = json.loads(second.read_text()).get("outcomes", []) if second.is_file() else []
     by_name = {
@@ -1062,14 +1110,16 @@ def replace_outcomes(path: Path, names: set[str], second: Path) -> None:
         elif name in by_name:
             phases = outcome.get("phase_results", []) + by_name[name].get("phase_results", [])
             outcomes.append({**by_name[name], "phase_results": phases})
+        elif keep_untested:
+            outcomes.append(outcome)
     path.write_text(json.dumps({**report, "outcomes": outcomes}, indent=2) + "\n")
 
 
 def run_with_every_feature(
-    database: SharedPostgres, run: CargoRun, budget: Budget | None = None
+    servers: SharedServers, run: CargoRun, budget: Budget | None = None
 ) -> int | None:
     """Run cargo-mutants, then test survivors in code behind left-out features with these on."""
-    status = run_cargo_mutants(database, run, budget)
+    status = run_cargo_mutants(servers, run, budget)
     hidden = survivors_behind_left_out_features(run)
     if not hidden:
         return status
@@ -1086,7 +1136,7 @@ def run_with_every_feature(
             f"mutants: the {len(hidden)} missed above may be code that was not compiled; "
             f"testing again with {features}, and that result counts"
         )
-        again = run_cargo_mutants(database, second, budget)
+        again = run_cargo_mutants(servers, second, budget)
         status = status if again in CARGO_FINISHED else again
     replace_outcomes(cargo_outcomes(run.output), set(hidden), cargo_outcomes(second.output))
     return status
@@ -1096,16 +1146,33 @@ def workspace_run(workspace: str, label: str, output: Path, mutants: dict[str, s
     return CargoRun(workspace, None, label, output, selected_by_name(mutants))
 
 
+def unmutated_seconds(runs: Iterable[CargoRun]) -> float:
+    """The longest unmutated run (build and tests) among `runs`, from their outcomes."""
+    longest = 0.0
+    for run in runs:
+        path = cargo_outcomes(run.output)
+        if not path.is_file():
+            continue
+        for outcome in json.loads(path.read_text()).get("outcomes", []):
+            if outcome.get("scenario") == "Baseline":
+                phases = outcome.get("phase_results", [])
+                longest = max(longest, sum(phase.get("duration", 0) for phase in phases))
+    return longest
+
+
 def test_missed_against_workspace(
-    database: SharedPostgres,
+    servers: SharedServers,
     runs: list[CargoRun],
     budget: Budget | None = None,
     *,
     blocking_only: bool = False,
+    keep_missed: bool = False,
 ) -> int | None:
     """Give what the packages of one Cargo workspace missed the tests of all of them.
 
-    That result counts. A mutant the run did not get to loses its outcome and is reported.
+    That result counts. A mutant the run did not get to loses its outcome and is reported, unless
+    `keep_missed` is set, in which case it keeps its missed outcome and the repeat is skipped when
+    less time is left than the own package's unmutated run took.
     """
     workspace, label = runs[0].workspace, runs[0].label
     guarded = survivor_policy().guarded_files(ROOT, [workspace]) if blocking_only else set()
@@ -1122,6 +1189,15 @@ def test_missed_against_workspace(
     names = {name: file for _, found in missed for name, file in found.items()}
     if not names or not has_other_packages(workspace):
         return 0
+    if keep_missed and budget is not None:
+        remaining = budget.ends - time.monotonic()
+        needed = unmutated_seconds(runs)
+        if remaining <= 0 or remaining < needed:
+            print(
+                f"mutants: skipping the workspace retest of {len(names)} missed: "
+                f"{max(remaining, 0):.0f} s left, own package's unmutated run took {needed:.0f} s"
+            )
+            return 0
     print(f"mutants: testing the {len(names)} missed above with the tests of all of {workspace}/")
     output = ROOT / STATE / f"workspace-{workspace}-{label}"
     second = replace(
@@ -1131,13 +1207,20 @@ def test_missed_against_workspace(
     )
     shutil.rmtree(output, ignore_errors=True)
     in_time = budget is None or time.monotonic() < budget.ends
-    status = run_cargo_mutants(database, second, budget) if in_time else None
+    status = run_cargo_mutants(servers, second, budget) if in_time else None
     for run, found in missed:
         if not found:
             continue
-        replace_outcomes(cargo_outcomes(run.output), set(found), cargo_outcomes(output))
-    report_untested(names.keys() - mutants_in(output))
-    return status
+        replace_outcomes(
+            cargo_outcomes(run.output),
+            set(found),
+            cargo_outcomes(output),
+            keep_untested=keep_missed,
+        )
+    if not keep_missed:
+        report_untested(names.keys() - mutants_in(output))
+        return status
+    return 0 if status is None else status
 
 
 def mutants_in(output: Path) -> set[str]:
@@ -1202,7 +1285,7 @@ def name_pattern(name: str) -> str:
 class DiffRuns:
     """What every call of cargo-mutants for the diff uses."""
 
-    database: SharedPostgres
+    servers: SharedServers
     shared: Build | None
 
 
@@ -1227,7 +1310,7 @@ def rust_batch(
     run = replace(run, shared=uses.shared)
     status = None
     try:
-        status = test(uses.database, run, budget)
+        status = test(uses.servers, run, budget)
     finally:
         missed: set[str] = set()
         if not second and has_other_packages(workspace):
@@ -1298,10 +1381,10 @@ def rust_diff(arguments: argparse.Namespace) -> int:
         defer("rust", found, budget, "make mutants-diff")
         return 0
     try:
-        with diff_build() as shared, shared_postgres() as database:
+        with diff_build() as shared, shared_servers() as servers:
             if budgeted:
-                return budgeted_rust_diff(database, shared, listed, arguments.budget)
-            return complete_rust_diff(database, shared, diffs, listed)
+                return budgeted_rust_diff(servers, shared, listed, arguments.budget)
+            return complete_rust_diff(servers, shared, diffs, listed)
     except (InUse, DiskShort) as short:
         if arguments.no_budget:
             raise SystemExit(f"mutants: {short}") from None
@@ -1314,7 +1397,7 @@ def rust_diff(arguments: argparse.Namespace) -> int:
 
 
 def budgeted_rust_diff(
-    database: SharedPostgres,
+    servers: SharedServers,
     shared: Build | None,
     listed: dict[str, list[dict]],
     override: float | None,
@@ -1324,7 +1407,7 @@ def budgeted_rust_diff(
     run = BudgetedRun(
         "rust",
         rust_candidates(listed, guarded),
-        partial(rust_batch, DiffRuns(database, shared)),
+        partial(rust_batch, DiffRuns(servers, shared)),
         "make mutants-diff",
         "mutants",
         shared or Build(state, state),
@@ -1334,7 +1417,7 @@ def budgeted_rust_diff(
 
 
 def complete_rust_diff(
-    database: SharedPostgres,
+    servers: SharedServers,
     shared: Build | None,
     diffs: dict[str, Path],
     listed: dict[str, list[dict]],
@@ -1352,8 +1435,8 @@ def complete_rust_diff(
         for workspace, diff in diffs.items()
         for package in mutated_crates(listed[workspace])
     ]
-    statuses = [run_with_every_feature(database, run) for run in runs]
-    statuses += [test_missed_against_workspace(database, part) for part in by_workspace(runs)]
+    statuses = [run_with_every_feature(servers, run) for run in runs]
+    statuses += [test_missed_against_workspace(servers, part) for part in by_workspace(runs)]
     if shared:
         shared.forget_empty_runs()
     print(f"rust mutants: ran in {time.monotonic() - started:.0f} s")
@@ -1407,7 +1490,7 @@ class ShardRun:
     def covered(self) -> bool:
         return self.finished and CARGO_FINISHED.issuperset(self.statuses)
 
-    def test(self, database: SharedPostgres, budget: Budget | None, stopped: Event) -> None:
+    def test(self, servers: SharedServers, budget: Budget | None, stopped: Event) -> None:
         workspaces = by_workspace(self.runs)
         for workspace_runs in workspaces:
             completed: list[CargoRun] = []
@@ -1415,7 +1498,7 @@ class ShardRun:
                 for run in workspace_runs:
                     if stopped.is_set():
                         return
-                    status = run_with_every_feature(database, run, budget)
+                    status = run_with_every_feature(servers, run, budget)
                     self.statuses.append(status)
                     completed.append(run)
                     if status is None:
@@ -1425,7 +1508,7 @@ class ShardRun:
                 if completed:
                     self.statuses.append(
                         test_missed_against_workspace(
-                            database, completed, budget, blocking_only=True
+                            servers, completed, budget, blocking_only=True, keep_missed=True
                         )
                     )
                 if stopped.is_set():
@@ -1440,7 +1523,7 @@ class ShardRun:
                     }
                 for directory in builds:
                     shutil.rmtree(directory, ignore_errors=True)
-            if self.statuses and self.statuses[-1] is None:
+            if None in self.statuses:
                 break
         self.finished = True
 
@@ -1671,11 +1754,11 @@ def rust_full(arguments: argparse.Namespace) -> int:
         ]
     try:
         with (
-            shared_postgres() as database,
+            shared_servers() as servers,
             ThreadPoolExecutor(max_workers=len(shards)) as pool,
         ):
             try:
-                list(pool.map(lambda run: run.test(database, budget, stopped), shard_runs))
+                list(pool.map(lambda run: run.test(servers, budget, stopped), shard_runs))
             finally:
                 stopped.set()
     finally:
@@ -1750,7 +1833,17 @@ def run_turbo_mutate(
         if again := prepare_saved_results(ROOT, package):
             print(f"ts mutants: {package} tests {again} survivors at module level again")
     filters = [f"--filter=./packages/{package}" for package in packages]
-    command = ["corepack", "pnpm", "exec", "turbo", "run", "mutate", "--concurrency=2", *filters]
+    command = [
+        "corepack",
+        "pnpm",
+        "exec",
+        "turbo",
+        "run",
+        "mutate",
+        "--concurrency=2",
+        "--continue",
+        *filters,
+    ]
     try:
         with running_process(
             [*command, "--", *stryker_args],
@@ -1931,6 +2024,21 @@ def write_job_summary(title: str, reports: dict[str, dict], untested: dict[str, 
         output.write(job_summary(title, reports, untested, survived))
 
 
+MAX_UNFINISHED_STRYKER_RUNS = 3
+
+
+def load_unfinished_runs(state: Path) -> dict[str, int]:
+    raw = load_timing(state).get("ts_unfinished_runs", {})
+    return {name: int(count) for name, count in raw.items()} if isinstance(raw, dict) else {}
+
+
+def store_unfinished_runs(state: Path, runs: dict[str, int]) -> None:
+    timing = load_timing(state)
+    timing["ts_unfinished_runs"] = runs
+    state.mkdir(parents=True, exist_ok=True)
+    (state / TIMING).write_text(json.dumps(timing, indent=2, sort_keys=True) + "\n")
+
+
 def ts_full(arguments: argparse.Namespace) -> int:
     packages = arguments.package or mutated_packages()
     title = "ts mutants"
@@ -1960,6 +2068,13 @@ def ts_full(arguments: argparse.Namespace) -> int:
     lines = sum(source_lines(package, report) for package, report in reports.items())
     unfinished = [] if status == 0 else [name for name in packages if name not in reports]
     untested = {package: saved_results(ROOT, package) for package in unfinished}
+    tested = {package: tested_mutants(ROOT, package) for package in unfinished}
+    runs = load_unfinished_runs(ROOT / STATE)
+    for package in reports:
+        runs.pop(package, None)
+    for package in unfinished:
+        runs[package] = runs.get(package, 0) + 1
+    store_unfinished_runs(ROOT / STATE, runs)
     timed = status == 0 if arguments.force else status in (0, None) and not had_incremental
     if timed and mutants and lines:
         entry = {
@@ -1974,13 +2089,30 @@ def ts_full(arguments: argparse.Namespace) -> int:
     if status == 0:
         return blocked
     reason = f"was cut off after {elapsed / 60:.0f} minutes" if status is None else "failed"
-    print(f"{title} {reason}. {len(reports)} of {len(packages)} packages are finished")
+    summary_line = f"{title} {reason}. {len(reports)} of {len(packages)} packages are finished"
+    if status is None:
+        print(f"::warning::{summary_line}")
+    else:
+        print(summary_line)
     for package, saved in untested.items():
         print(
-            f"NOT FINISHED {package}: {tested_mutants(ROOT, package)} mutants tested, "
-            f"{saved} results saved, the next run tests the rest"
+            f"NOT FINISHED {package}: {tested[package]} mutants tested, "
+            f"{saved} results saved, run {runs[package]} of {MAX_UNFINISHED_STRYKER_RUNS}, "
+            "the next run tests the rest"
         )
-    return 1
+    if status is not None:
+        return 1
+    made_progress = bool(reports) or any(count > 0 for count in tested.values())
+    saved_any = bool(reports) or any(saved > 0 for saved in untested.values())
+    stalled = [package for package in unfinished if runs[package] > MAX_UNFINISHED_STRYKER_RUNS]
+    if not made_progress or not saved_any or stalled:
+        if stalled:
+            print(
+                f"{title}: unfinished for more than {MAX_UNFINISHED_STRYKER_RUNS} runs: "
+                f"{', '.join(stalled)}"
+            )
+        return 1
+    return blocked
 
 
 def main(argv: list[str] | None = None) -> int:

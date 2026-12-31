@@ -6,6 +6,7 @@ import type { PersistenceSession } from '@baukit/data-contracts/react';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { telemetry } from './api';
 import { useAuthenticatedLocalData } from './local-data';
 
 function renderLocalData(initialProps: PersistenceSession, queryClient = new QueryClient()) {
@@ -276,16 +277,28 @@ describe('useAuthenticatedLocalData', () => {
     });
   });
 
-  it('blocks instead of opening when the ownership registry is corrupt', async () => {
-    vi.spyOn(Storage.prototype, 'getItem').mockReturnValue('not json');
-    const { result } = renderLocalData({ profileId: 'account-a', sessionExpiredReason: undefined });
+  it('opens the account and reports it when the list of accounts is damaged', async () => {
+    const captureError = vi.spyOn(telemetry, 'captureError').mockResolvedValue();
+    const session = { profileId: 'account-a', sessionExpiredReason: undefined };
+    const first = renderLocalData(session);
+    await waitFor(() => {
+      expect(first.result.current.state.status).toBe('ready');
+    });
+    first.unmount();
+    const key = Object.keys(localStorage).find((name) => name.endsWith(':local-data-registry:v1'));
+    if (key === undefined) throw new Error('The registry is not stored');
+    localStorage.setItem(key, 'not json');
+
+    const { result } = renderLocalData(session);
 
     await waitFor(() => {
       expect(result.current.state).toMatchObject({
-        status: 'blocked',
-        reason: 'identity-mismatch',
+        status: 'ready',
+        partition: { subject: 'account-a' },
       });
     });
+    expect(localStorage.getItem(`${key}.damaged`)).toBe('not json');
+    expect(captureError).toHaveBeenCalledOnce();
   });
 
   it('ignores a transition that settles after unmount', async () => {

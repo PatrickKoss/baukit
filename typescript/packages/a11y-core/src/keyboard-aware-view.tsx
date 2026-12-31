@@ -3,13 +3,16 @@ import {
   Keyboard,
   Platform,
   StyleSheet,
+  TextInput,
   View,
+  type FocusEvent,
   type LayoutChangeEvent,
+  type NativeSyntheticEvent,
   type ScrollViewProps,
   type ViewProps,
 } from 'react-native';
 
-import { scrollToFocusedField } from './scroll-to-focused-field.js';
+import { afterPendingMounts, KeyboardPageContext, useKeyboardPage } from './keyboard-page.js';
 
 /**
  * Props for the outermost vertical `ScrollView` or list of a page or dialog
@@ -22,15 +25,6 @@ export const keyboardAwareScrollProps = {
   keyboardShouldPersistTaps: 'handled',
 } as const satisfies ScrollViewProps;
 
-function afterPendingMounts(run: () => void): () => void {
-  let frame = requestAnimationFrame(() => {
-    frame = requestAnimationFrame(run);
-  });
-  return () => {
-    cancelAnimationFrame(frame);
-  };
-}
-
 /**
  * Fills its parent and keeps its children above the keyboard on Android. The
  * bottom padding is the part of this view that the keyboard covers in the
@@ -39,17 +33,25 @@ function afterPendingMounts(run: () => void): () => void {
  *
  * The view shrinks after content that changes with the keyboard, for example
  * through `useKeyboardOpen`, is on the screen. Then it scrolls to the focused
- * field, because Android itself scrolls only to a field that was visible before.
+ * field and its `KeyboardGroup`, because Android itself scrolls only to a field
+ * that was visible before.
  *
- * iOS and web get a plain view. On iOS, `keyboardAwareScrollProps` does the work.
+ * On iOS it adds no padding, because `keyboardAwareScrollProps` insets the
+ * content, and scrolls only for a `KeyboardGroup` or a `KeyboardAwareScrollView`
+ * inside. On web it is a plain view.
  */
-export function KeyboardAwareView({ onLayout, style, ...props }: ViewProps): ReactElement {
+export function KeyboardAwareView({ onFocus, onLayout, style, ...props }: ViewProps): ReactElement {
   const viewRef = useRef<View>(null);
   const cancelPendingRef = useRef<() => void>(undefined);
   const [overlap, setOverlap] = useState(0);
+  const { page, release, resume, showField } = useKeyboardPage(viewRef);
+  const { follow } = page;
 
   const updateOverlap = useCallback(() => {
-    if (Platform.OS !== 'android') return;
+    if (Platform.OS !== 'android') {
+      follow();
+      return;
+    }
     cancelPendingRef.current?.();
     if (!Keyboard.isVisible()) {
       setOverlap(0);
@@ -61,33 +63,52 @@ export function KeyboardAwareView({ onLayout, style, ...props }: ViewProps): Rea
         setOverlap(keyboard ? Math.max(0, y + height - keyboard.screenY) : 0);
       });
       cancelPendingRef.current = afterPendingMounts(() => {
-        if (viewRef.current) scrollToFocusedField(viewRef.current);
+        showField(true);
       });
     });
-  }, []);
+  }, [follow, showField]);
 
   useEffect(() => {
     const shown = Keyboard.addListener('keyboardDidShow', updateOverlap);
-    const hidden = Keyboard.addListener('keyboardDidHide', updateOverlap);
+    const hidden = Keyboard.addListener('keyboardDidHide', () => {
+      release();
+      updateOverlap();
+    });
     return () => {
       shown.remove();
       hidden.remove();
       cancelPendingRef.current?.();
     };
-  }, [updateOverlap]);
+  }, [release, updateOverlap]);
 
   const handleLayout = (event: LayoutChangeEvent) => {
     updateOverlap();
     onLayout?.(event);
   };
 
+  const handleFocus = (event: FocusEvent) => {
+    release();
+    follow();
+    onFocus?.(event);
+  };
+
+  const typing = {
+    onChange: (event: Pick<NativeSyntheticEvent<unknown>, 'target'>) => {
+      if (event.target === TextInput.State.currentlyFocusedInput()) resume();
+    },
+  };
+
   return (
-    <View
-      {...props}
-      ref={viewRef}
-      onLayout={handleLayout}
-      style={[styles.fill, style, overlap > 0 && { paddingBottom: overlap }]}
-    />
+    <KeyboardPageContext value={page}>
+      <View
+        {...props}
+        {...typing}
+        ref={viewRef}
+        onFocus={handleFocus}
+        onLayout={handleLayout}
+        style={[styles.fill, style, overlap > 0 && { paddingBottom: overlap }]}
+      />
+    </KeyboardPageContext>
   );
 }
 

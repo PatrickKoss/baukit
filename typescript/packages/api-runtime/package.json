@@ -1,6 +1,6 @@
 {
   "name": "@baukit/api-runtime",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "Shared client-side behavior for product APIs: environment selection, auth and request-ID headers, trace propagation, normalized errors, and safe retries.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -47,10 +47,25 @@
       "import": "./dist/clerk-refusal.js",
       "default": "./dist/clerk-refusal.js"
     },
+    "./errors": {
+      "types": "./dist/errors.d.ts",
+      "import": "./dist/errors.js",
+      "default": "./dist/errors.js"
+    },
+    "./failure-reports": {
+      "types": "./dist/failure-reports.d.ts",
+      "import": "./dist/failure-reports.js",
+      "default": "./dist/failure-reports.js"
+    },
     "./oidc-error": {
       "types": "./dist/oidc-error.d.ts",
       "import": "./dist/oidc-error.js",
       "default": "./dist/oidc-error.js"
+    },
+    "./token-account": {
+      "types": "./dist/token-account.d.ts",
+      "import": "./dist/token-account.js",
+      "default": "./dist/token-account.js"
     },
     "./ui-locales": {
       "types": "./dist/ui-locales.d.ts",
@@ -108,7 +123,7 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
-    "@baukit/trace-validation": "^0.54.0",
+    "@baukit/trace-validation": "^0.55.0",
     "@types/node": "26.6.4",
     "abort-controller": "catalog:",
     "fast-check": "catalog:",
@@ -116,9 +131,9 @@
     "whatwg-fetch": "3.6.20"
   },
   "dependencies": {
-    "@baukit/async": "^0.54.0",
-    "@baukit/localization-core": "^0.54.0",
-    "@baukit/type-guards": "^0.54.0",
+    "@baukit/async": "^0.55.0",
+    "@baukit/localization-core": "^0.55.0",
+    "@baukit/type-guards": "^0.55.0",
     "openapi-fetch": "^0.17.0"
   }
 }

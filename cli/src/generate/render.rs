@@ -226,6 +226,10 @@ pub(crate) fn render_product(
     }
     if components.mobile() {
         renderer.component(&MOBILE_TEMPLATE)?;
+        renderer.rendered.insert(
+            PathBuf::from("scripts/ci-java.sh"),
+            CI_JAVA_SCRIPT.as_bytes().to_vec(),
+        );
         add_mobile_worker_scripts(&mut renderer.rendered)?;
         add_privacy_manifest(&mut renderer.rendered)?;
     }
@@ -278,6 +282,7 @@ pub(crate) const RENDERED_SYMLINKS: &[(&str, &str)] = &[("AGENTS.md", AGENT_GUID
 
 const AGENT_GUIDE: &str = "CLAUDE.md";
 const AGENT_RULES: &str = include_str!("../../../lint/agent-rules.md");
+const CI_JAVA_SCRIPT: &str = include_str!("../../../scripts/ci-java.sh");
 const CLIPPY_CONFIG: &str = include_str!("../../../lint/rust/clippy.toml");
 const AGENT_RULES_START: &str = "<!-- baukit:agent-rules:start -->\n";
 const AGENT_RULES_END: &str = "<!-- baukit:agent-rules:end -->\n";

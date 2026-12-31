@@ -1,5 +1,6 @@
 import {
   browserSessionEnvironment,
+  isOtherSubject,
   readSessionMessage,
   type AccountHint,
   type BrowserSessionClientConfig,
@@ -13,8 +14,11 @@ import {
   signedOutEvent,
   signedOutMessage,
 } from './browser-session-support.js';
+import { FailureReports } from '@baukit/api-runtime/failure-reports';
+import { ErasureReports } from './erasure-reports.js';
 import {
   LOGOUT_TIMEOUT_MS,
+  logoutTransport,
   removeErasedCookie,
   requestLogout,
   type LogoutTransport,
@@ -45,9 +49,8 @@ import { SessionTurns } from './session-turns.js';
 import { UnfinishedSignIn } from './unfinished-sign-in.js';
 
 /**
- * Browser sign-in against the product backend's `/auth/session` routes. The
- * backend holds the refresh token behind an HttpOnly cookie; the access token
- * lives only in this object's memory.
+ * Browser sign-in against the product backend's `/auth/session` routes. The backend holds the refresh token
+ * behind an HttpOnly cookie; the access token lives only in this object's memory.
  */
 export class BrowserSessionClient {
   private readonly oidc: OidcClient;
@@ -69,7 +72,7 @@ export class BrowserSessionClient {
     replaced: (subject) => this.replaced(subject),
     hasSession: () => this.hasSession(),
   });
-  private readonly otherErasures = new SessionListeners<ErasedProfile>();
+  private readonly erasures: ErasureReports;
   private token: MemoryToken | undefined;
   /** The account this tab shows. The account hint can already name the one from another tab. */
   private subject: string | undefined;
@@ -78,33 +81,31 @@ export class BrowserSessionClient {
   private revision = 0;
   /** Counts the sign-outs that began in this tab. */
   private clearings = 0;
+  private readonly failures = new FailureReports();
+  /**
+   * Tells once about each distinct answer of the wrong shape and each 4xx that ended a refresh, a code
+   * exchange, a sign-out or the provider discovery. A missing network, an outage, an HTML page with the status
+   * 200 and the end of a session are never told.
+   */
+  public readonly subscribeFailure = this.failures.subscribe;
 
   public constructor(
     config: BrowserSessionClientConfig,
     environment: BrowserSessionEnvironment = browserSessionEnvironment(),
   ) {
-    this.oidc = new OidcClient(config, environment);
+    this.oidc = new OidcClient(config, environment, this.failures);
     this.environment = environment;
-    this.providerSignOut = new ProviderSignOut(this.oidc, environment, {
-      clientId: config.clientId,
-      postLogoutRedirectUri: config.postLogoutRedirectUri ?? config.redirectUri,
-    });
-    this.backend = new SessionBackend(config.apiBaseUrl, environment.fetch);
+    this.providerSignOut = new ProviderSignOut(this.oidc, environment, config);
+    this.backend = new SessionBackend(config.apiBaseUrl, environment.fetch, this.failures);
     this.refreshLeewayMs = refreshLeewayMs(config.refreshLeewaySeconds);
     const prefix = this.oidc.storageKeyPrefix;
     this.record = new SessionRecord(environment.localStorage, prefix);
     this.order = new SessionOrder(this.record);
-    this.unfinished = new UnfinishedSignIn(
-      environment.sessionStorage,
-      `${prefix}:unfinished-sign-in`,
-    );
+    this.erasures = new ErasureReports(environment.localStorage, prefix);
+    this.unfinished = new UnfinishedSignIn(environment.sessionStorage, prefix);
     this.returnPage = new ReturnPage(this.backend, environment, `${prefix}:return-key`);
     this.turns = new SessionTurns(environment.locks, `${prefix}:refresh`);
-    this.logoutTransport = {
-      send: (signal) => this.backend.logout(signal),
-      now: () => environment.now(),
-      takeWithin: (milliseconds, work) => this.turns.takeWithin(milliseconds, work),
-    };
+    this.logoutTransport = logoutTransport(this.backend, environment, this.turns);
     this.subject = this.account()?.subject;
     this.channel = environment.openChannel?.(`${prefix}:session`);
     this.channel?.subscribe((message) => {
@@ -155,9 +156,9 @@ export class BrowserSessionClient {
    * session cookie. When that tab still did not finish, for example because the browser froze it, the
    * sign-in goes on without the wait. The exchange itself lasts 20 seconds at most.
    *
-   * Resolves `false` without a callback, and when this tab called `clearSession()` before the sign-in was
-   * done. Rejects with `token_exchange_failed` also on the first call after a reload that stopped a
-   * sign-in. The code cannot be used again then, and the account from before can still be signed in.
+   * Resolves `false` without a callback, and when this tab called `clearSession()` before the sign-in was done.
+   * Rejects with `token_exchange_failed` also on the first call after a reload that stopped a sign-in. The
+   * code cannot be used again then, and the account from before can still be signed in.
    */
   public handleCallback(): Promise<boolean> {
     this.callbackPromise ??= this.handleCallbackOnce();
@@ -185,6 +186,7 @@ export class BrowserSessionClient {
     }
     const hint = this.account();
     if (token === undefined && hint === undefined) {
+      this.record.forgetEndedAccount();
       return Promise.resolve(undefined);
     }
     this.refreshPromise ??= this.coordinatedRefresh(this.revision).finally(() => {
@@ -216,11 +218,11 @@ export class BrowserSessionClient {
   }
 
   /**
-   * Tells which profile another tab erased when that news arrives after the next sign-in. The session of
-   * this tab goes on, so delete only the local data of the named profile.
+   * Tells which profile another tab erased when that news arrives after the next sign-in, and at the next start
+   * when the page closed right after an erasure. Delete only the local data of the named profile.
    */
   public onOtherProfileErased(listener: (erased: ErasedProfile) => void): () => void {
-    return this.otherErasures.add(listener);
+    return this.erasures.add(listener);
   }
 
   /**
@@ -235,10 +237,8 @@ export class BrowserSessionClient {
    * during a running logout gets the result of that one, and its options do not count. Once the session
    * ended, as in `onSignedOut`, a call resolves `false` at once, unless somebody signed in again.
    *
-   * It rejects also when another tab called only `clearSession()` meanwhile. The tabs then have no token,
-   * but the backend session can go on. It succeeds without its own answer only when another tab learned from
-   * the backend that the session ended.
-   *
+   * It rejects also when another tab called only `clearSession()` meanwhile. The tabs then have no token, but the
+   * backend session can go on. It succeeds without its own answer only when another tab learned that it ended.
    * When somebody signed in before the logout was done, it resolves `false` and the new session stays.
    * `onSignedOut` does not run then. For another account `account_changed` already told the listeners.
    */
@@ -323,15 +323,13 @@ export class BrowserSessionClient {
     if (answer.status === 'replaced') return false;
     onEnded();
     await options.onSignedOut?.();
-    const endSessionUrl = await readLogoutAnswer(answer.response);
+    const endSessionUrl = await readLogoutAnswer(answer.response, this.failures.report);
     return this.providerSignOut.leave(endSessionUrl, options);
   }
 
   /** Whether this browser holds the session of another account than `subject`. */
   private replaced(subject: string | undefined): boolean {
-    return [this.subject, this.account()?.subject].some(
-      (current) => current !== undefined && current !== subject,
-    );
+    return isOtherSubject(subject, this.subject, this.account()?.subject);
   }
 
   private coordinatedRefresh(requestedAt: number): Promise<string | undefined> {
@@ -362,18 +360,21 @@ export class BrowserSessionClient {
   private async refresh(): Promise<string | undefined> {
     const { revision } = this;
     const asked = this.doubt.current();
+    const account = this.record.tokenAccount();
     const session = await this.backend.refresh();
     if (this.revision !== revision) {
       return this.token?.accessToken;
     }
-    if (session === undefined) this.record.countEnded();
+    const isEnded = typeof session === 'string';
+    if (isEnded) this.record.countEnded();
     const newest = this.doubt.current();
     if (this.record.isCleared() || (this.account() === undefined && newest === undefined)) {
       return this.followClearing(revision);
     }
-    if (session === undefined) {
-      if (newest === undefined) this.expire('refresh_rejected');
-      else this.endAsTold(newest);
+    if (isEnded) {
+      const told = this.doubt.explanation(session);
+      if (told !== undefined) this.endAsTold(told);
+      else this.expire(session, this.record.erasedProfile(session, account));
       return undefined;
     }
     this.accept(session, { newSignIn: false });
@@ -399,8 +400,7 @@ export class BrowserSessionClient {
   private accept(issued: IssuedSession, options: { readonly newSignIn: boolean }): void {
     const session = localSession(issued, this.environment.now());
     const accountChanged = this.remember(session);
-    if (options.newSignIn) this.record.countSignIn();
-    else this.record.countIssued();
+    this.record.issued(session.accessToken, options);
     this.order.hold();
     const hint = this.account();
     const isHintLost = hint === undefined && this.doubt.current() !== undefined;
@@ -428,7 +428,7 @@ export class BrowserSessionClient {
     if (message === undefined) return;
     if (this.order.isOutdated(message)) {
       if (message.type === 'signed-out' && message.erased !== undefined) {
-        this.otherErasures.notify(message.erased);
+        this.erasures.notify(message.erased);
       }
       return;
     }
@@ -445,9 +445,7 @@ export class BrowserSessionClient {
       this.order.hold(message.generation);
       const accountChanged = this.remember(message);
       this.handoff.arrived();
-      if (accountChanged) {
-        this.listeners.notify(sessionExpiredEvent('account_changed'));
-      }
+      if (accountChanged) this.listeners.notify(sessionExpiredEvent('account_changed'));
       return;
     }
     this.order.end(message.generation);
@@ -456,6 +454,7 @@ export class BrowserSessionClient {
     this.revision += 1;
     this.token = undefined;
     this.subject = undefined;
+    this.record.forgetEndedAccount();
     this.handoff.arrived();
     this.listeners.notify(signedOutEvent(message));
   }
@@ -468,6 +467,7 @@ export class BrowserSessionClient {
 
   private expire(reason: SignedOutReason, erased?: ErasedProfile): void {
     const isReplaced = this.replaced(this.subject);
+    if (reason === 'profile_erased') this.erasures.keep(erased);
     this.clearLocal();
     if (reason === 'profile_erased') {
       this.oidc.requireFreshLogin();

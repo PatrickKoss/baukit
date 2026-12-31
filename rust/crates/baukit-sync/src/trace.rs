@@ -10,7 +10,7 @@
 //! The trace numbers an owner's rows in the order this process first sees them,
 //! and gives each of the model's two tables one parity. The model compares two
 //! numbers only when both rows carry one revision, so ids may arrive in any
-//! order, and only the two rows of one write must be numbered in id order. Two
+//! order, and only the two rows of one revision must be numbered in id order. Two
 //! rows numbered the other way round, a third table, or more than 511 rows per
 //! owner stops that owner's lines and is returned by [`SyncTrace::finish`].
 //! Every line carries the owner in `args.owner`, which
@@ -20,8 +20,8 @@
 //! device its own part with the owner's writes and purges, so two devices of
 //! one owner check as two clients of the model's one-client view.
 //!
-//! `WriteOne`, `WriteSameRev` and `Purge` are committed to the database. They
-//! go through [`SyncTrace::committed_write`] and the purge's `committed`
+//! `WriteOne`, `WriteSameRev`, `WriteRevs` and `Purge` are committed to the database.
+//! They go through [`SyncTrace::committed_writes`] and the purge's `committed`
 //! step, so moving them into the committing statement is a change in one
 //! place.
 
@@ -45,6 +45,10 @@ use crate::{
     },
 };
 
+#[cfg(feature = "trace-validation")]
+mod lines;
+mod protocol;
+
 /// The isolation level a pull transaction runs at.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PullIsolation {
@@ -63,6 +67,15 @@ pub struct TracedRow {
     pub id: Uuid,
     /// `false` for a tombstone.
     pub live: bool,
+}
+
+/// One revision of a write transaction and the rows it stamped: one row, or two live ones.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RevisionWrite<'a> {
+    /// What [`crate::next_revision`] returned.
+    pub revision: i64,
+    /// The rows stamped with it.
+    pub rows: &'a [TracedRow],
 }
 
 /// Why the trace stopped logging an owner.
@@ -215,16 +228,31 @@ impl SyncTrace {
     /// [`require_open_transaction`].
     pub async fn commit_write(
         &self,
-        mut transaction: Transaction<'_, Postgres>,
+        transaction: Transaction<'_, Postgres>,
         owner_id: Uuid,
         revision: i64,
         rows: &[TracedRow],
     ) -> Result<(), sqlx::Error> {
+        self.commit_writes(transaction, owner_id, &[RevisionWrite { revision, rows }])
+            .await
+    }
+
+    /// [`Self::commit_write`] for a transaction that took several revisions, for example one per
+    /// record. `writes` holds each revision in the order the transaction took them, and is logged
+    /// like [`Self::committed_writes`].
+    ///
+    /// # Errors
+    /// As [`Self::commit_write`].
+    pub async fn commit_writes(
+        &self,
+        mut transaction: Transaction<'_, Postgres>,
+        owner_id: Uuid,
+        writes: &[RevisionWrite<'_>],
+    ) -> Result<(), sqlx::Error> {
         require_open_transaction(&mut transaction).await?;
         let _order = self.0.order().await;
         transaction.commit().await?;
-        protocol::write(rows);
-        self.0.write(owner_id, revision, rows).await;
+        self.committed_writes(owner_id, writes).await;
         Ok(())
     }
 
@@ -265,14 +293,21 @@ impl SyncTrace {
 
     /// A write transaction stamped `rows` with `revision` and committed:
     /// `WriteOne` for one row, `WriteSameRev` for two live rows.
-    pub fn committed_write(
+    pub async fn committed_write(&self, owner_id: Uuid, revision: i64, rows: &[TracedRow]) {
+        self.committed_writes(owner_id, &[RevisionWrite { revision, rows }])
+            .await;
+    }
+
+    /// A write transaction that took the revisions of `writes`, in this order, committed. One
+    /// revision is logged like [`Self::committed_write`]. Several are one `WriteRevs` line, so the
+    /// model sees them commit together. A row may occur in more than one revision.
+    pub fn committed_writes(
         &self,
         owner_id: Uuid,
-        revision: i64,
-        rows: &[TracedRow],
+        writes: &[RevisionWrite<'_>],
     ) -> impl Future<Output = ()> + Send {
-        protocol::write(rows);
-        self.0.write(owner_id, revision, rows)
+        protocol::write(writes);
+        self.0.write(owner_id, writes)
     }
 
     /// The owner's account erasure deleted every row and raised its counter and
@@ -304,75 +339,6 @@ impl SyncTrace {
     }
 }
 
-/// The always-on half of every SyncPull step: one `baukit::protocol` span
-/// event with enum states and counts, never an owner, client or row id.
-mod protocol {
-    use std::num::NonZeroUsize;
-
-    use baukit_trace::protocol_event;
-
-    use super::{PullGuardError, PullIsolation, PullWindow, TracedRow};
-
-    const MODEL: &str = "SyncPull";
-
-    pub(super) const fn isolation_name(isolation: PullIsolation) -> &'static str {
-        match isolation {
-            PullIsolation::ReadCommitted => "RC",
-            PullIsolation::RepeatableRead => "RR",
-        }
-    }
-
-    /// A guard that failed on its database logs nothing: no model step ran.
-    pub(super) fn begin(isolation: PullIsolation, window: &Result<PullWindow, PullGuardError>) {
-        let resync = match window {
-            Ok(_) => false,
-            Err(PullGuardError::Cursor(_)) => true,
-            Err(PullGuardError::Database(_)) => return,
-        };
-        protocol_event!(MODEL, "client", "Begin", {
-            isolation: isolation_name(isolation),
-            resync: resync,
-        });
-    }
-
-    pub(super) fn read_table(table: usize, limit: NonZeroUsize, rows: usize) {
-        protocol_event!(MODEL, "client", "ReadTable", {
-            limit: limit.get(),
-            rows: rows,
-            table: table,
-        });
-    }
-
-    pub(super) fn finish(more: bool) {
-        protocol_event!(MODEL, "client", "Finish", { more: more });
-    }
-
-    pub(super) fn abort() {
-        protocol_event!(MODEL, "client", "Abort");
-    }
-
-    /// The model writes one row, or two live rows at one revision.
-    pub(super) fn write(rows: &[TracedRow]) {
-        match rows {
-            [_] => protocol_event!(MODEL, "writer", "WriteOne"),
-            [first, second] if first.live && second.live => {
-                protocol_event!(MODEL, "writer", "WriteSameRev");
-            }
-            _ => {}
-        }
-    }
-
-    pub(super) fn erase() {
-        protocol_event!(MODEL, "eraser", "Erase");
-    }
-
-    pub(super) fn purge(count: u64) {
-        if count > 0 {
-            protocol_event!(MODEL, "purger", "Purge", { count: count });
-        }
-    }
-}
-
 pub(crate) use imp::Tracer;
 
 #[cfg(not(feature = "trace-validation"))]
@@ -385,7 +351,7 @@ mod imp {
     use sqlx::{Postgres, Transaction};
     use uuid::Uuid;
 
-    use super::{PullCursor, PullWindow, PurgedRow, SyncTraceError, TracedRow};
+    use super::{PullCursor, PullWindow, PurgedRow, RevisionWrite, SyncTraceError, TracedRow};
 
     #[derive(Clone, Debug, Default)]
     pub(crate) struct Tracer;
@@ -440,8 +406,7 @@ mod imp {
         pub(crate) fn write(
             &self,
             _owner: Uuid,
-            _revision: i64,
-            _rows: &[TracedRow],
+            _writes: &[RevisionWrite<'_>],
         ) -> impl Future<Output = ()> + Send {
             ready(())
         }
@@ -489,8 +454,8 @@ mod imp {
     use uuid::Uuid;
 
     use super::{
-        PullCursor, PullGuardError, PullIsolation, PullWindow, PurgedRow, SyncTraceError,
-        TracedRow, lines,
+        PullCursor, PullGuardError, PullIsolation, PullWindow, PurgedRow, RevisionWrite,
+        SyncTraceError, TracedRow, lines,
     };
     use crate::{horizon::PullCursorError, purge::purge_horizon};
 
@@ -543,6 +508,26 @@ mod imp {
             self.numbers.insert(row.id, next);
             self.highest = next;
             Ok(next)
+        }
+
+        /// The rows of one revision in id order.
+        fn stamped(&mut self, rows: &[TracedRow]) -> Result<Vec<lines::StampedRow>, String> {
+            let mut sorted = rows.to_vec();
+            sorted.sort_by_key(|row| row.id);
+            let stamped = sorted
+                .iter()
+                .map(|row| {
+                    Ok(lines::StampedRow {
+                        number: self.number(row)?,
+                        table: lines::model_table(row.table)?,
+                        live: row.live,
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            if !stamped.is_sorted_by_key(|row| row.number) {
+                return Err("rows of one write are numbered against their id order".to_owned());
+            }
+            Ok(stamped)
         }
 
         fn known(&self, id: Uuid) -> Result<i64, String> {
@@ -694,25 +679,15 @@ mod imp {
             }
         }
 
-        pub(crate) async fn write(&self, owner: Uuid, revision: i64, rows: &[TracedRow]) {
+        pub(crate) async fn write(&self, owner: Uuid, writes: &[RevisionWrite<'_>]) {
             let numbered = self.numbered(owner, |numbers| {
-                let mut sorted = rows.to_vec();
-                sorted.sort_by_key(|row| row.id);
-                let mut numbered = Vec::with_capacity(sorted.len());
-                for row in &sorted {
-                    numbered.push((
-                        numbers.number(row)?,
-                        lines::model_table(row.table)?,
-                        row.live,
-                    ));
-                }
-                if !numbered.is_sorted() {
-                    return Err("rows of one write are numbered against their id order".to_owned());
-                }
-                Ok(numbered)
+                writes
+                    .iter()
+                    .map(|write| Ok((write.revision, numbers.stamped(write.rows)?)))
+                    .collect::<Result<Vec<_>, String>>()
             });
             if let Some((sink, numbered)) = numbered {
-                lines::write(sink, owner, revision, &numbered).await;
+                lines::write(sink, owner, &numbered).await;
             }
         }
 
@@ -807,176 +782,5 @@ mod imp {
             .map_err(|_| "trace state lock poisoned")
             .inspect_err(|problem| report_lost_events(problem))
             .map_err(|problem| SyncTraceError::Output(problem.to_owned()))
-    }
-}
-
-/// One trace line per model step, shared by [`SyncTrace`] and the driver.
-#[cfg(feature = "trace-validation")]
-mod lines {
-    use baukit_trace::{TraceRecord, TraceSink, report_lost_events};
-    use uuid::Uuid;
-
-    use super::{PullIsolation, protocol::isolation_name};
-
-    const MODEL: &str = "SyncPull";
-    /// `NoPass` in `SyncPull.tla`: the page returned no `horizonRevision`.
-    const NO_PASS: i64 = -1;
-
-    /// The owner a pull line belongs to and the device that pulls, if named.
-    pub(super) struct Puller<'a> {
-        pub(super) owner: Uuid,
-        pub(super) client: Option<&'a str>,
-    }
-
-    impl Puller<'_> {
-        fn record(&self, event: &str) -> TraceRecord {
-            let record =
-                TraceRecord::new(MODEL, "client", event).arg("owner", self.owner.to_string());
-            match self.client {
-                Some(client) => record.arg("client", client),
-                None => record,
-            }
-        }
-    }
-
-    /// The model's table, 1 or 2, of a table index.
-    pub(super) fn model_table(table: usize) -> Result<i64, String> {
-        match table {
-            0 => Ok(1),
-            1 => Ok(2),
-            _ => Err(format!("table index {table}: the model has two tables")),
-        }
-    }
-
-    /// `rows` are `(row, table, live)` in id order.
-    pub(super) async fn write<S: TraceSink + Sync>(
-        sink: &S,
-        owner: Uuid,
-        counter: i64,
-        rows: &[(i64, i64, bool)],
-    ) {
-        let owner = owner.to_string();
-        match rows {
-            [(row, table, live)] => {
-                let record = TraceRecord::new(MODEL, "writer", "WriteOne")
-                    .arg("live", *live)
-                    .arg("owner", owner)
-                    .arg("row", *row)
-                    .arg("table", *table)
-                    .state("counter", counter);
-                sink.emit(record).await;
-            }
-            [(row1, table1, true), (row2, table2, true)] => {
-                let record = TraceRecord::new(MODEL, "writer", "WriteSameRev")
-                    .arg("owner", owner)
-                    .arg("row1", *row1)
-                    .arg("row2", *row2)
-                    .arg("table1", *table1)
-                    .arg("table2", *table2)
-                    .state("counter", counter);
-                sink.emit(record).await;
-            }
-            _ => {
-                report_lost_events(format_args!("SyncPull has no write of {} rows", rows.len()));
-            }
-        }
-    }
-
-    pub(super) async fn erase<S: TraceSink + Sync>(sink: &S, owner: Uuid, revision: i64) {
-        let record = TraceRecord::new(MODEL, "eraser", "Erase")
-            .arg("owner", owner.to_string())
-            .state("counter", revision)
-            .state("horizon", revision);
-        sink.emit(record).await;
-    }
-
-    /// `rows` in revision order; the horizon goes on the last line.
-    pub(super) async fn purge<S: TraceSink + Sync>(
-        sink: &S,
-        owner: Uuid,
-        rows: &[i64],
-        horizon: i64,
-    ) {
-        let owner = owner.to_string();
-        let Some((last, earlier)) = rows.split_last() else {
-            return;
-        };
-        let purge = |row: i64| {
-            TraceRecord::new(MODEL, "purger", "Purge")
-                .arg("owner", owner.as_str())
-                .arg("row", row)
-        };
-        for row in earlier {
-            sink.emit(purge(*row)).await;
-        }
-        sink.emit(purge(*last).state("horizon", horizon)).await;
-    }
-
-    /// `hi` is `None` when the guard answered `resync_required`.
-    pub(super) async fn begin<S: TraceSink + Sync>(
-        sink: &S,
-        puller: Puller<'_>,
-        isolation: PullIsolation,
-        hi: Option<i64>,
-    ) {
-        let record = puller
-            .record("Begin")
-            .arg("isolation", isolation_name(isolation))
-            .arg("resync", hi.is_none());
-        let record = match hi {
-            Some(hi) => record.state("hi", hi),
-            None => record,
-        };
-        sink.emit(record).await;
-    }
-
-    /// Each row is `(row, rev, live)`, in key order.
-    pub(super) async fn read_table<S: TraceSink + Sync>(
-        sink: &S,
-        puller: Puller<'_>,
-        table: i64,
-        limit: i64,
-        rows: &[(i64, i64, bool)],
-    ) {
-        let count = i64::try_from(rows.len()).unwrap_or(i64::MAX);
-        let record = puller
-            .record("ReadTable")
-            .arg("limit", limit)
-            .arg("rows", count)
-            .arg("table", table);
-        sink.emit(record).await;
-        for &(number, rev, live) in rows {
-            let record = puller
-                .record("ReadRow")
-                .arg("row", number)
-                .arg("table", table)
-                .state("live", live)
-                .state("rev", rev);
-            sink.emit(record).await;
-        }
-    }
-
-    pub(super) async fn abort<S: TraceSink + Sync>(sink: &S, puller: Puller<'_>) {
-        sink.emit(puller.record("Abort")).await;
-    }
-
-    /// `cursor_row` is `None` for a drained page.
-    pub(super) async fn finish<S: TraceSink + Sync>(
-        sink: &S,
-        puller: Puller<'_>,
-        cursor_rev: i64,
-        cursor_row: Option<i64>,
-        pass: Option<i64>,
-    ) {
-        let record = puller
-            .record("Finish")
-            .arg("drained", cursor_row.is_none())
-            .state("cursor_rev", cursor_rev)
-            .state("pass", pass.unwrap_or(NO_PASS));
-        let record = match cursor_row {
-            Some(cursor_row) => record.state("cursor_row", cursor_row),
-            None => record,
-        };
-        sink.emit(record).await;
     }
 }

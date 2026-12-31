@@ -53,7 +53,9 @@ class OverlayTest(unittest.TestCase):
                 "0023_suite_lock_order.sql",
             ],
         )
-        self.assertEqual([name for name in migrations if "platform" in name], migrations[:1])
+        self.assertEqual(
+            [name for name in migrations if name.endswith("_platform.sql")], migrations[:1]
+        )
 
     def test_overlay_gives_every_suite_operation_an_access_rule(self) -> None:
         link.overlay(self.product)

@@ -4,6 +4,12 @@ All notable changes to `baukit-test` are documented here.
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-31
+
+### Added
+
+- `PullConformanceOptions`, `check_pull_conformance_with` and `assert_pull_conformance_with` configure how many tables a pull page merges and the limit per table.
+
 ## [0.54.0] - 2026-12-31
 
 ### Added

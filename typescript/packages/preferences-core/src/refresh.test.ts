@@ -142,10 +142,12 @@ describe.each<PreferenceUpdateMode>(['optimistic', 'serialized'])(
       store.values = SYNCED;
       await controller.refresh();
       expect(controller.getState().values.language).toBe('de');
+      expect(controller.getStoredValues()).toEqual(SYNCED);
       finishWrite();
       await updating;
 
       expect(controller.getState().values).toEqual({ theme: 'light', language: 'de' });
+      expect(controller.getStoredValues()).toEqual({ theme: 'light', language: 'de' });
     });
 
     it('publishes nothing from a read that started before an identity switch', async () => {

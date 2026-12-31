@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## 0.55.0
+
+### Changed
+
+- Failure reports come from `@baukit/api-runtime`; the public names stay the same.
+- `subscribeFailure` of the OIDC and WorkOS clients also tells about failures that stop a sign-in, not only a refresh.
+- `subscribeFailure` also tells about a request that the provider refused with a 4xx, such as a wrong issuer, with its status: `OidcError discovery_failed 404`. 408, 425, 429, a used code and an answer that is not JSON stay silent.
+- `subscribeFailure` tells about a 401 on the discovery, the code exchange or a Clerk request that doesn't end the session.
+
+### Fixed
+
+- A Clerk session with status `pending` no longer counts as signed in. A bound or stored person stays, `accessToken()` rejects with a retryable `refresh_failed`, and the client recovers once the session is active.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.55.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/api-runtime@0.55.0
+  - @baukit/async@0.55.0
+  - @baukit/type-guards@0.55.0
+
 ## 0.54.0
 
 ### Added

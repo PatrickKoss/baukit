@@ -1,3 +1,4 @@
+import { DarkTheme, DefaultTheme } from 'expo-router';
 import { checkAccentPresets, checkContrast, validateTokens } from '@baukit/ui-tokens';
 
 import { ACCENT_PRESETS } from './settings/accent-presets';
@@ -64,6 +65,30 @@ describe('theme resolution', () => {
       card: darkTheme.color.surface,
       primary: darkTheme.color.accentText,
       text: darkTheme.color.text,
+    });
+    expect(navigationTheme.fonts).toEqual(DarkTheme.fonts);
+  });
+
+  it('keeps the default navigation fonts when textFaces has no fontFamily', () => {
+    expect(createNavigationTheme(lightTheme).fonts).toEqual(DefaultTheme.fonts);
+  });
+
+  it('maps custom textFaces into the navigation theme fonts', () => {
+    const custom = {
+      ...lightTheme,
+      font: {
+        regular: { fontFamily: 'App-Regular' },
+        semibold: { fontFamily: 'App-SemiBold' },
+        bold: { fontFamily: 'App-Bold' },
+      },
+    };
+    const navigationTheme = createNavigationTheme(custom);
+
+    expect(navigationTheme.fonts).toEqual({
+      regular: { fontFamily: 'App-Regular', fontWeight: 'normal' },
+      medium: { fontFamily: 'App-SemiBold', fontWeight: 'normal' },
+      bold: { fontFamily: 'App-Bold', fontWeight: 'normal' },
+      heavy: { fontFamily: 'App-Bold', fontWeight: 'normal' },
     });
   });
 

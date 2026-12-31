@@ -93,6 +93,9 @@ The `lab` class rejects default, known and literal passwords (use `$(file:UTF-8:
 plain-HTTP redirect URIs, public clients without PKCE S256, and an MCP audience mapper that does not
 name the policy's `mcpResourceUrl`.
 
+keycloak-config-cli imports `userProfile` only when the realm attribute `userProfileEnabled` is `"true"`. Without the
+attribute it skips the profile and logs that at trace level only. The policy check rejects such a realm file.
+
 ## ServiceAccount tokens as client assertions
 
 A confidential client can authenticate with the token Kubernetes issues to its pod, so no client secret

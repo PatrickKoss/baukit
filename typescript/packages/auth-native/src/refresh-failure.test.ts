@@ -40,9 +40,9 @@ const config = {
   storageKeyPrefix: 'app',
 };
 
-function oidc(discovery: string, tokens: Response = new Response('{}')): NativeOidcClient {
+function oidc(discovery: Response, tokens: Response = new Response('{}')): NativeOidcClient {
   const answer = (url: string) =>
-    url.endsWith('/openid-configuration') ? new Response(discovery) : tokens.clone();
+    (url.endsWith('/openid-configuration') ? discovery : tokens).clone();
   return new NativeOidcClient(config, environment(answer));
 }
 
@@ -52,7 +52,9 @@ const workos = (answer: Response) =>
     environment(() => answer.clone()),
   );
 
-const json = (value: object) => JSON.stringify(value);
+const refusal = (status: number) => new Response('{"error":"secret"}', { status });
+
+const json = (value: object) => new Response(JSON.stringify(value));
 
 it.each([
   ['WorkOS', workos(new Response('{}')), ['OidcError invalid_token_response']],
@@ -61,8 +63,14 @@ it.each([
   ['OIDC', oidc(json(DISCOVERY)), ['OidcError invalid_token_response']],
   ['OIDC', oidc(json(DISCOVERY), new Response(LOGIN_PAGE)), []],
   ['OIDC', oidc(json(DISCOVERY), new Response('{}', { status: 503 })), []],
-  ['OIDC', oidc('{}'), ['OidcError invalid_discovery_document']],
-  ['OIDC', oidc(LOGIN_PAGE), []],
+  ['OIDC', oidc(json({})), ['OidcError invalid_discovery_document']],
+  ['OIDC', oidc(new Response(LOGIN_PAGE)), []],
+  ['WorkOS', workos(refusal(403)), ['OidcError refresh_failed 403']],
+  ['WorkOS', workos(new Response(LOGIN_PAGE, { status: 403 })), []],
+  ['OIDC', oidc(json(DISCOVERY), refusal(404)), ['OidcError refresh_failed 404']],
+  ['OIDC', oidc(json(DISCOVERY), new Response(LOGIN_PAGE, { status: 403 })), []],
+  ['OIDC', oidc(refusal(404)), ['OidcError discovery_failed 404']],
+  ['OIDC', oidc(new Response(LOGIN_PAGE, { status: 403 })), []],
   [
     'OIDC',
     oidc(json({ ...DISCOVERY, issuer: 'https://other.example.test' })),
@@ -81,3 +89,31 @@ it.each([
     expect(failure.mock.calls.map(([cause]) => cause.name)).toEqual(told);
   },
 );
+
+it.each([
+  ['a wrong issuer', refusal(404), refusal(500), ['OidcError discovery_failed 404']],
+  ['a firewall', new Response(LOGIN_PAGE, { status: 403 }), refusal(500), []],
+  ['a refused client', json(DISCOVERY), refusal(403), ['OidcError token_exchange_failed 403']],
+  ['a used code', json(DISCOVERY), refusal(400), []],
+])('tells about a sign-in that %s stops', async (_what, discovery, tokens, told) => {
+  const client = new NativeOidcClient(config, {
+    ...environment((url) => (url.endsWith('/openid-configuration') ? discovery : tokens).clone()),
+    now: () => 0,
+    browser: {
+      authorize: () =>
+        Promise.resolve({
+          type: 'success',
+          code: 'code',
+          state: 's',
+          expectedState: 's',
+          codeVerifier: 'v',
+        }),
+      endSession: () => Promise.resolve(true),
+    },
+  });
+  const failure = vi.fn<(cause: Error) => void>();
+  client.subscribeFailure(failure);
+  await expect(client.signIn()).rejects.toMatchObject({ name: 'OidcError' });
+  await expect(client.signIn()).rejects.toMatchObject({ name: 'OidcError' });
+  expect(failure.mock.calls.map(([cause]) => cause.name)).toEqual(told);
+});

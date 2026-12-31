@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.55.0
+
+### Added
+
+- `PreferenceController.getStoredValues()` returns the values that the store last answered, without a change that is still being saved. A controller of your own needs it too.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.55.0 train.
+
 ## 0.54.0
 
 ### Minor Changes

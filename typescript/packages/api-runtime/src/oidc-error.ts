@@ -7,6 +7,7 @@ const SAFE_ERROR_MESSAGES = {
   callback_state_mismatch: 'OIDC callback state did not match the login transaction.',
   discovery_failed: 'OIDC provider discovery failed.',
   invalid_discovery_document: 'OIDC provider returned invalid discovery metadata.',
+  invalid_logout_response: 'The sign-in service returned an invalid sign-out response.',
   invalid_token_response: 'The sign-in service returned an invalid token response.',
   invalid_userinfo_response: 'OIDC UserInfo endpoint returned an invalid response.',
   issuer_mismatch: 'OIDC provider issuer did not match the configured issuer.',
@@ -20,7 +21,7 @@ const SAFE_ERROR_MESSAGES = {
 
 const UNKNOWN_FAILURE = 'OIDC login failed.';
 
-/** `logout_failed` comes only from the browser clients, the UserInfo, PKCE and storage codes only from the native ones. */
+/** `logout_failed` and `invalid_logout_response` come only from the browser clients, the UserInfo, PKCE and storage codes only from the native ones. */
 export type OidcErrorCode = keyof typeof SAFE_ERROR_MESSAGES;
 
 /**

@@ -7,8 +7,11 @@
     "tsBuildInfoFile": "./tsconfig.test.tsbuildinfo"
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["dist"],
+  "exclude": ["dist", "src/**/*.browser.test.ts"],
   "references": [
+    {
+      "path": "../api-runtime"
+    },
     {
       "path": "../async"
     },

@@ -181,6 +181,19 @@ class ReportTests(StepTest):
         self.run_command("junit", report)
         self.assertEqual(self.records(), "checked 2 tests\nskipped 1 skipped by the test run\n")
 
+    def test_junit_counts_each_group_of_reports_on_its_own(self):
+        ran = self.write("ran.xml", '<testsuite><testcase name="a"/></testsuite>')
+        ignored = '<testsuite><testcase name="b"><skipped/></testcase></testsuite>'
+        self.run_command("junit-of", "tests of guard", ran)
+        self.run_command("junit-of", "tests of clock", self.write("ignored.xml", ignored))
+        self.assertEqual(
+            self.records(),
+            "checked 1 tests of guard\nchecked 0 tests of clock\nskipped 1 skipped by the test run\n",
+        )
+        status, _, errors = self.finish()
+        self.assertEqual(status, 1)
+        self.assertIn("checked 0 tests of clock", errors)
+
     def test_jest(self):
         report = {"numTotalTests": 5, "numPendingTests": 1, "numTodoTests": 1}
         self.run_command("jest", self.write("jest.json", json.dumps(report)))

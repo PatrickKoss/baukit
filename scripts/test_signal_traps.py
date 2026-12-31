@@ -35,6 +35,7 @@ WITHOUT_STOP_TRAPS = {
     "deploy/platform/platform-up.sh": KEPT,
     "templates/mobile/mobile/scripts/qa/services.sh": KEPT,
     "deploy/platform/redis-ha/redis-ha.sh": "the first process of a container, which ends with it",
+    "examples/expo-device-conformance/scripts/run-ios.sh": "the script it sources has them",
     "scripts/ci-gate.sh": "its EXIT traps remove one folder each, and it starts no process",
     "templates/mobile/mobile/scripts/qa/android-env.sh": "android-broker.sh, sourced, has them",
     "templates/web/web/scripts/playwright-image.sh": CONTAINER,

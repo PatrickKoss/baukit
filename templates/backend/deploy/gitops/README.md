@@ -251,7 +251,10 @@ creates, so migrations follow three rules:
 
 With TimescaleDB, don't hand a hypertable to a `NOLOGIN` role. Retention and other policies run as the owner of the
 table, and TimescaleDB starts no job for a role that cannot log in. `ALTER TABLE ... OWNER TO` reports nothing, the
-job fails later. Look for failed jobs after such a migration:
+job fails later. `baukit check security` reports it when the migrations name the role and the table. If the table must
+keep that owner, remove the policy as `app` and add its job again with
+`add_job('_timescaledb_functions.policy_retention', ...)`, because a job belongs to the role that adds it. Look for
+failed jobs after such a migration:
 
 ```sql
 SELECT job_id, hypertable_name, last_run_status, total_failures

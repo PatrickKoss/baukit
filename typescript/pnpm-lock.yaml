@@ -191,6 +191,8 @@ catalogs:
       version: 4.11.0
 
 overrides:
+  eslint-plugin-jsx-a11y>eslint:peer: '10'
+  eslint-plugin-react-native-a11y>eslint:peer: '10'
   glob@13: 15.0.20
   glob@14: 15.0.20
   js-yaml@3: 3.15.3
@@ -303,10 +305,10 @@ importers:
   packages/analytics-core:
     dependencies:
       '@baukit/async':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../async
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
     devDependencies:
       typescript:
@@ -316,7 +318,7 @@ importers:
   packages/analytics-posthog-native:
     dependencies:
       '@baukit/async':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../async
     devDependencies:
       '@baukit/analytics-core':
@@ -347,20 +349,20 @@ importers:
   packages/api-runtime:
     dependencies:
       '@baukit/async':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../async
       '@baukit/localization-core':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../localization-core
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
       openapi-fetch:
         specifier: ^0.17.0
         version: 0.17.0
     devDependencies:
       '@baukit/trace-validation':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../trace-validation
       '@types/node':
         specifier: 26.6.4
@@ -408,26 +410,26 @@ importers:
   packages/auth-native:
     dependencies:
       '@baukit/api-runtime':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../api-runtime
       '@baukit/async':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../async
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
     devDependencies:
       '@baukit/auth-web':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../auth-web
       '@baukit/data-contracts':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../data-contracts
       '@baukit/purchases-core':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../purchases-core
       '@baukit/trace-validation':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../trace-validation
       '@clerk/expo':
         specifier: 4.8.1
@@ -475,10 +477,10 @@ importers:
   packages/auth-node:
     dependencies:
       '@baukit/async':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../async
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
     devDependencies:
       '@playwright/test':
@@ -500,13 +502,13 @@ importers:
   packages/auth-web:
     dependencies:
       '@baukit/api-runtime':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../api-runtime
       '@baukit/async':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../async
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
     devDependencies:
       '@clerk/clerk-js':
@@ -540,17 +542,17 @@ importers:
   packages/data-contracts:
     dependencies:
       '@baukit/api-runtime':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../api-runtime
       '@baukit/async':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../async
     devDependencies:
       '@baukit/trace-validation':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../trace-validation
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
       '@testing-library/react':
         specifier: 16.3.3
@@ -591,6 +593,9 @@ importers:
 
   packages/data-contracts-dexie:
     devDependencies:
+      '@baukit/async':
+        specifier: workspace:*
+        version: link:../async
       '@baukit/data-contracts':
         specifier: workspace:*
         version: link:../data-contracts
@@ -631,7 +636,7 @@ importers:
   packages/eslint-config:
     dependencies:
       '@baukit/ui-tokens':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../ui-tokens
       '@eslint-community/eslint-plugin-eslint-comments':
         specifier: 4.8.1
@@ -702,7 +707,7 @@ importers:
         version: 4.6.6
     devDependencies:
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
       '@types/node':
         specifier: 26.6.4
@@ -717,7 +722,7 @@ importers:
   packages/flags-core:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
     devDependencies:
       '@testing-library/react':
@@ -751,7 +756,7 @@ importers:
   packages/integrations-client:
     dependencies:
       '@baukit/async':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../async
     devDependencies:
       typescript:
@@ -764,7 +769,7 @@ importers:
   packages/localization-core:
     devDependencies:
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
       '@types/node':
         specifier: 26.6.4
@@ -881,7 +886,7 @@ importers:
         specifier: workspace:*
         version: link:../localization-core
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
       '@types/node':
         specifier: 26.6.4
@@ -914,7 +919,7 @@ importers:
   packages/preferences-core:
     devDependencies:
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
       fast-check:
         specifier: 'catalog:'
@@ -929,10 +934,10 @@ importers:
   packages/purchases-core:
     dependencies:
       '@baukit/async':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../async
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
     devDependencies:
       '@testing-library/react':
@@ -978,7 +983,7 @@ importers:
   packages/pwa-web:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
     devDependencies:
       '@types/node':
@@ -1000,10 +1005,10 @@ importers:
   packages/suite-client:
     dependencies:
       '@baukit/async':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../async
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
       '@noble/curves':
         specifier: 1.9.7
@@ -1058,9 +1063,15 @@ importers:
   packages/sync-client:
     dependencies:
       '@baukit/async':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../async
+      '@baukit/type-guards':
+        specifier: ^0.55.0
+        version: link:../type-guards
     devDependencies:
+      '@baukit/api-runtime':
+        specifier: workspace:*
+        version: link:../api-runtime
       '@baukit/data-contracts':
         specifier: workspace:*
         version: link:../data-contracts
@@ -1074,14 +1085,14 @@ importers:
         specifier: workspace:*
         version: link:../localization-core
       '@baukit/trace-validation':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../trace-validation
-      '@baukit/type-guards':
-        specifier: ^0.54.0
-        version: link:../type-guards
       '@types/node':
         specifier: 26.6.4
         version: 26.6.4
+      '@vitest/browser-playwright':
+        specifier: 5.0.5
+        version: 5.0.5(@types/node@26.6.4)(@vitest/ui@5.0.5)(playwright@1.66.1)(vite@8.4.4(@types/node@26.6.4)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vitest@5.0.5)
       abort-controller:
         specifier: 'catalog:'
         version: 3.0.0
@@ -1097,6 +1108,9 @@ importers:
       fast-check:
         specifier: 'catalog:'
         version: 4.11.0
+      playwright:
+        specifier: 1.66.1
+        version: 1.66.1
       react-native:
         specifier: 0.86.3
         version: 0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(react@19.3.0)(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1)
@@ -1110,7 +1124,7 @@ importers:
   packages/telemetry-native:
     dependencies:
       '@baukit/telemetry-web':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../telemetry-web
     devDependencies:
       '@baukit/api-runtime':
@@ -1141,7 +1155,7 @@ importers:
   packages/telemetry-web:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
     devDependencies:
       '@baukit/api-runtime':
@@ -1175,7 +1189,7 @@ importers:
   packages/trace-validation:
     devDependencies:
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
       '@types/node':
         specifier: 26.6.4
@@ -1202,7 +1216,7 @@ importers:
   packages/ui-tokens:
     dependencies:
       '@baukit/type-guards':
-        specifier: ^0.54.0
+        specifier: ^0.55.0
         version: link:../type-guards
     devDependencies:
       '@types/estree':
@@ -4436,7 +4450,7 @@ packages:
     resolution: {integrity: sha512-scB3nz4WmG75pV8+3eRUQOHZlNSUhFNq37xnpgRkCCELU3XMvXAxLk1eqWWyE22Ki4Q01Fnsw9BA3cJHDPgn2Q==}
     engines: {node: '>=4.0'}
     peerDependencies:
-      eslint: ^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9
+      eslint: '10'
 
   eslint-plugin-playwright@2.12.2:
     resolution: {integrity: sha512-sYRCyAEACD3URVoFTfldZcvZNdlJ1r5414gilOTsDCu26PY7l4dUl/3o9ohIEltZgaDS1VXD1mG5xU1KlIGJSw==}
@@ -4484,7 +4498,7 @@ packages:
     resolution: {integrity: sha512-vqnXZpAiov0lxYNfEYgwABpkiBYRrt0dbtOafPkw6QaFeA0uZ+s3w9opeEMoFmV36WFxLiCxHb9fvOJ+EUc2xQ==}
     engines: {node: '>=12.0'}
     peerDependencies:
-      eslint: ^3 || ^4 || ^5 || ^6 || ^7 || ^8
+      eslint: '10'
 
   eslint-plugin-react-refresh@0.5.7:
     resolution: {integrity: sha512-XhJSzLljuYD4UjNuFGJu2v7aD3sqNVK12w5/DCUfrNfHWegZo2+TsavNx8MuxMwEquuFAzNbNfXKU0WoZ+YUIg==}

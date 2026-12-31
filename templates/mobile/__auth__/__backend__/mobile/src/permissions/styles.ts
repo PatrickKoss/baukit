@@ -21,8 +21,8 @@ function createPageStyles(theme: AppTheme) {
     ...titledScreenStyles(theme),
     ...StyleSheet.create({
       muted: mutedTextStyle(theme),
-      error: { color: theme.color.error },
-      done: { color: theme.color.accentText, fontWeight: '600' },
+      error: { ...theme.font.regular, color: theme.color.error },
+      done: { ...theme.font.semibold, color: theme.color.accentText },
       section: {
         gap: theme.space.medium,
         padding: theme.space.medium,
@@ -30,14 +30,14 @@ function createPageStyles(theme: AppTheme) {
         borderRadius: theme.radius.card,
         borderWidth: 1,
       },
-      sectionTitle: { color: theme.color.text, fontSize: 18, fontWeight: '700' },
+      sectionTitle: { ...theme.font.bold, color: theme.color.text, fontSize: 18 },
       card: {
         gap: theme.space.small,
         padding: theme.space.medium,
         backgroundColor: theme.color.surface,
         borderRadius: theme.radius.card,
       },
-      name: { color: theme.color.text, fontSize: 17, fontWeight: '600' },
+      name: { ...theme.font.semibold, color: theme.color.text, fontSize: 17 },
       quote: {
         borderColor: theme.color.border,
         borderStartWidth: 3,
@@ -75,8 +75,9 @@ function createDialogStyles(theme: AppTheme) {
       paddingBottom: theme.space.small,
     },
     field: { gap: theme.space.small },
-    label: { color: theme.color.text, fontSize: 16, fontWeight: '600' },
+    label: { ...theme.font.semibold, color: theme.color.text, fontSize: 16 },
     input: {
+      ...theme.font.regular,
       borderColor: theme.color.muted,
       borderRadius: theme.radius.button,
       borderWidth: 2,
@@ -95,7 +96,7 @@ function createDialogStyles(theme: AppTheme) {
     },
     disabled: { opacity: 0.5 },
     checkLabel: { flexShrink: 1 },
-    checkText: { color: theme.color.text, flexShrink: 1, fontSize: 16 },
+    checkText: { ...theme.font.regular, color: theme.color.text, flexShrink: 1, fontSize: 16 },
     box: {
       alignItems: 'center',
       borderColor: theme.color.muted,

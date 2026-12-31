@@ -4,7 +4,7 @@ import axe from 'axe-core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { untranslated } from '../test-untranslated';
-import { AGENT, FakeApi, QUESTION, refusal, TOKEN } from './test-api';
+import { AGENT, ENDED_QUESTION, FakeApi, QUESTION, refusal, TOKEN, type Body } from './test-api';
 
 const mocks = vi.hoisted(() => ({ api: { fetch: vi.fn() } }));
 vi.mock('../api', () => ({
@@ -33,7 +33,7 @@ const DECIDED_AT = '2026-12-20T11:00:00Z';
 
 let api: FakeApi;
 
-const ask = (...questions: readonly object[]): void => {
+const ask = (...questions: Body<'GET /pending-actions'>): void => {
   api.set('GET /pending-actions', { status: 200, body: questions });
 };
 
@@ -86,7 +86,7 @@ it('approves only after the person confirmed it', async () => {
   press(APPROVE);
   expect(screen.getByRole('dialog').textContent).toContain(NAME);
   expect(api.sent(APPROVE_CALL)).toEqual([]);
-  const done = { ...QUESTION, target: undefined, state: 'done', decidedAt: DECIDED_AT };
+  const done = { ...ENDED_QUESTION, state: 'done' as const, decidedAt: DECIDED_AT };
   api.set(APPROVE_CALL, { status: 200, body: done });
   ask(done);
   confirm();
@@ -99,7 +99,7 @@ it('approves only after the person confirmed it', async () => {
 
 it('rejects with one press', async () => {
   await openPage();
-  const rejected = { ...QUESTION, target: undefined, state: 'rejected', decidedAt: DECIDED_AT };
+  const rejected = { ...ENDED_QUESTION, state: 'rejected' as const, decidedAt: DECIDED_AT };
   api.set(REJECT_CALL, { status: 200, body: rejected });
   ask(rejected);
   press(REJECT);
@@ -162,7 +162,7 @@ it.each([
 
 it('says that an approved message was not sent', async () => {
   const refusedSend = { at: DECIDED_AT, code: 'credential_revoked' };
-  ask({ ...QUESTION, target: undefined, state: 'done', decidedAt: DECIDED_AT, refusedSend });
+  ask({ ...ENDED_QUESTION, state: 'done' as const, decidedAt: DECIDED_AT, refusedSend });
   await openPage();
   expect(panel().getByText(/^It was not sent, because /u)).toBeTruthy();
   expect(document.body.textContent).not.toContain('credential_revoked');
@@ -178,7 +178,7 @@ it('offers a retry when the questions do not load and keeps the rest', async () 
 });
 
 it('translates the questions, the dialog and a failure', async () => {
-  const ended = { ...QUESTION, target: undefined, decidedAt: DECIDED_AT };
+  const ended = { ...ENDED_QUESTION, decidedAt: DECIDED_AT };
   ask(
     QUESTION,
     { ...QUESTION, id: 'action-2', via: 'api_token', viaId: 'gone', outdated: true },

@@ -54,6 +54,14 @@ export function sessionExpiredEvent(
   return { type: 'session-expired', reason, ...(erased === undefined ? {} : { erased }) };
 }
 
+export function tell<TEvent>(listener: (event: TEvent) => void, event: TEvent): void {
+  try {
+    listener(event);
+  } catch {
+    // Observers cannot change the terminal unauthenticated result.
+  }
+}
+
 export class SessionListeners<TEvent = SessionExpiredEvent> {
   private readonly listeners = new Set<(event: TEvent) => void>();
 
@@ -66,12 +74,6 @@ export class SessionListeners<TEvent = SessionExpiredEvent> {
   }
 
   public notify(event: TEvent): void {
-    for (const listener of this.listeners) {
-      try {
-        listener(event);
-      } catch {
-        // Observers cannot change the terminal unauthenticated result.
-      }
-    }
+    for (const listener of this.listeners) tell(listener, event);
   }
 }

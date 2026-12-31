@@ -29,9 +29,15 @@ from step_count import note
 APP_ID = "dev.baukit.deviceconformance"
 LINK = "baukit-conformance://keyboard"
 LAYOUTS = ("page", "modal", "dialog", "middle")
+GROWING_LAYOUTS = ("group", "list")
+GROUP = ("field", "submit")
+ROW = re.compile(r"row-\d+")
 PAGE_FRAMES = ("frame", "scroll", "tab-bar", "panel", "field", "submit", "cancel")
 SHORT_SCREEN = "1080x1920"
 LARGE_FONT = "1.3"
+DOUBLE_FONT = "2.0"
+GESTURES = "com.android.internal.systemui.navbar.gestural"
+BUTTONS = "com.android.internal.systemui.navbar.threebutton"
 PORTRAIT = "0"
 LANDSCAPE = "1"
 APP_SECONDS = 120
@@ -39,6 +45,10 @@ STATE_SECONDS = 20
 SETTLE_SECONDS = 0.7
 SCROLL_ROUNDS = 6
 KEY_BACK = "4"
+KEY_ENTER = "66"
+NEW_LINES = 3
+TYPED_CHARACTER = "1"
+SEARCH_ROUNDS = 12
 NEXT_KEY_ACROSS = 0.92
 NEXT_KEY_DOWN = 0.75
 
@@ -68,6 +78,7 @@ SYSTEM_DIALOG_TITLE = "android:id/alertTitle"
 FOCUSED_WINDOW = re.compile(r"mCurrentFocus=(.*)")
 RED_PAGE_TITLE = f"{APP_ID}:id/catalyst_redbox_title"
 SUBMITTED = re.compile(r"Submitted (\d+)")
+BLOCKS_ABOVE = re.compile(r"Blocks above (\d+)")
 PICTURE = "/data/local/tmp/baukit-keyboard.png"
 
 T = TypeVar("T")
@@ -112,7 +123,9 @@ class Frame(NamedTuple):
 class Screen:
     frames: dict[str, Frame]
     submits: int | None = None
+    blocks: int | None = None
     focused: str | None = None
+    typed: str = ""
 
     def frame(self, name: str) -> Frame:
         if name not in self.frames:
@@ -122,6 +135,12 @@ class Screen:
     def layout(self) -> dict[str, Frame]:
         return {name: self.frames[name] for name in PAGE_FRAMES if name in self.frames}
 
+    def whole_rows(self) -> dict[str, Frame]:
+        """The rows that no edge of the scroll view cuts off."""
+        rows = {name: frame for name, frame in self.frames.items() if ROW.fullmatch(name)}
+        full = max((frame.height for frame in rows.values()), default=0)
+        return {name: frame for name, frame in rows.items() if frame.height == full}
+
 
 def parse_screen(dump: str) -> Screen:
     nodes: list[dict[str, str]] = []
@@ -130,7 +149,9 @@ def parse_screen(dump: str) -> Screen:
     parser.Parse(dump, True)
     frames = {}
     submits = None
+    blocks = None
     focused = None
+    typed = ""
     for node in nodes:
         bounds = BOUNDS.fullmatch(node.get("bounds", ""))
         name = node.get("resource-id", "")
@@ -142,10 +163,15 @@ def parse_screen(dump: str) -> Screen:
             frames[name] = Frame(*map(int, bounds.groups()))
         if node.get("focused") == "true":
             focused = name
+        if name == "field":
+            typed = node.get("text", "")
         counted = SUBMITTED.fullmatch(node.get("text", ""))
         if counted:
             submits = int(counted.group(1))
-    return Screen(frames, submits, focused)
+        added = BLOCKS_ABOVE.fullmatch(node.get("text", ""))
+        if added:
+            blocks = int(added.group(1))
+    return Screen(frames, submits, blocks, focused, typed)
 
 
 def parse_keyboard(dump: str) -> Frame | None:
@@ -170,6 +196,12 @@ def covered_elements(
         elif frame.height < full:
             problems.append(f"{name} {tuple(frame)} is cut off, it is {full} high")
     return problems
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    problem: str | None
 
 
 @dataclass
@@ -307,6 +339,27 @@ class Device:
                 yield
         finally:
             self.shell("wm", "size", "reset")
+
+    def navigation(self) -> str | None:
+        overlays = self.shell("cmd", "overlay", "list")
+        return next((name for name in (GESTURES, BUTTONS) if f"[x] {name}" in overlays), None)
+
+    def navigate_by(self, overlay: str) -> None:
+        self.shell("cmd", "overlay", "enable-exclusive", "--category", overlay)
+        if self.navigation() != overlay:
+            raise ProbeError(f"the phone did not switch to {overlay}")
+
+    @contextmanager
+    def buttons_and_double_text(self) -> Iterator[None]:
+        """The emulator starts with gesture navigation, so the other cases already cover that."""
+        before = self.navigation()
+        self.navigate_by(BUTTONS)
+        try:
+            with self.setting("system", "font_scale", DOUBLE_FONT):
+                yield
+        finally:
+            if before:
+                self.navigate_by(before)
 
     def rotate(self, rotation: str) -> None:
         self.shell("settings", "put", "system", "user_rotation", rotation)
@@ -503,10 +556,91 @@ class Probe:
         self.close_keyboard()
         self.check_same(top, self.scroll_to_top())
 
+    def add_lines(self, count: int) -> Screen:
+        for _ in range(count):
+            self.device.key(KEY_ENTER)
+        return self.settled_screen()
+
+    def add_block(self, before: Screen) -> Screen:
+        self.device.tap(before.frame("add-above"))
+        after = self.settled_screen()
+        if after.blocks != (before.blocks or 0) + 1:
+            raise ProbeError(f"the tap on add-above left {after.blocks} blocks above the rows")
+        return after
+
+    def expect_typed(self, screen: Screen, text: str) -> None:
+        """A field off the screen has no text in the dump, so only a visible one can be read."""
+        if "field" in screen.frames and screen.typed != text:
+            raise ProbeError(f"the field holds {screen.typed!r} instead of {text!r}")
+
+    def scroll_to_group(self) -> Screen:
+        """The page opens with the group in view. A short screen needs small steps, so the group
+        comes to rest at the lower end, where a keyboard opens."""
+        screen = self.settled_screen(APP_SECONDS)
+        for _ in range(SEARCH_ROUNDS):
+            full = max((frame.height for frame in screen.whole_rows().values()), default=0)
+            if all(
+                name in screen.frames and screen.frames[name].height >= full - 1 for name in GROUP
+            ):
+                return screen
+            screen = self.scroll(screen, 0.53, 0.47, times=1)
+        raise ProbeError(f"the group of {self.layout} never came into view")
+
+    def scroll_field_away(self, screen: Screen) -> Screen:
+        after = self.scroll(screen, 0.2, 0.8, times=3)
+        keyboard, field = self.current_keyboard(), after.frames.get("field")
+        if field and field.top < keyboard.top:
+            raise ProbeError(
+                f"the scroll by hand left the field {tuple(field)} above {keyboard.top}"
+            )
+        return after
+
+    def group_check(self, moment: str, screen: Screen, start: Screen, grown: int) -> Check:
+        keyboard = self.current_keyboard()
+        self.report(moment, screen, keyboard)
+        problems = covered_elements(
+            screen, keyboard, ("field",), start.frame("field").height + grown
+        )
+        problems += covered_elements(screen, keyboard, ("submit",), start.frame("submit").height)
+        return Check(moment, "; ".join(problems) or None)
+
+    def measure_growth(self) -> list[Check]:
+        start = self.scroll_to_group()
+        self.open_keyboard(start.frame("field"))
+        checks = [self.group_check("focused", self.settled_screen(), start, grown=0)]
+
+        typed = "\n" * NEW_LINES
+        grown = self.add_lines(NEW_LINES)
+        self.expect_typed(grown, typed)
+        checks.append(self.group_check("grown", grown, start, grown=1))
+
+        added = self.add_block(grown)
+        checks.append(self.group_check("added-above", added, start, grown=1))
+
+        by_hand = self.scroll_field_away(added)
+        self.report("scrolled-by-hand", by_hand, self.current_keyboard())
+        self.device.shell("input", "text", TYPED_CHARACTER)
+        after = self.settled_screen()
+        self.expect_typed(after, f"{typed}{TYPED_CHARACTER}")
+        checks.append(self.group_check("typed", after, start, grown=1))
+
+        returned = self.add_lines(1)
+        self.expect_typed(returned, f"{typed}{TYPED_CHARACTER}\n")
+        checks.append(self.group_check("next-line", returned, start, grown=1))
+        return checks
+
+    def run_growing_form(self) -> None:
+        checks = self.measure_growth()
+        problems = [f"{check.name}: {check.problem}" for check in checks if check.problem]
+        if problems:
+            raise CoveredError("; ".join(problems))
+
     def run(self, rotation: bool = False) -> None:
         self.device.open_probe(self.layout, self.wrapped)
         if rotation:
             self.run_rotation()
+        elif self.layout in GROWING_LAYOUTS:
+            self.run_growing_form()
         elif self.layout == "middle":
             self.run_middle_form()
         else:
@@ -520,6 +654,17 @@ def expect_covered(probe: Probe) -> None:
         print(f"{probe.name} fails as it must: {error}")
         return
     raise ProbeError(f"{probe.name} passes, so this check proves nothing")
+
+
+def expect_every_check_fails(probe: Probe) -> None:
+    """One check that passes without the wrapper proves nothing, whatever the others show."""
+    probe.device.open_probe(probe.layout, wrapped=False)
+    checks = probe.measure_growth()
+    for check in checks:
+        print(f"{probe.name} {check.name}: {check.problem or 'passes'}")
+    passing = [check.name for check in checks if check.problem is None]
+    if passing:
+        raise ProbeError(f"{', '.join(passing)} passes, so this check proves nothing")
 
 
 def expect_uncovered(probe: Probe, rotation: bool = False) -> None:
@@ -575,6 +720,16 @@ class Results:
         return False
 
 
+def run_growing(device: Device, results: Results) -> None:
+    results.check(Probe(device, "group", wrapped=False), expect_every_check_fails)
+    for layout in GROWING_LAYOUTS:
+        results.check(Probe(device, layout, wrapped=True), expect_uncovered)
+    with device.buttons_and_double_text():
+        results.check(
+            Probe(device, "group", wrapped=True, case="buttons-double-text"), expect_uncovered
+        )
+
+
 def run_all(device: Device) -> Results:
     results = Results()
     with (
@@ -582,6 +737,7 @@ def run_all(device: Device) -> Results:
         device.setting("system", "accelerometer_rotation", "0"),
         device.setting("system", "user_rotation", PORTRAIT),
     ):
+        run_growing(device, results)
         for layout in LAYOUTS:
             results.check(Probe(device, layout, wrapped=False), expect_covered)
             results.check(Probe(device, layout, wrapped=True), expect_uncovered)

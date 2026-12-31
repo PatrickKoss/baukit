@@ -92,7 +92,10 @@ pub use router::{
 };
 pub use service::PendingRotations;
 pub(crate) use store::purges;
-pub use store::{SessionErasureTarget, erase_subject_browser_sessions, purge_browser_sessions};
+pub use store::{
+    SessionErasureTarget, erase_profile_browser_sessions, erase_subject_browser_sessions,
+    purge_browser_sessions,
+};
 pub use trace::{SessionTrace, SessionTraceError};
 
 /// Reference PostgreSQL schema for `baukit_auth_browser_sessions`.
@@ -119,3 +122,8 @@ pub const POSTGRES_BROWSER_SESSION_DATA_KEYS_VALIDATE_MIGRATION_SQL: &str =
 /// Creates the index of the rows of each data key, outside a transaction.
 pub const POSTGRES_BROWSER_SESSION_DATA_KEY_INDEX_MIGRATION_SQL: &str =
     include_str!("../../migrations/0006_baukit_auth_browser_session_data_key_index.sql");
+
+/// Creates `baukit_auth_erased_sessions`, which [`erase_profile_browser_sessions`] writes and every
+/// refresh with an ended session reads. Copy it after [`POSTGRES_BROWSER_SESSIONS_MIGRATION_SQL`].
+pub const POSTGRES_ERASED_SESSIONS_MIGRATION_SQL: &str =
+    include_str!("../../migrations/0011_baukit_auth_erased_sessions.sql");

@@ -80,12 +80,13 @@ class ShardTest(Checkout):
             code = mutants.main(["ts-full", "--shard", "1/1"])
         return code, output.getvalue()
 
-    def test_a_shard_that_runs_out_of_time_fails_and_names_what_it_did_not_finish(self) -> None:
+    def test_a_shard_that_runs_out_of_time_with_progress_warns_and_names_what_is_left(self) -> None:
         self.write(self.saved("slow"), results("Killed", "Killed"))
         self.write(mutants.stryker_report("slow"), results("Killed"))
         code, output = self.run_shard(None, {"done": results("Killed", "Survived")})
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 0)
         self.assertLessEqual(self.deadline - time.monotonic(), mutants.STRYKER_SHARD_LIMIT_SECONDS)
+        self.assertIn("::warning::", output)
         self.assertIn("1 of 2 packages are finished", output)
         self.assertIn("NOT FINISHED slow: 0 mutants tested, 2 results saved", output)
         self.assertNotIn("NOT FINISHED done", output)
@@ -93,6 +94,25 @@ class ShardTest(Checkout):
         self.assertIn("Not every mutant was tested", summary)
         self.assertIn("| slow | not finished, 2 results saved |", summary)
         self.assertIn("| done | 2 | 1 | 0 | 1 | 0 |", summary)
+
+    def test_a_cut_off_shard_with_no_progress_fails(self) -> None:
+        self.write(self.saved("slow"), results("Killed"))
+        code, _output = self.run_shard(None, {})
+        self.assertEqual(code, 1)
+
+    def test_a_package_unfinished_past_the_run_limit_fails_the_shard(self) -> None:
+        self.write(self.saved("slow"), results("Killed"))
+        for _ in range(mutants.MAX_UNFINISHED_STRYKER_RUNS):
+            code, _output = self.run_shard(None, {"done": results("Killed")})
+            self.assertEqual(code, 0)
+        code, output = self.run_shard(None, {"done": results("Killed")})
+        self.assertEqual(code, 1)
+        self.assertIn("unfinished for more than", output)
+        self.assertIn("slow", output)
+
+    def test_a_failed_shard_still_fails(self) -> None:
+        code, _output = self.run_shard(1, {"done": results("Killed")})
+        self.assertEqual(code, 1)
 
     def test_a_complete_shard_passes_and_claims_nothing_is_left(self) -> None:
         code, output = self.run_shard(0, {"done": results("Killed"), "slow": results("Killed")})
@@ -121,6 +141,23 @@ class ShardTest(Checkout):
         ):
             self.assertEqual(mutants.run_turbo_mutate(["done"], []), 0)
         self.assertFalse(self.summary.exists())
+
+    def test_turbo_continues_remaining_packages_when_one_package_fails(self) -> None:
+        recorded: list[list[str]] = []
+
+        @contextlib.contextmanager
+        def capture(command: list[str], *_: object, **__: object):
+            recorded.append(command)
+            yield object()
+
+        with (
+            mock.patch.object(mutants, "install_stryker"),
+            mock.patch.object(mutants, "running_process", capture),
+            mock.patch.object(mutants, "wait_until", return_value=1),
+        ):
+            self.assertEqual(mutants.run_turbo_mutate(["done", "slow"], []), 1)
+        self.assertEqual(len(recorded), 1)
+        self.assertIn("--continue", recorded[0])
 
 
 class SavedResultsTest(Checkout):

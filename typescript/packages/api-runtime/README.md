@@ -186,6 +186,8 @@ The backend `message` is public, safe fallback text. Localized clients should re
 
 The sign-in packages throw the `OidcError` of `@baukit/api-runtime/oidc-error`. Import it from `@baukit/auth-web` or `@baukit/auth-native`, which export the same class. `retryable` says that another try can succeed without a new sign-in, so keep the account.
 
+`FailureReports` of `@baukit/api-runtime/failure-reports` is behind `subscribeFailure` of these packages. You need it only in a sign-in client of your own: call `report(cause)` where you turn a failure into a retry, or wrap the work in `watch(promise)`. Give the `OidcError` of a refused request its `status` and the `cause` of `await refusalCause(response)`, which tells the page of a firewall from an answer of the service. `report` is silent about such a page, about a 400 for a code and about a 401 that can mean the end of the session. Call `reportRefusal(error)` when your client knows that a refusal is none of these ends, so its listeners hear about each 4xx but 408, 425 and 429. `FailureReports` tells each distinct failure once, stays silent about the network, an outage and a sign-out, and passes on names, codes, a status and stack frames, never a message.
+
 `uiLocales(locale)` of `@baukit/api-runtime/ui-locales` turns the `locale` function of the sign-in packages into the value of `ui_locales`. It returns `undefined` when the function throws or returns anything but language tags. You need it only in a sign-in client of your own.
 
 ## Retry semantics
@@ -383,6 +385,17 @@ const accessToken = fakeAccessToken({ sub: 'account-a', sid: 'session-1' });
 ```
 
 `unverifiedTokenAccount` reads `iss`, `sub` and `iat`. A token without them names no account, so the app under test does not find the local data when the server answers `profile_erased`.
+
+The same entry has types for a stand-in server in your tests. `ApiCall<paths>` is a method and a path of your API document, and `SuccessAnswer<paths, Call>` is an answer the document declares for that call. `paths` comes from the file that `openapi-typescript` writes:
+
+```ts
+import type { SuccessAnswer } from '@baukit/api-runtime/testing';
+import type { paths } from '../../generated/openapi';
+
+const noItems = { status: 200, body: [] } satisfies SuccessAnswer<paths, 'GET /items'>;
+```
+
+`ApiAnswer<paths, Call>` also allows a refusal, an answer from the query of the request, and an `UnreadableAnswer`, which breaks the document on purpose.
 
 ## Profile and sign-in account deletion
 
@@ -731,3 +744,26 @@ What stays open:
   can interrupt both calls, and an ending hook then runs in the newest session.
 - The runtime compares subjects, not sessions. A request that waits while A signs out and in again goes
   out with A's new token.
+
+### Work that was stored for one account
+
+The runtime binds a request to the account that is signed in when the request starts. A request that waited on
+the device belongs to the account that stored it. Pass that account with the call:
+
+```ts
+const account = { subject: profileId, tokenSubject: unverifiedTokenAccount(token)?.subject };
+
+await apiFetch('/notes', { method: 'POST', body, expectedAccount: account });
+```
+
+Before each send, `sessionSubject` must return `subject`, and the `sub` of the token that goes out must equal
+`tokenSubject`. Otherwise the call rejects with `account_changed`. The runtime compares both, because
+`sessionSubject` can still name the old account when the token already belongs to the next one. Set
+`tokenSubject` to `undefined` for opaque tokens and cookie sessions. A runtime without `sessionSubject`, and a
+session that names nobody, reject too.
+
+`requestsSent(error)` tells how often the failed call reached the transport. 0 proves that nothing left the
+device. With 2 or more, an earlier try can have worked although the last one got a 4xx. `undefined` means that
+the error does not come from a call of this package, for example an error while reading the body. The class of
+an error is no such proof, because a cooldown can also refuse the second try of a call.
+[The request queue](../sync-client/README.md#request-queue) builds on both.

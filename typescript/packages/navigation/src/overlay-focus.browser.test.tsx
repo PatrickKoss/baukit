@@ -12,15 +12,23 @@ interface DialogProps {
   readonly change: Change;
   readonly tabIndex: number | undefined;
   readonly onClose: () => void;
+  readonly container?: Element;
   readonly children?: ReactNode;
 }
 
 /** A form whose save button changes while the request it starts is open. */
-function Dialog({ name, change, tabIndex, onClose, children }: DialogProps): ReactNode {
+function Dialog({
+  name,
+  change,
+  tabIndex,
+  onClose,
+  container = document.body,
+  children,
+}: DialogProps): ReactNode {
   const containerRef = useRef<HTMLElement>(null);
   const [saving, setSaving] = useState(false);
-  const { onKeyDown } = useFocusTrap({ active: true, containerRef, onEscape: onClose });
   useInert(containerRef, true);
+  const { onKeyDown } = useFocusTrap({ active: true, containerRef, onEscape: onClose });
   const is = (expected: Change) => saving && change === expected;
   return createPortal(
     <section
@@ -52,11 +60,15 @@ function Dialog({ name, change, tabIndex, onClose, children }: DialogProps): Rea
       </button>
       {children}
     </section>,
-    document.body,
+    container,
   );
 }
 
-function App({ change, tabIndex }: Pick<DialogProps, 'change' | 'tabIndex'>): ReactNode {
+function App({
+  change,
+  tabIndex,
+  innerContainer,
+}: Pick<DialogProps, 'change' | 'tabIndex'> & { readonly innerContainer?: Element }): ReactNode {
   const [outerOpen, setOuterOpen] = useState(false);
   const [innerOpen, setInnerOpen] = useState(false);
   return (
@@ -91,6 +103,7 @@ function App({ change, tabIndex }: Pick<DialogProps, 'change' | 'tabIndex'>): Re
           name="inner"
           change={change}
           tabIndex={tabIndex}
+          {...(innerContainer === undefined ? {} : { container: innerContainer })}
           onClose={() => {
             setInnerOpen(false);
           }}
@@ -149,8 +162,18 @@ async function pressButton(name: string): Promise<void> {
   await settle();
 }
 
-async function openOuter(change: Change, tabIndex?: number): Promise<void> {
-  root.render(<App change={change} tabIndex={tabIndex} />);
+async function openOuter(
+  change: Change,
+  tabIndex?: number,
+  innerContainer?: Element,
+): Promise<void> {
+  root.render(
+    <App
+      change={change}
+      tabIndex={tabIndex}
+      {...(innerContainer === undefined ? {} : { innerContainer })}
+    />,
+  );
   await expect.poll(() => document.querySelector('main')).not.toBeNull();
   await pressButton('Open outer');
   await expectFocus('outer title');
@@ -215,3 +238,23 @@ it.each<Change>(['disabled', 'replaced'])(
     await expect.poll(dialogs).toEqual([]);
   },
 );
+
+it('gives focus to a dialog whose container was in the page before the dialog below opened', async () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  try {
+    await openOuter('disabled', -1, container);
+    await pressButton('Open inner');
+    await expectFocus('inner title');
+    await userEvent.click(button('Save inner'));
+    await expectFocus('inner');
+
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(dialogs).toEqual(['outer']);
+    await expectFocus('Open inner');
+  } finally {
+    root.render(null);
+    await expect.poll(dialogs).toEqual([]);
+    container.remove();
+  }
+});

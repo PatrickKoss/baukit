@@ -4,6 +4,7 @@ import { Linking } from 'react-native';
 import { DeviceConformance } from './src/device-conformance';
 import { KeyboardProbe } from './src/keyboard-probe';
 import { parseProbeLink, type ProbeSettings } from './src/keyboard-probe-link';
+import { savedLink } from './src/result';
 
 type Suite = 'loading' | 'device' | ProbeSettings;
 
@@ -12,7 +13,7 @@ export default function App(): ReactElement | null {
 
   useEffect(() => {
     void Linking.getInitialURL().then((url) => {
-      setSuite(parseProbeLink(url) ?? 'device');
+      setSuite(parseProbeLink(savedLink() ?? url) ?? 'device');
     });
   }, []);
 

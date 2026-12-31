@@ -1,5 +1,5 @@
 const PROBE_LINK = /^baukit-conformance:\/\/keyboard\/(\w+)\/(on|off)$/;
-const LAYOUTS = ['page', 'modal', 'dialog', 'middle'] as const;
+const LAYOUTS = ['page', 'modal', 'dialog', 'middle', 'group', 'list'] as const;
 
 export type ProbeLayout = (typeof LAYOUTS)[number];
 

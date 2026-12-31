@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.55.0
+
+### Added
+
+- `@baukit/a11y-core/native` exports `KeyboardGroup` and `KeyboardAwareScrollView`, which keep a text field and its button above the keyboard even while the field grows. After a scroll by hand, the first typed character shows both again.
+
+### Fixed
+
+- A dialog with its own `KeyboardAwareView` no longer scrolls the page behind it.
+- An overlay on the web is usable when its container was in the page, for example as a closed React Native `Modal`, before another overlay opened. Before, the earlier overlay kept it `inert`, so nobody could answer or close it. If you combine `useInert` and `useFocusTrap` yourself, call `useInert` first.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.55.0 train.
+
 ## 0.54.0
 
 ### Added

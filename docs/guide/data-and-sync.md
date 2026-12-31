@@ -168,7 +168,9 @@ revision-only cursor converts it with `PullCursor::after_revision(n)`. `PullCurs
 full rebuild cursor.
 
 Test the pull against your own SQL with `baukit_test::check_pull_conformance`. It seeds several
-rows per revision and checks that paging returns each row once.
+rows per revision and checks that paging returns each row once. When your page merges more than two tables,
+or the endpoint has a page size of its own, call `check_pull_conformance_with` and name both in
+`PullConformanceOptions`. The check only finds a table that your pull leaves out when the adapter writes to it.
 
 ## 5. Purge old tombstones
 
@@ -225,8 +227,14 @@ boundary. The wrong account must not read another account's local data before sy
 - `deriveScopedStoreName(namespace, subject)` hashes the identity with SHA-256 into an opaque store
   name. Pass the server profile id confirmed by `/me` as `subject`, not the OIDC `sub`.
 - `resolveScopedStore` keeps the profile-to-store mapping in a `ScopedPersistenceRegistryStore`
-  outside the domain database, and throws `PersistenceIdentityMismatchError` on any malformed or
-  inconsistent entry.
+  outside the domain database, and throws `PersistenceRegistryDamagedError` when its text
+  cannot be parsed and `PersistenceIdentityMismatchError` on an inconsistent entry. Use `WebStorageScopedPersistenceRegistryStore`,
+  `SecureStoreScopedPersistenceRegistryStore` or `KeyValueScopedPersistenceRegistryStore`. They bring the
+  lock that keeps two tabs from overwriting each other's accounts. When store names derive from the
+  subject, set `repairDamagedRegistry` on the lifecycle, so a damaged text does not lock every account out.
+  The store keeps the damaged text under `<key>.damaged`. The next account deletion on the device deletes
+  that copy, or `purgeSignedOutPartitions` once the repair is older than its `unusedForMs`. In your own
+  registry store with `setAside`, also write `dropAside`, or the copy stays.
 - `ScopedPersistenceLifecycle` closes the old store before it opens another, resets user-scoped
   memory, and publishes only a hydrated partition. `handleSessionExpired` and
   `handleProfileErased` handle the terminal cases. `handleAccountErased` erases the partition of an
@@ -241,6 +249,26 @@ Storage adapters implement `TransactionalStorageStore`. Baukit ships
 `@baukit/data-contracts-dexie` for IndexedDB and `@baukit/data-contracts-expo-sqlite` for Expo.
 A custom adapter proves itself with the suites from `@baukit/data-contracts/vitest`, such as
 `describeTransactionalStorageContract` and `describeScopedPersistenceContract`.
+
+### List every store per account
+
+Put every module-level cache, sync status store, or native reminder store into one `accountStores`
+list from `@baukit/data-contracts` and pass its `resetUserScopedState` and `erase` hooks to
+`ScopedPersistenceLifecycle`. Both fields are required, so every store states what happens on
+sign-out (`'kept'` when persisted data stays) and on erasure (`'nothing-stored'` when nothing is on
+the device). Each store runs in list order even if an earlier one fails:
+
+```ts
+const stores = accountStores([
+  { name: 'sync-status', signedOut: () => syncStatus.reset(), erased: 'nothing-stored' },
+  {
+    name: 'reminders',
+    signedOut: () => reminders.removeAll(),
+    erased: ({ subject }) => reminders.eraseAccount(subject),
+  },
+  { name: 'item-cache', signedOut: () => itemCache.clear(), erased: 'nothing-stored' },
+]);
+```
 
 ### Never delete a store because of its version
 
@@ -278,9 +306,14 @@ For a single server document edited in place, rather than a synced collection, u
 `createRevisionedWriteQueue` from `@baukit/data-contracts/revisioned-writes`. It sends one write at
 a time against an expected revision and keeps unknown outcomes apart from newer edits.
 
+### Send a single request made offline
+
+For a request that belongs to no synced row, such as a message or an order, use `createRequestQueue`
+from `@baukit/sync-client/requests`. [Offline requests](offline-requests.md) describes it.
+
 ## 7. Run the client sync loop
 
-`@baukit/sync-client` has no runtime dependencies at its root. You write the engine. The package
+`@baukit/sync-client` needs only `@baukit/type-guards` at its root. You write the engine. The package
 supplies these parts around it.
 
 ### Schedule runs
@@ -434,8 +467,10 @@ states while the engine retries, so show your start page only for `unknown` and 
 update" when a newer app can read at least one of the rows, otherwise "Some entries can't be shown yet",
 because those rows wait for other data. Persist both timestamps and restore them with `status.hydrate`.
 
-`pendingCount` is the number of the engine's last call and can be 0 although a change waits. Before a sign-out or
-a deletion of local data, count the outbox in the storage, with the function behind `countUnsentChanges`.
+`pendingCount` is the number of the engine's last call and can be 0 although a change waits. Call
+`setPendingCount` with the outbox count after a local write to update the shown number while a sync is
+idle or running. Before a sign-out or a deletion of local data, count the outbox in the storage, with
+the function behind `countUnsentChanges`.
 
 ### Show synced preferences
 

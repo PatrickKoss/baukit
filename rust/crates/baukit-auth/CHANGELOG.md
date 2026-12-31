@@ -4,6 +4,12 @@ All notable changes to `baukit-auth` are documented here.
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-31
+
+### Added
+
+- `erase_profile_browser_sessions` and migration `0011_baukit_auth_erased_sessions.sql` (`POSTGRES_ERASED_SESSIONS_MIGRATION_SQL`). A session refresh after a profile erasure answers 401 `profile_erased`.
+
 ## [0.54.0] - 2026-12-31
 
 ### Breaking

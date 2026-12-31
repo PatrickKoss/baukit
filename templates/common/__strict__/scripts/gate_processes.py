@@ -6,10 +6,12 @@ import contextlib
 import fcntl
 import os
 import signal
+import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TextIO
 
 from process_runner import run_process
 
@@ -20,6 +22,45 @@ STAT_START_TICKS = 19
 ENDED_STATES = ("Z", "X")
 LOCK_WAIT_SECONDS = 60.0
 LOCK_POLL_SECONDS = 0.05
+
+
+class WatchedOutput:
+    """An output that reports the end of its reader, such as `tee`, and then goes on without one."""
+
+    def __init__(self, stream: TextIO, on_lost: Callable[[], None]):
+        self.stream = stream
+        self.on_lost = on_lost
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self.stream, name)
+
+    def write(self, text: str) -> int:
+        with self.without_reader():
+            self.stream.write(text)
+        return len(text)
+
+    def flush(self) -> None:
+        with self.without_reader():
+            self.stream.flush()
+
+    @contextlib.contextmanager
+    def without_reader(self) -> Iterator[None]:
+        try:
+            yield
+        except BrokenPipeError:
+            nowhere = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(nowhere, self.stream.fileno())
+            os.close(nowhere)
+            self.on_lost()
+
+
+@contextlib.contextmanager
+def watched_output(on_lost: Callable[[], None]) -> Iterator[None]:
+    with (
+        contextlib.redirect_stdout(WatchedOutput(sys.stdout, on_lost)),
+        contextlib.redirect_stderr(WatchedOutput(sys.stderr, on_lost)),
+    ):
+        yield
 
 
 class LockBusyError(Exception):

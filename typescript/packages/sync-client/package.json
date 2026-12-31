@@ -1,6 +1,6 @@
 {
   "name": "@baukit/sync-client",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "Client-side scheduling, transport, status reporting, and ordering for offline-capable sync loops.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -51,6 +51,16 @@
       "types": "./dist/messages.d.ts",
       "import": "./dist/messages.js",
       "default": "./dist/messages.js"
+    },
+    "./requests": {
+      "types": "./dist/requests.d.ts",
+      "import": "./dist/requests.js",
+      "default": "./dist/requests.js"
+    },
+    "./requests/conformance": {
+      "types": "./dist/requests-conformance.d.ts",
+      "import": "./dist/requests-conformance.js",
+      "default": "./dist/requests-conformance.js"
     }
   },
   "files": [
@@ -63,36 +73,48 @@
     "build": "rm -f tsconfig.tsbuildinfo && node ../../scripts/build-dist.mjs tsconfig.json",
     "prepare": "pnpm run build",
     "test": "tsc -p tsconfig.test.json && tsc -p tsconfig.exports.json && vitest run --config ../../vitest.config.ts && node ../../scripts/test-packed-exports.mjs",
+    "test:browser": "tsc -p tsconfig.browser.json && vitest run --config vitest.browser.config.ts",
     "lint": "eslint . --max-warnings=0",
-    "format:check": "prettier --check src type-tests package.json tsconfig*.json",
+    "format:check": "prettier --check src type-tests package.json tsconfig*.json vitest.browser.config.ts",
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "dependencies": {
-    "@baukit/async": "^0.54.0"
+    "@baukit/async": "^0.55.0",
+    "@baukit/type-guards": "^0.55.0"
   },
   "devDependencies": {
+    "@baukit/api-runtime": "workspace:*",
     "@baukit/data-contracts": "workspace:*",
     "@baukit/data-contracts-dexie": "workspace:*",
     "@baukit/data-contracts-expo-sqlite": "workspace:*",
     "@baukit/localization-core": "workspace:*",
-    "@baukit/trace-validation": "^0.54.0",
-    "@baukit/type-guards": "^0.54.0",
+    "@baukit/trace-validation": "^0.55.0",
     "@types/node": "26.6.4",
+    "@vitest/browser-playwright": "5.0.5",
     "abort-controller": "catalog:",
     "dexie": "4.4.6",
     "expo-network": "57.0.2",
     "fake-indexeddb": "6.2.5",
     "fast-check": "catalog:",
+    "playwright": "1.66.1",
     "react-native": "0.86.3",
     "typescript": "6.0.3",
     "vitest": "5.0.5"
   },
   "peerDependencies": {
-    "@baukit/localization-core": "^0.54.0",
+    "@baukit/api-runtime": "^0.55.0",
+    "@baukit/data-contracts": "^0.55.0",
+    "@baukit/localization-core": "^0.55.0",
     "expo-network": "^57.0.2",
     "react-native": "^0.86.3"
   },
   "peerDependenciesMeta": {
+    "@baukit/api-runtime": {
+      "optional": true
+    },
+    "@baukit/data-contracts": {
+      "optional": true
+    },
     "@baukit/localization-core": {
       "optional": true
     },

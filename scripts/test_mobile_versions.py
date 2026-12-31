@@ -35,14 +35,18 @@ class MobileReactVersionsTest(unittest.TestCase):
     def test_android_java_pins_match_the_mise_build(self):
         mise = (ROOT / "mise.toml").read_text()
         self.assertIn('java = "temurin-25.0.4+101.0.LTS"', mise)
-        workflows = [
-            ROOT / "templates/common/.github/workflows/ci.yml",
-            ROOT / "templates/common/.github/workflows/native.yml",
-        ]
-        for path in workflows:
+        workflows = (
+            (ROOT / "templates/common/.github/workflows/ci.yml", "run: bash scripts/ci-java.sh"),
+            (
+                ROOT / "templates/common/.github/workflows/native.yml",
+                "run: bash ../scripts/ci-java.sh",
+            ),
+        )
+        for path, expected in workflows:
             with self.subTest(workflow=path):
-                pins = re.findall(r'java-version: "([^"\n]+)"', path.read_text())
-                self.assertEqual(pins, ["25.0.4+101.0.LTS"])
+                source = path.read_text()
+                self.assertIn(expected, source)
+                self.assertNotIn("actions/setup-java", source)
         self.assertIn('build="25.0.4.1+1"', (ROOT / "scripts/ci-java.sh").read_text())
         matrix = (ROOT / "docs/platform/compatibility-matrix.md").read_text()
         self.assertNotIn("Java 21", matrix)
@@ -113,7 +117,8 @@ class MobileReactVersionsTest(unittest.TestCase):
                     r"^  react-dom: (.+)$", (base / "pnpm-workspace.yaml").read_text(), re.MULTILINE
                 )
                 self.assertIsNotNone(override)
-                self.assertEqual(override[1], published["bundledNativeModules"]["react-dom"])
+                version = override[1].partition("{%")[0]
+                self.assertEqual(version, published["bundledNativeModules"]["react-dom"])
         matrix = (ROOT / "docs/platform/compatibility-matrix.md").read_text()
         self.assertIn(
             f"{published['expo']} (RN {published['bundledNativeModules']['react-native']}, "

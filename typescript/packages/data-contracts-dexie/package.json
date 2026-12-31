@@ -1,6 +1,6 @@
 {
   "name": "@baukit/data-contracts-dexie",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "Dexie 4.x implementation of @baukit/data-contracts for web applications.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -44,6 +44,7 @@
     "format:check": "prettier --check src package.json tsconfig.json tsconfig.test.json tsconfig.browser.json vitest.browser.config.ts"
   },
   "devDependencies": {
+    "@baukit/async": "workspace:*",
     "@baukit/data-contracts": "workspace:*",
     "@vitest/browser-playwright": "5.0.5",
     "dexie": "4.4.6",
@@ -53,7 +54,8 @@
     "vitest": "5.0.5"
   },
   "peerDependencies": {
-    "@baukit/data-contracts": "^0.54.0",
+    "@baukit/async": "^0.55.0",
+    "@baukit/data-contracts": "^0.55.0",
     "dexie": "^4.4.6"
   }
 }

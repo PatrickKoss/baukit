@@ -7,6 +7,8 @@ type Store = ReturnType<typeof useExpoRouterStore>;
 type Container = ReturnType<typeof useNavigationContainerRef>;
 type MountedState = ReturnType<Container['getRootState']>;
 type LinkedState = NonNullable<ReturnType<Store['getStateForHref']>>;
+type MountedContainer = NonNullable<Container['current']>;
+type ResetState = Parameters<MountedContainer['resetRoot']>[0];
 
 /** Whether every navigator on the way to the screen of `linked` has mounted. */
 function hasMounted(state: MountedState | LinkedState, linked: LinkedState): boolean {
@@ -33,15 +35,47 @@ function mountedState(container: Container, store: Store): MountedState | undefi
   return pathOf(getPathFromState(state, config)) === pathOf(pathname) ? state : undefined;
 }
 
+function withRootRoute(state: ResetState, mounted: MountedState): ResetState {
+  if (state === undefined || state.stale === false) return state;
+  const root = mounted.routes[mounted.index];
+  const routes = state.routes.map((route) =>
+    route.key === undefined && route.name === root?.name ? { ...route, key: root.key } : route,
+  );
+  return { ...state, routes };
+}
+
+/**
+ * Expo Router forgets its history entries on a reload. For browser Back to an earlier entry it builds
+ * a state from the address, without the key of the root route, and React then mounts a second app.
+ */
+function keepRootLayout(container: MountedContainer): () => void {
+  const original = container.resetRoot.bind(container);
+  container.resetRoot = (state) => {
+    original(withRootRoute(state, container.getRootState()));
+  };
+  return () => {
+    container.resetRoot = original;
+  };
+}
+
 /**
  * Makes browser Back return to the first page of a visit as the user left it. Expo Router saves that
  * page before its navigators mount. Back then builds new screens, and their input and scroll position
- * are gone. Call the hook once in the root layout. It does nothing on Android and iOS.
+ * are gone. After a reload, Back and Forward to an earlier entry keep the root layout mounted. Expo
+ * Router alone starts the whole app a second time there. Call the hook once in the root layout. It does
+ * nothing on Android and iOS.
  */
 export function useWebHistorySnapshot(): void {
   const container = useNavigationContainerRef();
   const store = useExpoRouterStore();
   const saved = useRef(false);
+  useEffect(
+    () =>
+      Platform.OS === 'web' && container.current !== null
+        ? keepRootLayout(container.current)
+        : undefined,
+    [container],
+  );
   useEffect(() => {
     if (Platform.OS !== 'web' || saved.current) return undefined;
     const subscriptions: (() => void)[] = [];

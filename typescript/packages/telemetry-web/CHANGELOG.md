@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## 0.55.0
+
+### Fixed
+
+- An error stack in a debug session keeps the names of private methods, and a query with parentheses no longer stays in it.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.55.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/type-guards@0.55.0
+
 ## 0.54.0
 
 ### Minor Changes

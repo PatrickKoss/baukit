@@ -1,8 +1,8 @@
 import { useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Platform, ScrollView, Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useRouteHeadingFocus } from '@baukit/a11y-core';
-import { keyboardAwareScrollProps, KeyboardAwareView } from '@baukit/a11y-core/native';
+import { KeyboardAwareScrollView, KeyboardAwareView } from '@baukit/a11y-core/native';
 import { useGoUp } from '@baukit/navigation/expo-router';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -59,11 +59,7 @@ export function AccountPage({
   useFocusEffect(useRouteHeadingFocus(heading, true));
   return (
     <KeyboardAwareView style={[styles.screen, { paddingBottom: bottom }]} testID="account-page">
-      <ScrollView
-        {...keyboardAwareScrollProps}
-        contentContainerStyle={styles.page}
-        testID="account-page-scroll"
-      >
+      <KeyboardAwareScrollView contentContainerStyle={styles.page} testID="account-page-scroll">
         <Text
           accessibilityRole="header"
           ref={heading}
@@ -75,7 +71,7 @@ export function AccountPage({
         <Text style={styles.text}>{intro}</Text>
         <SettingsButton />
         <ConfirmedAccount key={subject}>{children}</ConfirmedAccount>
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </KeyboardAwareView>
   );
 }

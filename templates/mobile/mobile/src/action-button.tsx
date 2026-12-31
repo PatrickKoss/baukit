@@ -62,7 +62,7 @@ function createStyles(theme: AppTheme) {
       backgroundColor: theme.color.surface,
       borderColor: theme.color.secondaryControl,
     },
-    buttonText: { color: theme.color.onAccent, fontWeight: '700' },
+    buttonText: { ...theme.font.bold, color: theme.color.onAccent },
     buttonTextSecondary: { color: theme.color.text },
   });
 }

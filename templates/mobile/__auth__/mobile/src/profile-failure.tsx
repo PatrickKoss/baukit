@@ -51,6 +51,6 @@ function createStyles(theme: AppTheme, topInset: number) {
       borderColor: theme.color.border,
       backgroundColor: theme.color.surface,
     },
-    message: { color: theme.color.error },
+    message: { ...theme.font.regular, color: theme.color.error },
   });
 }

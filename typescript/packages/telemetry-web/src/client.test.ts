@@ -168,6 +168,23 @@ describe('buildDebugAttributes', () => {
     expect(stack).not.toContain('token=abc');
   });
 
+  it.each([
+    ['    at Client.#refresh (https://app.example.test/app.js', ':10:5)'],
+    ['    at async #load (https://app.example.test/', ':10:5)'],
+    ['#refresh@https://app.example.test/app.js', ':10:5'],
+    ['    at eval (eval at #run (https://app.example.test/app.js', ':1:23), <anonymous>:1:1)'],
+    ['Error: no answer from /api/tasks', ' in time'],
+  ])('keeps the names of private methods in the frame %s', (before, after) => {
+    for (const suffix of ['', '?token=abc', '#frag', '?next=/?a#b&state=x:y(z)w']) {
+      const error = new Error('boom');
+      error.stack = `Error: boom\n${before}${suffix}${after}`;
+      const stack = buildDebugAttributes(error, []).find(
+        (attribute) => attribute.key === 'exception.stacktrace',
+      )?.value.stringValue;
+      expect(stack).toBe(`Error: boom\n${before}${after}`);
+    }
+  });
+
   it('keeps the last ten route templates', () => {
     const history = Array.from({ length: 12 }, (_, index) => `/r${String(index)}`);
     const steps = buildDebugAttributes(undefined, history).find(

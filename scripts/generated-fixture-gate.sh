@@ -370,8 +370,15 @@ fixture_backend_tests() {
     fi
 }
 
+# Runs before the branches, because the web and mobile type checks read the file it writes.
+check_openapi_client() {
+    cp "$fixture/generated/openapi.d.ts" "$fixture_parent/$flavor/openapi-before.d.ts"
+    (cd "$fixture" && sh scripts/openapi-client.sh)
+    diff -u "$fixture_parent/$flavor/openapi-before.d.ts" "$fixture/generated/openapi.d.ts"
+}
+
 # The branches below run at the same time. None writes a file another one reads: the
-# backend branch writes backend/target, generated/openapi.d.ts and baukit-rust/, the web and
+# backend branch writes backend/target and baukit-rust/, the web and
 # mobile branches their own node_modules and build output, the image branch only Docker objects, and
 # the browser checks run in their own loopback network namespaces.
 backend_checks() {
@@ -397,9 +404,6 @@ backend_checks() {
     python3 "$fixture/scripts/backend-image-smoke.test.py"
     python3 "$fixture/scripts/rust-builder.test.py"
     if [[ "$flavor" == platform* ]]; then
-        cp "$fixture/generated/openapi.d.ts" "$fixture_parent/$flavor/openapi-before.d.ts"
-        (cd "$fixture" && sh scripts/openapi-client.sh)
-        diff -u "$fixture_parent/$flavor/openapi-before.d.ts" "$fixture/generated/openapi.d.ts"
         helm template "$name" deploy/chart/baukit-app -f "$fixture/deploy/values.yaml" > "$fixture_parent/$flavor/platform-rendered.yaml"
         if grep -q 'PLATFORM__RECEIVER_SECRET\|PLATFORM__PREVIOUS_RECEIVER_SECRET' "$fixture_parent/$flavor/platform-rendered.yaml"; then
             echo "standalone platform values unexpectedly inject receiver secrets" >&2
@@ -426,7 +430,7 @@ web_checks() {
     corepack pnpm --dir "$fixture/web" build
     corepack pnpm --dir "$fixture/web" lint
     (cd "$fixture" && "$repo_root/cli/target/debug/baukit" generate dockerfile --check)
-    if [[ "$flavor" == web ]]; then
+    if [[ "$flavor" == web || ( "$flavor" == auth && "$skip_image" != 1 ) ]]; then
         sh "$fixture/web/scripts/image-smoke.sh"
     fi
     if [[ "$web_tests_mode" == full ]]; then
@@ -517,6 +521,7 @@ mobile_checks() {
         local issuer
         issuer=$(sed -n 's/^EXPO_PUBLIC_OIDC_ISSUER=//p' "$fixture/mobile/.env.example")
         node --test scripts/mobile-pwa/tap-geometry.test.mjs
+        node --test scripts/mobile-pwa/axe-findings.test.mjs
         scripts/with-loopback-network.sh node scripts/mobile-pwa-local-data.mjs "$fixture/mobile/dist" "$issuer"
     fi
     if [[ "$flavor" == mobile-pwa-clerk || "$flavor" == mobile-pwa-workos ]]; then
@@ -682,6 +687,7 @@ for flavor in "${flavors[@]}"; do
         ensure_shared_postgres
     fi
     if "$backend"; then scripts/install-deploy-tools.sh --only pyyaml; fi
+    if [[ "$flavor" == platform* ]]; then check_openapi_client; fi
     if "$backend"; then start_fixture_branch backend backend_checks "$fixture_parent/$flavor"; fi
     if "$web"; then start_fixture_branch web web_checks "$fixture_parent/$flavor"; fi
     if "$mobile"; then start_fixture_branch mobile mobile_checks "$fixture_parent/$flavor"; fi

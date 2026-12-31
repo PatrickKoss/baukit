@@ -11,7 +11,7 @@ if grep -E '^(sqlx(-[^ ]+)?|tokio(-[^ ]+)?|reqwest|axum(-[^ ]+)?|utoipa(-[^ ]+)?
   exit 1
 fi
 
-combinations=(none postgres runtime delivery http jobs platform all)
+combinations=(none postgres runtime delivery http jobs platform member-copy all)
 for feature in "${combinations[@]}"; do
   args=(--manifest-path rust/Cargo.toml -p baukit-suite --lib --no-default-features)
   case "$feature" in

@@ -66,6 +66,7 @@ export function useOverlayA11y({
     restoreFocusRef.current = restoreFocus;
     returnFocusRef.current = returnFocus;
   }, [restoreFocus, returnFocus]);
+  useInert(inertContainerRef ?? containerRef, active);
   const containerProps = useFocusTrap({
     active,
     containerRef,
@@ -74,7 +75,6 @@ export function useOverlayA11y({
     restoreFocus,
     returnFocus,
   });
-  useInert(inertContainerRef ?? containerRef, active);
 
   useEffect(() => {
     if (Platform.OS === 'web' || !active) return;

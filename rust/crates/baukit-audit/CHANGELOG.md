@@ -4,6 +4,12 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-31
+
+### Added
+
+- `MAX_CODE_LEN` is public. It is the longest `Code` in bytes, for the schema of an API that takes action codes.
+
 ## [0.54.0] - 2026-12-31
 
 ### Breaking

@@ -601,11 +601,16 @@ Web Crypto polyfill before calling the default helper, or inject a
 
 Keep `ScopedPersistenceRegistryStore` outside the domain database (for example,
 SecureStore or localStorage). Give `SecureStoreScopedPersistenceRegistryStore` an object whose
-`setItemAsync` sets `keychainAccessible`, not the SecureStore module itself. `resolveScopedStore`
-serializes access through one registry instance and validates all versioned metadata.
-Malformed, unknown-version, inconsistent, or digest-mismatched metadata throws
-`PersistenceIdentityMismatchError` with code
-`persistence_identity_mismatch` before a domain store is opened.
+`setItemAsync` sets `keychainAccessible`, not the SecureStore module itself.
+`KeyValueScopedPersistenceRegistryStore` keeps the registry under one key of any storage with `get`, `set`
+and `delete`, such as IndexedDB. Every registry store has a `withLock` that keeps two tabs from overwriting each
+other's accounts. The stores of this package bring it. In your own store, return
+`withWebLock(key, operation)`. It takes a Web Lock, or waits in a queue of the process where the platform
+has none. `resolveScopedStore` validates all versioned metadata.
+A text that cannot be parsed throws `PersistenceRegistryDamagedError` with code
+`persistence_registry_damaged`. Unknown-version, inconsistent, or digest-mismatched metadata throws
+`PersistenceIdentityMismatchError` with code `persistence_identity_mismatch`. Both throw before a domain
+store is opened.
 A store name may belong to only one registry entry,
 including across namespaces.
 
@@ -631,6 +636,10 @@ finishes a deletion that failed or that the end of the app cut off. When the mar
 deletion still runs, and `cleanup` is `failed`. The same goes for a registry that cannot be read. A mark
 that was set before then stays, and the next start deletes again. With a custom `resolveStore` the call asks it
 for the store name, so `erase` also runs for a profile that this device never had.
+
+When a start finds an unfinished deletion of the account that signs in and the deletion fails again, the state
+is blocked with `unfinished-erasure-failed` and the `subject`. Offer a retry as for `initialization-failed`:
+the next `selectSubject` deletes again.
 
 While another profile is selected or opens, `handleProfileErased(subject)` deletes the partition of `subject` in
 the background. The open partition, the state and the user memory stay as they are. The call resolves when the
@@ -709,7 +718,7 @@ It still rejects when a deletion fails.
 packages. The registry entry then records which account and token confirmed the profile, as a digest of the
 issuer and the subject. A partition without such an owner is never erased this way, so accounts erased
 before the product passed `account` stay until `purgeSignedOutPartitions` removes them. When the deletion
-fails, `handleAccountErased` rejects and the state is `profile-erased` with `cleanup: 'failed'`, unless
+fails, `handleAccountErased` rejects and the state is blocked with `account-erasure-failed` and the `subject`, unless
 another profile is selected by then. The next transition tries again. A partition of another account that
 can't be deleted does not reject this call. `failedErasures` lists it with its `subject` and `error`, and
 `dataDeleted: true` when the data is gone and only the registry entry is left. The listeners of `subscribe` hear when an entry comes or goes. Leave `account` out
@@ -724,6 +733,60 @@ the shared close/reset/publish lifecycle. That resolver validates its own
 metadata and fails closed. Use
 `recheckServerSubjectBeforeSyncAdoption` immediately before server identity
 adoption or an outbox push.
+
+### Damaged registry
+
+A registry text that cannot be parsed blocks every account with the reason `registry-damaged`, also after
+a sign-out. When the store names derive from the subject, turn on the repair:
+
+```ts
+const lifecycle = new ScopedPersistenceLifecycle({
+  // the other options
+  repairDamagedRegistry: { report: (error) => captureError(error) },
+});
+```
+
+- The registry store copies the damaged text to the same key with the suffix `.damaged` and replaces an
+  earlier copy. The copy holds the profile IDs of the old registry.
+- The next deletion of an account on this device deletes the copy, whichever account it was. Without one,
+  `purgeSignedOutPartitions` deletes it once the repair is older than `unusedForMs`. When that fails, the
+  deletion of the account still counts, `report` gets the error, and the next purge tries again.
+- In your own registry store with `setAside`, also write `dropAside`, which deletes the copy. Without it the
+  copy stays.
+- The new registry names only the signed-in account, with its derived store name.
+- `report` runs once for each repair, and when the copy could not be deleted. The error names no account.
+- The marks of unfinished deletions, the refusals that waited and the owners are lost. A deletion with an
+  `erasureMarker` still finishes when its account signs in.
+- The data of the other accounts stays on the device. The lifecycle does not list, purge or delete it. It
+  comes back when its account signs in. `handleProfileErased(subject)`, and `handleAccountErased` with a
+  `profileId`, still find it by the derived name.
+- Conflicting store names and a registry of a newer version stay blocked. A read that failed changes nothing.
+- The option throws with `resolveStore`, and with a registry store that has no `setAside`.
+
+### Damaged store
+
+A store that does not open blocks its account with `initialization-failed`. When the error says that the file
+is damaged, offer to replace it. Its data is lost, also changes that never reached the server, so ask first:
+
+```ts
+const lifecycle = new ScopedPersistenceLifecycle({
+  // the other options
+  deleteDamagedStore: ({ storeName }) => deleteDatabase(storeName),
+});
+
+const result = await lifecycle.replaceDamaged(profileId);
+if (result.status === 'delete-failed' || result.status === 'open-failed') showFailure(result);
+```
+
+- `deleteDamagedStore` deletes only the store. The account stays registered, so the hook keeps its consent and
+  links. Pass the `erase` hook when that deletes nothing else. Without the hook the call rejects.
+- `not-damaged` means that nothing was deleted. The account is not the blocked one, another transition ran
+  first, the block has another cause than the `open` hook, or the hook failed with a `StorageError`.
+- A full disk, `storage_quota_exceeded`, is a `StorageError` and never counts as damage.
+- Every other error of the `open` hook counts, also a failed migration. Look at `state.error` before you offer
+  the deletion.
+- After `delete-failed` the state is as before, and a press can try again. After `open-failed` the old data is
+  gone, and the state holds the new error.
 
 ### Data of signed-out accounts
 
@@ -758,8 +821,9 @@ if (result.status === 'unsent-changes' && (await personAgrees(result.count))) {
 - `purgeSignedOutPartitions({ unusedForMs })` deletes partitions without unsent changes that nobody used
   for that long. `kept` names every other one with the reason `recent`, `unsent-changes`, `unreadable` or
   `delete-failed`. An entry of `deleted` can have an `entryError` too. The purge never deletes an unreadable partition.
-- The lifecycle records the time when a partition opens and when it closes. A partition from an older
-  version has no time yet, so the first purge starts it.
+- The lifecycle records the time when a partition opens and when it closes, and once a day while it is
+  open. After the device slept, that takes up to a minute, and a tab that the browser froze records nothing
+  until it runs again. A partition from an older version has no time yet, so the first purge starts it.
 - Without `countUnsentChanges` every partition is `unreadable`. Don't return 0 from the hook unless the
   product has no outbox and no drafts.
 - The selected account is never listed or deleted. Another browser tab can still use an account that

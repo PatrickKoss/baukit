@@ -1,5 +1,14 @@
 import { base64UrlJson } from './token-account.js';
 
+export type {
+  ApiAnswer,
+  ApiCall,
+  RefusalAnswer,
+  SuccessAnswer,
+  SuccessBody,
+  UnreadableAnswer,
+} from './testing-answers.js';
+
 /** 256 bytes as base64url, the size of an RS256 signature. */
 const SIGNATURE_CHARACTERS = 342;
 const TOKEN_LIFETIME_SECONDS = 300;

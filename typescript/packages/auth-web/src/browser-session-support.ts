@@ -162,7 +162,7 @@ export function signedOutEvent({ cause, erased }: SignedOutMessage): SessionExpi
   return sessionExpiredEvent(isUnnamed ? 'signed_out' : cause);
 }
 
-function readErasedProfile(value: unknown): ErasedProfile | undefined {
+export function readErasedProfile(value: unknown): ErasedProfile | undefined {
   if (!isRecord(value)) return undefined;
   const profileId = readText(value['profileId']);
   const account = readSessionAccount(value['account']);
@@ -173,7 +173,7 @@ function readErasedProfile(value: unknown): ErasedProfile | undefined {
   };
 }
 
-function readSessionAccount(value: unknown): SessionAccount | undefined {
+export function readSessionAccount(value: unknown): SessionAccount | undefined {
   if (!isRecord(value)) return undefined;
   const issuer = readText(value['issuer']);
   const subject = readText(value['subject']);
@@ -191,24 +191,22 @@ function readText(value: unknown): string | undefined {
 }
 
 export function readAccountHint(raw: string | null): AccountHint | undefined {
-  if (raw === null) {
-    return undefined;
-  }
+  const value = readStoredJson(raw);
+  if (!isRecord(value)) return undefined;
+  const subject = readText(value['subject']);
+  const signedInAt = value['signedInAt'];
+  return subject !== undefined && typeof signedInAt === 'number' && Number.isFinite(signedInAt)
+    ? { subject, signedInAt }
+    : undefined;
+}
+
+export function readStoredJson(raw: string | null): unknown {
+  if (raw === null) return undefined;
   try {
-    const value: unknown = JSON.parse(raw);
-    if (
-      isRecord(value) &&
-      typeof value['subject'] === 'string' &&
-      value['subject'].length > 0 &&
-      typeof value['signedInAt'] === 'number' &&
-      Number.isFinite(value['signedInAt'])
-    ) {
-      return { subject: value['subject'], signedInAt: value['signedInAt'] };
-    }
+    return JSON.parse(raw) as unknown;
   } catch {
     return undefined;
   }
-  return undefined;
 }
 
 /** Accepts only http(s) navigation targets from the logout response. */
@@ -260,4 +258,12 @@ function openBroadcastChannel(name: string): SessionChannel {
       channel.close();
     },
   };
+}
+
+/** Whether one of the `current` subjects is known and is not `subject`. */
+export function isOtherSubject(
+  subject: string | undefined,
+  ...current: readonly (string | undefined)[]
+): boolean {
+  return current.some((other) => other !== undefined && other !== subject);
 }

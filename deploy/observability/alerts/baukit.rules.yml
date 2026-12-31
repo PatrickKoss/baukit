@@ -772,3 +772,18 @@ groups:
           summary: Suite events were dropped before the outbox
           description: 'Suite events from {{ $labels.service }} in {{ $labels.namespace }} were not written to the outbox in the last 15 minutes ({{ $labels.reason }}). Peers never receive them.'
           runbook_url: RUNBOOK_BASE_URL/suite-emission-skipped
+
+      - alert: BaukitMemberCopyBehind
+        expr: |
+          max by (product, service, environment, namespace) (
+            platform_member_requests_oldest_age_seconds{service!=""}
+            and
+            time() - platform_member_requests_checked_timestamp_seconds{service!=""} < 900
+          ) > 3600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: The copy of the hub's members is out of date
+          description: 'Member changes that {{ $labels.service }} in {{ $labels.namespace }} still has to read from the hub are older than an hour. People who lost access may still have it there.'
+          runbook_url: RUNBOOK_BASE_URL/member-copy-behind

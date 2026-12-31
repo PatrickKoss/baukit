@@ -183,6 +183,11 @@ and `WorkOsWebClient` have neither `returnRoute` nor `takeReturnRoute()`.
 - `localStorage[<storageKeyPrefix>:account]` holds `{ subject, signedInAt }` and nothing else.
   `account()` reads it, so an offline reload can open the right local profile. `hasSession()` is
   true while a token is in memory or the hint exists.
+- `localStorage[<storageKeyPrefix>:token-account]` names the last token for `erased` in
+  [After an account deletion](#after-an-account-deletion): issuer, subject, issue time, the last 16 characters of
+  the signature and of `sid`. No server accepts it. It goes with the account hint.
+- `localStorage[<storageKeyPrefix>:erased]` names the account of the last `profile_erased` until a page
+  stayed open for 30 seconds after it. `onOtherProfileErased` tells it at the next start when the page closed earlier.
 - `localStorage[<storageKeyPrefix>:session-generation]` counts the sessions that any tab got or ended, and
   `localStorage[<storageKeyPrefix>:session-ended]` holds the count at which the backend last ended one.
   `localStorage[<storageKeyPrefix>:session-sign-in]` holds the count at which the last sign-in began.
@@ -277,11 +282,21 @@ running refresh and repeats a 429 or 5xx twice. It is not sent when somebody sig
 cookie of the new session stays. When the page closes first or the backend cannot be reached, the cookie
 stays until the next sign-in or until it expires. It opens no session.
 
+A browser that did not ask for the deletion, or that closed before the answer, learns of it at its next refresh.
+The backend answers `401` with the code `profile_erased`. The client reports `profile_erased` with
+`erased: { account }`, where `account` names the last token that this browser got, and
+`useSessionPersistence` of `@baukit/data-contracts` deletes the data of that account. Without an account, for
+example after an opaque token or when another tab signed in meanwhile, `erased` is empty and nothing is deleted.
+The client stores the report before it removes the account. When the page closes before the app stored which data has to
+go, `onOtherProfileErased` hears the same report at the next start, so connect it before the first render. A report that
+comes twice deletes nothing more. A backend before 0.55.0 answers `session_expired`, which is a sign-out.
+
 ### Failures and offline
 
 | Refresh outcome                               | Result                                                                                          |
 | --------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `401` (`session_expired`)                     | Clears the token and account hint in every tab, emits `refresh_rejected`, resolves `undefined`. |
+| `401` (`profile_erased`)                      | The same, but emits `profile_erased` with `erased` and deletes the cookie.                      |
 | Network error, `429`, `5xx`                   | Rejects with `OidcError('refresh_failed', { retryable: true })`. The account hint stays.        |
 | Any other status, such as `403 csrf_rejected` | Rejects with a non-retryable `refresh_failed`. The account hint stays.                          |
 
@@ -292,7 +307,7 @@ retryable error and open local data from the account hint.
 `profile_erased`, `account_changed`, or `signed_out` when another tab logged out or cleared the session. This tab's
 own `logout()` and plain `clearSession()` emit nothing. `clearSession({ reason: 'profile_erased', erased })`
 requires `erased` with the profile and account of the refused request, and the event carries it. The client
-can't add it. When the call comes late, it knows only the person who is signed in by then, and their data would
+can't add it to that call. When the call comes late, it knows only the person who is signed in by then, and their data would
 go. Other tabs report `profile_erased` only when `erased` names a profile or an account. Without a name they
 report `signed_out` and keep their local data, because a tab must not erase its own last profile for another one.
 In `onProfileErased` of `@baukit/api-runtime`, pass
@@ -317,6 +332,43 @@ To change one part of the browser environment, spread the default one:
 Display `safeAuthErrorMessage(error)` at the UI boundary. It returns only library-owned
 allowlisted messages and never provider descriptions, response bodies, authorization codes, or
 token content.
+
+### Report failures that a retry does not cure
+
+The clients try again after a failed load or refresh, and their errors do not say what went wrong inside.
+`subscribeFailure` of `BrowserSessionClient`, `OidcClient`, `ClerkWebClient` and `WorkOsWebClient` tells about
+the failures that a retry will probably not cure, such as a wrong issuer or an answer of the wrong shape. Send
+them to your error reporter:
+
+```ts
+auth.subscribeFailure((failure) => {
+  void telemetry.captureError(failure, { componentName: 'SignIn' });
+});
+```
+
+Each distinct failure arrives once. A missing network, a time limit, a 408, 425, 429 or 5xx, an HTML page or an
+empty answer with the status 200 and the end of a session are never told. The name says what happened, such as
+`OidcError discovery_failed 404` or `ClerkError api_response_error 400 host_invalid`. The error also holds stack
+frames without the query of an address, but not the message of the provider. Subscribe before the first call,
+because an earlier failure is told only when it happens again.
+
+- `not_json` at the end, as in `OidcError refresh_failed 403 not_json`, means that the 4xx came with an HTML page
+  or without a body. A proxy, a firewall or a wrong path answers like that, not the backend or the provider.
+- `OidcError token_exchange_failed 400` means that the backend or the provider refused the code. A single report is
+  mostly a code that got too old. Many of them point to a redirect URI that the backend does not allow.
+- `OidcError refresh_failed 401` and `OidcError logout_failed 401` mean that the 401 has neither the code
+  `session_expired` nor `profile_erased`, so something in front of the session routes sent it. A refresh still
+  signs the browser out.
+
+The vendor SDKs hide some failures, and these are not told:
+
+- AuthKit ends the session on every refused refresh that is not a 408, 429, 500, 502, 503 or 504, also on the 403
+  of a firewall. It passes on neither the status nor the answer, so `WorkOsWebClient` signs out with
+  `refresh_rejected` as if WorkOS had refused the session. It does not say either why it could not redeem a code.
+- Clerk's SDK hides why its first load failed, unless Clerk itself refused it with a 4xx. The client gets the reason
+  at its next attempt, and tells about it then. When the browser still has Clerk's session cookie, the SDK goes on with it and
+  there is no next attempt. An HTML page in place of Clerk's answer is never told, because the SDK leaves out
+  its status.
 
 ### `OidcClient`
 
@@ -369,8 +421,8 @@ emits `refresh_rejected`. A bare 401 is not enough, because a proxy can send one
 `@workos-inc/authkit-js` peer. Supply the public AuthKit client ID and redirect
 URI. Network refresh failures retain the session; terminal rejection emits the
 same session-expired event as `BrowserSessionClient`. Both adapters implement `hasSession`,
-`account`, `handleCallback`, `login`, `accessToken`, `clearSession`, `logout` and
-`subscribeSessionExpired`.
+`account`, `handleCallback`, `login`, `accessToken`, `clearSession`, `logout`,
+`subscribeSessionExpired` and `subscribeFailure`.
 
 `account()` names the account that signed in last in this browser and was not signed out. The adapters
 keep `{ subject, signedInAt }` without a token in `localStorage[baukit-clerk:<publishableKey>:account]` and

@@ -137,7 +137,7 @@ function usePreferenceAnswers(
         throw error;
       }
       if (identity === runtime.identity && values !== shown) {
-        lastUsed.write(values);
+        lastUsed.write(runtime.savedPreferences);
         await applyPreferences(values);
       }
       return values;

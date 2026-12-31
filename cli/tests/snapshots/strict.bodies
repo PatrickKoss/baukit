@@ -2121,20 +2121,20 @@ publish = false
 [workspace.dependencies]
 axum = "0.8.9"
 jiff = { version = "1.0.0", features = ["serde"] }
-baukit-core = "0.54.0"
-baukit-config = "0.54.0"
-baukit-egress = "0.54.0"
-baukit-flags = "0.54.0"
-baukit-http = "0.54.0"
-baukit-openapi = "0.54.0"
-baukit-ops = "0.54.0"
-baukit-ratelimit = "0.54.0"
-baukit-runtime = "0.54.0"
-baukit-sim = "0.54.0"
-baukit-sync = "0.54.0"
-baukit-telemetry = "0.54.0"
-baukit-test = "0.54.0"
-baukit-trace = "0.54.0"
+baukit-core = "0.55.0"
+baukit-config = "0.55.0"
+baukit-egress = "0.55.0"
+baukit-flags = "0.55.0"
+baukit-http = "0.55.0"
+baukit-openapi = "0.55.0"
+baukit-ops = "0.55.0"
+baukit-ratelimit = "0.55.0"
+baukit-runtime = "0.55.0"
+baukit-sim = "0.55.0"
+baukit-sync = "0.55.0"
+baukit-telemetry = "0.55.0"
+baukit-test = "0.55.0"
+baukit-trace = "0.55.0"
 url = "2.5.8"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -2265,13 +2265,13 @@ FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.54.0"
+LABEL dev.baukit.version="0.55.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS purge
 WORKDIR /app
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.54.0"
+LABEL dev.baukit.version="0.55.0"
 ENTRYPOINT ["/app/purge"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2280,7 +2280,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.54.0"
+LABEL dev.baukit.version="0.55.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 918 backend/clippy.toml
@@ -4564,7 +4564,7 @@ runbooks = "docs/runbooks"
 
 === 2011 baukit.toml
 schema_version = 1
-template_version = "0.54.0"
+template_version = "0.55.0"
 
 [app]
 name = "snapshot-app"
@@ -4634,7 +4634,7 @@ runtime_binaries = [{ stage = "api", binary = "purge" }]
 
 [dependencies.baukit]
 source = "registry"
-version = "0.54.0"
+version = "0.55.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -4688,7 +4688,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.54.0
+    tag: v0.55.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -5283,12 +5283,12 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.54.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -5654,7 +5654,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.54.0 --depth 1 \
+git clone --branch v0.55.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -6184,7 +6184,7 @@ qa-down:
 	@bash scripts/qa/android.sh stop
 	@bash scripts/qa/ios-env.sh stop
 
-=== 1715 mobile/app/(tabs)/_layout.tsx
+=== 1770 mobile/app/(tabs)/_layout.tsx
 import type { ReactElement } from 'react';
 import { Tabs } from 'expo-router';
 import { Text, useWindowDimensions } from 'react-native';
@@ -6213,7 +6213,9 @@ export default function TabLayout(): ReactElement {
             label: t('menu.settings'),
             initials: 'A',
             renderAvatar: ({ size }) => (
-              <Text style={{ color: theme.color.text, fontSize: size }}>⚙</Text>
+              <Text style={{ ...theme.font.regular, color: theme.color.text, fontSize: size }}>
+                ⚙
+              </Text>
             ),
             href: '/settings',
           }}
@@ -6265,7 +6267,7 @@ export default function ItemsScreen(): ReactElement {
 }
 const styles = StyleSheet.create({ screen: { flex: 1 } });
 
-=== 893 mobile/app/(tabs)/workspace/privacy.tsx
+=== 955 mobile/app/(tabs)/workspace/privacy.tsx
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -6286,10 +6288,12 @@ export default function PrivacyScreen(): ReactElement {
       ]}
     >
       <WorkspacePicker />
-      <Text accessibilityRole="header" style={{ color: theme.color.text }}>
+      <Text accessibilityRole="header" style={{ ...theme.font.regular, color: theme.color.text }}>
         {t('privacyPage.title')}
       </Text>
-      <Text style={{ color: theme.color.text }}>{t('privacyPage.detail')}</Text>
+      <Text style={{ ...theme.font.regular, color: theme.color.text }}>
+        {t('privacyPage.detail')}
+      </Text>
     </View>
   );
 }
@@ -6620,22 +6624,22 @@ export default config;
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.54.0",
-    "@baukit/analytics-core": "0.54.0",
-    "@baukit/api-runtime": "0.54.0",
-    "@baukit/data-contracts": "0.54.0",
-    "@baukit/navigation": "0.54.0",
-    "@baukit/ui-tokens": "0.54.0",
-    "@baukit/data-contracts-expo-sqlite": "0.54.0",
-    "@baukit/localization-core": "0.54.0",
-    "@baukit/preferences-core": "0.54.0",
-    "@baukit/analytics-posthog-native": "0.54.0",
-    "@baukit/purchases-core": "0.54.0",
-    "@baukit/purchases-revenuecat": "0.54.0",
-    "@baukit/telemetry-native": "0.54.0",
-    "@baukit/async": "0.54.0",
-    "@baukit/type-guards": "0.54.0",
-    "@baukit/flags-core": "0.54.0",
+    "@baukit/a11y-core": "0.55.0",
+    "@baukit/analytics-core": "0.55.0",
+    "@baukit/api-runtime": "0.55.0",
+    "@baukit/data-contracts": "0.55.0",
+    "@baukit/navigation": "0.55.0",
+    "@baukit/ui-tokens": "0.55.0",
+    "@baukit/data-contracts-expo-sqlite": "0.55.0",
+    "@baukit/localization-core": "0.55.0",
+    "@baukit/preferences-core": "0.55.0",
+    "@baukit/analytics-posthog-native": "0.55.0",
+    "@baukit/purchases-core": "0.55.0",
+    "@baukit/purchases-revenuecat": "0.55.0",
+    "@baukit/telemetry-native": "0.55.0",
+    "@baukit/async": "0.55.0",
+    "@baukit/type-guards": "0.55.0",
+    "@baukit/flags-core": "0.55.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "57.0.33",
     "expo-build-properties": "57.0.23",
@@ -6660,8 +6664,8 @@ export default config;
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.54.0",
-    "@baukit/eslint-config": "0.54.0",
+    "@baukit/csp": "0.55.0",
+    "@baukit/eslint-config": "0.55.0",
     "@jest/globals": "29.7.0",
     "@testing-library/react-native": "14.0.1",
     "@types/node": "26.6.4",
@@ -6829,7 +6833,7 @@ function withVariantBadge(config) {
 module.exports = withVariantBadge;
 module.exports.badgedIcon = badgedIcon;
 
-=== 630 mobile/pnpm-workspace.yaml
+=== 595 mobile/pnpm-workspace.yaml
 allowBuilds:
   core-js: false
   unrs-resolver: true
@@ -6839,6 +6843,8 @@ catalog:
 
 overrides:
   '@react-native/metro-config': 0.86.3
+  'eslint-plugin-jsx-a11y>eslint:peer': '10'
+  'eslint-plugin-react-native-a11y>eslint:peer': '10'
   expo-constants: 'catalog:'
   cross-spawn@7: 7.1.2
   glob@13: 15.0.20
@@ -6857,11 +6863,6 @@ overrides:
   ws@7: 7.5.16
   ws@8: 8.23.4
   react-dom: 19.2.3
-
-peerDependencyRules:
-  allowedVersions:
-    'eslint-plugin-jsx-a11y>eslint': '10'
-    'eslint-plugin-react-native-a11y>eslint': '10'
 
 === 1753 mobile/privacy-manifest.json
 {
@@ -8877,6 +8878,26 @@ printf '%s\0' "${flows[@]}" |
   xargs -0 -n 1 -P "${BAUKIT_GATE_WORKERS:-2}" bash scripts/qa/maestro-lint.sh --syntax || status=1
 exit "$status"
 
+=== 1007 mobile/scripts/qa/module-tests.init.gradle
+// Adds the task :testLocalModules, which runs the debug unit tests of the Expo modules that
+// BAUKIT_QA_UNIT_TEST_MODULES names by their folders below mobile/. `expo prebuild` generates the
+// project that links them, so the task cannot live in a build file.
+def modules = System.getenv('BAUKIT_QA_UNIT_TEST_MODULES').tokenize()
+
+gradle.projectsLoaded { build ->
+  if (build.gradle.parent != null) return
+  def mobile = build.rootProject.projectDir.canonicalFile.parentFile
+  def projects = build.rootProject.allprojects.collectEntries { [it.projectDir.canonicalFile, it.path] }
+  def unlinked = modules.findAll { !projects.containsKey(new File(mobile, "$it/android")) }
+  if (unlinked) {
+    throw new GradleException("qa: Expo does not link ${unlinked.join(', ')} for Android; "
+      + 'check platforms in its expo-module.config.json')
+  }
+  build.rootProject.tasks.register('testLocalModules') {
+    dependsOn modules.collect { "${projects[new File(mobile, "$it/android")]}:testDebugUnitTest" }
+  }
+}
+
 === 434 mobile/scripts/qa/native-jobs.init.gradle
 def nativeJobs = System.getenv('BAUKIT_QA_NATIVE_JOBS')
 
@@ -9161,7 +9182,7 @@ describe('announcements through @baukit/a11y-core', () => {
   );
 });
 
-=== 2021 mobile/src/action-button.tsx
+=== 2022 mobile/src/action-button.tsx
 import type { ReactElement, RefObject } from 'react';
 import { Pressable, StyleSheet, Text, type View } from 'react-native';
 
@@ -9226,7 +9247,7 @@ function createStyles(theme: AppTheme) {
       backgroundColor: theme.color.surface,
       borderColor: theme.color.secondaryControl,
     },
-    buttonText: { color: theme.color.onAccent, fontWeight: '700' },
+    buttonText: { ...theme.font.bold, color: theme.color.onAccent },
     buttonTextSecondary: { color: theme.color.text },
   });
 }
@@ -9806,7 +9827,7 @@ describe('ThemedErrorBoundary', () => {
   });
 });
 
-=== 2217 mobile/src/app-status.tsx
+=== 2246 mobile/src/app-status.tsx
 import { useEffect, type ReactElement, type ReactNode } from 'react';
 import { AppErrorBoundary, type TelemetryClient } from '@baukit/telemetry-native';
 import { announce } from '@baukit/a11y-core';
@@ -9870,6 +9891,7 @@ function createStyles(theme: AppTheme) {
       backgroundColor: theme.color.surface,
     },
     bannerText: {
+      ...theme.font.regular,
       color: theme.color.text,
     },
   });
@@ -10110,6 +10132,36 @@ export function AppFlags({ values = NO_FLAG_VALUES, children }: AppFlagsProps): 
   const store = useMemo(() => createFlagStore(values), [values]);
   return <FlagStoreProvider store={store}>{children}</FlagStoreProvider>;
 }
+
+=== 1126 mobile/src/home-fonts.test.tsx
+import { act, render, screen } from '@testing-library/react-native';
+
+import TodayScreen from '../app/(tabs)/index';
+import { initializeI18n } from './localization/i18n';
+import { textsWithoutFont } from './test/text-fonts';
+
+jest.mock('./text-faces', () => ({
+  textFaces:
+    jest.requireActual<typeof import('./test/text-fonts')>('./test/text-fonts').TEST_TEXT_FACES,
+}));
+jest.mock('./api', () => ({
+  listItems: jest.fn(() => Promise.resolve([{ id: 'item-1', name: 'First item' }])),
+}));
+jest.mock('./app-shell', () => ({
+  useAnalyticsConsent: () => ({ consent: 'unknown', setConsent: jest.fn() }),
+}));
+jest.mock('expo-router', () => ({ useFocusEffect: jest.fn() }));
+jest.mock('./theme', () => {
+  const theme = jest.requireActual<typeof import('./theme')>('./theme');
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
+});
+
+it('applies textFaces to every text on the start page', async () => {
+  await initializeI18n('en');
+  await render(<TodayScreen />);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(textsWithoutFont(screen.toJSON())).toEqual([]);
+});
 
 === 688 mobile/src/localization/catalogs.test.ts
 import { compareCatalogKeys } from '@baukit/localization-core';
@@ -10367,6 +10419,56 @@ it.each(rows)('goes back $name', async ({ start, steps, back }) => {
     await expectScreen(path);
   }
   expect(await pressBack()).toBe(false);
+});
+
+=== 1717 mobile/src/navigation-fonts.test.tsx
+import { render, screen, within } from '@testing-library/react-native';
+import type { SectionTabs } from '@baukit/navigation/expo-router';
+
+import { initializeI18n } from './localization/i18n';
+import { NavigationBar, WorkspacePicker } from './navigation-shell';
+import { TEST_TEXT_FACES, textsWithoutFont } from './test/text-fonts';
+
+jest.mock('./text-faces', () => ({
+  textFaces:
+    jest.requireActual<typeof import('./test/text-fonts')>('./test/text-fonts').TEST_TEXT_FACES,
+}));
+jest.mock('expo-router', () => ({
+  usePathname: () => '/workspace/items',
+  useRouter: () => ({ navigate: jest.fn(), replace: jest.fn() }),
+}));
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 12, left: 0, right: 0 }),
+}));
+jest.mock('./theme', () => {
+  const theme = jest.requireActual<typeof import('./theme')>('./theme');
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
+});
+
+const tabs: SectionTabs = {
+  navigation: { emit: jest.fn(() => ({ defaultPrevented: false })), navigate: jest.fn() },
+  state: {
+    index: 1,
+    routes: [
+      { key: 'index-1', name: 'index' },
+      { key: 'workspace-2', name: 'workspace' },
+    ],
+  },
+};
+
+it('applies textFaces to every label of the navigation', async () => {
+  await initializeI18n('en');
+  await render(
+    <>
+      <NavigationBar tabs={tabs} profile={{ label: 'Profile', initials: 'A', href: '/' }} />
+      <WorkspacePicker />
+    </>,
+  );
+  expect(textsWithoutFont(screen.toJSON())).toEqual([]);
+  const open = within(screen.getByRole('link', { name: 'Workspace' }));
+  expect(open.getByText('Workspace', { includeHiddenElements: true })).toHaveStyle(
+    TEST_TEXT_FACES.bold,
+  );
 });
 
 === 1426 mobile/src/not-found.test.tsx
@@ -10814,145 +10916,16 @@ import type { ExternalPathString, Href, RelativePathString } from 'expo-router';
 /** A link to a screen in `app/`. `pnpm run routes` generates the list behind `Href`. */
 export type AppRoute = Exclude<Extract<Href, string>, ExternalPathString | RelativePathString>;
 
-=== 4013 mobile/src/screen-marker.test.tsx
-import { act, render } from '@testing-library/react-native';
-import { type ReactNode, useEffect, useState } from 'react';
-import { Linking, Platform, Text } from 'react-native';
-import { ExpoRoot, Redirect, Slot, Stack } from 'expo-router';
-import { renderRouter, screen } from 'expo-router/testing-library';
-
-import { ThemedErrorBoundary } from './app-status';
-import { initializeI18n } from './localization/i18n';
-import { PRODUCT_NAME } from './product';
-import { ScreenMarker } from './screen-marker';
-
-jest.mock('./theme', () => {
-  const theme = jest.requireActual<typeof import('./theme')>('./theme');
-  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
-});
-
-const telemetry = { captureError: jest.fn(() => Promise.resolve()) };
-
-beforeEach(async () => {
-  await initializeI18n('en');
-});
-
-function Root() {
-  return (
-    <ThemedErrorBoundary telemetry={telemetry}>
-      <Slot />
-      <ScreenMarker />
-    </ThemedErrorBoundary>
-  );
-}
-
-function Broken(): never {
-  throw new Error('broken screen');
-}
-
-const routes = {
-  _layout: Root,
-  index: () => <Text>Home</Text>,
-  'workspace/items': () => <Text>Items</Text>,
-  moved: () => <Redirect href="/" />,
-  broken: Broken,
-};
-
-it('names the open route', async () => {
-  await renderRouter(routes, { initialUrl: '/workspace/items' });
-  expect(screen.getByTestId('screen</workspace/items>')).toBeTruthy();
-});
-
-it('cannot be selected by an id equal to the last route segment', async () => {
-  await renderRouter(routes, { initialUrl: '/workspace/items' });
-  expect(screen.getByTestId(/^screen/)).toBeTruthy();
-  // Maestro's id filter: regex.matches(id) || regex.matches(id.substringAfterLast('/'))
-  expect(screen.queryByTestId(/(^|\/)items$/)).toBeNull();
-});
-
-it('covers the screen, where Maestro on Android finds it', async () => {
-  await renderRouter(routes, { initialUrl: '/' });
-  expect(screen.getByTestId('screen</>')).toHaveStyle({
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    pointerEvents: 'none',
-  });
-});
-
-it('names the target of a redirect', async () => {
-  await renderRouter(routes, { initialUrl: '/moved' });
-  expect(await screen.findByTestId('screen</>')).toBeTruthy();
-  expect(screen.queryByTestId('screen</moved>')).toBeNull();
-});
-
-it('is gone when the screen throws', async () => {
-  const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-  await renderRouter(routes, { initialUrl: '/broken' });
-  consoleError.mockRestore();
-  expect(await screen.findByText('Something went wrong')).toBeTruthy();
-  expect(screen.queryByTestId('screen</broken>')).toBeNull();
-});
-
-afterEach(() => {
-  jest.restoreAllMocks();
-});
-
-let openGate = (): void => undefined;
-
-function Gate({ children }: { readonly children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    openGate = () => {
-      setOpen(true);
-    };
-  }, []);
-  return open ? children : null;
-}
-
-const gatedRoutes: Record<string, { readonly default: () => ReactNode }> = {
-  './_layout.tsx': {
-    default: () => (
-      <>
-        <Stack layout={({ children }) => <Gate>{children}</Gate>} />
-        <ScreenMarker />
-      </>
-    ),
-  },
-  './index.tsx': { default: () => <Text>Home</Text> },
-  './workspace/items.tsx': { default: () => <Text>Items</Text> },
-};
-
-it('names the route of an Android link that started the app once its screen shows', async () => {
-  jest.replaceProperty(Platform, 'OS', 'android');
-  jest.spyOn(Linking, 'getInitialURL').mockResolvedValue(`${PRODUCT_NAME}:///workspace/items`);
-  const context = Object.assign((id: string) => gatedRoutes[id], {
-    keys: () => Object.keys(gatedRoutes),
-    resolve: (id: string) => id,
-    id: 'app',
-  });
-  await render(<ExpoRoot context={context} />);
-  await screen.findByTestId(/^screen</);
-
-  await act(() => {
-    openGate();
-  });
-
-  expect(await screen.findByText('Items')).toBeTruthy();
-  expect(await screen.findByTestId('screen</workspace/items>')).toBeTruthy();
-});
-
-=== 1457 mobile/src/screen-marker.tsx
+=== 1674 mobile/src/screen-marker.tsx
 import { type ReactElement, useEffect, useReducer } from 'react';
 import { useNavigationContainerRef, usePathname } from 'expo-router';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 
 /**
  * Names the open route to Maestro. It covers the screen without taking touches: Maestro on Android does not list a
  * 1-point marker in the corner, nor a view with zero opacity. Maestro also matches an `id` against the text after the
  * last `/`, so the id ends in `>` to keep `id: sign-in` from selecting the marker of the `/sign-in` route.
+ * In a browser it has no size, because axe measures no contrast of text below another element.
  *
  * Expo Router learns the route of an Android link that started the app only when its screen renders, and does not
  * update `usePathname` then (`setFocusedState` in
@@ -10961,7 +10934,10 @@ import { StyleSheet, View } from 'react-native';
  */
 export function ScreenMarker(): ReactElement {
   useRenderWithOpenScreen();
-  return <View collapsable={false} style={styles.marker} testID={`screen<${usePathname()}>`} />;
+  const size = Platform.OS === 'web' ? undefined : styles.cover;
+  return (
+    <View collapsable={false} style={[styles.marker, size]} testID={`screen<${usePathname()}>`} />
+  );
 }
 
 function useRenderWithOpenScreen(): void {
@@ -10971,7 +10947,8 @@ function useRenderWithOpenScreen(): void {
 }
 
 const styles = StyleSheet.create({
-  marker: { ...StyleSheet.absoluteFill, pointerEvents: 'none' },
+  marker: { position: 'absolute', pointerEvents: 'none' },
+  cover: StyleSheet.absoluteFill,
 });
 
 === 717 mobile/src/screen-styles.test.ts
@@ -10998,7 +10975,7 @@ it.each([
   },
 );
 
-=== 1928 mobile/src/screen-styles.ts
+=== 2053 mobile/src/screen-styles.ts
 import { StyleSheet, type TextStyle, type ViewStyle } from 'react-native';
 import { lineHeightStyle } from '@baukit/navigation/native';
 
@@ -11012,7 +10989,7 @@ type TitledScreenStyles = Record<'screen' | 'page', ViewStyle> &
 const MUTED_LINE_HEIGHT = 21;
 
 export function mutedTextStyle(theme: AppTheme): TextStyle {
-  return { color: theme.color.muted, ...lineHeightStyle(MUTED_LINE_HEIGHT) };
+  return { ...theme.font.regular, color: theme.color.muted, ...lineHeightStyle(MUTED_LINE_HEIGHT) };
 }
 
 /** The styles of a screen that opens with the product name, and of its cards. */
@@ -11020,17 +10997,22 @@ export function productScreenStyles(theme: AppTheme): ProductScreenStyles {
   return StyleSheet.create({
     safeArea: { flex: 1, backgroundColor: theme.color.background },
     page: { gap: theme.space.medium, padding: theme.space.large },
-    eyebrow: { color: theme.color.accentText, fontSize: 12, fontWeight: '700', letterSpacing: 1.5 },
-    title: { color: theme.color.text, fontSize: 34, fontWeight: '700' },
-    subtitle: { color: theme.color.muted, fontSize: 16 },
+    eyebrow: {
+      ...theme.font.bold,
+      color: theme.color.accentText,
+      fontSize: 12,
+      letterSpacing: 1.5,
+    },
+    title: { ...theme.font.bold, color: theme.color.text, fontSize: 34 },
+    subtitle: { ...theme.font.regular, color: theme.color.muted, fontSize: 16 },
     card: {
       gap: theme.space.small,
       padding: theme.space.medium,
       backgroundColor: theme.color.surface,
       borderRadius: theme.radius.card,
     },
-    sectionTitle: { color: theme.color.text, fontSize: 18, fontWeight: '700' },
-    error: { color: theme.color.error },
+    sectionTitle: { ...theme.font.bold, color: theme.color.text, fontSize: 18 },
+    error: { ...theme.font.regular, color: theme.color.error },
     muted: mutedTextStyle(theme),
   });
 }
@@ -11040,8 +11022,8 @@ export function titledScreenStyles(theme: AppTheme): TitledScreenStyles {
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: theme.color.background },
     page: { gap: theme.space.medium, padding: theme.space.large },
-    title: { color: theme.color.text, fontSize: 28, fontWeight: '700' },
-    text: { color: theme.color.text },
+    title: { ...theme.font.bold, color: theme.color.text, fontSize: 28 },
+    text: { ...theme.font.regular, color: theme.color.text },
   });
 }
 
@@ -11089,7 +11071,7 @@ export const COLOR_NAMES = {
   },
 } as const satisfies Record<string, Record<AccentPresetId, string>>;
 
-=== 2358 mobile/src/settings/analytics-choice.tsx
+=== 2455 mobile/src/settings/analytics-choice.tsx
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useAsyncAction } from '@baukit/async/react';
@@ -11098,7 +11080,7 @@ import { useTranslation } from 'react-i18next';
 import { ActionButton } from '../action-button';
 import { useAnalyticsConsent } from '../app-shell';
 import { mutedTextStyle } from '../screen-styles';
-import { useTheme } from '../theme';
+import { useTheme, type AppTheme } from '../theme';
 
 /** Allows or denies usage analytics. The settings show it always, Today until the first choice. */
 export function AnalyticsChoice(): ReactElement {
@@ -11112,13 +11094,14 @@ export function AnalyticsChoice(): ReactElement {
   } = useAnalyticsConsent();
   const { t } = useTranslation('settings');
   const { theme } = useTheme();
+  const styles = createStyles(theme);
   const saving = useAsyncAction(setConsent);
   const unread = consent === 'unknown' && notice === 'not_saved';
   const deviceSaveFailed = onDevice && notice === 'not_saved';
   const text = mutedTextStyle(theme);
   return (
     <View style={styles.content}>
-      <Text style={[styles.title, { color: theme.color.text }]}>{t('analytics.title')}</Text>
+      <Text style={styles.title}>{t('analytics.title')}</Text>
       {unread ? null : (
         <Text style={text}>{t(loading ? 'analytics.loading' : `analytics.state.${consent}`)}</Text>
       )}
@@ -11154,11 +11137,13 @@ export function AnalyticsChoice(): ReactElement {
   );
 }
 
-const styles = StyleSheet.create({
-  content: { gap: 8 },
-  title: { fontSize: 16, fontWeight: '600' },
-  actions: { flexDirection: 'row', gap: 8, marginTop: 8 },
-});
+function createStyles(theme: AppTheme) {
+  return StyleSheet.create({
+    content: { gap: 8 },
+    title: { ...theme.font.semibold, color: theme.color.text, fontSize: 16 },
+    actions: { flexDirection: 'row', gap: 8, marginTop: 8 },
+  });
+}
 
 === 786 mobile/src/settings/appearance.ts
 import { appearancePreferenceDefinitions, type AppearanceValues } from '@baukit/preferences-core';
@@ -11292,6 +11277,59 @@ export function parseLegalLinks(configured: unknown): readonly LegalLink[] {
     return isSecureUrl(url) ? [{ page, url }] : [];
   });
 }
+
+=== 1554 mobile/src/settings/settings-fonts.test.tsx
+import { render, screen } from '@testing-library/react-native';
+
+import { defaultAppPreferences } from '../app-preferences';
+import { initializeI18n } from '../localization/i18n';
+import { textsWithoutFont } from '../test/text-fonts';
+import { AppThemeProvider } from '../theme';
+
+jest.mock('../text-faces', () => ({
+  textFaces:
+    jest.requireActual<typeof import('../test/text-fonts')>('../test/text-fonts').TEST_TEXT_FACES,
+}));
+jest.mock('expo-constants', () => ({
+  __esModule: true,
+  default: {
+    expoConfig: {
+      version: '1.0.0',
+      extra: { legal: { imprint: 'https://example.test/imprint' } },
+    },
+  },
+}));
+jest.mock('../app-shell', () => {
+  const { defaultAppPreferences: prefs } =
+    jest.requireActual<typeof import('../app-preferences')>('../app-preferences');
+  return {
+    useAnalyticsConsent: () => ({
+      analytics: undefined,
+      consent: 'unknown',
+      setConsent: jest.fn(() => Promise.resolve()),
+    }),
+    useAppPreferences: () => ({
+      preferences: prefs,
+      resetPreferenceIdentity: () => Promise.resolve(),
+      updatePreferences: jest.fn(() => Promise.resolve(prefs)),
+    }),
+  };
+});
+
+import { SettingsScreen } from './settings-screen';
+
+it('applies textFaces to every text on the settings page', async () => {
+  await initializeI18n('en');
+  await render(
+    <AppThemeProvider
+      appearance={defaultAppPreferences}
+      persistAppearance={() => Promise.resolve()}
+    >
+      <SettingsScreen />
+    </AppThemeProvider>,
+  );
+  expect(textsWithoutFont(screen.toJSON())).toEqual([]);
+});
 
 === 954 mobile/src/spoken-hint.tsx
 import { useId, type ReactElement } from 'react';
@@ -11545,6 +11583,103 @@ Reflect.deleteProperty(globalThis, 'BroadcastChannel');
 // React Native has no global `crypto` either. Code that needs it must fail here as on a device.
 Reflect.deleteProperty(globalThis, 'crypto');
 
+=== 3238 mobile/src/test/text-fonts.ts
+import { StyleSheet, type TextStyle } from 'react-native';
+import type { screen } from '@testing-library/react-native';
+
+import type { TextFaces } from '../text-faces';
+
+type Tree = ReturnType<typeof screen.toJSON>;
+type Element = Extract<NonNullable<Tree>, { readonly props: unknown }>;
+
+export const TEST_TEXT_FACES: TextFaces = {
+  regular: { fontFamily: 'App-Regular' },
+  semibold: { fontFamily: 'App-SemiBold' },
+  bold: { fontFamily: 'App-Bold' },
+};
+
+const DEFAULT_ALLOWED: readonly string[] = [
+  'App-Regular',
+  'App-SemiBold',
+  'App-Bold',
+  'Menlo',
+  'monospace',
+];
+
+const BOLD_WEIGHT = 700;
+
+interface Look {
+  readonly family: string | undefined;
+  readonly bold: boolean;
+}
+
+const SYSTEM_LOOK: Look = { family: undefined, bold: false };
+
+function resolvedLook(style: unknown, inherited: Look): Look {
+  if (style === undefined || style === null) return inherited;
+  const { fontFamily, fontWeight } = StyleSheet.flatten(style as TextStyle);
+  return {
+    family: fontFamily ?? inherited.family,
+    bold:
+      fontWeight === undefined
+        ? inherited.bold
+        : fontWeight === 'bold' || Number(fontWeight) >= BOLD_WEIGHT,
+  };
+}
+
+function hasFont({ family }: Look, allowed: ReadonlySet<string>): boolean {
+  return family !== undefined && allowed.has(family);
+}
+
+function directText(children: Element['children']): string {
+  return children
+    .filter((child): child is string => typeof child === 'string')
+    .join('')
+    .trim();
+}
+
+function missingInText(node: Element, look: Look, allowed: ReadonlySet<string>): string[] {
+  const text = directText(node.children);
+  if (text.length === 0) return [];
+  if (!hasFont(look, allowed)) return [text];
+  return look.bold ? [`bold:${text}`] : [];
+}
+
+function missingInInput(node: Element, allowed: ReadonlySet<string>): string[] {
+  const look = resolvedLook(node.props['style'], SYSTEM_LOOK);
+  if (hasFont(look, allowed) && !look.bold) return [];
+  const label: unknown =
+    node.props['accessibilityLabel'] ?? node.props['placeholder'] ?? 'TextInput';
+  return [`TextInput:${String(label)}`];
+}
+
+function collectMissing(node: Element, allowed: ReadonlySet<string>, inherited: Look): string[] {
+  const isText = node.type === 'Text';
+  const look = isText ? resolvedLook(node.props['style'], inherited) : SYSTEM_LOOK;
+  const missing = isText ? missingInText(node, look, allowed) : [];
+  if (node.type === 'TextInput') missing.push(...missingInInput(node, allowed));
+  for (const child of node.children) {
+    if (typeof child !== 'string') missing.push(...collectMissing(child, allowed, look));
+  }
+  return missing;
+}
+
+/**
+ * Walks a rendered tree and returns every visible text or TextInput whose flattened style
+ * (with inheritance from a parent Text) does not resolve to one of the allowed font families. A text
+ * with a weight of 700 or more counts too, as `bold:<text>`: Android has no bold variant of a loaded font.
+ */
+export function textsWithoutFont(
+  tree: Tree,
+  allowed: readonly string[] = DEFAULT_ALLOWED,
+): string[] {
+  const allowedSet = new Set(allowed);
+  const roots = tree === null ? [] : [tree].flat();
+  return roots.flatMap((root) =>
+    typeof root === 'string' ? [] : collectMissing(root, allowedSet, SYSTEM_LOOK),
+  );
+}
+
 === 1683 mobile/src/test/untranslated.ts
 import { screen } from '@testing-library/react-native';
 
@@ -11592,6 +11727,40 @@ export async function untranslated(
   );
 }
 
+=== 901 mobile/src/text-faces.ts
+import type { Theme } from 'expo-router';
+
+type FontWeight = Theme['fonts']['regular']['fontWeight'];
+
+interface SystemFace {
+  readonly fontFamily?: never;
+  readonly fontWeight?: FontWeight;
+}
+
+interface LoadedFace {
+  readonly fontFamily: string;
+  readonly fontWeight?: 'normal';
+}
+
+export type TextFace = SystemFace | LoadedFace;
+
+export interface TextFaces {
+  readonly regular: TextFace;
+  readonly semibold: TextFace;
+  readonly bold: TextFace;
+}
+
+/**
+ * The fonts of every text in the app, the navigation included. For a font the app loads itself, give
+ * each face its own file as `{ fontFamily: '...' }`. It takes no other `fontWeight`, because from 700 on
+ * Android looks for a bold variant that `expo-font` never registers, and draws the text in a system font.
+ */
+export const textFaces: TextFaces = {
+  regular: {},
+  semibold: { fontWeight: '600' },
+  bold: { fontWeight: '700' },
+};
+
 === 684 mobile/src/text-link.test.tsx
 import { render, screen } from '@testing-library/react-native';
 
@@ -11612,7 +11781,7 @@ it.each([false, true])('is a link as high as a button (danger: %s)', async (dang
   });
 });
 
-=== 1114 mobile/src/text-link.tsx
+=== 1160 mobile/src/text-link.tsx
 import type { ReactElement } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import { Link, type Href } from 'expo-router';
@@ -11647,141 +11816,13 @@ function createStyles(theme: AppTheme) {
       minHeight: TOUCH_TARGET,
       paddingVertical: theme.space.small,
     },
-    text: { color: theme.color.accentText },
-    danger: { color: theme.color.error },
+    text: { ...theme.font.regular, color: theme.color.accentText },
+    danger: { ...theme.font.regular, color: theme.color.error },
   });
 }
 
-=== 4063 mobile/src/theme-provider.test.tsx
-import { act, render, screen } from '@testing-library/react-native';
-import { NavigationBar } from 'expo-navigation-bar';
-import { Appearance, Platform, Text } from 'react-native';
-
-import type { ThemePreference } from './app-preferences';
-import { defaultAppearance } from './settings/appearance';
-import { AppThemeProvider, useTheme } from './theme';
-
-jest.unmock('react-native/Libraries/Utilities/useColorScheme');
-
-type Look = 'light' | 'dark';
-
-function nativeLook(device: Look) {
-  const listeners = new Set<() => void>();
-  const native = { device, forced: undefined as Look | undefined };
-  const shown = (): Look => native.forced ?? native.device;
-  const changed = (): void => {
-    for (const listener of listeners) listener();
-  };
-  jest.spyOn(Appearance, 'getColorScheme').mockImplementation(shown);
-  jest.spyOn(Appearance, 'addChangeListener').mockImplementation((listener) => {
-    const notify = (): void => {
-      listener({ colorScheme: shown() });
-    };
-    listeners.add(notify);
-    return { remove: () => listeners.delete(notify) };
-  });
-  const setColorScheme = jest.spyOn(Appearance, 'setColorScheme').mockImplementation((scheme) => {
-    native.forced = scheme === 'unspecified' ? undefined : scheme;
-    changed();
-  });
-  return {
-    shown,
-    setColorScheme,
-    changeDevice: (look: Look): void => {
-      native.device = look;
-      changed();
-    },
-  };
-}
-
-function ShownLook() {
-  return <Text testID="app-look">{useTheme().resolvedScheme}</Text>;
-}
-
-function app(mode: ThemePreference) {
-  const appearance = { ...defaultAppearance, mode };
-  return (
-    <AppThemeProvider appearance={appearance} persistAppearance={() => Promise.resolve()}>
-      <ShownLook />
-    </AppThemeProvider>
-  );
-}
-
-afterEach(() => {
-  jest.restoreAllMocks();
-});
-
-describe('AppThemeProvider', () => {
-  it.each([
-    ['light', 'dark'],
-    ['dark', 'light'],
-    ['dark', 'dark'],
-    ['light', 'light'],
-  ] as const)('gives native views the look of the app: device %s, app %s', async (device, mode) => {
-    const native = nativeLook(device);
-
-    await render(app(mode));
-
-    expect(native.shown()).toBe(mode);
-    expect(screen.getByTestId('app-look')).toHaveTextContent(mode);
-  });
-
-  it('follows the device again after a look of its own', async () => {
-    const native = nativeLook('light');
-    const view = await render(app('dark'));
-
-    await view.rerender(app('system'));
-    expect(native.shown()).toBe('light');
-    expect(screen.getByTestId('app-look')).toHaveTextContent('light');
-
-    await act(() => {
-      native.changeDevice('dark');
-    });
-    expect(native.shown()).toBe('dark');
-    expect(screen.getByTestId('app-look')).toHaveTextContent('dark');
-  });
-
-  it('keeps its own look when the device changes', async () => {
-    const native = nativeLook('light');
-    const view = await render(app('light'));
-
-    await act(() => {
-      native.changeDevice('dark');
-    });
-    expect(native.shown()).toBe('light');
-    expect(screen.getByTestId('app-look')).toHaveTextContent('light');
-
-    await view.rerender(app('system'));
-    expect(native.shown()).toBe('dark');
-    expect(screen.getByTestId('app-look')).toHaveTextContent('dark');
-  });
-
-  it('keeps the buttons of the Android navigation bar readable', async () => {
-    jest.replaceProperty(Platform, 'OS', 'android');
-    const buttons = jest.spyOn(NavigationBar, 'setStyle').mockImplementation(() => undefined);
-    nativeLook('light');
-
-    const view = await render(app('dark'));
-    expect(buttons).toHaveBeenLastCalledWith('light');
-
-    await view.rerender(app('system'));
-    expect(buttons).toHaveBeenLastCalledWith('dark');
-  });
-
-  it('sets no native look on the web', async () => {
-    jest.replaceProperty(Platform, 'OS', 'web');
-    const native = nativeLook('dark');
-    const buttons = jest.spyOn(NavigationBar, 'setStyle');
-
-    await render(app('light'));
-
-    expect(buttons).not.toHaveBeenCalled();
-    expect(native.setColorScheme).not.toHaveBeenCalled();
-    expect(screen.getByTestId('app-look')).toHaveTextContent('light');
-  });
-});
-
-=== 2683 mobile/src/theme.test.ts
+=== 3632 mobile/src/theme.test.ts
+import { DarkTheme, DefaultTheme } from 'expo-router';
 import { checkAccentPresets, checkContrast, validateTokens } from '@baukit/ui-tokens';
 
 import { ACCENT_PRESETS } from './settings/accent-presets';
@@ -11848,6 +11889,30 @@ describe('theme resolution', () => {
       card: darkTheme.color.surface,
       primary: darkTheme.color.accentText,
       text: darkTheme.color.text,
+    });
+    expect(navigationTheme.fonts).toEqual(DarkTheme.fonts);
+  });
+
+  it('keeps the default navigation fonts when textFaces has no fontFamily', () => {
+    expect(createNavigationTheme(lightTheme).fonts).toEqual(DefaultTheme.fonts);
+  });
+
+  it('maps custom textFaces into the navigation theme fonts', () => {
+    const custom = {
+      ...lightTheme,
+      font: {
+        regular: { fontFamily: 'App-Regular' },
+        semibold: { fontFamily: 'App-SemiBold' },
+        bold: { fontFamily: 'App-Bold' },
+      },
+    };
+    const navigationTheme = createNavigationTheme(custom);
+
+    expect(navigationTheme.fonts).toEqual({
+      regular: { fontFamily: 'App-Regular', fontWeight: 'normal' },
+      medium: { fontFamily: 'App-SemiBold', fontWeight: 'normal' },
+      bold: { fontFamily: 'App-Bold', fontWeight: 'normal' },
+      heavy: { fontFamily: 'App-Bold', fontWeight: 'normal' },
     });
   });
 
@@ -12468,7 +12533,7 @@ echo "migration immutability tests: passed"
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.54.0
+version=v0.55.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {
@@ -12515,88 +12580,28 @@ PATH="$BAUKIT_TOOLS_DIR/bin:$PATH" cargo run --quiet --locked \
   release check --root "$repo_root" --baukit-root "$BAUKIT_ROOT" \
   ${BAUKIT_REGISTRY_ADDRESS:+--registry-address "$BAUKIT_REGISTRY_ADDRESS"} "$@"
 
-=== 3230 scripts/contract-breaking.test.py
-#!/usr/bin/env python3
+=== 1025 scripts/ci-java.sh
+#!/usr/bin/env bash
+set -euo pipefail
 
-import importlib.util
-import sys
-import unittest
-from pathlib import Path
+[[ "${GITHUB_ACTIONS:-}" == "true" ]] || { echo "ci-java.sh only runs on GitHub-hosted runners" >&2; exit 2; }
+[[ "$(uname -sm)" == "Linux x86_64" ]] || { echo "ci-java.sh only knows the Linux x86_64 build" >&2; exit 2; }
 
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).parent))
-SPEC = importlib.util.spec_from_file_location(
-    "contract_breaking", Path(__file__).with_name("contract-breaking.py")
-)
-contract = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = contract
-SPEC.loader.exec_module(contract)
+build="25.0.4.1+1"
+sha256="dbb698396d478e7fa2b1e50f4103324b2a99b90569ee27c33f2261f9215cf41e"
+url="https://github.com/adoptium/temurin25-binaries/releases/download/jdk-${build/+/%2B}/OpenJDK25U-jdk_x64_linux_hotspot_${build/+/_}.tar.gz"
 
-DROPPED = (
-    "error at released.json, in API GET /items removed the required property `items/name` "
-    "from the response with the `200` status [response-required-property-removed]."
-)
-WAIVER = {
-    "id": "response-required-property-removed",
-    "operation": "GET /items",
-    "reason": "no client reads name since the 0.4 web release",
-    "date": "2026-12-11",
-}
+archive="${RUNNER_TEMP:?}/temurin.tar.gz"
+java_home="$RUNNER_TEMP/temurin-$build"
+curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output "$archive" "$url"
+echo "$sha256  $archive" | sha256sum --check --strict -
 
-
-class VerdictTest(unittest.TestCase):
-    def test_a_dropped_field_reports_and_passes_during_0x(self) -> None:
-        lines, status = contract.verdict([DROPPED], {}, "0.3.0")
-        self.assertEqual(status, 0)
-        self.assertIn(f"breaking {DROPPED}", lines)
-
-    def test_a_dropped_field_fails_once_the_product_is_live(self) -> None:
-        lines, status = contract.verdict([DROPPED], {"release": {"live": True}}, "0.3.0")
-        self.assertEqual(status, 1)
-        self.assertIn("[release] live is set", lines[-1])
-
-    def test_a_dropped_field_fails_from_1_0(self) -> None:
-        _, status = contract.verdict([DROPPED], {}, "1.0.0")
-        self.assertEqual(status, 1)
-
-    def test_a_waiver_lets_a_live_product_pass(self) -> None:
-        manifest = {"release": {"live": True}, "openapi": {"breaking_waivers": [WAIVER]}}
-        lines, status = contract.verdict([DROPPED], manifest, "1.2.0")
-        self.assertEqual(status, 0)
-        self.assertTrue(lines[0].startswith("waived (2026-12-11: no client reads name"))
-
-    def test_a_waiver_for_another_operation_does_not_cover_the_change(self) -> None:
-        other = {**WAIVER, "operation": "GET /orders"}
-        manifest = {"release": {"live": True}, "openapi": {"breaking_waivers": [other]}}
-        _, status = contract.verdict([DROPPED], manifest, "0.3.0")
-        self.assertEqual(status, 1)
-
-    def test_a_waiver_without_reason_or_date_is_refused(self) -> None:
-        for broken in ({**WAIVER, "reason": " "}, {**WAIVER, "date": "soon"}):
-            with self.assertRaises(SystemExit):
-                contract.waivers({"openapi": {"breaking_waivers": [broken]}})
-
-    def test_no_changes_pass(self) -> None:
-        self.assertEqual(contract.verdict([], {"release": {"live": True}}, "2.0.0")[1], 0)
-
-
-class NamedSidesTest(unittest.TestCase):
-    def test_both_sides_print_without_absolute_paths(self) -> None:
-        released = Path("work") / "released.json"
-        line = (
-            f"error at {released}, in API GET /items removed `name` "
-            f"(working tree {contract.ROOT / 'backend/openapi.json'})"
-        )
-        named = contract.with_named_sides(line, released, "v1.2.0", "backend/openapi.json")
-        self.assertEqual(
-            named,
-            "error at v1.2.0:backend/openapi.json, in API GET /items removed `name` "
-            "(working tree backend/openapi.json)",
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()
+mkdir -p "$java_home"
+tar --extract --gzip --file "$archive" --directory "$java_home" --strip-components 1
+rm -f "$archive"
+grep -Fqx "JAVA_RUNTIME_VERSION=\"$build-LTS\"" "$java_home/release"
+echo "JAVA_HOME=$java_home" >> "${GITHUB_ENV:?}"
+echo "$java_home/bin" >> "${GITHUB_PATH:?}"
 
 === 2509 scripts/docker-retry.sh
 #!/usr/bin/env bash
@@ -13039,82 +13044,6 @@ def main(arguments: list[str]) -> int:
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
-
-=== 2578 scripts/nightly-issue.py
-#!/usr/bin/env python3
-"""Keep one GitHub issue about red nightly runs: nightly-issue.py [--own-issue JOBS=REPORTER]
-
-NEEDS holds the `needs` context of the workflow as JSON, RUN_URL the link to the run. A red run
-opens the issue or comments on the open one, and a green run closes it. A skipped job is not red.
---own-issue names comma-separated jobs whose failure the job REPORTER files in an issue of its own.
-They open no second issue when REPORTER succeeded.
-"""
-
-import argparse
-import json
-import os
-import subprocess
-
-from process_runner import run_process
-
-TITLE = "The nightly run is red"
-PASSING = ("success", "skipped")
-
-
-def gh(*arguments: str) -> str:
-    command = ["gh", *arguments]
-    return run_process(command, check=True, stdout=subprocess.PIPE, text=True).stdout
-
-
-def open_issue() -> str | None:
-    listed = gh(
-        *("issue", "list", "--state", "open", "--app", "github-actions"),
-        *("--limit", "100", "--json", "number,title"),
-    )
-    return next(
-        (str(issue["number"]) for issue in json.loads(listed) if issue["title"] == TITLE), None
-    )
-
-
-def jobs_with_own_issue(values: list[str], results: dict[str, str]) -> set[str]:
-    covered: set[str] = set()
-    for value in values:
-        jobs, _, reporter = value.partition("=")
-        if results[reporter] == "success":
-            covered.update(jobs.split(","))
-    return covered
-
-
-def report(failed: dict[str, str], own_issue: set[str], run_url: str) -> None:
-    issue = open_issue()
-    if not failed:
-        if issue:
-            gh("issue", "close", issue, "--comment", f"The nightly run is green again: {run_url}")
-        return
-    if issue is None and own_issue.issuperset(failed):
-        return
-    lines = [
-        f"- `{job}`: {result}" + (", has its own issue" if job in own_issue else "")
-        for job, result in failed.items()
-    ]
-    body = "\n".join([f"These jobs did not pass in {run_url}:", "", *lines])
-    if issue:
-        gh("issue", "comment", issue, "--body", body)
-    else:
-        gh("issue", "create", "--title", TITLE, "--body", body)
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--own-issue", action="append", default=[], metavar="JOBS=REPORTER")
-    arguments = parser.parse_args()
-    results = {job: need["result"] for job, need in json.loads(os.environ["NEEDS"]).items()}
-    failed = {job: result for job, result in results.items() if result not in PASSING}
-    report(failed, jobs_with_own_issue(arguments.own_issue, results), os.environ["RUN_URL"])
-
-
-if __name__ == "__main__":
-    main()
 
 === 1249 scripts/openapi-client.sh
 #!/bin/sh
@@ -14275,7 +14204,7 @@ COPY --from=build ${BAUKIT_WORKSPACE}/web/dist/ /usr/share/nginx/html/
 RUN mv /usr/share/nginx/html/csp-template.txt /etc/nginx/baukit-web/csp-template.txt
 USER 101
 EXPOSE 8080
-LABEL dev.baukit.version="0.54.0"
+LABEL dev.baukit.version="0.55.0"
 
 === 272 web/Dockerfile.dockerignore
 # Generated by Baukit with web/Dockerfile. The image build reads only these paths.
@@ -16053,23 +15982,23 @@ add_header Referrer-Policy "no-referrer" always;
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.54.0",
-    "@baukit/analytics-core": "0.54.0",
-    "@baukit/api-runtime": "0.54.0",
-    "@baukit/data-contracts": "0.54.0",
-    "@baukit/navigation": "0.54.0",
-    "@baukit/ui-tokens": "0.54.0",
-    "@baukit/preferences-core": "0.54.0",
-    "@baukit/telemetry-web": "0.54.0",
-    "@baukit/type-guards": "0.54.0",
-    "@baukit/flags-core": "0.54.0",
+    "@baukit/a11y-core": "0.55.0",
+    "@baukit/analytics-core": "0.55.0",
+    "@baukit/api-runtime": "0.55.0",
+    "@baukit/data-contracts": "0.55.0",
+    "@baukit/navigation": "0.55.0",
+    "@baukit/ui-tokens": "0.55.0",
+    "@baukit/preferences-core": "0.55.0",
+    "@baukit/telemetry-web": "0.55.0",
+    "@baukit/type-guards": "0.55.0",
+    "@baukit/flags-core": "0.55.0",
     "@tanstack/react-query": "5.104.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@baukit/csp": "0.54.0",
-    "@baukit/eslint-config": "0.54.0",
+    "@baukit/csp": "0.55.0",
+    "@baukit/eslint-config": "0.55.0",
     "@antithesishq/bombadil": "0.8.1",
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.66.1",
@@ -16096,11 +16025,13 @@ add_header Referrer-Policy "no-referrer" always;
   "packageManager": "pnpm@12.30.1"
 }
 
-=== 435 web/pnpm-workspace.yaml
+=== 400 web/pnpm-workspace.yaml
 packages:
   - .
 
 overrides:
+  'eslint-plugin-jsx-a11y>eslint:peer': '10'
+  'eslint-plugin-react-native-a11y>eslint:peer': '10'
   cross-spawn@7: 7.1.2
   glob@13: 15.0.20
   glob@14: 15.0.20
@@ -16115,11 +16046,6 @@ overrides:
   terser@5: 5.51.4
   ws@7: 7.5.16
   ws@8: 8.23.4
-
-peerDependencyRules:
-  allowedVersions:
-    'eslint-plugin-jsx-a11y>eslint': '10'
-    'eslint-plugin-react-native-a11y>eslint': '10'
 
 === 530 web/public/.well-known/security.txt
 # RFC 9116 security contact for snapshot-app. `baukit check security-txt` fails 30 days

@@ -59,7 +59,9 @@ function openPage() {
   const client = new WorkOsWebClient({ clientId: 'client_app', redirectUri: APP });
   const reasons: string[] = [];
   client.subscribeSessionExpired(({ reason }) => reasons.push(reason));
-  return { client, reasons };
+  const told: Error[] = [];
+  client.subscribeFailure((failure) => told.push(failure));
+  return { client, reasons, told };
 }
 
 function addWebLocks() {
@@ -137,6 +139,18 @@ describe('a page load with the AuthKit SDK', () => {
     expect(reasons).toEqual(['refresh_rejected']);
   });
 
+  it('ends the account untold when a firewall answers 403, which the SDK does not tell apart', async () => {
+    server.mockImplementation(() =>
+      Promise.resolve(new Response('<html></html>', { status: 403 })),
+    );
+    const { client, reasons, told } = openPage();
+
+    await expect(client.accessToken()).resolves.toBeUndefined();
+    expect(client.hasSession()).toBe(false);
+    expect(reasons).toEqual(['refresh_rejected']);
+    expect(told).toEqual([]);
+  });
+
   it('reports another account that comes back after the outage', async () => {
     server.mockRejectedValue(new TypeError('Failed to fetch'));
     const { client, reasons } = openPage();
@@ -155,6 +169,51 @@ describe('a page load with the AuthKit SDK', () => {
 
     await expect(client.logout()).rejects.toMatchObject({ code: 'logout_failed', retryable: true });
     expect(client.account()?.subject).toBe('alice');
+  });
+});
+
+describe('a failure that the client hides behind its retries', () => {
+  const wrongShape = () => Response.json({ access_token: 'token-secret', refresh_token: 'secret' });
+
+  it('is told once when the answer has the wrong shape', async () => {
+    answers(wrongShape);
+    const { client, told } = openPage();
+
+    await expect(client.handleCallback()).rejects.toMatchObject(RETRYABLE);
+    await expect(client.accessToken()).rejects.toMatchObject(RETRYABLE);
+    await expect(client.accessToken()).rejects.toMatchObject(RETRYABLE);
+    expect(told.map(({ name }) => name)).toEqual(['TypeError']);
+    expect(told[0]?.stack).toMatch(/\n\s*at /u);
+    expect(`${String(told[0])} ${told[0]?.stack ?? ''}`).not.toContain('secret');
+
+    answers(() => session('alice'));
+    await expect(client.accessToken()).resolves.toMatch(/\.signature$/u);
+  });
+
+  it.each([
+    ...OUTAGES,
+    ['a login page answers', () => Promise.resolve(new Response('<html>Sign in</html>'))],
+    [
+      'WorkOS refuses the session',
+      () => Promise.resolve(new Response('{"error":"invalid_grant"}', { status: 400 })),
+    ],
+  ] as const)('is not told when %s', async (_why, outage) => {
+    server.mockImplementation(outage);
+    const { client, told } = openPage();
+    await client.handleCallback().catch(() => undefined);
+    await client.accessToken().catch(() => undefined);
+    expect(told).toEqual([]);
+  });
+
+  it('is told when the SDK cannot start', async () => {
+    const client = new WorkOsWebClient({ clientId: '', redirectUri: APP });
+    const told = vi.fn<(failure: Error) => void>();
+    client.subscribeFailure(told);
+    await expect(client.handleCallback()).rejects.toMatchObject(RETRYABLE);
+    await expect(client.login()).rejects.toMatchObject({ code: 'authorization_failed' });
+    expect(told.mock.calls.map(([failure]) => failure.name)).toEqual([
+      'NoClientIdProvidedException',
+    ]);
   });
 });
 

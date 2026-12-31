@@ -9,10 +9,7 @@ import {
 } from 'react';
 import * as Crypto from 'expo-crypto';
 import { ignoreFailure } from '@baukit/async';
-import type {
-  OpenScopedPersistenceContext,
-  TransactionalStorageStore,
-} from '@baukit/data-contracts';
+import { accountStores, type TransactionalStorageStore } from '@baukit/data-contracts';
 import {
   type PersistenceSession,
   type SessionPersistence,
@@ -26,7 +23,7 @@ import { createProductPersistenceLifecycle } from './persistence-lifecycle';
 import { otherErasures } from './erased-profiles';
 import { profileErasureMarker } from './erasure-marker';
 import { forgetErasureRequest } from './erasure-request';
-import { reportLocalDataFailure } from './local-data-failure';
+import { reportDamagedRegistry, reportLocalDataFailure } from './local-data-failure';
 import { deletePartition, openPartition, partitionRegistry } from './partition-storage';
 import { openAppPreferenceStore } from './record-store';
 import { eraseSuiteConnection } from './suite-connection';
@@ -45,35 +42,56 @@ async function erasePreferences(profileId: string): Promise<void> {
   }
 }
 
-async function erasePartition({ subject, storeName }: OpenScopedPersistenceContext): Promise<void> {
-  const results = await Promise.allSettled([
-    deletePartition(storeName).then(async () => {
+const stores = accountStores([
+  {
+    name: 'partition',
+    signedOut: 'kept',
+    erased: async ({ subject, storeName }) => {
+      await deletePartition(storeName);
       (await loadAccountConsent()).forget(subject);
-    }),
-    erasePreferences(subject),
-    eraseSuiteConnection(subject),
-  ]);
-  const failure = results.find((result) => result.status === 'rejected');
-  if (failure !== undefined) throw failure.reason;
-  await forgetErasureRequest(subject);
-}
+    },
+  },
+  {
+    name: 'preferences',
+    signedOut: 'kept',
+    erased: ({ subject }) => erasePreferences(subject),
+  },
+  {
+    name: 'suite-connection',
+    signedOut: 'kept',
+    erased: ({ subject }) => eraseSuiteConnection(subject),
+  },
+  {
+    name: 'analytics',
+    signedOut: async () => {
+      const analytics = await loadAnalytics();
+      analytics.reset();
+    },
+    erased: 'nothing-stored',
+  },
+]);
 
 const localDataLifecycle = createProductPersistenceLifecycle<TransactionalStorageStore<Item>>({
   registry: partitionRegistry,
+  repairDamagedRegistry: {
+    report: (error) => {
+      reportDamagedRegistry(error, telemetry);
+    },
+  },
   digest,
   erasureMarker: profileErasureMarker,
-  erase: erasePartition,
-  open: ({ storeName }) => openPartition(storeName),
-  resetUserScopedState: async () => {
-    const analytics = await loadAnalytics();
-    analytics.reset();
+  erase: async (context) => {
+    await stores.erase(context);
+    await forgetErasureRequest(context.subject);
   },
+  open: ({ storeName }) => openPartition(storeName),
+  resetUserScopedState: stores.resetUserScopedState,
 });
 
 export interface AuthenticatedLocalData extends SessionPersistence<
   TransactionalStorageStore<Item>
 > {
-  /** Opens the partition again after it failed with "initialization-failed". */
+  /** Opens the partition again after "initialization-failed" or "unfinished-erasure-failed". */
   readonly retry: () => void;
 }
 

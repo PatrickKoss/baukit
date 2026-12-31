@@ -615,18 +615,19 @@ async fn fresh_cache_hit_after_cooldown_skips_fetch_records_metrics() {
     assert_eq!(fixture.source.fetches(), 1);
 
     let metrics = snapshotter.snapshot().into_vec();
-    let results: std::collections::BTreeSet<String> = metrics
+    let counted: std::collections::BTreeSet<Vec<String>> = metrics
         .iter()
         .filter(|(key, _, _, _)| key.key().name() == "auth_key_cache_requests_total")
-        .filter_map(|(key, _, _, _)| {
+        .map(|(key, _, _, _)| {
             key.key()
                 .labels()
-                .find(|label| label.key() == "result")
-                .map(|label| label.value().to_owned())
+                .map(|label| format!("{}={}", label.key(), label.value()))
+                .collect()
         })
         .collect();
-    assert!(results.contains("fetched"));
-    assert!(results.contains("fresh"));
+    let expected = ["fetched", "fresh"]
+        .map(|result| vec!["source=oidc".to_owned(), format!("result={result}")]);
+    assert_eq!(counted, expected.into());
 }
 
 #[test]

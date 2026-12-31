@@ -4,6 +4,8 @@ All notable changes to `baukit-ratelimit` are documented here.
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-31
+
 ## [0.54.0] - 2026-12-31
 
 ## [0.53.0] - 2026-12-29

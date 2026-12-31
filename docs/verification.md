@@ -19,7 +19,7 @@ with `TLA2TOOLS_JAR`. [ADR 0027](adr/0027-verification-strategy.md) says which t
 | none | `policy-smt` | Z3 proves that no tenant Role admitted by the Kyverno RBAC policies, and no platform or chart role, grants a forbidden request, and that only `AllowPrivate` and operator endpoints reach private address space. Each check has a known-bad fixture that must fail. |
 | `make fuzz` | `fuzz` | No fuzz target crashes within its `rust/fuzz/budgets.txt` seconds, else 30 s. |
 | `make fuzz-long` | `fuzz-nightly` | The same for `FUZZ_SECONDS` per target (default 1800), growing the corpus. |
-| `make contract-fuzz` | `contract-fuzz` | Schemathesis runs the stateless phases with every check and a fixed seed against the generated platform fixture backend, signed in as the Keycloak test user. `scripts/schemathesis/api.toml` configures the first run, which covers every operation except `DELETE /me` and `GET /me/erasures/{operationId}`. `scripts/schemathesis/erasure.toml` configures the second, which erases the account and fuzzes those two. The step fails when no valid request to an operation succeeds, for example because it answers only 401, 403 or 404, and when the second run can no longer erase the account because the first one lost the session. `api.toml` names the operations that this setup cannot reach, each with the reason. Needs Docker. Runs nightly. `BAUKIT_CONTRACT_FUZZ_SEED`, `BAUKIT_CONTRACT_FUZZ_EXAMPLES` and `BAUKIT_CONTRACT_FUZZ_PHASES` override the defaults, and the reports land in `.ci-gate/contract-fuzz/api/` and `.ci-gate/contract-fuzz/erasure/`. The access token lives 300 seconds, so a first run that takes longer fails the step. |
+| `make contract-fuzz` | `contract-fuzz` | Schemathesis runs the stateless phases with every check and a fixed seed against the generated platform fixture backend, signed in as the Keycloak test user. `scripts/schemathesis/seed.sql` gives that user API tokens, connected clients and pending actions, and the dictionaries of `api.toml` pass their ids to the routes. `scripts/schemathesis/api.toml` configures the first run, which covers every operation except `DELETE /me` and `GET /me/erasures/{operationId}`. `scripts/schemathesis/erasure.toml` configures the second, which erases the account and fuzzes those two. The step fails when no valid request to an operation succeeds, for example because it answers only 401, 403 or 404, and when the second run can no longer erase the account because the first one lost the session. `api.toml` names the operations that this setup cannot reach, each with the reason. A schema-valid request that gets a 400 is a finding, unless a rule in `scripts/schemathesis/refusals.py` holds: each names one operation, one error code and one detail field, and checks that the request breaks a limit that JSON Schema cannot state, such as an expiry relative to now. Needs Docker. Runs nightly. `BAUKIT_CONTRACT_FUZZ_SEED`, `BAUKIT_CONTRACT_FUZZ_EXAMPLES` and `BAUKIT_CONTRACT_FUZZ_PHASES` override the defaults, and the reports land in `.ci-gate/contract-fuzz/api/` and `.ci-gate/contract-fuzz/erasure/`. The access token lives 300 seconds, so a first run that takes longer fails the step. |
 | `make skill-evals` | `skill-evals` | Replays the `evals/` cases of the triage skills through `baukit observe` against a local server that plays the recorded Alertmanager, Prometheus, Loki and Tempo answers. Each report must name the planted cause and hold none of the planted personal data. Needs no cluster. Runs nightly. |
 | `make skill-tasks` | `skill-tasks` | `scripts/skill_tasks.py verify` proves each task under `agent-skills/tasks/`: its checks fail on the untouched product and pass on the reference solution. It starts no agent. Needs cargo with clippy and rustfmt, Node with Corepack, Java, git and make. Runs nightly. |
 | `make ui-explore` | `ui-explore` | Bombadil clicks and types at random in two generated web products, one of them signed out and signed in, and no property in `web/e2e/explore/` is violated. `BAUKIT_UI_EXPLORE_TIME` sets the time per product, `10m` by default. Traces land in `.ci-gate/ui-explore/`. Runs nightly. |
@@ -244,9 +244,18 @@ Within the budget of the `mutants` step these mutants go last. The step names ea
 time for as `not tested against the workspace`, and the next run tests them. `cli/` is one
 package, so it has no second call.
 
-A failing test catches a mutant only when that test also passed without it. All tests of a run share
-one PostgreSQL server, so a test that leaves a role behind can pass in the baseline of cargo-mutants
-and fail for every mutant after it. After each call the script therefore runs the tests that failed
+`scripts/shared-server.sh` holds the servers that all tests of a run share: one PostgreSQL server, and
+one Keycloak server from the first package that starts Keycloak on. Tests that each start their own
+Keycloak do so at the same time and add minutes to every caught mutant. Redis is not shared, because a
+test that is killed keeps its database, and a server without a free one would fail every later mutant.
+
+A mutant's run stops at its first failing test, but waits for the tests that already run. The `mutants`
+profile in `rust/.config/nextest.toml` therefore starts tests that sit through real time limits last. Add
+a test there when it takes 20 s or more and faster tests of its package catch most mutants.
+
+A failing test catches a mutant only when that test also passed without it. The tests share their
+servers, so a test that leaves a role behind can pass in the baseline of cargo-mutants and fail for
+every mutant after it. After each call the script therefore runs the tests that failed
 on the unmutated code, against the same server. They run alone five times. Then the call's whole
 suite starts in its usual order, so they also run once next to all other tests. It ends as soon as
 each of them has a result. Then they run alone up to 100 times more, within a tenth of the time that

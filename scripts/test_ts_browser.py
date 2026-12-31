@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
@@ -36,6 +37,15 @@ FAKE_LOOPBACK = """#!/usr/bin/env bash
 set -euo pipefail
 exec "$@"
 """
+
+
+def packages_with_browser_tests() -> list[str]:
+    manifests = (ROOT / "typescript/packages").glob("*/package.json")
+    return sorted(
+        manifest.parent.name
+        for manifest in manifests
+        if "test:browser" in json.loads(manifest.read_text(encoding="utf-8")).get("scripts", {})
+    )
 
 
 class TsBrowserScriptTest(unittest.TestCase):
@@ -156,10 +166,13 @@ echo "ran $suite"
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(install_marker.exists(), "playwright install should be skipped")
-        for suite in ("data-contracts-dexie", "navigation", "csp", "pwa-web"):
+        for suite in packages_with_browser_tests():
             self.assertTrue((self.log_dir / "counts" / f"ts-browser-{suite}.xml").is_file())
             self.assertIn(f"ran {suite}", result.stdout)
-        self.assertEqual(counts_file.read_text(encoding="utf-8").strip(), "checked 8 tests")
+        self.assertEqual(
+            counts_file.read_text(encoding="utf-8").strip(),
+            f"checked {2 * len(packages_with_browser_tests())} tests",
+        )
         self.assertEqual(list(self.tmp_dir.iterdir()), [])
 
     def test_installs_browsers_when_missing_and_propagates_suite_failure(self) -> None:

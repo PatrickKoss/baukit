@@ -26,8 +26,8 @@ export function useSessionWait({
 
 export function SessionWait(): ReactElement {
   const { t } = useTranslation('settings');
-  const { color, space } = useTheme().theme;
-  const text = { color: color.text };
+  const { color, font, space } = useTheme().theme;
+  const text = { ...font.regular, color: color.text };
   return (
     <View style={[styles.page, { backgroundColor: color.background, gap: space.small }]}>
       <ActivityIndicator color={color.accentControl} />
