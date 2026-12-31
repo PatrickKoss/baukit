@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 
-{% if context.quality_strict and context.backend %}- When a budgeted `mutants` run tests some mutants and leaves others for the next run, the gate repeats that in its last lines as `partly tested`. The gate stays green.
+{% if context.mobile and context.backend and context.auth_enabled %}- The dialogs of the phone app use `Dialog` from `@baukit/a11y-core/native` in `src/permissions/page-dialog.tsx`. On iOS a plain `Modal` that opens beside another one never appears, and an outer `Modal` can stay on the screen when a nested one closes with it. Replace your own plain `Modal` dialogs with `Dialog`. The package README has the rules for two dialogs.
+{% endif %}{% if context.quality_strict and context.backend %}- When a budgeted `mutants` run tests some mutants and leaves others for the next run, the gate repeats that in its last lines as `partly tested`. The gate stays green.
 {% endif %}
 ## [0.55.0] - 2026-12-31
 
