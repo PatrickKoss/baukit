@@ -510,6 +510,30 @@ class ParallelTlcCheckTests(unittest.TestCase):
         self.assertEqual(bad_workers.returncode, usage_exit)
         self.assertIn("TLC_WORKERS must be a positive integer", bad_workers.stderr)
 
+    def test_the_shards_together_run_every_config_once(self):
+        names = ("Alpha.cfg", "Alpha_more_fixed.cfg", "Alpha_current.cfg", "Alpha_old_current.cfg")
+        models = {"Alpha": {"Alpha.tla": "MODULE Alpha\n"} | dict.fromkeys(names, "INVARIANTS S\n")}
+        found = []
+        for shard in ("1/3", "2/3", "3/3"):
+            root, jar, fake_dir = self.make_workspace(models)
+            result, calls, counts = self.run_check(
+                root, jar, fake_dir, extra_env={"BAUKIT_MODELS_SHARD": shard}
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(counts, f"checked {len(calls)} TLC runs")
+            found += re.findall(r"^ok +Alpha/(\S+\.cfg)", result.stdout, re.MULTILINE)
+        self.assertEqual(sorted(found), sorted(names))
+
+    def test_a_shard_that_does_not_exist_is_refused(self):
+        root, jar, fake_dir = self.make_workspace({})
+        for shard in ("4/3", "0/3", "2", "one"):
+            with self.subTest(shard=shard):
+                result, _, _ = self.run_check(
+                    root, jar, fake_dir, extra_env={"BAUKIT_MODELS_SHARD": shard}
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("BAUKIT_MODELS_SHARD", result.stderr)
+
     def test_gate_workers_is_capped_at_four_concurrent_tlc_jvms(self):
         models = {
             f"Spec{i}": {

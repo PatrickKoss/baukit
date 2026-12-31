@@ -210,6 +210,7 @@ ios_run_started="$state_dir/ios-run-started"
 ios_crash_reports="$HOME/Library/Logs/DiagnosticReports"
 # macOS writes a crash report after the app has exited.
 ios_crash_report_seconds="${BAUKIT_QA_IOS_CRASH_REPORT_SECONDS:-45}"
+ios_log_seconds="${BAUKIT_QA_IOS_LOG_SECONDS:-120}"
 
 fail_device() {
   mark_device_failed "$1"
@@ -577,6 +578,31 @@ lost_driver() {
   memory_pressure -Q >&2 2>/dev/null || true
 }
 
+# An app that iOS or macOS ends leaves no crash report, only log lines that name who ended it.
+show_ios_logs() {
+  xcrun simctl spawn "${devices[0]}" log show --style compact --last "$1" --predicate \
+    "eventMessage CONTAINS '$app_id' OR processImagePath CONTAINS '/Containers/Bundle/Application/'"
+  log show --style compact --last "$1" --predicate \
+    "process == 'kernel' AND eventMessage CONTAINS 'memorystatus'"
+}
+
+keep_ios_logs() {
+  local kept pid deadline=$((SECONDS + ios_log_seconds))
+  kept="${maestro_log%/*}/ios-log-${maestro_log##*/maestro-output-}"
+  kept="${kept%.log}.txt"
+  set -m
+  show_ios_logs "$1" > "$kept" 2>&1 &
+  pid=$!
+  set +m
+  while kill -0 "$pid" 2>/dev/null && ((SECONDS < deadline)); do pause 1; done
+  if kill -0 "$pid" 2>/dev/null; then
+    stop_maestro "$pid"
+    echo "qa: stopped reading the iOS log after $ios_log_seconds s" >&2
+  fi
+  wait "$pid" 2>/dev/null || true
+  echo "qa: kept $kept" >&2
+}
+
 run_ios_flow() {
   local status=0 earlier state
   earlier="$(maestro_session)"
@@ -613,8 +639,10 @@ run_flow() {
   maestro_log="$(flow_log "$1")"
   set_maestro_command "${@:5}"
   if [[ "$platform" == ios ]]; then
-    run_ios_flow "$@"
-    return
+    local started=$SECONDS
+    run_ios_flow "$@" || status=$?
+    ((status == 0)) || keep_ios_logs "$((SECONDS - started + 1))"
+    return "$status"
   fi
   run_maestro_once "$@" || status=$?
   ((status != 0)) || return 0

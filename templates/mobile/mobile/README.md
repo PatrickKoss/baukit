@@ -113,7 +113,7 @@ Android setup supports Linux and Intel or Apple silicon macOS. It installs Andro
 
 Before the first flow, `e2e-android` opens the keyboard once on every emulator, in the settings search. Its first start takes seconds on a busy host, and Android then delivers typed characters twice. The run fails when the keyboard is not open after 120 seconds. `BAUKIT_QA_KEYBOARD_TIMEOUT_SECONDS` changes the limit, and `qa_warm_keyboard` in `scripts/qa/local.sh` replaces the step.
 
-After the flows, `e2e-ios` also fails when the app crashed during the run, even if every flow passed. It waits 45 seconds for macOS to write the crash report. `BAUKIT_QA_IOS_CRASH_REPORT_SECONDS` changes that.
+After the flows, `e2e-ios` also fails when the app crashed during the run, even if every flow passed. It waits 45 seconds for macOS to write the crash report. `BAUKIT_QA_IOS_CRASH_REPORT_SECONDS` changes that. When a flow fails, the run keeps the log lines about the app in `mobile/maestro-debug-ios/ios-log-<flow>.txt`. They say who ended an app that left no crash report. Reading them stops after 120 seconds, which `BAUKIT_QA_IOS_LOG_SECONDS` changes.
 
 Android QA uses a stock `pixel_6` AVD without editing `config.ini` by default. Set `BAUKIT_QA_AVD_CONFIG` to whitespace-separated `key=value` overrides, such as `hw.ramSize=4096 hw.cpu.ncore=4`, if the host needs custom settings.
 

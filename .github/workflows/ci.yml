@@ -921,11 +921,15 @@ jobs:
         run: scripts/ci-gate.sh --step ts-mutants
 
   models:
-    name: TLA+ models
+    name: TLA+ models (${{ matrix.shard }})
     needs: plan
     if: needs.plan.outputs.models == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/3", "2/3", "3/3"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -940,6 +944,7 @@ jobs:
         run: bash scripts/ci-java.sh
       - env:
           BAUKIT_GATE_WORKERS: 4
+          BAUKIT_MODELS_SHARD: ${{ matrix.shard }}
         run: scripts/ci-gate.sh --step models
 
   models-inductive:
@@ -1830,6 +1835,7 @@ jobs:
             .generated-native-fixture/fixture/mobile/.qa/ios-build.log
             .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/maestro-output-*.log
             .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/maestro.log
+            .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/ios-log-*.txt
             .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/screenshot-*.png
             .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/*.ips
 

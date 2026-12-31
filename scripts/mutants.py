@@ -915,8 +915,9 @@ def wait_for_mutants(
         process, budget.ends, stopped, lambda _: None, partial(baseline_ended, outcomes)
     )
     if baseline_ended(outcomes):
-        print(f"rust mutants: the tests without a mutant took {budget.spent:.0f} s", flush=True)
+        spent = budget.spent
         budget.start()
+        print(f"rust mutants: the tests without a mutant took {spent:.0f} s", flush=True)
     elif status is None:
         budget.late = f"the tests without a mutant took longer than {budget.limit:.0f} s"
         interrupt(process)
