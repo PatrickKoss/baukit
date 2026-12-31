@@ -336,6 +336,7 @@ migrations = 30
 "scripts/expo_ios_keyboard_probe.py" = ["expo-device"]
 "scripts/expo_keyboard_probe.py" = ["expo-device"]
 "typescript/packages/a11y-core/src/keyboard-aware-scroll-view.tsx" = ["expo-device"]
+"scripts/maven-central-mirror.init.gradle" = ["scripts-slow-tests"]
 "typescript/packages/a11y-core/src/keyboard-aware-view.tsx" = ["expo-device"]
 "typescript/packages/a11y-core/src/keyboard-group.tsx" = ["expo-device"]
 "typescript/packages/a11y-core/src/keyboard-page.ts" = ["expo-device"]

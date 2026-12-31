@@ -83,6 +83,22 @@ class MavenCentralMirrorTests(unittest.TestCase):
         _status, output = self.resolve(settings, build + PRINT_REPOSITORIES)
         self.assertIn("does not provide a plugin with id 'dev.example.empty'", output)
 
+    def test_central_comes_last_among_the_plugin_repositories(self) -> None:
+        names = "repositories*.name.join(',')"
+        repositories = "repositories { mavenCentral(); google(); gradlePluginPortal() }\n"
+        settings = (
+            f"pluginManagement {{ {repositories} }}\n"
+            f"gradle.settingsEvaluated {{ println 'PLUGINS=' + it.pluginManagement.{names} }}\n"
+        )
+        build = (
+            f"buildscript {{ {repositories} }}\n"
+            f"println 'BUILDSCRIPT=' + buildscript.{names}\n" + CENTRAL + PRINT_REPOSITORIES
+        )
+        _status, output = self.resolve(settings, build)
+        expected = "MavenCentralMirror,Google,Gradle Central Plugin Repository,MavenRepo"
+        self.assertIn(f"PLUGINS={expected}\n", output)
+        self.assertIn(f"BUILDSCRIPT={expected}\n", output)
+
     def test_without_the_script_the_artifact_is_missing(self) -> None:
         status, output = self.resolve("", CENTRAL + PRINT_REPOSITORIES, mirrored=False)
         self.assertNotEqual(status, 0)
