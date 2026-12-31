@@ -641,7 +641,7 @@ pub fn generate_dockerfile(root: &Path, check: bool) -> Result<Vec<PathBuf>> {
     Ok(files.into_iter().map(|(path, _)| path).collect())
 }
 
-mod web;
+pub(crate) mod web;
 
 pub(crate) use web::{
     WEB_DOCKERFILE_TEMPLATE, WEB_DOCKERIGNORE_TEMPLATE, validate as validate_web_image,

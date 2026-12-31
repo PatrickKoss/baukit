@@ -141,3 +141,30 @@ fn rejects_extra_inputs_outside_the_repository_or_without_web() -> Result<()> {
     .is_err());
     Ok(())
 }
+
+#[test]
+fn fixed_image_inputs_match_web_image_templates() -> Result<()> {
+    let manifest = manifest(true, "")?;
+    let dockerfile = rendered(&manifest, WEB_DOCKERFILE)?;
+    let dockerignore = rendered(&manifest, WEB_DOCKERIGNORE)?;
+
+    let copied: Vec<&str> = dockerfile
+        .lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("COPY ")?;
+            if rest.starts_with("--") || rest.starts_with("web/") {
+                return None;
+            }
+            rest.split_whitespace().next()
+        })
+        .collect();
+    assert_eq!(copied, FIXED_IMAGE_INPUTS);
+
+    let included: Vec<&str> = dockerignore
+        .lines()
+        .filter_map(|line| line.strip_prefix('!'))
+        .filter(|path| *path != "web/")
+        .collect();
+    assert_eq!(included, FIXED_IMAGE_INPUTS);
+    Ok(())
+}
