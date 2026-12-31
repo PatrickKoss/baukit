@@ -2048,7 +2048,7 @@ paths = ['''^\.baukit/template-files\.toml$''']
 external-sources=true
 source-path=SCRIPTDIR
 
-=== 3899 Makefile
+=== 3804 Makefile
 .PHONY: setup preflight fmt lint test test-scripts check check-web lockfiles sim sim-long mutants mutants-diff ts-mutants models-inductive contract-breaking run run-worker migrate openapi openapi-client db-up db-down dev keycloak-policy keycloak-reconcile keycloak-test keycloak-theme-test keycloak-theme-browser-test
 
 BACKEND_MANIFEST := backend/Cargo.toml
@@ -2120,11 +2120,7 @@ keycloak-theme-test:
 	node --test scripts/tests/keycloak_accessibility.test.mjs scripts/tests/keycloak_theme_preferences.test.mjs scripts/tests/keycloak_theme_product.test.mjs
 
 keycloak-theme-browser-test: keycloak-theme-test
-	cd web && corepack pnpm install --frozen-lockfile
-	node scripts/keycloak-theme-chromium.mjs
 	sh scripts/test-keycloak-theme-patches.sh
-
-
 
 keycloak-reconcile: keycloak-policy
 	docker compose up -d --wait keycloak
@@ -9063,18 +9059,6 @@ cp "$repository_root/.github/corepack/package.json" "$repository_root/.github/co
 npm ci --prefix "$install_root"
 echo "$install_root/node_modules/.bin" >>"${GITHUB_PATH:?}"
 
-=== 354 scripts/keycloak-theme-chromium.mjs
-import { spawnSync } from 'node:child_process';
-
-import { playwrightProgram } from './keycloak-theme-product.mjs';
-
-const program = playwrightProgram(new URL('../', import.meta.url));
-const { error, status } = spawnSync(process.execPath, [program, 'install', 'chromium'], {
-  stdio: 'inherit',
-});
-if (error) throw error;
-process.exitCode = status ?? 1;
-
 === 2138 scripts/keycloak-theme-registration.mjs
 import { requiredRegistrationFields } from './keycloak-theme-product.mjs';
 import { adminRequest, realm, realmName } from './keycloak-theme-realm.mjs';
@@ -9637,6 +9621,10 @@ def sign_in(request: SignIn) -> str:
         **extra,
     )
     return module.login(opener, module.discover(opener, request.issuer), login_request)
+
+=== 209 scripts/playwright-pins.txt
+image mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
+playwright-core-sha256 278b23535e0c0047aba3e773dc6733320afcc029d045664ee56b6e0d272ec743
 
 === 2911 scripts/promote.sh
 #!/usr/bin/env bash

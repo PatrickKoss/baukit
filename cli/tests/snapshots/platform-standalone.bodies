@@ -7160,6 +7160,10 @@ class ResolvedLockTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+=== 209 scripts/playwright-pins.txt
+image mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
+playwright-core-sha256 278b23535e0c0047aba3e773dc6733320afcc029d045664ee56b6e0d272ec743
+
 === 2911 scripts/promote.sh
 #!/usr/bin/env bash
 # Copies the signed testing pins to deploy/gitops/production after verifying every signature and,
