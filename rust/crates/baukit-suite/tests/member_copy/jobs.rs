@@ -42,16 +42,13 @@ pub fn metric(snapshotter: &Snapshotter, name: &str) -> Option<f64> {
     })
 }
 
-/// Sends events of new organizations, because only a new job wakes the worker and an organization
-/// has one at a time.
-async fn until_the_worker_hears_events(world: &World) -> TestResult {
-    loop {
-        world.organization_event(Uuid::new_v4()).await?;
-        sleep(Duration::from_millis(50)).await;
-        if world.open_requests().await? == 0 {
-            return Ok(());
-        }
+/// One event is enough, because the runner also wakes when the listener starts to listen.
+async fn until_the_worker_hears_an_event(world: &World) -> TestResult {
+    world.organization_event(Uuid::new_v4()).await?;
+    while world.open_requests().await? > 0 {
+        sleep(Duration::from_millis(10)).await;
     }
+    Ok(())
 }
 
 #[tokio::test]
@@ -73,7 +70,7 @@ async fn a_worker_reads_the_hub_as_soon_as_the_event_is_stored() -> TestResult {
 
     world.allow(ACME, &["alice"]).await;
     timeout(PATIENCE, async {
-        until_the_worker_hears_events(&world).await?;
+        until_the_worker_hears_an_event(&world).await?;
         world.seat_event(ACME, "alice").await?;
         while world.members(ACME).await?.is_empty() {
             sleep(Duration::from_millis(10)).await;
