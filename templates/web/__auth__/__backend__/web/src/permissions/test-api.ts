@@ -3,6 +3,15 @@ import {
   type AccountBoundFetch,
   type FetchImplementation,
 } from '@baukit/api-runtime';
+import type {
+  ApiAnswer,
+  ApiCall,
+  RefusalAnswer,
+  SuccessBody,
+  UnreadableAnswer,
+} from '@baukit/api-runtime/testing';
+
+import type { paths } from '../../../generated/openapi';
 
 const HTTP_OK = 200;
 const HTTP_CREATED = 201;
@@ -11,10 +20,13 @@ const HTTP_NO_CONTENT = 204;
 interface FakeAnswer {
   readonly status: number;
   readonly body?: unknown;
-  /** Instead of `body`, when the answer depends on the query. */
-  readonly bodyFor?: (query: URLSearchParams) => unknown;
   readonly headers?: Readonly<Record<string, string>>;
 }
+
+type StoredAnswer = FakeAnswer | ((query: URLSearchParams) => FakeAnswer);
+
+/** What the API sends on success of `Call`. */
+export type Body<Call extends ApiCall<paths>> = SuccessBody<paths, Call>;
 
 export interface FakeRequest {
   readonly call: string;
@@ -35,6 +47,7 @@ export const TOKEN = {
   name: 'BACKUP',
   displayPrefix: 'pat_4fQ2',
   permissions: ['items:read'],
+  askFirst: [],
   createdAt: '2026-12-01T10:00:00Z',
   expiresAt: '2100-01-01T10:00:00Z',
   active: true,
@@ -45,6 +58,7 @@ export const AGENT = {
   clientId: 'https://assistant.example/client.json',
   label: 'HELPER',
   permissions: ['items:read', 'old-reports:read'],
+  askFirst: [],
   createdAt: '2026-12-01T10:00:00Z',
   expiresAt: '2100-01-01T10:00:00.123456Z',
   active: true,
@@ -58,15 +72,20 @@ export const REVOKED_AGENT = {
   active: false,
 };
 
-export const QUESTION = {
+/** A question as the API sends it once it has an answer: without its target. */
+export const ENDED_QUESTION = {
   id: 'action-1',
   kind: 'item.delete',
   permissions: ['items:delete'],
   via: 'oauth_client',
   viaId: 'grant-1',
-  state: 'pending',
   createdAt: '2026-12-20T10:00:00Z',
   expiresAt: '2100-01-01T10:00:00Z',
+};
+
+export const QUESTION = {
+  ...ENDED_QUESTION,
+  state: 'pending' as const,
   target: { id: 'item-1', name: 'BOOK' },
 };
 
@@ -74,25 +93,39 @@ export const refusal = (
   status: number,
   code: string,
   details: Record<string, unknown> = {},
-): FakeAnswer => ({
+): RefusalAnswer => ({
+  kind: 'refusal',
   status,
   body: { error: { code, message: 'server detail', requestId: 'request-1', details } },
 });
 
-function normalAnswers(): Map<string, FakeAnswer> {
-  return new Map<string, FakeAnswer>([
-    ['GET /permissions', { status: HTTP_OK, body: { version: 1, permissions: PERMISSIONS } }],
-    ['GET /api-tokens', { status: HTTP_OK, body: [TOKEN] }],
-    ['GET /agent-grants', { status: HTTP_OK, body: [AGENT, REVOKED_AGENT] }],
-    ['GET /pending-actions', { status: HTTP_OK, body: [] }],
-    ['POST /api-tokens', { status: HTTP_CREATED, body: { ...TOKEN, token: SECRET } }],
-    ['DELETE /api-tokens/token-1', { status: HTTP_NO_CONTENT }],
-    ['PATCH /agent-grants/grant-1', { status: HTTP_OK, body: AGENT }],
-    ['DELETE /agent-grants/grant-1', { status: HTTP_NO_CONTENT }],
-    [
-      'POST /agent-grants/grant-2/reconnect',
-      { status: HTTP_OK, body: { ...AGENT, id: 'grant-3', label: 'FORMER' } },
-    ],
+export const unreadable = (status: number, body: unknown): UnreadableAnswer => ({
+  kind: 'unreadable',
+  status,
+  body,
+});
+
+function entry<Call extends ApiCall<paths>>(
+  call: Call,
+  answer: ApiAnswer<paths, Call>,
+): [string, StoredAnswer] {
+  return [call, answer];
+}
+
+function normalAnswers(): Map<string, StoredAnswer> {
+  return new Map<string, StoredAnswer>([
+    entry('GET /permissions', { status: HTTP_OK, body: { version: 1, permissions: PERMISSIONS } }),
+    entry('GET /api-tokens', { status: HTTP_OK, body: [TOKEN] }),
+    entry('GET /agent-grants', { status: HTTP_OK, body: [AGENT, REVOKED_AGENT] }),
+    entry('GET /pending-actions', { status: HTTP_OK, body: [] }),
+    entry('POST /api-tokens', { status: HTTP_CREATED, body: { ...TOKEN, token: SECRET } }),
+    entry('DELETE /api-tokens/token-1', { status: HTTP_NO_CONTENT }),
+    entry('PATCH /agent-grants/grant-1', { status: HTTP_OK, body: AGENT }),
+    entry('DELETE /agent-grants/grant-1', { status: HTTP_NO_CONTENT }),
+    entry('POST /agent-grants/grant-2/reconnect', {
+      status: HTTP_OK,
+      body: { ...AGENT, id: 'grant-3', label: 'FORMER' },
+    }),
   ]);
 }
 
@@ -112,7 +145,12 @@ export class FakeApi {
     { accountBound: true as const },
   );
 
-  set(call: string, answer: FakeAnswer): void {
+  set<Call extends ApiCall<paths>>(call: Call, answer: ApiAnswer<paths, Call>): void {
+    this.#answers.set(call, answer);
+  }
+
+  /** Sets an answer for a route that is not in `generated/openapi.d.ts`. */
+  setUnlisted(call: string, answer: StoredAnswer): void {
     this.#answers.set(call, answer);
   }
 
@@ -143,7 +181,11 @@ export class FakeApi {
     const answer = this.#answers.get(call);
     await this.#held.get(call);
     if (answer === undefined) throw new TypeError(`${call} has no answer.`);
-    const { status, headers = {}, body = answer.bodyFor?.(searchParams) } = answer;
+    const {
+      status,
+      headers = {},
+      body,
+    } = typeof answer === 'function' ? answer(searchParams) : answer;
     return body === undefined
       ? new Response(null, { status, headers })
       : Response.json(body, { status, headers });

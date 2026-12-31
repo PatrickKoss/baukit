@@ -4,6 +4,7 @@
 
 ### Added
 
+- `@baukit/api-runtime/testing` exports `ApiCall`, `SuccessAnswer`, `SuccessBody`, `ApiAnswer`, `RefusalAnswer` and `UnreadableAnswer`. They type the answers of a stand-in server with the `paths` that openapi-typescript writes, so a test stops compiling when its answer no longer fits the API document.
 - `ApiRequestInit.expectedAccount` (`ExpectedAccount`) binds a stored request to one account and fails with `account_changed` if the session or token belongs to another account. `requestsSent(error)` reports how many send attempts were made before the error.
 - Exports `./errors` and `./token-account` hold the error classes and the reader of an access token without `openapi-fetch`.
 - `@baukit/api-runtime/failure-reports` exports `FailureReports`, `notJson` and `refusalCause` for sign-in clients of your own.

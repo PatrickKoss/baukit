@@ -1,6 +1,12 @@
-import type { ActivityEntry } from '@baukit/api-runtime/activity';
+import type { RefusalAnswer, SuccessAnswer } from '@baukit/api-runtime/testing';
 
-import type { FakeAnswer } from './permissions-api';
+import type { paths } from '../../../generated/openapi';
+import { refusal } from './permissions-api';
+
+type Page = SuccessAnswer<paths, 'GET /me/activity'>;
+
+/** An entry as `GET /me/activity` sends it. */
+export type SentEntry = Page['body']['items'][number];
 
 const HTTP_OK = 200;
 const HTTP_BAD_REQUEST = 400;
@@ -15,7 +21,7 @@ function isRefused(query: URLSearchParams, from: number, to: number): boolean {
   );
 }
 
-function matches({ action, actor, via }: ActivityEntry, query: URLSearchParams): boolean {
+function matches({ action, actor, via }: SentEntry, query: URLSearchParams): boolean {
   const actions = query.getAll('action');
   const viaId = query.get('viaId');
   return (
@@ -26,11 +32,14 @@ function matches({ action, actor, via }: ActivityEntry, query: URLSearchParams):
 }
 
 /** Answers `GET /me/activity` like the server. `entries` are sorted newest first. */
-export function activityAnswer(entries: readonly ActivityEntry[], pageSize = 50) {
-  return (query: URLSearchParams): FakeAnswer => {
+export function activityAnswer(
+  entries: readonly SentEntry[],
+  pageSize = 50,
+): (query: URLSearchParams) => Page | RefusalAnswer {
+  return (query) => {
     const [from, to] = [query.get('from'), query.get('to')].map((time) => Date.parse(time ?? ''));
     if (from === undefined || to === undefined || isRefused(query, from, to)) {
-      return { status: HTTP_BAD_REQUEST };
+      return refusal(HTTP_BAD_REQUEST, 'validation_failed');
     }
     const found = entries.filter((entry) => {
       const time = Date.parse(entry.occurredAt);

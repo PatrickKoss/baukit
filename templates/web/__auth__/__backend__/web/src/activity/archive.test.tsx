@@ -54,7 +54,7 @@ function serve(next: FakeApi): void {
 }
 
 function listRequests(...items: readonly unknown[]): void {
-  api.set(LIST, { status: 200, body: { items } });
+  api.setUnlisted(LIST, { status: 200, body: { items } });
 }
 
 beforeEach(() => {
@@ -90,7 +90,7 @@ async function ask(): Promise<void> {
 
 async function openResult(...items: readonly unknown[]) {
   listRequests(request('ready'));
-  api.set(RESULT, { status: 200, body: { items, nextCursor: null } });
+  api.setUnlisted(RESULT, { status: 200, body: { items, nextCursor: null } });
   const view = open();
   await archive().findByText(/^Ready until/u);
   press(/^Show the entries/u);
@@ -115,7 +115,7 @@ it('offers the archive although the account has no entry in the feed', async () 
 
 it('asks for whole days and shows the request as queued', async () => {
   open();
-  api.set(ASK, { status: 202, body: request('queued') });
+  api.setUnlisted(ASK, { status: 202, body: request('queued') });
   listRequests(request('queued'));
   await ask();
   expect(api.sent(ASK).map(({ body }) => body)).toEqual([
@@ -142,7 +142,7 @@ it.each([
 
 it('offers a new sign-in and hands over only the period', async () => {
   open();
-  api.set(ASK, refusal(403, 'recent_sign_in_required'));
+  api.setUnlisted(ASK, refusal(403, 'recent_sign_in_required'));
   await ask();
   expect((await archive().findByRole('alert')).textContent).toMatch(/last 15 minutes/u);
   press('Sign in again');
@@ -166,7 +166,10 @@ it('brings the period back after the sign-in and takes it out of the address', a
 it('says from when a new request is possible and sends none before', async () => {
   open();
   const wait = String((3 * DAY_MS) / 1000);
-  api.set(ASK, { ...refusal(429, 'activity_request_limit'), headers: { 'retry-after': wait } });
+  api.setUnlisted(ASK, {
+    ...refusal(429, 'activity_request_limit'),
+    headers: { 'retry-after': wait },
+  });
   await ask();
   const day = new Intl.DateTimeFormat('en', { dateStyle: 'long' }).format(Date.now() + 3 * DAY_MS);
   expect((await archive().findByRole('alert')).textContent).toContain(`again from ${day}`);
@@ -181,7 +184,7 @@ it('shows the request of another tab when the server refuses a second one', asyn
   await waitFor(() => {
     expect(api.sent(LIST)).toHaveLength(1);
   });
-  api.set(ASK, refusal(409, 'activity_request_open'));
+  api.setUnlisted(ASK, refusal(409, 'activity_request_open'));
   listRequests(request('queued'));
   await ask();
   expect((await archive().findByRole('alert')).textContent).toMatch(/^You already have a request/u);
@@ -220,13 +223,13 @@ it.each([
 
 it('shows the pages of a result under their days and moves the focus to the next entries', async () => {
   listRequests(request('ready'));
-  api.set(RESULT, {
+  api.setUnlisted(RESULT, (query) => ({
     status: 200,
-    bodyFor: (query) =>
+    body:
       query.get('cursor') === null
         ? { items: [feedEntry('OLD', 100)], nextCursor: 'next' }
         : { items: [feedEntry('OLDER', 101)], nextCursor: null },
-  });
+  }));
   open();
   await archive().findByText(/^Ready until/u);
   press('Show the entries: January 1, 2026 to January 31, 2026');
@@ -259,7 +262,7 @@ it('says that a result is gone when the server no longer has it', async () => {
   await openResult(feedEntry('OLD', 100));
   await archive().findByText(/"OLD"/u);
   press(/^Hide the entries/u);
-  api.set(RESULT, refusal(404, 'not_found'));
+  api.setUnlisted(RESULT, refusal(404, 'not_found'));
   press(/^Show the entries/u);
   expect((await archive().findByRole('alert')).textContent).toMatch(/^This result is deleted/u);
   expect(archive().queryByText(/"OLD"/u)).toBeNull();
@@ -288,7 +291,7 @@ it('shows a second account nothing of the first and stores no entry', async () =
 });
 
 it('offers a retry when the requests could not be loaded', async () => {
-  api.set(LIST, refusal(500, 'internal'));
+  api.setUnlisted(LIST, refusal(500, 'internal'));
   open();
   await archive().findByText('Could not load the entries.');
   listRequests(request('failed'));
@@ -301,8 +304,11 @@ it('translates the archive and has no serious or critical axe violation', async 
     request('ready'),
     ...['queued', 'failed', 'expired', 'paused'].map((state) => request(state, { id: state })),
   );
-  api.set(RESULT, { status: 200, body: { items: [feedEntry('OLD', 100)], nextCursor: null } });
-  api.set(ASK, refusal(403, 'recent_sign_in_required'));
+  api.setUnlisted(RESULT, {
+    status: 200,
+    body: { items: [feedEntry('OLD', 100)], nextCursor: null },
+  });
+  api.setUnlisted(ASK, refusal(403, 'recent_sign_in_required'));
   open();
   await archive().findByText(/^Ready until/u);
   press(/^Show the entries/u);

@@ -1,4 +1,9 @@
+import type { ApiCall, SuccessAnswer } from '@baukit/api-runtime/testing';
+
+import type { paths } from '../../generated/openapi';
 import type { QaApiStub, QaOverlay, QaProtectedRoute, QaRoute } from './qa.config';
+
+type Stub<Call extends ApiCall<paths>> = Pick<QaApiStub, 'url'> & SuccessAnswer<paths, Call>;
 
 const DAY_MS = 86_400_000;
 const daysFromNow = (days: number): string => new Date(Date.now() + days * DAY_MS).toISOString();
@@ -25,6 +30,7 @@ const REVOKED_AGENT = {
   id: '7a1f0c52-3c64-4b6b-9d0e-2f8f5f3b1a02',
   clientId: 'https://helper.example/client.json',
   permissions: ['items:read'],
+  askFirst: [],
   createdAt: daysFromNow(-60),
   expiresAt: daysFromNow(30),
   revokedAt: daysFromNow(-10),
@@ -36,6 +42,7 @@ export const ACTIVE_TOKEN = {
   name: 'Owner script',
   displayPrefix: 'pat_4fQ2',
   permissions: ['items:read', 'items:write'],
+  askFirst: [],
   createdAt: daysFromNow(-85),
   expiresAt: daysFromNow(5),
   active: true,
@@ -62,25 +69,47 @@ const PERMISSION_LIST = {
   ],
 };
 
-function permissionStubs(agents: readonly unknown[]): readonly QaApiStub[] {
+function permissionStubs(
+  agents: SuccessAnswer<paths, 'GET /agent-grants'>['body'],
+): readonly QaApiStub[] {
   return [
-    { url: PERMISSION_LIST_URL, status: 200, body: PERMISSION_LIST },
-    { url: AGENT_GRANTS_URL, status: 200, body: agents },
-    { url: API_TOKENS_URL, status: 200, body: [ACTIVE_TOKEN] },
-    { url: PENDING_ACTIONS_URL, status: 200, body: [OPEN_QUESTION] },
+    {
+      url: PERMISSION_LIST_URL,
+      status: 200,
+      body: PERMISSION_LIST,
+    } satisfies Stub<'GET /permissions'>,
+    { url: AGENT_GRANTS_URL, status: 200, body: agents } satisfies Stub<'GET /agent-grants'>,
+    { url: API_TOKENS_URL, status: 200, body: [ACTIVE_TOKEN] } satisfies Stub<'GET /api-tokens'>,
+    {
+      url: PENDING_ACTIONS_URL,
+      status: 200,
+      body: [OPEN_QUESTION],
+    } satisfies Stub<'GET /pending-actions'>,
     {
       url: `${PENDING_ACTIONS_URL}/*/approve`,
       status: 200,
       body: { ...OPEN_QUESTION, state: 'done' },
-    },
+    } satisfies Stub<'POST /pending-actions/{id}/approve'>,
     {
       url: `${PENDING_ACTIONS_URL}/*/reject`,
       status: 200,
       body: { ...OPEN_QUESTION, state: 'rejected' },
-    },
-    { url: `${AGENT_GRANTS_URL}/*`, status: 200, body: ACTIVE_AGENT },
-    { url: `${AGENT_GRANTS_URL}/*/reconnect`, status: 200, body: ACTIVE_AGENT },
-    { url: `${API_TOKENS_URL}/*`, status: 200, body: {} },
+    } satisfies Stub<'POST /pending-actions/{id}/reject'>,
+    {
+      url: `${AGENT_GRANTS_URL}/*`,
+      status: 200,
+      body: ACTIVE_AGENT,
+    } satisfies Stub<'PATCH /agent-grants/{id}'>,
+    {
+      url: `${AGENT_GRANTS_URL}/*/reconnect`,
+      status: 200,
+      body: ACTIVE_AGENT,
+    } satisfies Stub<'POST /agent-grants/{id}/reconnect'>,
+    {
+      url: `${API_TOKENS_URL}/*`,
+      status: 204,
+      body: undefined,
+    } satisfies Stub<'DELETE /api-tokens/{id}'>,
   ];
 }
 

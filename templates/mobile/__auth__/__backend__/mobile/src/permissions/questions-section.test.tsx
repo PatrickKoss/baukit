@@ -4,7 +4,15 @@ import { renderRouter } from 'expo-router/testing-library';
 
 import PermissionsRoute from '../../app/settings/permissions';
 import { initializeI18n } from '../localization/i18n';
-import { AGENT, FakeApi, QUESTION, refusal, TOKEN } from '../test/permissions-api';
+import {
+  AGENT,
+  ENDED_QUESTION,
+  FakeApi,
+  QUESTION,
+  refusal,
+  TOKEN,
+  type Body,
+} from '../test/permissions-api';
 import { untranslated } from '../test/untranslated';
 
 const mockFetch = jest.fn<unknown, unknown[]>();
@@ -35,7 +43,7 @@ const app = {
 };
 let api: FakeApi;
 
-const ask = (...questions: readonly object[]): void => {
+const ask = (...questions: Body<'GET /pending-actions'>): void => {
   api.set('GET /pending-actions', { status: 200, body: questions });
 };
 
@@ -91,7 +99,7 @@ it('says when nobody asks', async () => {
 
 it('approves only after the person confirmed it', async () => {
   await showPage();
-  const done = { ...QUESTION, target: undefined, state: 'done', decidedAt: DECIDED_AT };
+  const done = { ...ENDED_QUESTION, state: 'done' as const, decidedAt: DECIDED_AT };
   api.set(APPROVE_CALL, { status: 200, body: done });
   ask(done);
   await approve();
@@ -103,7 +111,7 @@ it('approves only after the person confirmed it', async () => {
 
 it('rejects with one press', async () => {
   await showPage();
-  const rejected = { ...QUESTION, target: undefined, state: 'rejected', decidedAt: DECIDED_AT };
+  const rejected = { ...ENDED_QUESTION, state: 'rejected' as const, decidedAt: DECIDED_AT };
   api.set(REJECT_CALL, { status: 200, body: rejected });
   ask(rejected);
   await press(`Reject: ${NAME}`);
@@ -161,7 +169,7 @@ it.each([
 
 it('says that an approved message was not sent', async () => {
   const refusedSend = { at: DECIDED_AT, code: 'credential_revoked' };
-  ask({ ...QUESTION, target: undefined, state: 'done', decidedAt: DECIDED_AT, refusedSend });
+  ask({ ...ENDED_QUESTION, state: 'done' as const, decidedAt: DECIDED_AT, refusedSend });
   await showPage();
   expect(question().getByText(/^It was not sent, because /u)).toBeOnTheScreen();
   expect(screen.queryByText(/credential_revoked/u)).toBeNull();
@@ -177,7 +185,7 @@ it('offers a retry when the questions do not load', async () => {
 });
 
 it('translates every state of a question', async () => {
-  const ended = { ...QUESTION, target: undefined, decidedAt: DECIDED_AT };
+  const ended = { ...ENDED_QUESTION, decidedAt: DECIDED_AT };
   ask(
     QUESTION,
     { ...QUESTION, id: 'action-2', via: 'api_token', viaId: 'gone', outdated: true },

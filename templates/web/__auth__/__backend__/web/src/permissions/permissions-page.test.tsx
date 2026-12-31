@@ -4,7 +4,7 @@ import axe from 'axe-core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { untranslated } from '../test-untranslated';
-import { AGENT, FakeApi, refusal, REVOKED_AGENT, SECRET, TOKEN } from './test-api';
+import { AGENT, FakeApi, refusal, REVOKED_AGENT, SECRET, TOKEN, unreadable } from './test-api';
 
 const mocks = vi.hoisted(() => ({ api: { fetch: vi.fn() } }));
 vi.mock('../api', () => ({
@@ -175,7 +175,7 @@ it('keeps the form and the reason when the server refuses a token', async () => 
 
 it('says that a token may exist when its answer is unreadable, and shows it in the list', async () => {
   api.set('GET /api-tokens', { status: 200, body: [] });
-  api.set('POST /api-tokens', { status: 201, body: { ...TOKEN, id: 1, token: SECRET } });
+  api.set('POST /api-tokens', unreadable(201, { ...TOKEN, id: 1, token: SECRET }));
   render(<PermissionsPage session={signedIn('alice')} />);
   fireEvent.click(await screen.findByRole('button', { name: 'New token' }));
   const dialog = screen.getByRole('dialog');
@@ -297,7 +297,7 @@ it.each([
   ['GET /permissions', 'Could not load the list of permissions.'],
   ['GET /agent-grants', 'Could not load your assistants.'],
   ['GET /api-tokens', 'Could not load your API tokens.'],
-])('offers a retry when %s fails and keeps the rest', async (call, text) => {
+] as const)('offers a retry when %s fails and keeps the rest', async (call, text) => {
   api.set(call, refusal(500, 'internal'));
   render(<PermissionsPage session={signedIn('alice')} />);
   expect(await screen.findByText(text)).toBeTruthy();

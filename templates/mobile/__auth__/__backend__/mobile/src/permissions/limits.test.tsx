@@ -53,7 +53,10 @@ beforeEach(async () => {
 afterEach(cleanup);
 
 const offerSpending = (): void => {
-  api.set('GET /permissions', { status: 200, body: { permissions: [...PERMISSIONS, SPEND] } });
+  api.set('GET /permissions', {
+    status: 200,
+    body: { version: 1, permissions: [...PERMISSIONS, SPEND] },
+  });
 };
 const limitAgent = (limits: object): void => {
   api.set('GET /agent-grants', { status: 200, body: [{ ...AGENT, ...limits }] });
