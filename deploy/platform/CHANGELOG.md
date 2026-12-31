@@ -25,6 +25,8 @@
   Google key file. No fixed image exists.
 - The local platform, the e2e cluster and `deploy/smoke/k3d-smoke.sh` pull the images that k3d starts through
   `scripts/docker-retry.sh`. Before, k3d pulled them itself, and one reset connection ended the run.
+- `lint/platform_images.py` asks a registry again, through `scripts/docker-retry.sh`, when the network cuts off the scan of
+  an image. Before, one such break failed the step.
 
 ## [0.53.0] - 2026-12-29
 
