@@ -72,33 +72,46 @@ export function useAriaHiddenInert(): void {
   }, []);
 }
 
-interface InertState {
-  count: number;
-  wasInert: boolean;
+interface OverlayClaim {
+  readonly inert: boolean;
 }
 
-const overlayInertStates = new WeakMap<object, InertState>();
+interface OverlayClaims {
+  readonly claims: OverlayClaim[];
+  readonly wasInert: boolean;
+}
 
-function acquireInert(element: TreeElement): () => void {
-  const current = overlayInertStates.get(element);
-  if (current) {
-    current.count += 1;
-  } else {
-    overlayInertStates.set(element, { count: 1, wasInert: element.hasAttribute('inert') });
-    element.setAttribute('inert', '');
-  }
+const overlayClaims = new WeakMap<object, OverlayClaims>();
+
+/** The overlay that opened last decides. Without one, the element is as it was before. */
+function applyClaims(element: TreeElement, { claims, wasInert }: OverlayClaims): void {
+  if (wasInert || claims.at(-1)?.inert === true) element.setAttribute('inert', '');
+  else element.removeAttribute('inert');
+}
+
+function claim(element: TreeElement, inert: boolean): () => void {
+  const state = overlayClaims.get(element) ?? {
+    claims: [],
+    wasInert: element.hasAttribute('inert'),
+  };
+  const own: OverlayClaim = { inert };
+  overlayClaims.set(element, state);
+  state.claims.push(own);
+  applyClaims(element, state);
 
   return () => {
-    const state = overlayInertStates.get(element);
-    if (!state) return;
-    state.count -= 1;
-    if (state.count > 0) return;
-    overlayInertStates.delete(element);
-    if (!state.wasInert) element.removeAttribute('inert');
+    const index = state.claims.indexOf(own);
+    if (index === -1) return;
+    state.claims.splice(index, 1);
+    applyClaims(element, state);
+    if (state.claims.length === 0) overlayClaims.delete(element);
   };
 }
 
-/** Marks every ancestor sibling of the container inert, preserving its own subtree. */
+/**
+ * Marks every ancestor sibling of the container inert, preserving its own subtree. The container
+ * and its ancestors stay usable even if an overlay that opened earlier had marked them.
+ */
 export function makeOutsideSiblingsInert(container: TreeElement): () => void {
   const releases: (() => void)[] = [];
   const body: unknown = typeof document === 'undefined' ? undefined : document.body;
@@ -106,8 +119,8 @@ export function makeOutsideSiblingsInert(container: TreeElement): () => void {
 
   while (branch.parentElement !== null) {
     const parent: TreeElement = branch.parentElement;
-    for (const sibling of Array.from(parent.children)) {
-      if (sibling !== branch) releases.push(acquireInert(sibling));
+    for (const child of Array.from(parent.children)) {
+      releases.push(claim(child, child !== branch));
     }
     branch = parent;
     if (body !== undefined && (parent as unknown) === body) break;

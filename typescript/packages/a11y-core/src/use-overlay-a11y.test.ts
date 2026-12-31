@@ -318,6 +318,26 @@ describe('useOverlayA11y on web', () => {
     expect(document.activeElement).toBe(destination);
   });
 
+  it('frees a container that an earlier overlay had made inert before focus enters it', () => {
+    document.body.innerHTML = `
+      <div id="sheet"></div>
+      <div id="question-root"><div id="question"><button>Yes</button></div></div>
+    `;
+    const sheet = document.querySelector<HTMLElement>('#sheet');
+    const question = document.querySelector<HTMLElement>('#question');
+    renderHook(() => useOverlayA11y({ active: true, containerRef: ref(sheet) }));
+    expect(question?.closest('[inert]')).not.toBeNull();
+    const reachable: boolean[] = [];
+    question?.addEventListener('focusin', () => {
+      reachable.push(question.closest('[inert]') === null);
+    });
+
+    renderHook(() => useOverlayA11y({ active: true, containerRef: ref(question) }));
+
+    expect(reachable).toEqual([true]);
+    expect(document.activeElement?.textContent).toBe('Yes');
+  });
+
   it.each(['body', 'closing container'])(
     'restores focus from %s after releasing the inert opener',
     (location) => {

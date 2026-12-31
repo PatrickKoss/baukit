@@ -162,6 +162,46 @@ describe('makeOutsideSiblingsInert', () => {
     expect(sibling?.hasAttribute('inert')).toBe(false);
   });
 
+  it('frees an overlay whose container an earlier overlay had made inert', () => {
+    document.body.innerHTML = `
+      <div id="app"></div><div id="sheet"></div>
+      <div id="question-root"><div id="question"></div></div>
+    `;
+    const inert = () => Array.from(document.querySelectorAll('[inert]'), ({ id }) => id);
+
+    const releaseSheet = makeOutsideSiblingsInert(treeById('sheet'));
+    expect(inert()).toEqual(['app', 'question-root']);
+
+    const releaseQuestion = makeOutsideSiblingsInert(treeById('question'));
+    expect(inert()).toEqual(['app', 'sheet']);
+
+    releaseQuestion();
+    expect(inert()).toEqual(['app', 'question-root']);
+    releaseSheet();
+    expect(inert()).toEqual([]);
+  });
+
+  it('keeps the top overlay usable when the one below closes first', () => {
+    document.body.innerHTML = '<div id="app"></div><div id="below"></div><div id="top"></div>';
+    const inert = () => Array.from(document.querySelectorAll('[inert]'), ({ id }) => id);
+
+    const releaseBelow = makeOutsideSiblingsInert(treeById('below'));
+    const releaseTop = makeOutsideSiblingsInert(treeById('top'));
+    releaseBelow();
+    expect(inert()).toEqual(['app', 'below']);
+
+    releaseTop();
+    expect(inert()).toEqual([]);
+  });
+
+  it('leaves a container inert that the page itself had made inert', () => {
+    document.body.innerHTML = '<div id="scene" inert><div id="overlay"></div></div>';
+
+    makeOutsideSiblingsInert(treeById('overlay'))();
+
+    expect(document.querySelector('#scene')?.hasAttribute('inert')).toBe(true);
+  });
+
   it('leaves a sibling that was already inert before the overlay opened', () => {
     document.body.innerHTML = '<div id="overlay"></div><div id="frozen" inert></div>';
     const frozen = document.querySelector<HTMLElement>('#frozen');
