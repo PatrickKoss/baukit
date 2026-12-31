@@ -1,9 +1,18 @@
 import type { Theme } from 'expo-router';
 
-export interface TextFace {
-  readonly fontFamily?: string;
-  readonly fontWeight?: Theme['fonts']['regular']['fontWeight'];
+type FontWeight = Theme['fonts']['regular']['fontWeight'];
+
+interface SystemFace {
+  readonly fontFamily?: undefined;
+  readonly fontWeight?: FontWeight;
 }
+
+interface LoadedFace {
+  readonly fontFamily: string;
+  readonly fontWeight?: 'normal';
+}
+
+export type TextFace = SystemFace | LoadedFace;
 
 export interface TextFaces {
   readonly regular: TextFace;
@@ -13,8 +22,8 @@ export interface TextFaces {
 
 /**
  * The fonts of every text in the app, the navigation included. For a font the app loads itself, give
- * each face its own file as `{ fontFamily: '...' }` and leave out `fontWeight`: Android would otherwise
- * draw the text in a system font.
+ * each face its own file as `{ fontFamily: '...' }`. It takes no other `fontWeight`, because from 700 on
+ * Android looks for a bold variant that `expo-font` never registers, and draws the text in a system font.
  */
 export const textFaces: TextFaces = {
   regular: {},

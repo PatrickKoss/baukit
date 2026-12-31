@@ -114,7 +114,8 @@ file. To merge a changed file of your own, compare two renders as the
     in `createTheme`, `navigationFont` and the `fonts` of `createNavigationTheme` from `mobile/src/theme.ts`, and
     `navigationTypography` from `mobile/src/navigation-shell.tsx`. Then replace each `fontWeight` in a text style with
     `...theme.font.semibold` or `...theme.font.bold`, and add `...theme.font.regular` to the others. The tests
-    `*-fonts.test.tsx` name each text that still has the system font.
+    `*-fonts.test.tsx` name each text that still has the system font, or a weight of 700 or more. With that weight
+    Android draws a loaded font as the system font.
 
 ## Upgrading 0.53.0 to 0.54.0
 
