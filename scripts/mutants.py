@@ -618,6 +618,9 @@ class BudgetedRun:
         )
         if tested := max(self.tested, self.tested_against_workspace):
             note(f"checked {tested} mutants")
+            if self.pending:
+                unit = "" if self.unit == "mutants" else f" {self.unit}"
+                note(f"partial tested {tested}, {len(self.pending)}{unit} left for the next run")
         else:
             note(f"untested {budget.late or 'the budget ended before the next batch finished'}")
         note(f"skipped {len(self.pending)} {self.unit} left for the next run")

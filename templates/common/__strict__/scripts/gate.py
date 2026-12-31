@@ -50,7 +50,13 @@ from gate_compiler import (
     nextest_threads,
     sccache_server_error,
 )
-from gate_counts import allow_empty_error, read_counts, uncounted_steps, untested_steps
+from gate_counts import (
+    allow_empty_error,
+    partial_steps,
+    read_counts,
+    uncounted_steps,
+    untested_steps,
+)
 from gate_disk import disk_error
 from gate_host import HostSampler
 from gate_images import image_reads
@@ -2886,6 +2892,18 @@ def report_untested(runner: Runner) -> None:
         print(f"gate: NOT TESTED: {step}")
 
 
+def report_partial(runner: Runner) -> None:
+    """The last lines of a gate for steps that checked part of their work and left the rest."""
+    partial = partial_steps({name: record.counts for name, record in runner.records.items()})
+    for step in partial:
+        print(f"gate: partly tested: {step}")
+
+
+def report_gaps(runner: Runner) -> None:
+    report_untested(runner)
+    report_partial(runner)
+
+
 def plan_or_host_exit(
     plan_only: bool, settings: dict, planned: list[PlannedStep], environment: dict[str, str]
 ) -> int | None:
@@ -3263,10 +3281,10 @@ def run_command(arguments: argparse.Namespace) -> int:
     failures.extend(budget_failures)
     if failures:
         print("gate: failed lanes: " + ", ".join(failures))
-        report_untested(runner)
+        report_gaps(runner)
         return 1
     print(f"gate: {arguments.name} passed in {wall} s")
-    report_untested(runner)
+    report_gaps(runner)
     return 0
 
 

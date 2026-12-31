@@ -1005,6 +1005,18 @@ class DiffStepTest(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertIn("checked 1 mutants\n", counts.read_text())
         self.assertNotIn("gate script", counts.read_text())
+        self.assertNotIn("partial ", counts.read_text())
+
+    def test_a_partial_run_writes_a_partial_count_record(self) -> None:
+        counts = self.base / "counts"
+        self.plan(
+            planned("first", changed=True),
+            planned("second", changed=True, ends_budget=True),
+            planned("third", changed=True),
+        )
+        status, output = self.step()
+        self.assertEqual(status, 0, output)
+        self.assertIn("partial tested 1, 2 left for the next run\n", counts.read_text())
 
     def test_a_first_run_fails_on_a_survivor_in_a_kernel(self) -> None:
         self.plan(planned("caught"), planned("fee", KERNEL, "MissedMutant"))

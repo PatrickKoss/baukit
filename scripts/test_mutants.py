@@ -358,6 +358,25 @@ class BudgetedStepTest(unittest.TestCase):
         self.assertEqual((status, self.tested), (0, ["guarded"]), output)
         self.assertIn("tested 1 in 30 s", output)
 
+    def test_a_partial_run_writes_a_partial_count_record(self) -> None:
+        self.mutant_seconds = 30
+        with tempfile.TemporaryDirectory() as directory:
+            counts_file = Path(directory) / "counts"
+            with mock.patch.dict(os.environ, {"BAUKIT_GATE_COUNTS": str(counts_file)}):
+                status, output = self.step()
+            self.assertEqual(status, 0, output)
+            lines = counts_file.read_text().splitlines()
+        self.assertIn("partial tested 1, 2 left for the next run", lines)
+
+    def test_a_complete_run_writes_no_partial_count_record(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            counts_file = Path(directory) / "counts"
+            with mock.patch.dict(os.environ, {"BAUKIT_GATE_COUNTS": str(counts_file)}):
+                status, output = self.step()
+            self.assertEqual(status, 0, output)
+            lines = counts_file.read_text().splitlines()
+        self.assertFalse(any(line.startswith("partial ") for line in lines), lines)
+
     def miss_in_their_package(self, *names: str) -> None:
         self.packages = [{"name": name, "features": {}} for name in ("demo", "caller")]
         self.summaries |= dict.fromkeys(names, "MissedMutant")

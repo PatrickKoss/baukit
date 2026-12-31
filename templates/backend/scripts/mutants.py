@@ -1277,6 +1277,8 @@ def budgeted_diff(build: Build, order: list[Candidate], budget: Budget, baseline
     if run.tested == 0:
         return not_tested(f"none of the {run.uncompiled} mutants of this run compiles")
     note(f"checked {run.tested} mutants")
+    if run.pending:
+        note(f"partial tested {run.tested}, {len(run.pending)} left for the next run")
     note(f"skipped {len(run.pending)} mutants left for the next run")
     return status
 
