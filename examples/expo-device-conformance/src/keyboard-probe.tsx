@@ -208,8 +208,11 @@ function GrowingPage({
   );
 }
 
-/** Without the wrapper the page has nothing that brings a field above the keyboard. */
-const plainScrollProps = { keyboardShouldPersistTaps: 'handled' } as const;
+/**
+ * React Native takes a swipe for a tap when the phone was too busy to scroll during it. With
+ * `handled` that closes the keyboard, and the steps that follow measure nothing.
+ */
+const keepKeyboardOpen = { keyboardShouldPersistTaps: 'always' } as const;
 
 function GroupScroll({
   added,
@@ -222,7 +225,8 @@ function GroupScroll({
   const { onDrag, onScroll } = useRecorded();
   return (
     <Scroll
-      {...(wrapped ? keyboardAwareScrollProps : plainScrollProps)}
+      {...(wrapped ? keyboardAwareScrollProps : {})}
+      {...keepKeyboardOpen}
       onScroll={onScroll}
       onScrollBeginDrag={onDrag}
       scrollEventThrottle={16}
@@ -254,7 +258,8 @@ function GroupList({ wrapped }: { readonly wrapped: boolean }): ReactElement {
     <GrowingPage wrapped={wrapped}>
       {(added) => (
         <FlatList
-          {...(wrapped ? keyboardAwareScrollProps : plainScrollProps)}
+          {...(wrapped ? keyboardAwareScrollProps : {})}
+          {...keepKeyboardOpen}
           {...(wrapped ? { renderScrollComponent: renderScrollView } : {})}
           data={ROWS_ABOVE}
           keyExtractor={(id) => id}
