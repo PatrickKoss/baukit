@@ -358,7 +358,8 @@ class IosCrashTests(IosMaestroTests):
     def test_a_log_that_does_not_end_is_stopped(self):
         self.environment["BAUKIT_QA_IOS_LOG_SECONDS"] = "1"
         started = time.monotonic()
-        result, kept = self.failed_flow_with_log(f"echo first line; sleep {HANG_SECONDS}")
+        hang = f'[[ "$*" != *"log show"* ]] || {{ echo first line; sleep {HANG_SECONDS}; }}'
+        result, kept = self.failed_flow_with_log(hang)
         self.assertLess(time.monotonic() - started, HANG_SECONDS)
         self.assertIn("first line", kept)
         self.assertIn("qa: stopped reading the iOS log after 1 s", result.stderr)
@@ -368,6 +369,18 @@ class IosCrashTests(IosMaestroTests):
         self.tool("maestro", "exit 0")
         self.assertEqual(self.run_script("run-maestro.sh", "ios").returncode, 0)
         self.assertEqual(list(self.mobile.rglob("ios-log-*")), [])
+
+    def test_no_app_of_the_flow_before_runs_when_maestro_starts(self):
+        (self.mobile / ".maestro/tour.yaml").write_text("appId: ${APP_ID}\n---\n- launchApp\n")
+        self.tool("xcrun", 'echo "$*" >> "$EVENTS"; exit 3')
+        self.tool("maestro", 'echo "flow ${*: -1}" >> "$EVENTS"')
+        result = self.run_script("run-maestro.sh", "ios")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ended = "simctl terminate QA-UDID dev.baukit.test"
+        self.assertEqual(
+            self.events.read_text().splitlines(),
+            [ended, "flow .maestro/smoke.yaml", ended, "flow .maestro/tour.yaml"],
+        )
 
     def driver_seconds(self, **environment):
         limit = self.root / "driver-limit"
