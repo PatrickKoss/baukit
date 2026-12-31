@@ -3,6 +3,32 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.55.0 to 0.56.0
+
+Follow [Upgrading](../guide/upgrading.md) for the pins, the CLI and the files that the template owns. Where a step says
+to copy a file, `baukit check template-files --update` does it, unless you changed that file.
+
+1. Products with a web app: run `baukit check web-image-inputs`. It lists the files outside `web/` that the web build
+   reads and the web image does not copy. Add each path to `[web.image] extra_inputs` in `baukit.toml` and run
+   `baukit generate dockerfile`.
+2. Phone apps: replace each plain `Modal` dialog of your own with `Dialog` from `@baukit/a11y-core/native`. On iOS a
+   `Modal` that opens beside another one never appears, and an outer `Modal` can stay on the screen when a nested one
+   closes with it. Copy `mobile/src/permissions/page-dialog.tsx`. The README of the package has the rules for two
+   dialogs.
+3. Products with a bundled Keycloak: copy `scripts/test-keycloak-theme-patches.sh`, `scripts/keycloak-theme*.mjs`,
+   `scripts/tests/keycloak_theme_product.test.mjs` and `scripts/playwright-pins.txt`, and delete
+   `scripts/keycloak-theme-chromium.mjs`. If you changed an older copy of the runner, take the template's runner and
+   move your own checks to `scripts/keycloak-theme.local.browser.mjs`, which it runs last. Print a line that starts
+   with `PASS` for each check. Take the target `keycloak-theme-browser-test` from the template's `Makefile`, and
+   remove `KEYCLOAK_BROWSER_RUNNER` from your scripts.
+   - Strict products with a backend and OIDC sign-in: take over the step `keycloak-browser` in
+     `scripts/quality-gate.sh` and its entries in `scripts/test-inventory.toml`. In `baukit.toml` add
+     `release_only = ["keycloak-browser"]` under `[quality.tiers]`, and under `[quality.affected]` map
+     `"keycloak/themes/**"`, `"scripts/keycloak-theme*"` and `"scripts/test-keycloak-theme-patches.sh"` to
+     `["keycloak-browser"]`.
+   - To run the step on another host, add `[gate.remote.keycloak-browser]` with `memory-gib = 6`.
+4. Products with `web/`: copy `web/scripts/playwright-image.sh`, its test and `scripts/playwright-pins.txt` together.
+
 ## Upgrading 0.54.0 to 0.55.0
 
 Follow [Upgrading](../guide/upgrading.md) for the pins, the CLI and the files that the template owns. The steps below

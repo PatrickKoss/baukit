@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use baukit_cli::{Component, generate_new};
+use baukit_cli::{AuthProvider, Component, QualityProfile, generate_new};
 
 use crate::snapshot_flavors::snapshot_flavors;
 
@@ -541,6 +541,29 @@ fn every_generated_test_file_compiles_with_and_without_a_worker() -> Result<()> 
             ensure!(code == 0, "{flavor}, worker {worker}: {output}");
             fs::remove_dir_all(root)?;
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_docs_of_a_new_product_pass_with_every_sign_in_provider() -> Result<()> {
+    let parent = tempfile::tempdir()?;
+    let (_, generated) = snapshot_flavors(parent.path())
+        .into_iter()
+        .find(|(_, options)| options.auth == Some(AuthProvider::Clerk))
+        .context("no flavor signs in with Clerk")?;
+    for provider in [
+        AuthProvider::Oidc,
+        AuthProvider::Clerk,
+        AuthProvider::Workos,
+    ] {
+        let mut options = generated.clone();
+        options.auth = Some(provider);
+        options.quality = QualityProfile::Strict;
+        let root = generate_new(&options)?;
+        let (code, output) = baukit_check(&root, &["docs"])?;
+        ensure!(code == 0, "{provider:?}: {output}");
+        fs::remove_dir_all(root)?;
     }
     Ok(())
 }

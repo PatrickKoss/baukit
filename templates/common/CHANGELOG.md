@@ -4,6 +4,9 @@
 
 {% if context.mobile and context.backend and context.auth_enabled %}- The dialogs of the phone app use `Dialog` from `@baukit/a11y-core/native` in `src/permissions/page-dialog.tsx`. On iOS a plain `Modal` that opens beside another one never appears, and an outer `Modal` can stay on the screen when a nested one closes with it. Replace your own plain `Modal` dialogs with `Dialog`. The package README has the rules for two dialogs.
 {% endif %}{% if context.quality_strict and context.backend %}- When a budgeted `mutants` run tests some mutants and leaves others for the next run, the gate repeats that in its last lines as `partly tested`. The gate stays green.
+{% endif %}{% if context.quality_strict and context.backend and context.auth_oidc %}- The gate has the step `keycloak-browser`, which tests the sign-in page in Chromium against each supported Keycloak. A change to the theme or the runner selects it, and `--tier release` always runs it.
+{% endif %}{% if context.backend and context.auth_enabled %}- `docs/auth-providers.md` describes only the sign-in provider of the product. With Clerk or WorkOS it was longer than `baukit check docs` allows, so a new strict product failed its own gate.
+{% endif %}{% if context.web %}- `web/scripts/playwright-image.sh` reads its image from `scripts/playwright-pins.txt`. Change the image and the checksum there together.
 {% endif %}
 ## [0.55.0] - 2026-12-31
 
