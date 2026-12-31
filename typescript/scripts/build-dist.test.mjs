@@ -59,6 +59,28 @@ test('a build removes the output of a deleted source', async (t) => {
   ]);
 });
 
+test('a rebuild keeps the files that a later step of the build writes', async (t) => {
+  const root = await packageWith(t, {
+    'dist/worker.js': 'worker',
+    'dist/cjs/package.json': '{}',
+    'dist/removed.js': '',
+  });
+  const result = build(
+    root,
+    'tsconfig.json',
+    '--keep=worker.js',
+    '--keep=cjs/package.json',
+    '--keep=not-built-yet.css',
+  );
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(await distFiles(root), [
+    'cjs/package.json',
+    'index.d.ts',
+    'index.js',
+    'worker.js',
+  ]);
+});
+
 test('a build removes CommonJS output that its config no longer includes', async (t) => {
   const root = await packageWith(t, {
     'src/other.ts': 'export const other = 2;\n',

@@ -1,9 +1,11 @@
 // Compiles the package in the working directory and deletes every file in `dist` that the
-// compiler did not write. Pass the tsconfig files. Run steps that add other files afterwards.
+// compiler did not write. Pass the tsconfig files. Name each file that a later step of the build
+// writes to `dist` with `--keep`, so that a copy of the package made during a rebuild has it.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
 
 const EMITTED = 'TSFILE: ';
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
@@ -25,11 +27,16 @@ function compile(project) {
     .map((line) => resolve(line.slice(EMITTED.length)));
 }
 
-const emitted = new Set(process.argv.slice(2).flatMap(compile));
+const { positionals: projects, values } = parseArgs({
+  allowPositionals: true,
+  options: { keep: { type: 'string', multiple: true, default: [] } },
+});
+const kept = new Set(values.keep.map((file) => join(dist, file)));
+const emitted = new Set(projects.flatMap(compile));
 if (emitted.size === 0) throw new Error('The compiler wrote no files. Pass a tsconfig file.');
 
 const entries = existsSync(dist) ? readdirSync(dist, { recursive: true, withFileTypes: true }) : [];
 for (const entry of entries) {
   const path = join(entry.parentPath, entry.name);
-  if (!entry.isDirectory() && !emitted.has(path)) rmSync(path);
+  if (!entry.isDirectory() && !emitted.has(path) && !kept.has(path)) rmSync(path);
 }
