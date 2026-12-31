@@ -1830,6 +1830,7 @@ jobs:
             .generated-native-fixture/fixture/mobile/.qa/ios-build.log
             .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/maestro-output-*.log
             .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/maestro.log
+            .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/ios-log-*.txt
             .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/screenshot-*.png
             .generated-native-fixture/fixture/mobile/maestro-debug-ios/**/*.ips
 

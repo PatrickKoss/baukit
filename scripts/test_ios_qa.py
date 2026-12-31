@@ -341,6 +341,34 @@ class IosCrashTests(IosMaestroTests):
     def test_a_failed_flow_keeps_its_status(self):
         self.assertEqual(self.run_flows(maestro_status=7).returncode, 7)
 
+    def failed_flow_with_log(self, log_command):
+        self.tool("xcrun", log_command)
+        self.tool("log", 'echo "memorystatus: $*"')
+        self.tool("maestro", "exit 7")
+        result = self.run_script("run-maestro.sh", "ios")
+        self.assertEqual(result.returncode, 7, result.stderr)
+        return result, (self.mobile / "maestro-debug-ios/ios-log-smoke.txt").read_text()
+
+    def test_a_failed_flow_keeps_the_log_lines_about_the_app(self):
+        _, kept = self.failed_flow_with_log('echo "launchd: $*"')
+        self.assertIn("launchd: simctl spawn QA-UDID log show", kept)
+        self.assertIn("dev.baukit.test", kept)
+        self.assertIn("memorystatus: show", kept)
+
+    def test_a_log_that_does_not_end_is_stopped(self):
+        self.environment["BAUKIT_QA_IOS_LOG_SECONDS"] = "1"
+        started = time.monotonic()
+        result, kept = self.failed_flow_with_log(f"echo first line; sleep {HANG_SECONDS}")
+        self.assertLess(time.monotonic() - started, HANG_SECONDS)
+        self.assertIn("first line", kept)
+        self.assertIn("qa: stopped reading the iOS log after 1 s", result.stderr)
+
+    def test_a_passed_flow_keeps_no_log(self):
+        self.tool("xcrun", "echo unused")
+        self.tool("maestro", "exit 0")
+        self.assertEqual(self.run_script("run-maestro.sh", "ios").returncode, 0)
+        self.assertEqual(list(self.mobile.rglob("ios-log-*")), [])
+
     def driver_seconds(self, **environment):
         limit = self.root / "driver-limit"
         self.tool("maestro", f'echo "${{MAESTRO_DRIVER_STARTUP_TIMEOUT:-120000}}" > "{limit}"')
