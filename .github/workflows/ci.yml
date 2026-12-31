@@ -51,6 +51,7 @@ jobs:
       verus: ${{ steps.plan.outputs.verus }}
       proof_mutants: ${{ steps.plan.outputs.proof_mutants }}
       mutants: ${{ steps.plan.outputs.mutants }}
+      ts_mutants: ${{ steps.plan.outputs.ts_mutants }}
       migrations: ${{ steps.plan.outputs.migrations }}
       vectors: ${{ steps.plan.outputs.vectors }}
       prep_cli: ${{ steps.plan.outputs.prep_cli }}
@@ -127,7 +128,8 @@ jobs:
           kani = "kani" in steps
           verus = bool(steps & {"verus", "verus-equivalence"})
           proof_mutants = "proof-mutants" in steps
-          mutants = bool(steps & {"mutants", "ts-mutants"})
+          mutants = "mutants" in steps
+          ts_mutants = "ts-mutants" in steps
           migrations = "migrations" in steps
           vectors = "vectors" in steps
           prep_cli = fixtures or keycloak_browser or native_android or platform_e2e or trace_e2e or affected_fixture
@@ -156,6 +158,7 @@ jobs:
               "verus": verus,
               "proof_mutants": proof_mutants,
               "mutants": mutants,
+              "ts_mutants": ts_mutants,
               "migrations": migrations,
               "vectors": vectors,
               "prep_cli": prep_cli,
@@ -859,7 +862,7 @@ jobs:
         run: scripts/ci-gate.sh --step proof-mutants
 
   mutants:
-    name: Mutants of changed code
+    name: Mutants of changed Rust code
     needs: plan
     if: github.event_name == 'pull_request' && needs.plan.outputs.mutants == 'true'
     runs-on: ubuntu-latest
@@ -884,7 +887,7 @@ jobs:
           version: 2026.8.11
           cache: true
           install_args: rust node cargo:cargo-mutants cargo:cargo-nextest aqua:ast-grep/ast-grep aqua:astral-sh/ruff
-      # The newest nightly timing per language; without one the steps test what their budget allows.
+      # The newest nightly timing; without one the step tests what its budget allows.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci-gate/mutants/timing.json
@@ -894,7 +897,23 @@ jobs:
           BAUKIT_GATE_BASE: ${{ github.event.pull_request.base.sha }}
           BAUKIT_MUTANTS_USE_WORKSPACE_TARGET: "1"
         run: scripts/ci-gate.sh --step mutants
-      - run: rm -f .ci-gate/mutants/timing.json
+
+  ts-mutants:
+    name: Mutants of changed TypeScript code
+    needs: plan
+    if: github.event_name == 'pull_request' && needs.plan.outputs.ts_mutants == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: typescript/.nvmrc
       - name: Install Corepack
         run: sh templates/common/scripts/install-corepack.sh
       - name: Enable pinned pnpm
