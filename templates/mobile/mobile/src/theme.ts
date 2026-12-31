@@ -218,34 +218,10 @@ export function resolveThemeScheme(
 }
 
 type NavigationFont = NavigationTheme['fonts']['regular'];
-type NavigationFontWeight = NavigationFont['fontWeight'];
-
-const NAVIGATION_FONT_WEIGHTS: ReadonlySet<string> = new Set<NavigationFontWeight>([
-  'normal',
-  'bold',
-  '100',
-  '200',
-  '300',
-  '400',
-  '500',
-  '600',
-  '700',
-  '800',
-  '900',
-]);
-
-function isNavigationFontWeight(value: unknown): value is NavigationFontWeight {
-  return typeof value === 'string' && NAVIGATION_FONT_WEIGHTS.has(value);
-}
 
 function navigationFont(face: TextFace, fallback: NavigationFont): NavigationFont {
-  if (face.fontFamily === undefined) {
-    return fallback;
-  }
-  const fontWeight: NavigationFontWeight = isNavigationFontWeight(face.fontWeight)
-    ? face.fontWeight
-    : 'normal';
-  return { fontFamily: face.fontFamily, fontWeight };
+  if (face.fontFamily === undefined) return fallback;
+  return { fontFamily: face.fontFamily, fontWeight: face.fontWeight ?? 'normal' };
 }
 
 export function createNavigationTheme(theme: AppTheme): NavigationTheme {

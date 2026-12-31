@@ -110,6 +110,11 @@ file. To merge a changed file of your own, compare two renders as the
     `ProductErasure::erase`, and share one rate limit store between all processes. With `only_local_accounts`, call
     `read_person` after every sign-in that creates an account. `baukit check` reports a product that has the tables but
     not the sweep. The alert `BaukitMemberCopyBehind` comes with the shared rules.
+27. Optional: phone apps with a font of their own can set it once in `mobile/src/text-faces.ts`. Copy that file, `font`
+    in `createTheme`, `navigationFont` and the `fonts` of `createNavigationTheme` from `mobile/src/theme.ts`, and
+    `navigationTypography` from `mobile/src/navigation-shell.tsx`. Then replace each `fontWeight` in a text style with
+    `...theme.font.semibold` or `...theme.font.bold`, and add `...theme.font.regular` to the others. The tests
+    `*-fonts.test.tsx` name each text that still has the system font.
 
 ## Upgrading 0.53.0 to 0.54.0
 

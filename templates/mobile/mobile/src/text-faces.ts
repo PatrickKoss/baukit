@@ -1,6 +1,9 @@
-import type { TextStyle } from 'react-native';
+import type { Theme } from 'expo-router';
 
-export type TextFace = Readonly<Pick<TextStyle, 'fontFamily' | 'fontWeight'>>;
+export interface TextFace {
+  readonly fontFamily?: string;
+  readonly fontWeight?: Theme['fonts']['regular']['fontWeight'];
+}
 
 export interface TextFaces {
   readonly regular: TextFace;
@@ -9,8 +12,9 @@ export interface TextFaces {
 }
 
 /**
- * Text faces used by generated screens and navigation bars.
- * Replace a fragment with `{ fontFamily: '...' }` without `fontWeight` when loading custom font files.
+ * The fonts of every text in the app, the navigation included. For a font the app loads itself, give
+ * each face its own file as `{ fontFamily: '...' }` and leave out `fontWeight`: Android would otherwise
+ * draw the text in a system font.
  */
 export const textFaces: TextFaces = {
   regular: {},
