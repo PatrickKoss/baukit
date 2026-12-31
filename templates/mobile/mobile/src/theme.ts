@@ -169,20 +169,39 @@ export function createTheme(
   };
 }
 
-function subscribeToAppearance(onChange: () => void): () => void {
+function darkDevice(): MediaQueryList {
+  return window.matchMedia('(prefers-color-scheme: dark)');
+}
+
+function subscribeToDeviceScheme(onChange: () => void): () => void {
+  if (Platform.OS === 'web') {
+    const query = darkDevice();
+    query.addEventListener('change', onChange);
+    return () => {
+      query.removeEventListener('change', onChange);
+    };
+  }
   const subscription = Appearance.addChangeListener(onChange);
   return () => {
     subscription.remove();
   };
 }
 
+function deviceScheme(): ReturnType<typeof Appearance.getColorScheme> {
+  if (Platform.OS === 'web') {
+    return darkDevice().matches ? 'dark' : 'light';
+  }
+  return Appearance.getColorScheme();
+}
+
 /**
- * The look of the device. `useColorScheme` of React Native for Web subscribes again after each render, so a component
- * misses the change that made another one render first
- * (https://github.com/necolas/react-native-web/blob/0.21.2/packages/react-native-web/src/exports/useColorScheme/index.js).
+ * The look of the device. In a browser every subscriber watches a query of its own that nothing reads, because Chromium
+ * sends no change event on a query whose `matches` was read after the change and before the next frame
+ * (https://chromium.googlesource.com/chromium/src/+/refs/heads/main/third_party/blink/renderer/core/css/media_query_list.cc).
+ * `Appearance` and `useColorScheme` of React Native for Web read and watch one query for the whole app.
  */
 export function useDeviceScheme(): ReturnType<typeof Appearance.getColorScheme> {
-  return useSyncExternalStore(subscribeToAppearance, () => Appearance.getColorScheme());
+  return useSyncExternalStore(subscribeToDeviceScheme, deviceScheme);
 }
 
 export function resolveThemeScheme(
