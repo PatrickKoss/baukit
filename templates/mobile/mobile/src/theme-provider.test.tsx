@@ -4,7 +4,7 @@ import { Appearance, Platform, Text } from 'react-native';
 
 import type { ThemePreference } from './app-preferences';
 import { defaultAppearance } from './settings/appearance';
-import { AppThemeProvider, useTheme } from './theme';
+import { AppThemeProvider, useDeviceScheme, useTheme } from './theme';
 
 type Look = 'light' | 'dark';
 
@@ -37,6 +37,45 @@ function nativeLook(device: Look) {
   };
 }
 
+/** The media queries of Chromium: one whose `matches` was read after a change sends no event for that change. */
+function browserLook(device: Look) {
+  const browser = { device };
+  const queries = new Set<{ tell: () => void }>();
+  const matchMedia = () => {
+    let known = browser.device;
+    const listeners = new Set<() => void>();
+    queries.add({
+      tell: () => {
+        if (known === browser.device) return;
+        known = browser.device;
+        for (const listener of listeners) listener();
+      },
+    });
+    return {
+      get matches() {
+        known = browser.device;
+        return known === 'dark';
+      },
+      addEventListener: (_type: 'change', listener: () => void) => listeners.add(listener),
+      removeEventListener: (_type: 'change', listener: () => void) => listeners.delete(listener),
+    };
+  };
+  Object.defineProperty(window, 'matchMedia', { configurable: true, value: matchMedia });
+  jest.replaceProperty(Platform, 'OS', 'web');
+  return {
+    change: (look: Look): void => {
+      browser.device = look;
+    },
+    nextFrame: (): void => {
+      for (const query of queries) query.tell();
+    },
+  };
+}
+
+function DeviceLook({ id }: { readonly id: string }) {
+  return <Text testID={id}>{useDeviceScheme()}</Text>;
+}
+
 function ShownLook() {
   return <Text testID="app-look">{useTheme().resolvedScheme}</Text>;
 }
@@ -52,6 +91,7 @@ function app(mode: ThemePreference) {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  Reflect.deleteProperty(window, 'matchMedia');
 });
 
 describe('AppThemeProvider', () => {
@@ -111,8 +151,23 @@ describe('AppThemeProvider', () => {
     expect(buttons).toHaveBeenLastCalledWith('dark');
   });
 
+  it('follows the browser when a component starts between the change and the next frame', async () => {
+    const browser = browserLook('light');
+    const waiting = await render(<DeviceLook id="waiting" />);
+    browser.change('dark');
+    const started = await render(<DeviceLook id="started" />);
+    expect(waiting.getByTestId('waiting')).toHaveTextContent('light');
+
+    await act(() => {
+      browser.nextFrame();
+    });
+
+    expect(waiting.getByTestId('waiting')).toHaveTextContent('dark');
+    expect(started.getByTestId('started')).toHaveTextContent('dark');
+  });
+
   it('sets no native look on the web', async () => {
-    jest.replaceProperty(Platform, 'OS', 'web');
+    browserLook('dark');
     const native = nativeLook('dark');
     const buttons = jest.spyOn(NavigationBar, 'setStyle');
 

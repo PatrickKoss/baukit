@@ -79,7 +79,8 @@ file. To merge a changed file of your own, compare two renders as the
     `src/permissions/access-fields.tsx`, so that "Choose at least one permission" goes away after a choice.
 18. Phone apps that also run in the browser: copy `mobile/src/screen-marker.tsx` and its test, and take over
     `useDeviceScheme` from `mobile/src/theme.ts` with its use in `mobile/src/app-shell.tsx`. Replace your own calls of
-    `useColorScheme()` with it. In a browser, `useColorScheme()` can miss a change between dark and light.
+    `useColorScheme()` with it. In a browser, `useColorScheme()` can miss a change between dark and light, also when
+    another component renders between the change and the next frame.
 19. Optional: web and mobile apps whose store names derive from the subject can set `repairDamagedRegistry` to rebuild
     a damaged registry. Custom registry stores also need `setAside` and should add the optional `dropAside` so the
     damaged copy is removed on the next account deletion or `purgeSignedOutPartitions` run.
