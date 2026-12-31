@@ -11,6 +11,7 @@
 # Independent configs run concurrently within a bounded thread budget
 # (BAUKIT_GATE_WORKERS, else TLC_WORKERS, else 4), respecting TLC_WORKERS as
 # the per-JVM worker cap. Each run uses its own -metadir and java.io.tmpdir.
+# BAUKIT_MODELS_SHARD=K/N runs every Nth config, starting with the Kth.
 # Usage: models/check.sh [Name | Name/Config.cfg ...]
 set -eu
 
@@ -40,6 +41,17 @@ budget=${BAUKIT_GATE_WORKERS:-${TLC_WORKERS:-4}}
 tlc_cap=${TLC_WORKERS:-$budget}
 if [ "$tlc_cap" -gt "$budget" ]; then
     tlc_cap=$budget
+fi
+
+shard=${BAUKIT_MODELS_SHARD:-1/1}
+shard_number=${shard%%/*}
+shard_count=${shard#"$shard_number"}
+shard_count=${shard_count#/}
+require_positive_integer 'the number in BAUKIT_MODELS_SHARD' "$shard_number"
+require_positive_integer 'the count in BAUKIT_MODELS_SHARD' "$shard_count"
+if [ "$shard_number" -gt "$shard_count" ]; then
+    printf 'check.sh: BAUKIT_MODELS_SHARD must be K/N with K <= N, got %s\n' "$shard" >&2
+    exit 2
 fi
 
 safety_violation=12
@@ -218,6 +230,7 @@ is_heavy_cfg() {
     grep -qE '^[[:space:]]*PROPERT(Y|IES)([[:space:]]|$)' "$1"
 }
 
+found_configs=0
 total_jobs=0
 failures=0
 passed=0
@@ -226,6 +239,8 @@ enqueue_run() {
     spec=$1
     cfg=$2
     expect=$3
+    found_configs=$((found_configs + 1))
+    [ $(((found_configs - shard_number) % shard_count)) -eq 0 ] || return 0
     total_jobs=$((total_jobs + 1))
     if is_heavy_cfg "$root/$spec/$cfg"; then
         heavy=yes
