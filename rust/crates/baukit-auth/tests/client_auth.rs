@@ -11,6 +11,7 @@ use std::{
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicUsize, Ordering},
+        mpsc,
     },
     task::Poll,
     time::Duration,
@@ -750,18 +751,25 @@ fn a_token_that_a_swap_removed_during_the_read_is_read_again() {
         volume.write(1);
         volume.remove(0);
 
+        let (release, released) = mpsc::channel();
+        let hold_file_tasks = tokio::task::spawn_blocking(move || released.recv());
+
         let mut call = pin!(client.post_form(&server.endpoint, GRANT));
         assert!(
             poll_fn(|context| Poll::Ready(call.as_mut().poll(context)))
                 .await
                 .is_pending()
         );
-        let volume = tokio::task::spawn_blocking(move || {
+        let swap_after_first_read = tokio::task::spawn_blocking(move || {
             volume.link(1);
             volume
-        })
-        .await
-        .expect("the swap after the first read");
+        });
+        release.send(()).expect("the file tasks wait");
+        hold_file_tasks
+            .await
+            .expect("the held task ends")
+            .expect("the release arrives");
+        let volume = swap_after_first_read.await.expect("the swap");
         call.await.expect("the second read");
 
         let request = server.requests().pop().expect("a request");
