@@ -318,6 +318,24 @@ describe('useOverlayA11y on web', () => {
     expect(document.activeElement).toBe(destination);
   });
 
+  it('returns focus to the opener when a browser blurs it as soon as it turns inert', () => {
+    const { opener, overlay } = mountOverlay();
+    const setAttribute = opener.setAttribute.bind(opener);
+    vi.spyOn(opener, 'setAttribute').mockImplementation((name, value) => {
+      setAttribute(name, value);
+      if (name === 'inert') opener.blur();
+    });
+
+    const view = renderHook(() => useOverlayA11y({ active: true, containerRef: ref(overlay) }));
+    expect(document.activeElement).not.toBe(opener);
+    view.unmount();
+    act(() => {
+      vi.runOnlyPendingTimers();
+    });
+
+    expect(document.activeElement).toBe(opener);
+  });
+
   it('frees a container that an earlier overlay had made inert before focus enters it', () => {
     document.body.innerHTML = `
       <div id="sheet"></div>

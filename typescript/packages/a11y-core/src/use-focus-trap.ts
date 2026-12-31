@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 import {
   activeFocusTarget,
@@ -145,6 +145,12 @@ function isConnected(target: FocusTarget | null | undefined): target is FocusTar
   return target != null && 'isConnected' in target && target.isConnected === true;
 }
 
+function cancelRestore(timerRef: RefObject<ReturnType<typeof setTimeout> | undefined>): void {
+  if (timerRef.current === undefined) return;
+  clearTimeout(timerRef.current);
+  timerRef.current = undefined;
+}
+
 /**
  * Contains web Tab order inside an overlay, brings focus back when it falls to the document body,
  * and restores focus when needed on close.
@@ -173,19 +179,17 @@ export function useFocusTrap({
     returnFocusRef.current = returnFocus;
   }, [restoreFocus, returnFocus]);
 
+  // Runs before every effect, so useInert cannot take the focus off the opener first.
+  useLayoutEffect(() => {
+    if (!hasDocument() || !active) return;
+    cancelRestore(restoreTimerRef);
+    if (openerRef.current === undefined) openerRef.current = activeFocusTarget();
+  }, [active]);
+
   useEffect(() => {
     if (!hasDocument() || !active) return;
     const container = hostElement(containerRef);
-    if (
-      openerRef.current === undefined ||
-      (restoreTimerRef.current === undefined && !containsFocus(container))
-    ) {
-      openerRef.current = activeFocusTarget();
-    }
-    if (restoreTimerRef.current !== undefined) {
-      clearTimeout(restoreTimerRef.current);
-      restoreTimerRef.current = undefined;
-    }
+    cancelRestore(restoreTimerRef);
 
     const previouslyFocused = openerRef.current;
     keptFocusRef.current?.release();

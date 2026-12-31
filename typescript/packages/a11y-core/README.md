@@ -99,7 +99,7 @@ Spread `backgroundProps` onto the content _behind_ the overlay, never the overla
 empty on web and while closed. Spread `containerProps` onto the overlay container.
 
 `useFocusTrap` and `useInert` are the web halves on their own, for products that compose their own
-overlay. Call `useInert` first: focus can only enter a container that is not inert. The overlay that
+overlay. Call `useInert` first: focus can only enter a container that is not inert. The opener gets focus back in either order. The overlay that
 opened last decides what is inert, also when its container was already in the page while another
 overlay opened. `useAriaHiddenInert` covers a separate problem: routers mark inactive web scenes
 `aria-hidden`, which leaves their descendants in the keyboard focus order. Mount it once at the
