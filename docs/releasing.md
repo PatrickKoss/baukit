@@ -201,7 +201,8 @@ train if one regains a version or `workspace = true`.
 crates.io rate-limits new crate names: an initial burst, then roughly one new
 crate every ten minutes. A first release of all twenty-two therefore cannot run
 straight through. `scripts/publish-crates.sh` skips crates already on the
-registry and waits out a 429 instead of failing the run:
+registry and waits out a 429 instead of failing the run. It tries a crate up to
+three times when crates.io answers with a 5xx status:
 
 ```sh
 cargo login
