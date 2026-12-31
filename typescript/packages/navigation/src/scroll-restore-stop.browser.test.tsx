@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from 'vitest';
 
 import { stopScrollRestore } from './scroll-history.js';
-import { expectScreen, openFrame, type AppFrame } from './test-support/frame.js';
+import { expectScreen, openFrame, reloadFrame, type AppFrame } from './test-support/frame.js';
 
 const POSITION = 1500;
 const HELD_MS = 500;
@@ -21,9 +21,7 @@ async function reloadScrolled(path: string, screen: string): Promise<void> {
   app.window.scrollTo(0, POSITION);
   await wait(100);
   expect(scrollY()).toBe(POSITION);
-  const before = app.window.document;
-  app.window.location.reload();
-  await expect.poll(() => app.window.document !== before).toBe(true);
+  await reloadFrame(app);
   await expectScreen(app, screen, '/wizard/start');
 }
 
