@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-31
+
 ### Added
 
 - `baukit check` knows the `baukit_auth_erased_sessions` table and its purge through `baukit_auth::purges`.

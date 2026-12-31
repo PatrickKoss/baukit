@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-31
+
 ### Added
 
 - PriorityClass `platform-batch` (value 1000, `preemptionPolicy: Never`) for scheduled checks that can wait. `require-priorityclass` accepts it.

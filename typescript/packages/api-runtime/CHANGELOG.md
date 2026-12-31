@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.55.0
+
 ### Added
 
 - `@baukit/api-runtime/testing` exports `ApiCall`, `SuccessAnswer`, `SuccessBody`, `ApiAnswer`, `RefusalAnswer` and `UnreadableAnswer`. They type the answers of a stand-in server with the `paths` that openapi-typescript writes, so a test stops compiling when its answer no longer fits the API document.
@@ -10,6 +12,17 @@
 - `@baukit/api-runtime/failure-reports` exports `FailureReports`, `notJson` and `refusalCause` for sign-in clients of your own.
 - `OidcErrorCode` has the new value `invalid_logout_response`. It is only reported, never thrown.
 - `FailureReports.reportRefusal(error)` reports a refused request whatever its body is, for a client that knows that the session did not end. `report` now also tells about a 401 on a request that can't end a session.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.55.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/async@0.55.0
+  - @baukit/localization-core@0.55.0
+  - @baukit/type-guards@0.55.0
 
 ## 0.54.0
 

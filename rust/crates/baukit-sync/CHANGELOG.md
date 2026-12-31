@@ -4,6 +4,8 @@ All notable changes to `baukit-sync` are documented here.
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-31
+
 ### Added
 
 - `SyncTrace::commit_writes`, `SyncTrace::committed_writes` and `RevisionWrite` trace a transaction that takes several revisions as one `WriteRevs` line.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-31
+
 {% if context.mobile %}- The GitHub workflows install Java with `scripts/ci-java.sh`, a pinned archive with its SHA-256 in the repository. `actions/setup-java` asked Adoptium's API, so every job failed while that API was down.
 {% endif %}{% if context.web or context.mobile %}- `pnpm-workspace.yaml` allows ESLint 10 for the two accessibility plugins with `:peer` entries under `overrides`. pnpm 13 no longer reads `peerDependencyRules`, and pnpm 12 warned about it on every call.
 {% endif %}{% if context.mobile %}- `mobile/src/text-faces.ts` sets the font of every text, the navigation included. An app with its own font names its regular, semibold and bold file there. The type allows no bold weight next to a loaded font, because Android would draw the system font then. Before, the generated pages stayed in the system font.

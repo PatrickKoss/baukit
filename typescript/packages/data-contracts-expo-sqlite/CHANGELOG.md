@@ -2,9 +2,20 @@
 
 ## Unreleased
 
+## 0.55.0
+
 ### Fixed
 
 - A full disk is reported as `storage_quota_exceeded`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.55.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/data-contracts@0.55.0
 
 ## 0.54.0
 

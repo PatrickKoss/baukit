@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.55.0] - 2026-12-31
+
 {% if context.pwa and not context.web %}### Added
 
 - Telemetry gets each distinct failure once that the sign-in client of the web build hides behind its retries.

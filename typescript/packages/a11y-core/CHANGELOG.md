@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.55.0
+
 ### Added
 
 - `@baukit/a11y-core/native` exports `KeyboardGroup` and `KeyboardAwareScrollView`, which keep a text field and its button above the keyboard even while the field grows. After a scroll by hand, the first typed character shows both again.
@@ -9,6 +11,10 @@
 ### Fixed
 
 - A dialog with its own `KeyboardAwareView` no longer scrolls the page behind it.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.55.0 train.
 
 ## 0.54.0
 

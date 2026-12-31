@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.55.0
+
 ### Added
 
 - `@baukit/sync-client/requests` (`createRequestQueue`, `countUnsentRequests`) adds a stored queue for single requests made offline, with a conformance kit in `@baukit/sync-client/requests/conformance` (`createRequestQueueConformanceTests`).
@@ -10,6 +12,19 @@
 ### Fixed
 
 - `package.json` declares `@baukit/type-guards` in `dependencies`, which `transport.ts` already imported.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.55.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/api-runtime@0.55.0
+  - @baukit/async@0.55.0
+  - @baukit/data-contracts@0.55.0
+  - @baukit/localization-core@0.55.0
+  - @baukit/type-guards@0.55.0
 
 ## 0.54.0
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.55.0
+
 ### Breaking
 
 - `ScopedPersistenceRegistryStore.withLock` is required.
@@ -21,6 +23,16 @@
 - `eraseActivePartition` marks the account as erased before the reset, so the next transition finishes an erasure that a failed reset or deletion stopped. Call it only after the server erased the account, as before.
 - An account that stays open for more than 30 days is no longer purged as unused.
 - The `<key>.damaged` copy of a damaged account list is deleted on the next account deletion on the device, or by `purgeSignedOutPartitions` once the repair is older than `unusedForMs`. A failed deletion goes to `repairDamagedRegistry.report` and the next purge retries it.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.55.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/api-runtime@0.55.0
+  - @baukit/async@0.55.0
 
 ## 0.54.0
 
