@@ -51,7 +51,11 @@ case "$1" in
     case "$*" in
       *" config "*) echo SERVICES ;;
       *" up "*) start_mail "$@" ;;
-      *" run "*) shift $(($# - 1)); echo "$KEYCLOAK_BASE_URL $1" >> "${BROWSER_CALLS:-/dev/null}"; echo "PASS $1" ;;
+      *" run "*)
+        shift $(($# - 1))
+        echo "$KEYCLOAK_BASE_URL $1" >> "${BROWSER_CALLS:-/dev/null}"
+        echo "PASS $1"
+        ;;
       *" port "*) printf '127.0.0.1:32001\\n' ;;
     esac
     ;;
@@ -157,7 +161,7 @@ raise SystemExit(proc.returncode)
         self.assertIn("PASS Keycloak 26.8.4 browser suite", run.stdout)
         self.assertEqual(list(self.temporary.iterdir()), [], run.stderr)
 
-    def test_the_browser_of_the_keycloak_theme_test_shares_the_network_of_its_keycloak(self) -> None:
+    def test_the_keycloak_theme_test_runs_its_browser_in_the_network_of_keycloak(self) -> None:
         self.program(self.programs / "docker", THEME_DOCKER_ALONE)
         calls = self.root / "calls"
         counts = self.root / "counts"
