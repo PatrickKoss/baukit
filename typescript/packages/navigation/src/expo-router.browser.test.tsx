@@ -30,7 +30,7 @@ const screens = {
 type Path = keyof typeof screens;
 
 async function startAt(url: string, name: string, path: Path): Promise<void> {
-  app = openFrame(url);
+  app = await openFrame(url);
   await expectStarted(app, name, path);
   ({ navigation } = app.window);
 }
@@ -261,7 +261,7 @@ describe('useGoBack', () => {
   });
 
   it('stays in the app when another site is behind it', async () => {
-    app = openFrame('/');
+    app = await openFrame('/');
     await loadOtherSite(app);
     app.element.src = '/library/7';
     await expectStarted(app, 'Item 7', '/library/7');

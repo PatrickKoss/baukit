@@ -74,7 +74,7 @@ function showShortScreenForOneFrame(): Promise<void> {
 }
 
 beforeEach(async () => {
-  app = openFrame('/scroll/list');
+  app = await openFrame('/scroll/list');
   app.element.style.height = '400px';
   await expectPage('/scroll/list');
 });
