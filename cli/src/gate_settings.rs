@@ -129,8 +129,9 @@ pub fn default_affected(capabilities: &Capabilities) -> BTreeMap<String, Vec<Str
     }
     if capabilities.components.mobile() {
         add("mobile/**", &["mobile"]);
-        maestro::add_flows(add);
+        maestro::add_flows(&mut add);
     }
+    keycloak_browser::add_inputs(capabilities, add);
     affected
 }
 
@@ -156,6 +157,7 @@ pub fn render_quality_extras(name: &str, capabilities: &Capabilities, strict: bo
         mutants_budget::render_mutants_budget(capabilities)
             + &allow_empty::render_allow_empty(capabilities)
             + &cache::render_cache(capabilities)
+            + &keycloak_browser::render_tiers(capabilities)
     ));
     for (glob, tokens) in default_affected(capabilities) {
         let list = tokens
@@ -362,6 +364,9 @@ fn known_tokens(capabilities: &Capabilities, quality: &QualityManifest) -> Vec<&
             tokens.push("mobile-bundle");
         }
     }
+    if keycloak_browser::has_step(capabilities) {
+        tokens.push(keycloak_browser::STEP);
+    }
     if quality.full_stack_e2e {
         tokens.extend(["stack", "full-stack-e2e"]);
     }
@@ -556,6 +561,7 @@ pub mod android_engine;
 mod cache;
 mod ci;
 mod deploy_values;
+mod keycloak_browser;
 mod maestro;
 mod mutants_budget;
 mod step_costs;

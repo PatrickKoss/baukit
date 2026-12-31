@@ -127,6 +127,10 @@ the settings in `backend/image-smoke.env`, when that file exists. A value with `
 starts a Redis beside it, and `@DATABASE_URL@` in a value becomes the URL of the test database, for an API with a
 second database setting. `images` and `rust-tests` run the image that the `postgres` service of your
 `compose.yaml` names, so a product with database extensions changes the image there.
+`keycloak-browser` exists in products with a backend and `--auth oidc`. It tests the sign-in page in Chromium
+against each supported Keycloak. The browser is a container in the network of its Keycloak, so the step needs
+Docker but no installed browser. A change to the theme, `compose.yaml` or the runner selects it, and
+`--tier release` always runs it. Checks of the product go into `scripts/keycloak-theme.local.browser.mjs`.
 
 ## Tune the gate
 
