@@ -13,6 +13,7 @@
 {% endif %}{% if context.backend and context.auth_enabled %}- Migration `0045_baukit_auth_erased_sessions.sql` adds the table `baukit_auth_erased_sessions`. The erasure calls `erase_profile_browser_sessions`, so a browser that heard nothing of the deletion learns of it. `data-inventory.toml` and the threat model name the table and its purge.
 - `scripts/keycloak_policy.py` rejects a realm file with `userProfile` and without the realm attribute `userProfileEnabled`, because keycloak-config-cli skips the profile without a message.
 {% endif %}{% if context.backend %}- `make contract-breaking` without a `v*` tag compared nothing and passed. It now compares with the merge base with `origin/main`, or with the first parent when `origin/main` already has `HEAD`. In a live product or from 1.0 it fails when there is no history to compare with.
+{% endif %}{% if context.quality_strict %}- The gate ends when nothing reads its output any more, for example after `tee` in `gate | tee log` ended or a job runner stopped. It stops the running steps and exits with 130, as after Ctrl-C. Before, it could wait forever and keep its locks, and Ctrl-C could leave steps running. The gate also ends when an error in the gate itself stops one lane.
 {% endif %}
 
 ## [0.54.0] - 2026-12-31

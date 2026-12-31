@@ -88,7 +88,7 @@ from gate_locks import (
     unknown_resource_members,
 )
 from gate_main_branch import MainState, check_main
-from gate_processes import LockBusyError, end_process_trees, never
+from gate_processes import LockBusyError, end_process_trees, never, watched_output
 from gate_remote import (
     MISE_FILE,
     NO_HOST_EXIT,
@@ -2270,10 +2270,13 @@ class Runner:
             for thread in threads:
                 thread.start()
             while not lanes.over(len(threads), CANCEL_POLL_SECONDS):
+                if self.interrupts.reader_lost:
+                    raise KeyboardInterrupt
                 self.end_unused_span()
                 self.context.slot_returns.return_unused(self.can_run)
-        except KeyboardInterrupt:
-            print("gate: interrupted; stopping running steps", flush=True)
+        except (KeyboardInterrupt, LaneDiedError) as error:
+            reason = str(error) or "interrupted"
+            print(f"gate: {reason}; stopping running steps", flush=True)
             self.cancel(interrupt_grace(self.environment))
             self.await_lanes(lanes)
             raise
@@ -2319,6 +2322,10 @@ def interrupt_grace(environment: dict[str, str]) -> float:
         return INTERRUPT_GRACE_SECONDS
 
 
+class LaneDiedError(Exception):
+    """An error in the gate itself ended a lane. Steps in other lanes may wait for its steps."""
+
+
 class LaneThreads:
     """Which lanes run. In Python 3.12 an interrupted `Thread.join` takes a running
     thread for an ended one."""
@@ -2328,11 +2335,15 @@ class LaneThreads:
         self.begun: set[str] = set()
         self.ended: set[str] = set()
         self.change = threading.Event()
+        self.died: LaneDiedError | None = None
 
     def run(self, lane: str, steps: list[Step]) -> None:
         self.begun.add(lane)
         try:
             self.run_lane(lane, steps)
+        except Exception as error:
+            self.died = LaneDiedError(f"the lane {lane} died of {error!r}")
+            self.died.__cause__ = error
         finally:
             self.ended.add(lane)
             self.change.set()
@@ -2344,15 +2355,23 @@ class LaneThreads:
         """Whether that many lanes ended, after a wait for the next one to end."""
         if len(self.ended) < count and self.change.wait(seconds):
             self.change.clear()
+        if self.died is not None:
+            raise self.died
         return len(self.ended) == count
 
 
 class Interrupts:
     """What SIGINT and SIGTERM do to a gate. The first one raises KeyboardInterrupt. Every later one
-    only cuts the waits of the shutdown short, so it can never keep a step alive."""
+    only cuts the waits of the shutdown short, so it can never keep a step alive. A gate whose
+    output nobody reads any more ends like after a signal. Ctrl-C ends `gate | tee log` in either
+    order, so the first signal after that cuts nothing short."""
 
     def __init__(self):
         self.received = 0
+        self.reader_lost = False
+
+    def lose_reader(self) -> None:
+        self.reader_lost = True
 
     def watch(self) -> None:
         for signum in (signal.SIGINT, signal.SIGTERM):
@@ -2360,7 +2379,7 @@ class Interrupts:
 
     def receive(self, _signum: int, _frame: object) -> None:
         self.received += 1
-        if self.received == 1:
+        if self.received == 1 and not self.reader_lost:
             raise KeyboardInterrupt
 
     def again(self) -> bool:
@@ -2371,7 +2390,8 @@ def run_interruptible(runner: Runner) -> list[str] | None:
     """Run the gate and return None after SIGINT or SIGTERM, once the teardown steps ran."""
     try:
         runner.interrupts.watch()
-        return run_sampled(runner)
+        with watched_output(runner.interrupts.lose_reader):
+            return run_sampled(runner)
     except KeyboardInterrupt:
         print("gate: interrupted", flush=True)
         return None
