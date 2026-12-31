@@ -410,8 +410,7 @@ describe('useAuth', () => {
   });
 
   it('shows no session while the provider cannot confirm it, and takes it on a retry', async () => {
-    client.initialize.mockRejectedValueOnce(new SessionUnconfirmedError());
-    client.initialize.mockResolvedValue(session());
+    client.initialize.mockRejectedValue(new SessionUnconfirmedError());
     const { result } = await renderHook(() => useAuth(), { wrapper });
     await waitFor(() => {
       expect(result.current.sessionUnavailable).toBe(true);
@@ -421,6 +420,7 @@ describe('useAuth', () => {
     expect(result.current.subject).toBeUndefined();
     expect(result.current.error).toBeUndefined();
 
+    client.initialize.mockResolvedValue(session());
     await act(() => {
       result.current.retrySession?.();
     });
@@ -433,7 +433,7 @@ describe('useAuth', () => {
   });
 
   it('says that a sign-in stopped, also while the session is unconfirmed', async () => {
-    client.initialize.mockRejectedValueOnce(
+    client.initialize.mockRejectedValue(
       new SessionUnconfirmedError({ cause: new SignInStoppedError() }),
     );
     const { result } = await renderHook(() => useAuth(), { wrapper });
