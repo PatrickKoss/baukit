@@ -14,10 +14,17 @@
 
 ### Changed
 
+- k8s-sidecar 2.20.1 for the Grafana dashboard sidecar, pinned by tag and digest. It clears CVE-2026-119586 and
+  CVE-2026-124747.
 - `validate.sh` fails when a tail-sampling collector could run more than once (more than one replica, a strategy other than `Recreate`, a workload other than a `Deployment`, or an autoscaler).
 
 ### Fixed
 
+- `lint/image-findings.toml` allows CVE-2026-154739 and CVE-2026-154740, two heap overflows in SQLite's FTS5, for the
+  hcloud CSI driver, the Flux kustomize-controller, the Python image and k8s-sidecar until they ship Alpine sqlite
+  3.54.1-r2. None of them opens a SQLite database. It also allows CVE-2026-162252, CVE-2026-162253 (ws 7.4.6) and
+  CVE-2026-162278 (js-yaml) for PostHog 1.43.1, whose plugin server uses ws only to connect to addresses a plugin names,
+  and js-yaml only in development tools.
 - `BaukitAuditChainBroken`, `BaukitAuditArchiveBroken` and `BaukitAuditArchiveOverdue` read the count from the newest verification across all workers instead of firing on stale counts or stopping after a worker restart.
 - `BaukitMaintenanceStale` fires without interruption when a worker restarts every day.
 - `lint/image-findings.toml` allows CVE-2026-159083, CVE-2026-161284 and CVE-2026-161286 for PostHog 1.43.1. Its
