@@ -6,11 +6,10 @@ jest.mock('react-native', () => jest.requireActual<object>('react-native-web'));
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => `text of ${key}` }),
 }));
-jest.mock('../theme', () => ({
-  useTheme: () => ({
-    theme: { color: {}, space: { small: 8, medium: 16 }, radius: { button: 8 } },
-  }),
-}));
+jest.mock('../theme', () => {
+  const theme = jest.requireActual<typeof import('../theme')>('../theme');
+  return { ...theme, useTheme: () => ({ theme: theme.createTheme('light') }) };
+});
 
 import { ChoiceGroup } from './choice-group';
 
