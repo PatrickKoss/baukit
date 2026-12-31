@@ -79,6 +79,7 @@ struct Case {
     source: &'static str,
     extra_inputs: &'static [&'static str],
     expected_findings: usize,
+    expected_line: Option<usize>,
     expected_snippet: Option<&'static str>,
 }
 
@@ -89,6 +90,7 @@ const CASES: &[Case] = &[
         source: "import { x } from '../../shared/x.ts';\n",
         extra_inputs: &[],
         expected_findings: 1,
+        expected_line: Some(1),
         expected_snippet: Some("add `shared/x.ts` to `[web.image] extra_inputs`"),
     },
     Case {
@@ -97,6 +99,7 @@ const CASES: &[Case] = &[
         source: "import '../../shared/polyfill.js';\n",
         extra_inputs: &[],
         expected_findings: 1,
+        expected_line: Some(1),
         expected_snippet: Some("shared/polyfill.js"),
     },
     Case {
@@ -105,6 +108,7 @@ const CASES: &[Case] = &[
         source: "export { x } from '../../shared/x.ts';\n",
         extra_inputs: &[],
         expected_findings: 1,
+        expected_line: Some(1),
         expected_snippet: Some("shared/x.ts"),
     },
     Case {
@@ -113,6 +117,7 @@ const CASES: &[Case] = &[
         source: "import type { User } from '../../shared/types.ts';\n",
         extra_inputs: &[],
         expected_findings: 1,
+        expected_line: Some(1),
         expected_snippet: Some("shared/types.ts"),
     },
     Case {
@@ -121,6 +126,7 @@ const CASES: &[Case] = &[
         source: "export const load = () => import('../../shared/lazy.ts');\n",
         extra_inputs: &[],
         expected_findings: 1,
+        expected_line: Some(1),
         expected_snippet: Some("shared/lazy.ts"),
     },
     Case {
@@ -129,23 +135,17 @@ const CASES: &[Case] = &[
         source: "export const u = new URL('../../shared/data.json', import.meta.url);\n",
         extra_inputs: &[],
         expected_findings: 1,
+        expected_line: Some(1),
         expected_snippet: Some("shared/data.json"),
     },
     Case {
-        name: "css @import string uncovered",
-        file: "web/src/app.css",
-        source: "@import '../../tokens/base.css';\n",
+        name: "regex with quote before import",
+        file: "web/src/app.ts",
+        source: "const re = /'/;\nimport { x } from '../../shared/x.ts';\n",
         extra_inputs: &[],
         expected_findings: 1,
-        expected_snippet: Some("tokens/base.css"),
-    },
-    Case {
-        name: "css @import url() uncovered",
-        file: "web/src/app.css",
-        source: "@import url('../../tokens/theme.css');\n",
-        extra_inputs: &[],
-        expected_findings: 1,
-        expected_snippet: Some("tokens/theme.css"),
+        expected_line: Some(2),
+        expected_snippet: Some("shared/x.ts"),
     },
     Case {
         name: "covered by exact extra_inputs entry",
@@ -153,6 +153,7 @@ const CASES: &[Case] = &[
         source: "import { x } from '../../shared/x.ts';\n",
         extra_inputs: &["shared/x.ts"],
         expected_findings: 0,
+        expected_line: None,
         expected_snippet: None,
     },
     Case {
@@ -161,6 +162,7 @@ const CASES: &[Case] = &[
         source: "import { x } from '../../generated/deep/x.ts';\n",
         extra_inputs: &["generated/"],
         expected_findings: 0,
+        expected_line: None,
         expected_snippet: None,
     },
     Case {
@@ -169,6 +171,7 @@ const CASES: &[Case] = &[
         source: "import { x } from '../../generated-old/x.ts';\n",
         extra_inputs: &["generated"],
         expected_findings: 1,
+        expected_line: Some(1),
         expected_snippet: Some("generated-old/x.ts"),
     },
     Case {
@@ -177,6 +180,7 @@ const CASES: &[Case] = &[
         source: "import limits from '../../limits.json';\nimport budget from '../../tests/fixtures/resource-budget-measurements-v1.json';\n",
         extra_inputs: &[],
         expected_findings: 0,
+        expected_line: None,
         expected_snippet: None,
     },
     Case {
@@ -185,6 +189,7 @@ const CASES: &[Case] = &[
         source: "import { x } from '../../csp/origins.ts';\nimport { y } from '../app.ts';\n",
         extra_inputs: &[],
         expected_findings: 0,
+        expected_line: None,
         expected_snippet: None,
     },
     Case {
@@ -193,6 +198,7 @@ const CASES: &[Case] = &[
         source: "import React from 'react';\nimport { auth } from '@baukit/auth-web';\nimport fs from 'node:fs';\n",
         extra_inputs: &[],
         expected_findings: 0,
+        expected_line: None,
         expected_snippet: None,
     },
     Case {
@@ -201,6 +207,7 @@ const CASES: &[Case] = &[
         source: "// import '../../shared/a.ts';\n/* import '../../shared/b.ts'; */\nconst s = \"import '../../shared/c.ts'\";\nconst from = '../../shared/d.ts';\n",
         extra_inputs: &[],
         expected_findings: 0,
+        expected_line: None,
         expected_snippet: None,
     },
 ];
@@ -229,9 +236,42 @@ fn table_of_import_kinds_and_coverage_cases() -> Result<()> {
                 "case `{}`: `{rendered}` missing regenerate instruction",
                 case.name
             );
-            assert_eq!(found[0].line, Some(1), "case `{}`", case.name);
+            assert_eq!(found[0].line, case.expected_line, "case `{}`", case.name);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn jsx_apostrophe_does_not_hide_following_imports() -> Result<()> {
+    let root = product(&[], false)?;
+    write_file(
+        root.path(),
+        "web/src/App.tsx",
+        "export const A = () => <p>don't</p>;\nconst b = await import('../../outside/x.json');\nconst c = await import(\"../../outside/y.json\");\n",
+    )?;
+    let found = run_rule(root.path())?;
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found[0].line, Some(2));
+    assert_eq!(found[1].line, Some(3));
+    Ok(())
+}
+
+#[test]
+fn tsconfig_with_comments_and_trailing_comma_includes_its_folder() -> Result<()> {
+    let root = product(&[], false)?;
+    write_file(
+        root.path(),
+        "web/tsconfig.json",
+        "{\n  // comment\n  \"include\": [\"src\",],\n}\n",
+    )?;
+    write_file(
+        root.path(),
+        "web/src/app.ts",
+        "import { x } from '../../shared/x.ts';\n",
+    )?;
+    let found = run_rule(root.path())?;
+    assert_eq!(found.len(), 1);
     Ok(())
 }
 

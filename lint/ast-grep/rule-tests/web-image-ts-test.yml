@@ -1,0 +1,35 @@
+id: web-image-ts
+valid:
+  - |
+    import React from 'react';
+  - |
+    import { x } from './local.ts';
+  - |
+    const name = 'x';
+    const m = await import(`../${name}.ts`);
+  - |
+    const u = new URL('../data.json', 'https://example.com');
+  - |
+    // import '../commented.ts';
+    const s = "import '../in-string.ts'";
+invalid:
+  - |
+    import { x } from '../../shared/x.ts';
+  - |
+    import '../../shared/polyfill.js';
+  - |
+    import type { User } from '../../shared/types.ts';
+  - |
+    export { x } from '../../shared/x.ts';
+  - |
+    export const load = () => import('../../shared/lazy.ts');
+  - |
+    export const load = () => import(`../../shared/lazy.ts`);
+  - |
+    export const u = new URL('../../shared/data.json', import.meta.url);
+  - |
+    export const A = () => <p>don't</p>;
+    const b = await import('../../outside/x.json');
+  - |
+    const re = /'/;
+    const b = await import("../../outside/y.json");

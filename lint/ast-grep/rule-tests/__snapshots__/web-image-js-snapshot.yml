@@ -1,0 +1,62 @@
+id: web-image-js
+snapshots:
+  "export const load = () => import('../../shared/lazy.js');\n":
+    labels:
+    - source: "'../../shared/lazy.js'"
+      style: primary
+      start: 33
+      end: 55
+    - source: import
+      style: secondary
+      start: 26
+      end: 32
+    - source: import('../../shared/lazy.js')
+      style: secondary
+      start: 26
+      end: 56
+    - source: ('../../shared/lazy.js')
+      style: secondary
+      start: 32
+      end: 56
+  "export const u = new URL('../../shared/data.json', import.meta.url);\n":
+    labels:
+    - source: "'../../shared/data.json'"
+      style: primary
+      start: 25
+      end: 49
+    - source: import.meta.url
+      style: secondary
+      start: 51
+      end: 66
+    - source: URL
+      style: secondary
+      start: 21
+      end: 24
+    - source: new URL('../../shared/data.json', import.meta.url)
+      style: secondary
+      start: 17
+      end: 67
+    - source: ('../../shared/data.json', import.meta.url)
+      style: secondary
+      start: 24
+      end: 67
+  "export { x } from '../../shared/x.js';\n":
+    labels:
+    - source: "'../../shared/x.js'"
+      style: primary
+      start: 18
+      end: 37
+    - source: export { x } from '../../shared/x.js';
+      style: secondary
+      start: 0
+      end: 38
+  "import { x } from '../../shared/x.js';\n":
+    labels:
+    - source: "'../../shared/x.js'"
+      style: primary
+      start: 18
+      end: 37
+    - source: import { x } from '../../shared/x.js';
+      style: secondary
+      start: 0
+      end: 38

@@ -1,0 +1,45 @@
+id: web-image-js
+language: JavaScript
+severity: error
+message: Relative module specifier leaves its directory. The check "web-image-inputs" verifies it lies inside web/ or the web image inputs.
+note: Used only by `baukit check web-image-inputs`.
+rule:
+  all:
+    - any:
+        - kind: string
+        - all:
+            - kind: template_string
+            - not:
+                has:
+                  kind: template_substitution
+    - regex: '^["''`]\.\.(?:/|["''`])'
+    - any:
+        - inside:
+            kind: import_statement
+            field: source
+        - inside:
+            kind: export_statement
+            field: source
+        - all:
+            - nthChild: 1
+            - inside:
+                kind: arguments
+                inside:
+                  kind: call_expression
+                  has:
+                    field: function
+                    kind: import
+        - all:
+            - nthChild: 1
+            - inside:
+                kind: arguments
+                all:
+                  - has:
+                      nthChild: 2
+                      pattern: import.meta.url
+                  - inside:
+                      kind: new_expression
+                      has:
+                        field: constructor
+                        kind: identifier
+                        regex: '^URL$'

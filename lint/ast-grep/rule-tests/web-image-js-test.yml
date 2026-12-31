@@ -1,0 +1,18 @@
+id: web-image-js
+valid:
+  - |
+    import fs from 'node:fs';
+  - |
+    import { x } from './local.js';
+  - |
+    const name = 'x';
+    const m = await import(`../${name}.js`);
+invalid:
+  - |
+    import { x } from '../../shared/x.js';
+  - |
+    export { x } from '../../shared/x.js';
+  - |
+    export const load = () => import('../../shared/lazy.js');
+  - |
+    export const u = new URL('../../shared/data.json', import.meta.url);

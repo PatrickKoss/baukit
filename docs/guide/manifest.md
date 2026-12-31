@@ -814,10 +814,11 @@ dockerignore, which still drops `node_modules`, `target` and `.git` below it. En
 backend path rules, with no `..`, no leading `/`, no empty or `.` segments and no repeats. The table
 needs `capabilities.web = true`.
 
-`baukit check web-image-inputs` scans the files under `web/` that `pnpm build` reads and fails on
-any relative import, `export ... from`, dynamic `import()`, `new URL(..., import.meta.url)` or CSS
-`@import` whose target lies outside `web/` and outside the image inputs. It does not see files read
-at run time through `node:fs`.
+`baukit check web-image-inputs` scans the TypeScript and JavaScript files under `web/` that
+`pnpm build` reads and fails on any relative import, `export ... from`, dynamic `import()` or
+`new URL(..., import.meta.url)` whose target lies outside `web/` and outside the image inputs. It
+reads TypeScript and JavaScript only and does not see CSS or files read at run time through
+`node:fs`.
 
 ## Reference
 
