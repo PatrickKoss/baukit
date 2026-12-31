@@ -9,6 +9,7 @@ A step appends records to the file in BAUKIT_GATE_COUNTS, one per line:
     empty REASON            the run or the manifest gives the step nothing to do
     uncounted REASON        the tool reports no number
     untested REASON         the step could not do its check; the gate says so and stores no pass
+    partial REASON          the step checked part of its work and left the rest; the gate says so
     covered NUMBER TESTS    NUMBER of its tests did the work of a later step in this gate run
     covered-by STEP         STEP did this step's work in this gate run
 
@@ -56,7 +57,7 @@ SHARD = "shard"
 COVERED = "covered"
 KINDS_WITH_NUMBER = ("checked", "skipped", SHARD, COVERED)
 COVERED_BY = "covered-by"
-KINDS = (*KINDS_WITH_NUMBER, COVERED_BY, "empty", "uncounted", "untested")
+KINDS = (*KINDS_WITH_NUMBER, COVERED_BY, "empty", "uncounted", "untested", "partial")
 USAGE_EXIT = 2
 SKIPPED_TESTS = "skipped by the test run"
 UNTRACKED_DIRECTORIES = {".git", "node_modules", "target", ".quality-gate"}
@@ -86,6 +87,7 @@ class StepCounts:
     covered: int = 0
     covered_by: str | None = None
     untested: str | None = None
+    partial: str | None = None
 
     def describe(self) -> str:
         if self.untested is not None:
@@ -146,6 +148,7 @@ def summarize(records: list[Record], allowed: str | None = None) -> StepCounts:
         sum(merged(records, COVERED).values()),
         next(iter(merged(records, COVERED_BY)), None),
         "; ".join(merged(records, "untested")) or None,
+        "; ".join(merged(records, "partial")) or None,
     )
 
 
@@ -213,6 +216,14 @@ def untested_steps(counts: Mapping[str, StepCounts | None]) -> list[str]:
         f"{step} ({found.untested})"
         for step, found in counts.items()
         if found is not None and found.untested is not None
+    ]
+
+
+def partial_steps(counts: Mapping[str, StepCounts | None]) -> list[str]:
+    return [
+        f"{step} ({found.partial})"
+        for step, found in counts.items()
+        if found is not None and found.untested is None and found.partial is not None
     ]
 
 

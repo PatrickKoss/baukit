@@ -2,11 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- `baukit check web-image-inputs` fails when a TypeScript or JavaScript file that the web build reads imports a file outside `web/` that the web image does not copy. Before, only the image build found it. Add the path to `[web.image] extra_inputs` and run `baukit generate dockerfile`.
+
 ## [0.55.0] - 2026-12-31
 
 ### Added
 
-- `baukit check web-image-inputs` fails when a TypeScript or JavaScript file that the web build reads imports a file outside `web/` that the web image does not copy. Before, only the image build found it. Add the path to `[web.image] extra_inputs` and run `baukit generate dockerfile`.
 - `baukit check` knows the `baukit_auth_erased_sessions` table and its purge through `baukit_auth::purges`.
 - New platform products get `backend/migrations/0046_platform.sql`.
 - `baukit check security` reports a TimescaleDB policy whose hypertable or continuous aggregate belongs to a role that the migrations create with `NOLOGIN`, because TimescaleDB starts no job for such an owner.

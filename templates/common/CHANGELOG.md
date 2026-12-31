@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+{% if context.quality_strict and context.backend %}- When a budgeted `mutants` run tests some mutants and leaves others for the next run, the gate repeats that in its last lines as `partly tested`. The gate stays green.
+{% endif %}
 ## [0.55.0] - 2026-12-31
 
 {% if context.mobile %}- The GitHub workflows install Java with `scripts/ci-java.sh`, a pinned archive with its SHA-256 in the repository. `actions/setup-java` asked Adoptium's API, so every job failed while that API was down.
