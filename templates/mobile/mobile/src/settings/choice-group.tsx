@@ -152,7 +152,7 @@ export function ChoiceGroup<T extends string>({
 function createStyles(theme: AppTheme) {
   return StyleSheet.create({
     field: { gap: theme.space.small },
-    label: { color: theme.color.text, fontSize: 16, fontWeight: '600' },
+    label: { ...theme.font.semibold, color: theme.color.text, fontSize: 16 },
     choices: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space.small },
     choice: {
       alignItems: 'center',
@@ -167,8 +167,8 @@ function createStyles(theme: AppTheme) {
       paddingVertical: theme.space.small,
     },
     choiceChecked: { borderColor: theme.color.accentControl },
-    choiceText: { color: theme.color.text },
-    choiceTextChecked: { color: theme.color.accentText, fontWeight: '700' },
+    choiceText: { ...theme.font.regular, color: theme.color.text },
+    choiceTextChecked: { ...theme.font.bold, color: theme.color.accentText },
     swatch: {
       borderColor: theme.color.border,
       borderRadius: SWATCH_SIZE / 2,
@@ -176,6 +176,6 @@ function createStyles(theme: AppTheme) {
       height: SWATCH_SIZE,
       width: SWATCH_SIZE,
     },
-    error: { color: theme.color.error },
+    error: { ...theme.font.regular, color: theme.color.error },
   });
 }

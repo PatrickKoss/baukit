@@ -147,15 +147,16 @@ function createStyles(theme: AppTheme) {
         borderRadius: theme.radius.card,
         borderWidth: 1,
       },
-      groupTitle: { color: theme.color.text, fontSize: 18, fontWeight: '700' },
+      groupTitle: { ...theme.font.bold, color: theme.color.text, fontSize: 18 },
       preview: {
         gap: theme.space.small,
         padding: theme.space.medium,
         backgroundColor: theme.color.surface,
         borderRadius: theme.radius.card,
       },
-      previewTitle: { color: theme.color.accentText, fontWeight: '700' },
+      previewTitle: { ...theme.font.bold, color: theme.color.accentText },
       sample: {
+        ...theme.font.regular,
         borderRadius: theme.radius.button,
         overflow: 'hidden',
         padding: theme.space.small,

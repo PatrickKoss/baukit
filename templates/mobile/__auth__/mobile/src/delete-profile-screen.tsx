@@ -270,7 +270,7 @@ function createStyles(theme: AppTheme) {
   return StyleSheet.create({
     content: { padding: theme.space.medium, gap: theme.space.medium },
     actions: { gap: theme.space.small },
-    heading: { color: theme.color.text, fontSize: 24, fontWeight: '700' },
-    text: { color: theme.color.text, fontSize: 16 },
+    heading: { ...theme.font.bold, color: theme.color.text, fontSize: 24 },
+    text: { ...theme.font.regular, color: theme.color.text, fontSize: 16 },
   });
 }

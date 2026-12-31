@@ -11,7 +11,7 @@ type TitledScreenStyles = Record<'screen' | 'page', ViewStyle> &
 const MUTED_LINE_HEIGHT = 21;
 
 export function mutedTextStyle(theme: AppTheme): TextStyle {
-  return { color: theme.color.muted, ...lineHeightStyle(MUTED_LINE_HEIGHT) };
+  return { ...theme.font.regular, color: theme.color.muted, ...lineHeightStyle(MUTED_LINE_HEIGHT) };
 }
 
 /** The styles of a screen that opens with the product name, and of its cards. */
@@ -19,17 +19,22 @@ export function productScreenStyles(theme: AppTheme): ProductScreenStyles {
   return StyleSheet.create({
     safeArea: { flex: 1, backgroundColor: theme.color.background },
     page: { gap: theme.space.medium, padding: theme.space.large },
-    eyebrow: { color: theme.color.accentText, fontSize: 12, fontWeight: '700', letterSpacing: 1.5 },
-    title: { color: theme.color.text, fontSize: 34, fontWeight: '700' },
-    subtitle: { color: theme.color.muted, fontSize: 16 },
+    eyebrow: {
+      ...theme.font.bold,
+      color: theme.color.accentText,
+      fontSize: 12,
+      letterSpacing: 1.5,
+    },
+    title: { ...theme.font.bold, color: theme.color.text, fontSize: 34 },
+    subtitle: { ...theme.font.regular, color: theme.color.muted, fontSize: 16 },
     card: {
       gap: theme.space.small,
       padding: theme.space.medium,
       backgroundColor: theme.color.surface,
       borderRadius: theme.radius.card,
     },
-    sectionTitle: { color: theme.color.text, fontSize: 18, fontWeight: '700' },
-    error: { color: theme.color.error },
+    sectionTitle: { ...theme.font.bold, color: theme.color.text, fontSize: 18 },
+    error: { ...theme.font.regular, color: theme.color.error },
     muted: mutedTextStyle(theme),
   });
 }
@@ -39,7 +44,7 @@ export function titledScreenStyles(theme: AppTheme): TitledScreenStyles {
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: theme.color.background },
     page: { gap: theme.space.medium, padding: theme.space.large },
-    title: { color: theme.color.text, fontSize: 28, fontWeight: '700' },
-    text: { color: theme.color.text },
+    title: { ...theme.font.bold, color: theme.color.text, fontSize: 28 },
+    text: { ...theme.font.regular, color: theme.color.text },
   });
 }

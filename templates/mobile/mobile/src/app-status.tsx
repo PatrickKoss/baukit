@@ -61,6 +61,7 @@ function createStyles(theme: AppTheme) {
       backgroundColor: theme.color.surface,
     },
     bannerText: {
+      ...theme.font.regular,
       color: theme.color.text,
     },
   });

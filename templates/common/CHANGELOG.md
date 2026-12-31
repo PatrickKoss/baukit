@@ -4,6 +4,7 @@
 
 {% if context.mobile %}- The GitHub workflows install Java with `scripts/ci-java.sh`, a pinned archive with its SHA-256 in the repository. `actions/setup-java` asked Adoptium's API, so every job failed while that API was down.
 {% endif %}{% if context.web or context.mobile %}- `pnpm-workspace.yaml` allows ESLint 10 for the two accessibility plugins with `:peer` entries under `overrides`. pnpm 13 no longer reads `peerDependencyRules`, and pnpm 12 warned about it on every call.
+{% endif %}{% if context.mobile %}- `mobile/src/text-faces.ts` sets the font of every text, the navigation included. An app with its own font names its regular, semibold and bold file there. Before, the generated pages stayed in the system font.
 {% endif %}{% if context.mobile %}- A color that could not be saved no longer shows for a moment at the next start, when a sync answered during the save.
 {% endif %}{% if context.mobile and context.pwa %}- The browser build of the phone app follows a change of the device between dark and light without a reload, through `useDeviceScheme()` in `src/theme.ts`. Each subscriber watches a media query of its own, because Chromium sends no change event on a query that was read just after the change.
 - The marker of the open screen has no size in a browser, so accessibility checks can measure the contrast of the text.

@@ -7,6 +7,7 @@ import {
   type NavigationIcon,
   type NavigationIconState,
   type NavigationTheme,
+  type NavigationTypography,
 } from '@baukit/navigation/native';
 import {
   getNavigationLayout,
@@ -17,7 +18,7 @@ import {
 import { pressSection, type SectionTabs } from '@baukit/navigation/expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { AppRoute } from './routes';
-import { useTheme } from './theme';
+import { useTheme, type AppTheme } from './theme';
 import { useTranslation } from 'react-i18next';
 import { accentTint } from '@baukit/ui-tokens';
 
@@ -30,6 +31,7 @@ function NavigationGlyph({
   return (
     <Text
       style={{
+        ...theme.font.regular,
         fontSize: size,
         color: active ? theme.color.accentText : theme.color.text,
       }}
@@ -66,6 +68,14 @@ function useNavigationItems() {
   return { items, workspace, labels };
 }
 
+function navigationTypography({ regular, bold }: AppTheme['font']): NavigationTypography {
+  return {
+    ...regular,
+    ...(bold.fontFamily === undefined ? {} : { activeFontFamily: bold.fontFamily }),
+    ...(bold.fontWeight === undefined ? {} : { activeFontWeight: bold.fontWeight }),
+  };
+}
+
 function useNavigationTheme(): NavigationTheme {
   const { theme } = useTheme();
   return {
@@ -80,6 +90,7 @@ function useNavigationTheme(): NavigationTheme {
     focus: theme.color.focus,
     spacing: theme.space.small,
     radius: theme.radius.button,
+    typography: navigationTypography(theme.font),
   };
 }
 export function NavigationBar({
