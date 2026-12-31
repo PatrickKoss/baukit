@@ -33,3 +33,5 @@ invalid:
   - |
     const re = /'/;
     const b = await import("../../outside/y.json");
+  - |
+    const b = await vi.importActual<typeof import('../../shared/b')>('./b');

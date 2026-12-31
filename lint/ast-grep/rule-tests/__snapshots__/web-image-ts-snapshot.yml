@@ -1,5 +1,23 @@
 id: web-image-ts
 snapshots:
+  "const b = await vi.importActual<typeof import('../../shared/b')>('./b');\n":
+    labels:
+    - source: "'../../shared/b'"
+      style: primary
+      start: 46
+      end: 62
+    - source: import
+      style: secondary
+      start: 39
+      end: 45
+    - source: import('../../shared/b')
+      style: secondary
+      start: 39
+      end: 63
+    - source: ('../../shared/b')
+      style: secondary
+      start: 45
+      end: 63
   "const re = /'/;\nconst b = await import(\"../../outside/y.json\");\n":
     labels:
     - source: "\"../../outside/y.json\""

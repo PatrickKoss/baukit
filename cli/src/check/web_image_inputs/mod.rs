@@ -9,8 +9,8 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 
 use super::{CheckContext, Finding, Rule, patterns::ast_grep_matches_in, relative, walk};
 use crate::{
-    Manifest,
     dockerfile::web::{FIXED_IMAGE_INPUTS, image_inputs},
+    manifest::read_manifest,
 };
 
 const NAME: &str = "web-image-inputs";
@@ -36,12 +36,10 @@ impl Rule for WebImageInputs {
 
     fn run(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
         let root = context.root;
-        if !root.join(WEB_DOCKERFILE).is_file() {
+        if !root.join(WEB_DOCKERFILE).is_file() || !root.join(MANIFEST).is_file() {
             return Ok(Vec::new());
         }
-        let Some(manifest) = read_manifest(root)? else {
-            return Ok(Vec::new());
-        };
+        let manifest = read_manifest(root)?;
         if !manifest.capabilities.components.web() {
             return Ok(Vec::new());
         }
@@ -70,7 +68,9 @@ impl Rule for WebImageInputs {
             let parent = Path::new(&found.file)
                 .parent()
                 .unwrap_or_else(|| Path::new(""));
-            let resolved = normalize_relative(parent, cleaned);
+            let resolved = walk::normalize(&parent.join(cleaned))
+                .to_string_lossy()
+                .into_owned();
             if Path::new(&resolved).starts_with(WEB_DIR) || is_covered(&resolved, &allowed) {
                 continue;
             }
@@ -89,20 +89,6 @@ impl Rule for WebImageInputs {
         }
         Ok(findings)
     }
-}
-
-fn read_manifest(root: &Path) -> Result<Option<Manifest>> {
-    let path = root.join(MANIFEST);
-    let source = match fs::read_to_string(&path) {
-        Ok(source) => source,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(error).with_context(|| format!("failed to read {}", path.display()));
-        }
-    };
-    let manifest =
-        toml::from_str(&source).with_context(|| format!("invalid {}", path.display()))?;
-    Ok(Some(manifest))
 }
 
 fn is_scannable(path: &Path, web_root: &Path) -> bool {
@@ -131,27 +117,6 @@ fn unquote(literal: &str) -> &str {
 fn strip_query_and_hash(specifier: &str) -> &str {
     let without_hash = specifier.split('#').next().unwrap_or(specifier);
     without_hash.split('?').next().unwrap_or(without_hash)
-}
-
-fn normalize_relative(base: &Path, specifier: &str) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    for component in base.join(specifier).components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if parts.last().is_some_and(|last| last != "..") {
-                    parts.pop();
-                } else {
-                    parts.push("..".to_owned());
-                }
-            }
-            Component::Normal(segment) => {
-                parts.push(segment.to_string_lossy().into_owned());
-            }
-            Component::RootDir | Component::Prefix(_) => {}
-        }
-    }
-    parts.join("/")
 }
 
 fn is_covered(resolved: &str, allowed: &[String]) -> bool {
