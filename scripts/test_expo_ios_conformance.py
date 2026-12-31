@@ -136,6 +136,10 @@ fi
 case "$*" in
   *"ANSWER=Allow "*) start-app "$ALLOW_RESULT" ;;
   *"ANSWER=Don.t Allow "*) start-app "$DENY_RESULT" ;;
+  *"ANSWER=dialogs "*)
+    echo "link $(cat "$STATE/container/Documents/conformance-link.txt")" >> "$EVENTS"
+    [[ -z "${DIALOGS_FAIL:-}" ]] || exit 1
+    ;;
   *"ANSWER=keyboard-"*)
     echo "link $(cat "$STATE/container/Documents/conformance-link.txt")" >> "$EVENTS"
     [[ "$*" == *keyboard-on* ]] && start-app "$KEYBOARD_ON" || start-app "$KEYBOARD_OFF"
@@ -333,7 +337,7 @@ class DeviceRunTest(ExpoIosTestCase):
         )
         maestro_calls = self.maestro_lines()
         self.assertEqual(
-            [("--no-reinstall-driver" in call) for call in maestro_calls], [False, True, True, True]
+            [("--no-reinstall-driver" in call) for call in maestro_calls], [False] + 4 * [True]
         )
         self.assertEqual(
             counts_file.read_text(encoding="utf-8").splitlines(),
@@ -346,17 +350,32 @@ class DeviceRunTest(ExpoIosTestCase):
         )
         self.assert_stopped()
 
-    def test_the_keyboard_group_runs_without_and_with_the_wrapper(self) -> None:
+    def test_the_dialogs_run_first_and_the_keyboard_group_without_and_with_the_wrapper(
+        self,
+    ) -> None:
         result = self.run_app()
 
         self.assertEqual(result.returncode, 0, result.stderr)
         events = self.events.read_text(encoding="utf-8")
         self.assertEqual(
             re.findall(r"^link (.*)$", events, re.MULTILINE),
-            [f"baukit-conformance://keyboard/group/{mode}" for mode in ("off", "on")],
+            [
+                "baukit-conformance://dialogs",
+                "baukit-conformance://keyboard/group/off",
+                "baukit-conformance://keyboard/group/on",
+            ],
         )
         self.assertRegex(result.stdout, r"focused: field .* under the keyboard at 539\.0")
         self.assertEqual(result.stdout.count("typed: ok"), 1)
+        self.assert_stopped()
+
+    def test_dialogs_that_fail_the_flow_fail_the_run_after_the_keyboard_group(self) -> None:
+        result = self.run_app(DIALOGS_FAIL="1")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("The dialogs did not open and close as expected", result.stderr)
+        self.assertEqual(self.maestro_runs("dialogs"), 1)
+        self.assertIn("iOS keyboard group on:", result.stdout)
         self.assert_stopped()
 
     def test_a_page_that_stays_away_from_typing_fails_with_the_numbers_of_both_runs(self) -> None:
@@ -385,10 +404,10 @@ class DeviceRunTest(ExpoIosTestCase):
         self.assertIn("the last of 3 samples: keyboard at 539.0, field 383.0", result.stderr)
 
     def test_a_driver_that_dies_in_the_keyboard_flow_gets_a_new_one(self) -> None:
-        result = self.run_app(DEATH_ON_RUN="3", TAPS_BEFORE_DEATH="2")
+        result = self.run_app(DEATH_ON_RUN="4", TAPS_BEFORE_DEATH="2")
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("driver died in the keyboard flow off", result.stderr)
+        self.assertIn("driver died in the flow keyboard-off", result.stderr)
         self.assertEqual(self.maestro_runs("keyboard-off"), 2)
 
     def test_device_suite_fails_when_sqlite_marker_is_missing(self) -> None:
@@ -576,7 +595,7 @@ class DeviceRunTest(ExpoIosTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("driver died before a tap on 'Don.t Allow'", result.stderr)
         maestro_calls = self.maestro_lines()
-        expected_calls = 5
+        expected_calls = 6
         self.assertEqual(len(maestro_calls), expected_calls)
         self.assertNotIn("--no-reinstall-driver", maestro_calls[0])
         self.assertIn("--no-reinstall-driver", maestro_calls[1])
