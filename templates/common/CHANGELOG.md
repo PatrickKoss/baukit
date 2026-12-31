@@ -35,6 +35,7 @@
 - `run-maestro.sh` stops a Maestro whose main thread died, fails the flow with exit code 1 and goes on with the next flow. Before, it waited until the stall limit.
 - When Maestro loses its iOS driver, `run-maestro.sh` prints the lost request, the driver's last lines and the load of the computer. It repeats the flow once, only when the log proves that the driver ended and that the flow had not launched the app. An app crash still fails the run. The new `mobile/scripts/qa/maestro-dead-driver.py` reads the log.
 - When an iOS flow fails, `run-maestro.sh` keeps the log lines about the app in `mobile/maestro-debug-ios/ios-log-<flow>.txt`. They say who ended an app that left no crash report. `BAUKIT_QA_IOS_LOG_SECONDS` limits the time for reading them.
+- Before each iOS flow, `run-maestro.sh` ends the app that the flow before left running. Otherwise XCTest could hold on to that old process and report "The app is not running" while the new one ran. Copy `mobile/scripts/qa/run-maestro.sh`.
 - After a failed iOS flow, `run-maestro.sh` stops the processes that Maestro left running, such as `xcodebuild`.
 {% endif %}{% if context.quality_strict %}- The gate keeps its stored passes when only a test of the gate changes, such as `scripts/gate.test.py`. Before, such a change reran every step.
 {% endif %}{% if context.web %}- The contrast scan of SVG text no longer reports text as cut off when a measured point lies exactly on the edge of the SVG, or when the SVG starts at half a pixel in WebKit.

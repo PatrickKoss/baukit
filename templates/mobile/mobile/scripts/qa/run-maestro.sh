@@ -603,10 +603,17 @@ keep_ios_logs() {
   echo "qa: kept $kept" >&2
 }
 
+# XCTest attaches to the app that runs when Maestro's driver starts. It can miss that clearState replaced
+# this process, and then reports the new app as ended.
+run_maestro_without_app() {
+  xcrun simctl terminate "${devices[0]}" "$app_id" >/dev/null 2>&1 || true
+  run_maestro_once "$@"
+}
+
 run_ios_flow() {
   local status=0 earlier state
   earlier="$(maestro_session)"
-  run_maestro_once "$@" || status=$?
+  run_maestro_without_app "$@" || status=$?
   ((status != 0)) || return 0
   state="$(lost_driver "$earlier")" || return "$status"
   case "$state" in
@@ -618,7 +625,7 @@ run_ios_flow() {
   mv "$maestro_log" "$maestro_log.dead-driver"
   earlier="$(maestro_session)"
   status=0
-  run_maestro_once "$@" || status=$?
+  run_maestro_without_app "$@" || status=$?
   ((status != 0)) || return 0
   if lost_driver "$earlier" >/dev/null; then
     echo "qa: Maestro lost its driver again, so $1 failed" >&2
