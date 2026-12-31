@@ -13,7 +13,7 @@ import {
 let app: AppFrame;
 
 const open = async (path: string) => {
-  app = openFrame(`/react-router${path}`);
+  app = await openFrame(`/react-router${path}`);
   await expectStarted(app, path, `/react-router${path}`);
 };
 
@@ -50,7 +50,7 @@ it('goes back after a reload', async () => {
 });
 
 it('does not return to the other site that linked here', async () => {
-  app = openFrame('/react-router/list');
+  app = await openFrame('/react-router/list');
   await loadOtherSite(app);
   app.element.src = '/react-router/detail';
   await expectStarted(app, '/detail', '/react-router/detail');

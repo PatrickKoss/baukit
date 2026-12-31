@@ -14,7 +14,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Reloads the page at `POSITION`. The page itself is tall from the start. */
 async function reloadScrolled(path: string, screen: string): Promise<void> {
-  app = openFrame(path);
+  app = await openFrame(path);
   app.element.style.height = '400px';
   await expectScreen(app, screen, '/wizard/start');
   await wait(100);
