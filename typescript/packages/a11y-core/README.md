@@ -112,7 +112,13 @@ has a spoken name, moves the screen reader or the keyboard focus into the panel,
 `triggerRef`, and calls `onClose` on Android's Back button and on Escape.
 
 ```tsx
-<Dialog label={t('newNote')} onClose={askOrClose} titleRef={titleRef} triggerRef={buttonRef} visible={open}>
+<Dialog
+  label={t('newNote')}
+  onClose={askOrClose}
+  titleRef={titleRef}
+  triggerRef={buttonRef}
+  visible={open}
+>
   <NoteForm titleRef={titleRef} />
   <Dialog label={t('discard')} nested onClose={keepEditing} visible={open && asking}>
     <DiscardQuestion />

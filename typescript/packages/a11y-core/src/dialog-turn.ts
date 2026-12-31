@@ -52,7 +52,7 @@ function remove(id: DialogId): void {
     open = undefined;
     shown = undefined;
     removed = id;
-    queueMicrotask(() => {
+    void Promise.resolve().then(() => {
       if (removed === id) removed = undefined;
     });
   }

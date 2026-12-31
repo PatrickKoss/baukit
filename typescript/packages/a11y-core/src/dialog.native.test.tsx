@@ -152,6 +152,7 @@ const silenceReact = (): void => {
 };
 
 afterEach(() => {
+  jest.useRealTimers();
   mockController.stack = [];
   mockController.dismissals = [];
   mockController.presentsFromRootOnly = true;
@@ -298,6 +299,17 @@ test('a dialog opens after a removed one in a later update', async () => {
   await finishDismissals();
 
   await page.rerender(dialogOf('Question', true));
+
+  expect(question()).toBeOnTheScreen();
+});
+
+test('a test with fake timers opens a dialog after one that its cleanup removed', async () => {
+  jest.useFakeTimers();
+  const page = await render(dialogOf('Form', true));
+  await page.unmount();
+  await finishDismissals();
+
+  await render(dialogOf('Question', true));
 
   expect(question()).toBeOnTheScreen();
 });
