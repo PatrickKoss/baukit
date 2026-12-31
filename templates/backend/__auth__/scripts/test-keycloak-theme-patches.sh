@@ -1,10 +1,11 @@
 #!/bin/sh
 set -eu
 
-: "${KEYCLOAK_ADMIN_USERNAME:?Set KEYCLOAK_ADMIN_USERNAME for the disposable test realm}"
-: "${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD for the disposable test realm}"
-: "${KEYCLOAK_TEST_USERNAME:?Set KEYCLOAK_TEST_USERNAME for the disposable test user}"
-: "${KEYCLOAK_TEST_PASSWORD:?Set KEYCLOAK_TEST_PASSWORD for the disposable test user}"
+# Tests the sign-in page in Chromium against a throwaway Keycloak of each version. The browser is a
+# container in the network of its Keycloak, because Chromium on the host aborts requests with
+# ERR_NETWORK_CHANGED when another run creates or removes a Docker network. Checks of your own go
+# into scripts/keycloak-theme.local.browser.mjs, which runs after the checks of the template.
+own_checks=scripts/keycloak-theme.local.browser.mjs
 
 compose_for() {
   compose_project=$1
@@ -21,6 +22,23 @@ compose_down() (
   spawn_pgrp env KEYCLOAK_IMAGE="$2" docker compose \
     -f compose.yaml -f "$theme_compose" -p "$1" down --volumes --remove-orphans
 )
+
+realm_account() {
+  python3 -c '
+import json
+import sys
+
+for user in json.load(sys.stdin)["users"]:
+    for credential in user.get("credentials", []):
+        if credential["type"] == "password" and not credential.get("temporary"):
+            print(user["username"], credential["value"], sep="\n")
+            raise SystemExit
+raise SystemExit(
+    "keycloak/realm.json has no user with a lasting password; "
+    "set KEYCLOAK_TEST_USERNAME and KEYCLOAK_TEST_PASSWORD"
+)
+' < keycloak/realm.json
+}
 
 spawn_pgrp() {
   exec python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@"
@@ -40,10 +58,7 @@ if theme is None or theme["RW"]:
 }
 
 run_browser() {
-  if [ -n "${KEYCLOAK_BROWSER_RUNNER:-}" ]; then
-    set -- "$KEYCLOAK_BROWSER_RUNNER" --port "${KEYCLOAK_BASE_URL##*:}" -- "$@"
-  fi
-  "$@"
+  compose_for "$1" "$2" run --rm --no-deps -T --interactive=false keycloak-theme-browser node "$3"
 }
 
 run_suite_for() {
@@ -54,12 +69,15 @@ run_suite_for() {
   verify_mount_readonly "$suite_project" "$suite_image"
   keycloak_binding=$(compose_for "$suite_project" "$suite_image" port keycloak 8080)
   printf '%s\n' "$keycloak_binding" > "$suite_binding_file"
-  export KEYCLOAK_BASE_URL="http://$keycloak_binding"
+  export KEYCLOAK_BASE_URL="http://127.0.0.1:8080"
   export KEYCLOAK_VERSION="$suite_version"
   export KEYCLOAK_REALM="{{ context.app_name }}"
   export KEYCLOAK_CLIENT_ID="{{ context.app_name }}-web"
   export KEYCLOAK_LOGIN_THEME="{{ context.login_theme }}"
-  run_browser node scripts/keycloak-theme.browser.mjs
+  run_browser "$suite_project" "$suite_image" scripts/keycloak-theme.browser.mjs
+  if [ -f "$own_checks" ]; then
+    run_browser "$suite_project" "$suite_image" "$own_checks"
+  fi
   printf 'PASS Keycloak %s browser suite\n' "$suite_version"
 }
 
@@ -69,8 +87,27 @@ if [ "${1:-}" = "--run-suite" ]; then
   exit 0
 fi
 
+run_id="$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
+export KEYCLOAK_ADMIN_USERNAME="${KEYCLOAK_ADMIN_USERNAME:-theme-administrator}"
+export KEYCLOAK_ADMIN_PASSWORD="${KEYCLOAK_ADMIN_PASSWORD:-theme-$run_id}"
+if [ -z "${KEYCLOAK_TEST_USERNAME:-}" ]; then
+  test_account=$(realm_account)
+  KEYCLOAK_TEST_USERNAME=$(printf '%s\n' "$test_account" | sed -n 1p)
+  KEYCLOAK_TEST_PASSWORD=$(printf '%s\n' "$test_account" | sed -n 2p)
+fi
+: "${KEYCLOAK_TEST_PASSWORD:?Set KEYCLOAK_TEST_PASSWORD for KEYCLOAK_TEST_USERNAME}"
+export KEYCLOAK_TEST_USERNAME KEYCLOAK_TEST_PASSWORD
+
+browser_image=$(sed -n 's/^image //p' scripts/playwright-pins.txt)
+playwright_sha256=$(sed -n 's/^playwright-core-sha256 //p' scripts/playwright-pins.txt)
+playwright_version=${browser_image#*:v}
+playwright_version=${playwright_version%%-*}
+playwright_archive=.tools/playwright-core-$playwright_version.tgz
+
 theme_compose=$(mktemp)
 work_dir=$(mktemp -d)
+playwright_directory=$work_dir/playwright-core
+mkdir "$playwright_directory"
 cat > "$theme_compose" <<'YAML'
 services:
   keycloak:
@@ -86,6 +123,32 @@ services:
     ports: !override
       - "127.0.0.1::8080"
 YAML
+cat >> "$theme_compose" <<YAML
+    cgroup_parent: "${BAUKIT_DOCKER_CGROUP_PARENT:-}"
+  keycloak-theme-browser:
+    image: "$browser_image"
+    network_mode: "service:keycloak"
+    init: true
+    cpus: 2
+    mem_limit: 2g
+    shm_size: 1g
+    cgroup_parent: "${BAUKIT_DOCKER_CGROUP_PARENT:-}"
+    working_dir: /product
+    environment:
+      - KEYCLOAK_ADMIN_USERNAME
+      - KEYCLOAK_ADMIN_PASSWORD
+      - KEYCLOAK_TEST_USERNAME
+      - KEYCLOAK_TEST_PASSWORD
+      - KEYCLOAK_BASE_URL
+      - KEYCLOAK_VERSION
+      - KEYCLOAK_REALM
+      - KEYCLOAK_CLIENT_ID
+      - KEYCLOAK_LOGIN_THEME
+    volumes:
+      - ./scripts:/product/scripts:ro
+      - ./keycloak:/product/keycloak:ro
+      - "$playwright_directory:/product/node_modules/playwright-core:ro"
+YAML
 
 free_other_host_ports() {
   compose_for "$project_26_8_4" "$image_26_8_4" config --format json keycloak \
@@ -100,7 +163,6 @@ for name, service in json.load(sys.stdin)["services"].items():
 ' < "$work_dir/services.json" >> "$theme_compose"
 }
 
-run_id="$$-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
 project_26_7_5="{{ context.app_name }}-keycloak-theme-$run_id-26-7-5"
 project_26_8_4="{{ context.app_name }}-keycloak-theme-$run_id-26-8-4"
 image_26_7_5="quay.io/keycloak/keycloak:26.7.5@sha256:37dbaf6f0722c9ec246335f36e1ef8b2e6cb960f7c27e0d8c615121a3d475a85"
@@ -171,7 +233,7 @@ finish() {
   if ! cleanup; then
     [ "$status" -ne 0 ] || status=1
   fi
-  rm -f "$theme_compose"
+  rm -f "$theme_compose" "$playwright_archive.$run_id"
   rm -rf "$work_dir"
   trap - EXIT
   exit "$status"
@@ -181,6 +243,44 @@ trap 'finish 129' HUP
 trap 'finish 130' INT
 trap 'finish 143' TERM
 
+run_stoppable() {
+  spawn_pgrp "$@" &
+  child_pids=$!
+  run_status=0
+  wait "$child_pids" || run_status=$?
+  child_pids=""
+  ended_pid=$!
+  return "$run_status"
+}
+
+has_playwright_archive() {
+  [ -f "$playwright_archive" ] && python3 -c '
+import hashlib
+import pathlib
+import sys
+
+raise SystemExit(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() != sys.argv[2])
+' "$playwright_archive" "$playwright_sha256"
+}
+
+unpack_playwright() {
+  if ! has_playwright_archive; then
+    mkdir -p .tools
+    run_stoppable curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
+      --output "$playwright_archive.$run_id" \
+      "https://registry.npmjs.org/playwright-core/-/playwright-core-$playwright_version.tgz"
+    mv "$playwright_archive.$run_id" "$playwright_archive"
+  fi
+  if ! has_playwright_archive; then
+    echo "Keycloak theme test: $playwright_archive does not have the SHA-256 in scripts/playwright-pins.txt; change the image and the sum together" >&2
+    exit 1
+  fi
+  tar -xzf "$playwright_archive" -C "$playwright_directory" --strip-components=1
+}
+
+unpack_playwright
+docker image inspect "$browser_image" >/dev/null 2>&1 ||
+  run_stoppable bash scripts/docker-retry.sh docker pull --quiet "$browser_image" >/dev/null
 free_other_host_ports
 
 active_versions="26.7.5 26.8.4"
@@ -240,6 +340,10 @@ if [ "$status_8" -ne 0 ]; then
 fi
 if [ "$suite_status" -ne 0 ]; then
   exit "$suite_status"
+fi
+if [ -n "${BAUKIT_GATE_COUNTS:-}" ]; then
+  checks=$(cat "$work_dir"/suite-*.log | grep '^PASS ' | grep -vc '^PASS Keycloak .* browser suite$')
+  echo "checked $checks parts of the sign-in page over 2 versions of Keycloak" >>"$BAUKIT_GATE_COUNTS"
 fi
 
 if [ -n "${KEYCLOAK_KEEP_26_8_4_INFO:-}" ]; then

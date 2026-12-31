@@ -20573,18 +20573,6 @@ cp "$repository_root/.github/corepack/package.json" "$repository_root/.github/co
 npm ci --prefix "$install_root"
 echo "$install_root/node_modules/.bin" >>"${GITHUB_PATH:?}"
 
-=== 354 scripts/keycloak-theme-chromium.mjs
-import { spawnSync } from 'node:child_process';
-
-import { playwrightProgram } from './keycloak-theme-product.mjs';
-
-const program = playwrightProgram(new URL('../', import.meta.url));
-const { error, status } = spawnSync(process.execPath, [program, 'install', 'chromium'], {
-  stdio: 'inherit',
-});
-if (error) throw error;
-process.exitCode = status ?? 1;
-
 === 2138 scripts/keycloak-theme-registration.mjs
 import { requiredRegistrationFields } from './keycloak-theme-product.mjs';
 import { adminRequest, realm, realmName } from './keycloak-theme-realm.mjs';
@@ -21151,6 +21139,10 @@ def sign_in(request: SignIn) -> str:
         **extra,
     )
     return module.login(opener, module.discover(opener, request.issuer), login_request)
+
+=== 209 scripts/playwright-pins.txt
+image mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
+playwright-core-sha256 278b23535e0c0047aba3e773dc6733320afcc029d045664ee56b6e0d272ec743
 
 === 2911 scripts/promote.sh
 #!/usr/bin/env bash

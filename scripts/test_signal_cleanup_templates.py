@@ -7,6 +7,7 @@ import shutil
 import unittest
 
 from fork_stops import needs_a_preloaded_library
+from playwright_package import write_playwright
 from signal_sandbox import (
     ROOT,
     Sandbox,
@@ -89,6 +90,7 @@ def quality_gate_step(step: str) -> Script:
 def keycloak_theme(sandbox: Sandbox) -> list[str]:
     script = "scripts/test-keycloak-theme-patches.sh"
     sandbox.render(f"templates/backend/__auth__/{script}", script)
+    write_playwright(sandbox.root)
     sandbox.environment |= {
         "KEYCLOAK_ADMIN_USERNAME": "admin",
         "KEYCLOAK_ADMIN_PASSWORD": "admin",

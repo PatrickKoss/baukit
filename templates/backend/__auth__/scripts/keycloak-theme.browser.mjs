@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
+
+import { chromium } from 'playwright-core';
 
 import { focusRingProblemsInEachLook } from './keycloak-theme-focus.browser.mjs';
 import {
-  playwrightEntry,
   redirectAddress,
   requiredFieldProblems,
   requireOverlayTheme,
@@ -28,7 +28,6 @@ import {
 } from './keycloak-theme-registration.mjs';
 
 const productRoot = new URL('../', import.meta.url);
-const { chromium } = createRequire(import.meta.url)(playwrightEntry(productRoot));
 requireOverlayTheme(productRoot);
 
 const loginTheme = process.env.KEYCLOAK_LOGIN_THEME ?? 'baukit-accessible';
@@ -117,6 +116,7 @@ async function testEmptyLogin(page) {
     assert.notEqual((await error.textContent())?.trim(), '');
   }
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'username');
+  await assertClientErrorLooksLikeServerError(page);
   console.log('PASS empty login');
 }
 
@@ -313,11 +313,19 @@ async function errorColor(page, error) {
 async function assertClientErrorLooksLikeServerError(page) {
   const clientError = await errorColor(page, '#baukit-client-error-username');
   const label = page.locator('label[for="username"]');
-  assert.notEqual(clientError, await label.evaluate((element) => getComputedStyle(element).color));
+  assert.notEqual(
+    clientError,
+    await label.evaluate((element) => getComputedStyle(element).color),
+    'an error before the form is sent has the color of a label',
+  );
   await page.locator('#username').fill(testUsername);
   await page.locator('#password').fill(`${testPassword}-wrong`);
   await submitCredentials(page);
-  assert.equal(clientError, await errorColor(page, '#input-error-username'));
+  assert.equal(
+    clientError,
+    await errorColor(page, '#input-error-username'),
+    'an error before the form is sent has another color than an error of Keycloak',
+  );
 }
 
 async function testFocusRings(page) {

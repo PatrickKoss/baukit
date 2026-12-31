@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { formalGermanTexts, unknownTextKeys } from './keycloak-theme-product.mjs';
 
 const OLDER_KEYCLOAK = '26.7.5';
+const REDIRECT_WITHOUT_WEB_APP = 'http://localhost:5173/*';
 
 export function requiredEnvironment(name) {
   const value = process.env[name];
@@ -51,12 +52,27 @@ export async function realm() {
   return adminRequest(`/admin/realms/${encodeURIComponent(realmName)}`);
 }
 
-export async function webClient() {
+async function findWebClient() {
   const [client] = await adminRequest(
     `/admin/realms/${encodeURIComponent(realmName)}/clients?clientId=${encodeURIComponent(clientId)}`,
   );
-  if (!client) throw new Error(`Realm ${realmName} has no client ${clientId}`);
   return client;
+}
+
+/** The realm's web client, or a new one in the throwaway realm of a product without a web app. */
+export async function webClient() {
+  const client = await findWebClient();
+  if (client) return client;
+  await adminRequest(`/admin/realms/${encodeURIComponent(realmName)}/clients`, {
+    method: 'POST',
+    body: JSON.stringify({
+      clientId,
+      publicClient: true,
+      standardFlowEnabled: true,
+      redirectUris: [REDIRECT_WITHOUT_WEB_APP],
+    }),
+  });
+  return findWebClient();
 }
 
 export async function updateRealm(changes) {

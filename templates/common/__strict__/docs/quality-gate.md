@@ -17,7 +17,8 @@ The gate warns that main was not checked, and runs, when the fetch fails, when t
 {% if context.backend %}| mutants | mutants |
 | fuzz | fuzz |
 {% endif %}| images | images, which builds and starts the backend image when one of its inputs changed |
-{% if context.backend %}| kani | kani, only when a file under `backend/crates` has `cfg(kani)` |
+{% if context.backend and context.auth_oidc %}| keycloak-browser | keycloak-browser, which tests the sign-in page in Chromium against each supported Keycloak |
+{% endif %}{% if context.backend %}| kani | kani, only when a file under `backend/crates` has `cfg(kani)` |
 {% endif %}| web | web-install, web-build, web-lint, web-unit, {% if not context.backend and context.web %}model-traces, {% endif %}web-service-worker, {% if context.auth_enabled and not context.auth_oidc %}web-bundle, {% endif %}playwright, webkit-repeats |
 | mobile | mobile-install, mobile-typecheck, mobile-lint, maestro-lint, native-lint, expo-doctor, mobile-unit, {% if not context.backend and not context.web %}model-traces, {% endif %}{% if not context.web %}mobile-service-worker, {% endif %}{% if context.auth_enabled and not context.auth_oidc %}mobile-bundle, {% endif %}ios-check, android-build, native-unit, android-boot, android-e2e |
 {% if context.web or context.mobile %}| lint-audit | ts-format, ts-unused, ts-duplicates, lint-audit |
@@ -360,7 +361,9 @@ The gate prints the mode, the reason for each changed file and the step list bef
 
 `sh scripts/quality-gate.sh` runs the full tier. `[quality.tiers] release_only` in `baukit.toml` lists steps of mode `selected` that are too slow for every merge, such as an emulator suite or a long scan. The full tier runs such a step only when a file changed since the merge base with `origin/main`, untracked files included, selects it through `quality.affected` the way `--affected` would, or when a change forces the full gate. Without a merge base, as on a detached release commit with no `origin/main`, it runs them all. `sh scripts/quality-gate.sh --tier release` runs every step. Run it before a tag. Passes from the result cache count, so a release run after a green full run on the same commit runs only what the full tier skipped. `--plan` prints the tier and lists each skipped step with the reason. `--affected` ignores `release_only`. `release_run_only` lists the steps of `release_only` that no change may bring into another run: neither the full tier nor `--affected` runs them, whatever changed. `--only` and `--step` still do. Map their paths in `quality.affected` all the same, because the result cache takes a step's inputs from there. The gate exits with status 2 when a list names an unknown step or a step whose mode is not `selected`, or when `release_run_only` names a step that `release_only` does not. Without the table the full tier runs every step.
 
-## Budget
+{% if context.backend and context.auth_oidc %}`keycloak-browser` is in `release_only` of a new product. It runs `scripts/test-keycloak-theme-patches.sh`, the same as `make keycloak-theme-browser-test`, and takes about 45 seconds once Docker has the images. A change under `keycloak/themes/`, in the runner or in a `scripts/keycloak-theme*` file selects it. A change to `compose.yaml` or to the realm forces the full gate, which brings it in. A change under `backend/` does not. Put checks of your own into `scripts/keycloak-theme.local.browser.mjs`. The step runs that file after the checks of the template and counts each line that starts with `PASS`.
+
+{% endif %}## Budget
 
 `quality.gate_budget_minutes` holds the target wall time for the full and the affected gate. New products start at 10 and 5 minutes, the small tier. Mid-size repositories set 20 and 10, large ones 30 and 15. At the end the gate prints whether it stayed within the budget. Over budget, it prints a warning with the lane that set the wall time and that lane's steps, slowest first. The gate doesn't fail over budget.
 
