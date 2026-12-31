@@ -39,6 +39,13 @@ export async function loadOtherSite(frame: AppFrame): Promise<void> {
   await loaded;
 }
 
+/** Reloads the page and waits until the frame holds the new document. */
+export async function reloadFrame(frame: AppFrame): Promise<void> {
+  const before = frame.window.document;
+  frame.window.location.reload();
+  await expect.poll(() => frame.window.document !== before).toBe(true);
+}
+
 export const heading = (frame: AppFrame): string | null | undefined =>
   visible(frame, 'h1, [role="heading"]').at(-1)?.textContent;
 
