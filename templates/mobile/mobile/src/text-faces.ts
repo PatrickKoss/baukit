@@ -3,7 +3,7 @@ import type { Theme } from 'expo-router';
 type FontWeight = Theme['fonts']['regular']['fontWeight'];
 
 interface SystemFace {
-  readonly fontFamily?: undefined;
+  readonly fontFamily?: never;
   readonly fontWeight?: FontWeight;
 }
 
