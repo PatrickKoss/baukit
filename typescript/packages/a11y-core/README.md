@@ -10,8 +10,8 @@ product's Expo SDK decides the versions, and React Native is optional.
 
 ## Three entry points
 
-A React Native product imports the package root for everything except the keyboard view and the switch
-row, which are in `@baukit/a11y-core/native`. That entry exports `KeyboardAwareView`,
+A React Native product imports the package root for everything except the dialog, the keyboard view and
+the switch row, which are in `@baukit/a11y-core/native`. That entry exports `Dialog`, `KeyboardAwareView`,
 `KeyboardAwareScrollView`, `KeyboardGroup`, `keyboardAwareScrollProps`, `useKeyboardOpen` and `SwitchRow`, and neither of the other entries imports it. A plain React web app imports
 `@baukit/a11y-core/web` and gets `announce`, `useFocusTrap`, `useInert`, `useAriaHiddenInert`,
 `useReducedMotion`, `useReducedMotionPreference`, `useRovingMenu`, `nextEnabledMenuIndex`,
@@ -105,6 +105,41 @@ overlay opened. `useAriaHiddenInert` covers a separate problem: routers mark ina
 `aria-hidden`, which leaves their descendants in the keyboard focus order. Mount it once at the
 app root. Put `ARIA_HIDDEN_INERT_OPT_OUT` on an element that must stay focusable anyway.
 
+## A dialog for iOS, Android and the browser
+
+`Dialog` from `@baukit/a11y-core/native` is a transparent `Modal` with a panel that fills the window. It
+has a spoken name, moves the screen reader or the keyboard focus into the panel, gives the focus back to
+`triggerRef`, and calls `onClose` on Android's Back button and on Escape.
+
+```tsx
+<Dialog label={t('newNote')} onClose={askOrClose} titleRef={titleRef} triggerRef={buttonRef} visible={open}>
+  <NoteForm titleRef={titleRef} />
+  <Dialog label={t('discard')} nested onClose={keepEditing} visible={open && asking}>
+    <DiscardQuestion />
+  </Dialog>
+</Dialog>
+```
+
+On iOS, React Native 0.86 leaves two faults to the caller of a plain `Modal`:
+
+- A `Modal` that opens beside a visible one never appears, and nothing reports it.
+- When a `Modal` inside another one closes in the same update as the outer one, the outer one stays on the
+  screen.
+
+`Dialog` avoids both with three rules:
+
+- **One after the other.** Set `visible` of one dialog to false and of the next to true in the same update.
+  On iOS the next one waits for `onDismiss` of the first. Keep the first one mounted, because iOS reports
+  nothing for a removed `Modal`. A dialog that replaces a removed open one in the same update throws an
+  error.
+- **Never side by side.** A dialog that opens while another one stays open throws an error, on Android and
+  in the browser too.
+- **A question about an open dialog is `nested`.** Render it as a direct child of the open `Dialog`, beside
+  its scroll view. On iOS it is a plain view that fills the dialog, so both can close together. Inside a
+  scroll view it would be cut off.
+
+A `Modal` or a menu of another package does not take part in this. Close it before a `Dialog` opens.
+
 ## Fields and buttons above the keyboard
 
 An Android app that draws edge to edge keeps its window size when the keyboard opens. The keyboard
@@ -172,13 +207,13 @@ A dialog has to scroll, not only move up. On a short screen or with large text i
 space above the keyboard. Make the backdrop the `ScrollView` and center the panel in it:
 
 ```tsx
-<Modal transparent visible={visible}>
+<Dialog label="New name" onClose={close} visible={visible}>
   <KeyboardAwareView>
     <KeyboardAwareScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
       <View style={styles.panel}>{fieldsAndButtons}</View>
     </KeyboardAwareScrollView>
   </KeyboardAwareView>
-</Modal>
+</Dialog>
 ```
 
 A dialog without a `ScrollView` stays covered on iOS, because the scroll view does the work there.
