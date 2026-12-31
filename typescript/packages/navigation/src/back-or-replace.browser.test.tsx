@@ -6,6 +6,7 @@ import {
   loadOtherSite,
   openFrame,
   press,
+  reloadFrame,
   type AppFrame,
 } from './test-support/frame.js';
 
@@ -42,9 +43,7 @@ it('goes back to a screen of the app while React Router writes its own history s
 it('goes back after a reload', async () => {
   await open('/list');
   await act('Open /detail', '/detail');
-  const before = app.window.document;
-  app.window.location.reload();
-  await expect.poll(() => app.window.document !== before).toBe(true);
+  await reloadFrame(app);
   await expectScreen(app, '/detail', '/react-router/detail');
   await act('Back', '/list');
   expect(app.window.navigation.canGoForward).toBe(true);
@@ -54,7 +53,7 @@ it('does not return to the other site that linked here', async () => {
   app = openFrame('/react-router/list');
   await loadOtherSite(app);
   app.element.src = '/react-router/detail';
-  await expectScreen(app, '/detail', '/react-router/detail');
+  await expectStarted(app, '/detail', '/react-router/detail');
   expect(app.window.history.length).toBeGreaterThan(1);
   await act('Back', '/list');
 });
