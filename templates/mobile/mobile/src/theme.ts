@@ -17,6 +17,7 @@ import { deriveAccentRoles, parseTokens, type DesignTokens } from '@baukit/ui-to
 
 import type { ThemePreference } from './app-preferences';
 import { defaultAppearance, presetColor } from './settings/appearance';
+import { textFaces, type TextFace, type TextFaces } from './text-faces';
 import { tokens } from './tokens';
 
 export type ResolvedThemeScheme = Exclude<ThemePreference, 'system'>;
@@ -52,6 +53,7 @@ export interface AppTheme {
     readonly button: number;
     readonly card: number;
   };
+  readonly font: TextFaces;
 }
 
 export interface ThemeContextValue {
@@ -166,6 +168,7 @@ export function createTheme(
       button: tokens.radius.small,
       card: 12,
     },
+    font: textFaces,
   };
 }
 
@@ -214,6 +217,37 @@ export function resolveThemeScheme(
   return systemScheme === 'dark' ? 'dark' : 'light';
 }
 
+type NavigationFont = NavigationTheme['fonts']['regular'];
+type NavigationFontWeight = NavigationFont['fontWeight'];
+
+const NAVIGATION_FONT_WEIGHTS: ReadonlySet<string> = new Set<NavigationFontWeight>([
+  'normal',
+  'bold',
+  '100',
+  '200',
+  '300',
+  '400',
+  '500',
+  '600',
+  '700',
+  '800',
+  '900',
+]);
+
+function isNavigationFontWeight(value: unknown): value is NavigationFontWeight {
+  return typeof value === 'string' && NAVIGATION_FONT_WEIGHTS.has(value);
+}
+
+function navigationFont(face: TextFace, fallback: NavigationFont): NavigationFont {
+  if (face.fontFamily === undefined) {
+    return fallback;
+  }
+  const fontWeight: NavigationFontWeight = isNavigationFontWeight(face.fontWeight)
+    ? face.fontWeight
+    : 'normal';
+  return { fontFamily: face.fontFamily, fontWeight };
+}
+
 export function createNavigationTheme(theme: AppTheme): NavigationTheme {
   const base = theme.scheme === 'dark' ? DarkTheme : DefaultTheme;
   return {
@@ -225,6 +259,12 @@ export function createNavigationTheme(theme: AppTheme): NavigationTheme {
       text: theme.color.text,
       border: theme.color.border,
       notification: theme.color.error,
+    },
+    fonts: {
+      regular: navigationFont(theme.font.regular, base.fonts.regular),
+      medium: navigationFont(theme.font.semibold, base.fonts.medium),
+      bold: navigationFont(theme.font.bold, base.fonts.bold),
+      heavy: navigationFont(theme.font.bold, base.fonts.heavy),
     },
   };
 }

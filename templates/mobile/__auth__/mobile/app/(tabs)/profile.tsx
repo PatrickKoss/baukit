@@ -45,6 +45,6 @@ export default function ProfileScreen(): ReactElement {
 function createStyles(theme: AppTheme) {
   return {
     ...titledScreenStyles(theme),
-    ...StyleSheet.create({ error: { color: theme.color.error } }),
+    ...StyleSheet.create({ error: { ...theme.font.regular, color: theme.color.error } }),
   };
 }

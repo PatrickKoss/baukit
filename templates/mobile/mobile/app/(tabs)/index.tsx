@@ -125,8 +125,8 @@ function createStyles(theme: AppTheme) {
     ...StyleSheet.create({
       loading: { alignItems: 'center', flexDirection: 'row', gap: theme.space.small },
       item: { gap: 3, paddingVertical: theme.space.small },
-      itemName: { color: theme.color.text, fontSize: 17, fontWeight: '600' },
-      itemId: { color: theme.color.muted, fontSize: 12 },
+      itemName: { ...theme.font.semibold, color: theme.color.text, fontSize: 17 },
+      itemId: { ...theme.font.regular, color: theme.color.muted, fontSize: 12 },
       settings: {
         gap: theme.space.small,
         padding: theme.space.medium,

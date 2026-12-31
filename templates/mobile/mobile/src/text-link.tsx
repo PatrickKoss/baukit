@@ -32,7 +32,7 @@ function createStyles(theme: AppTheme) {
       minHeight: TOUCH_TARGET,
       paddingVertical: theme.space.small,
     },
-    text: { color: theme.color.accentText },
-    danger: { color: theme.color.error },
+    text: { ...theme.font.regular, color: theme.color.accentText },
+    danger: { ...theme.font.regular, color: theme.color.error },
   });
 }

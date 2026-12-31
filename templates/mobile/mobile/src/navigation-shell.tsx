@@ -30,6 +30,7 @@ function NavigationGlyph({
   return (
     <Text
       style={{
+        ...theme.font.regular,
         fontSize: size,
         color: active ? theme.color.accentText : theme.color.text,
       }}
