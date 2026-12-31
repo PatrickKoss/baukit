@@ -1,6 +1,6 @@
 //! RFC 9116 `security.txt`: the `Expires` window `baukit new` writes and `baukit check` enforces.
 
-use std::fmt;
+use std::{fmt, path::Path};
 
 use anyhow::{Context, Result, ensure};
 
@@ -237,6 +237,17 @@ fn parse_date_time(value: &str) -> Option<CivilDate> {
         matches!(offset, "Z" | "z") || (offset.len() == 6 && offset.get(3..4) == Some(":"));
     (is_clock && is_offset).then_some(())?;
     CivilDate::parse(date)
+}
+
+/// Whether `path` is a `security.txt` whose two contents differ in nothing but the date it expires on.
+pub(crate) fn differs_only_in_expiry(path: &Path, existing: &[u8], rendered: &[u8]) -> bool {
+    let without_expiry = |bytes| -> Option<Vec<&str>> {
+        let text = std::str::from_utf8(bytes).ok()?;
+        let kept = |line: &&str| field(line).is_none_or(|(name, _)| name != EXPIRES);
+        Some(text.split_inclusive('\n').filter(kept).collect())
+    };
+    path.file_name().is_some_and(|name| name == FILE_NAME)
+        && without_expiry(existing).is_some_and(|text| Some(text) == without_expiry(rendered))
 }
 
 /// `text` with its `Expires` value set to [`expires_value`] of `today`.
