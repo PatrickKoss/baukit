@@ -39,6 +39,10 @@ const WEB_DOCKERFILE: &str = "web/Dockerfile";
 const WEB_DOCKERIGNORE: &str = "web/Dockerfile.dockerignore";
 pub(crate) const WEB_DOCKERFILE_TEMPLATE: &str = "web/Dockerfile.jinja";
 pub(crate) const WEB_DOCKERIGNORE_TEMPLATE: &str = "web/image.dockerignore.jinja";
+pub(crate) const FIXED_IMAGE_INPUTS: [&str; 2] = [
+    "limits.json",
+    "tests/fixtures/resource-budget-measurements-v1.json",
+];
 
 fn extra_input(value: &str) -> Result<String> {
     let trimmed = value.trim_end_matches('/');
@@ -68,7 +72,7 @@ fn extra_inputs(manifest: &Manifest) -> Result<Vec<String>> {
 
 /// The extra inputs and, with sign-in, the generated API types, which the tests of the account pages
 /// import and `tsc` therefore reads in the web build.
-fn image_inputs(manifest: &Manifest) -> Result<Vec<String>> {
+pub(crate) fn image_inputs(manifest: &Manifest) -> Result<Vec<String>> {
     let mut inputs = extra_inputs(manifest)?;
     if !manifest.capabilities.components.backend() || manifest.capabilities.auth.is_none() {
         return Ok(inputs);
