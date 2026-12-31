@@ -204,10 +204,10 @@ describe('Back to the first page of a visit', () => {
 
 describe('the root layout', () => {
   const appStarts = (): unknown => Reflect.get(app.window, 'appStarts');
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
 
   async function reload(path: Path): Promise<void> {
-    app.window.location.reload();
-    await settle();
+    await reloadFrame(app);
     await expectStarted(app, screens[path], path);
     ({ navigation } = app.window);
   }
