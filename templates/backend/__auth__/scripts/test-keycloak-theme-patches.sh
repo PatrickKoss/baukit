@@ -1,10 +1,10 @@
 #!/bin/sh
 set -eu
 
-# Tests the sign-in page in Chromium against a throwaway Keycloak of each version. The browser is a
-# container in the network of its Keycloak, because Chromium on the host aborts requests with
-# ERR_NETWORK_CHANGED when another run creates or removes a Docker network. Checks of your own go
-# into scripts/keycloak-theme.local.browser.mjs, which runs after the checks of the template.
+# Tests the sign-in page in Chromium and WebKit against a throwaway Keycloak of each version. The
+# browsers run in a container in the network of their Keycloak, because Chromium on the host aborts
+# requests with ERR_NETWORK_CHANGED when another run creates or removes a Docker network. Checks of
+# your own go into scripts/keycloak-theme.local.browser.mjs, which runs after those of the template.
 own_checks=scripts/keycloak-theme.local.browser.mjs
 
 compose_for() {
