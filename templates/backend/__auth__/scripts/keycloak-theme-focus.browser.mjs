@@ -97,11 +97,16 @@ async function focusRings(page) {
   return controls;
 }
 
-/** The problems of each form in light, dark and forced colors. `openForm` loads the form's page. */
+/**
+ * The problems of each form in light, dark and forced colors. `openForm` loads the form's page.
+ * Only Chromium replaces the colors of a page when `forcedColors` is active.
+ */
 export async function focusRingProblemsInEachLook(page, forms, openForm) {
   const problems = [];
+  const isChromium = page.context().browser().browserType().name() === 'chromium';
   for (const look of LOOKS) {
     const forcedColors = look.forcedColors === 'active';
+    if (forcedColors && !isChromium) continue;
     await page.emulateMedia({ ...look, reducedMotion: 'reduce' });
     for (const form of forms) {
       await openForm(form);

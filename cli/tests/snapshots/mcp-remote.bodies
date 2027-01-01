@@ -8231,6 +8231,29 @@ gitops_commit_and_push() {
   return 1
 }
 
+=== 697 scripts/keycloak-theme-engines.mjs
+import { chromium, webkit } from 'playwright-core';
+
+const CHROMIUM_LAUNCH_ARGS = [
+  '--disable-dev-shm-usage',
+  '--disable-gpu',
+  '--disable-background-networking',
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+  '--disable-component-update',
+  '--disable-extensions',
+  '--disable-sync',
+  '--metrics-recording-only',
+  '--no-first-run',
+  '--js-flags=--max-old-space-size=512',
+];
+
+/** The browsers that open the sign-in page, one after the other, because the checks change the realm. */
+export const ENGINES = [
+  { name: 'Chromium', launch: () => chromium.launch({ args: CHROMIUM_LAUNCH_ARGS }) },
+  { name: 'WebKit', launch: () => webkit.launch() },
+];
+
 === 2138 scripts/keycloak-theme-registration.mjs
 import { requiredRegistrationFields } from './keycloak-theme-product.mjs';
 import { adminRequest, realm, realmName } from './keycloak-theme-realm.mjs';

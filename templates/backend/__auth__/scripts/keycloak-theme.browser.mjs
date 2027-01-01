@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 
-import { chromium } from 'playwright-core';
-
+import {
+  ENGINES,
+  paintsBeforeModuleScripts,
+  waitForFirstPaint,
+} from './keycloak-theme-engines.mjs';
 import { focusRingProblemsInEachLook } from './keycloak-theme-focus.browser.mjs';
 import {
   redirectAddress,
@@ -35,19 +38,6 @@ const testUsername = requiredEnvironment('KEYCLOAK_TEST_USERNAME');
 const testPassword = requiredEnvironment('KEYCLOAK_TEST_PASSWORD');
 const PHONE = { width: 360, height: 740 };
 const TRY_ANOTHER_WAY_GAP = 16;
-const CHROMIUM_LAUNCH_ARGS = [
-  '--disable-dev-shm-usage',
-  '--disable-gpu',
-  '--disable-background-networking',
-  '--disable-background-timer-throttling',
-  '--disable-renderer-backgrounding',
-  '--disable-component-update',
-  '--disable-extensions',
-  '--disable-sync',
-  '--metrics-recording-only',
-  '--no-first-run',
-  '--js-flags=--max-old-space-size=512',
-];
 
 function authorizationUrl(registration = false, locale = null) {
   const endpoint = registration ? 'registrations' : 'auth';
@@ -295,6 +285,8 @@ async function testServerErrorBeforeModuleScripts(page) {
   await page.locator('#input-error-username[role="alert"]').waitFor();
   assert.equal(await page.evaluate(() => document.readyState), 'interactive');
 
+  if (!paintsBeforeModuleScripts(page)) arrival.resolve();
+  await waitForFirstPaint(page);
   await page.locator('#password').pressSequentially('typed');
   arrival.resolve();
   await page.waitForLoadState('load');
@@ -435,12 +427,42 @@ const client = await webClient();
 const redirectUri = redirectAddress(client);
 const originalRealm = await realm();
 assert.equal(originalRealm.loginTheme, loginTheme);
-const browser = await chromium.launch({ args: CHROMIUM_LAUNCH_ARGS });
-let browserClosed = false;
+const browserTests = [
+  testEmptyLogin,
+  testRecoveryAndValidPost,
+  testServerCredentialError,
+  testServerErrorBeforeModuleScripts,
+  (page) => testEmptyRegistration(page, true),
+  (page) => testEmptyRegistration(page, false),
+  testConditionalWebAuthn,
+  (page) => testUsernameHidden(page, originalRealm.browserFlow),
+  (page) => testTryAnotherWay(page, originalRealm.browserFlow),
+  testAppearanceState,
+  testFocusRings,
+  testChildOverlay,
+  testGermanTexts,
+];
+
+function restoreRealm() {
+  return updateRealm({
+    browserFlow: originalRealm.browserFlow,
+    internationalizationEnabled: originalRealm.internationalizationEnabled,
+    loginTheme: originalRealm.loginTheme,
+    registrationAllowed: originalRealm.registrationAllowed,
+    rememberMe: originalRealm.rememberMe,
+    resetPasswordAllowed: originalRealm.resetPasswordAllowed,
+    supportedLocales: originalRealm.supportedLocales ?? [],
+    verifyEmail: originalRealm.verifyEmail,
+    webAuthnPolicyPasswordlessPasskeysEnabled:
+      originalRealm.webAuthnPolicyPasswordlessPasskeysEnabled,
+  });
+}
+
+let browser;
 async function closeBrowser() {
-  if (browserClosed) return;
-  browserClosed = true;
-  await browser.close().catch(() => undefined);
+  const open = browser;
+  browser = undefined;
+  await open?.close().catch(() => undefined);
 }
 for (const [signal, status] of [
   ['SIGINT', 130],
@@ -455,42 +477,21 @@ for (const [signal, status] of [
     });
   });
 }
-try {
-  for (const browserTest of [
-    testEmptyLogin,
-    testRecoveryAndValidPost,
-    testServerCredentialError,
-    testServerErrorBeforeModuleScripts,
-    (page) => testEmptyRegistration(page, true),
-    (page) => testEmptyRegistration(page, false),
-    testConditionalWebAuthn,
-    (page) => testUsernameHidden(page, originalRealm.browserFlow),
-    (page) => testTryAnotherWay(page, originalRealm.browserFlow),
-    testAppearanceState,
-    testFocusRings,
-    testChildOverlay,
-    testGermanTexts,
-  ]) {
-    const page = await browser.newPage();
-    try {
-      await unlockTestUser();
-      await browserTest(page);
-    } finally {
-      await page.close();
+for (const { name, launch } of ENGINES) {
+  console.log(`${name}:`);
+  browser = await launch();
+  try {
+    for (const browserTest of browserTests) {
+      const page = await browser.newPage();
+      try {
+        await unlockTestUser();
+        await browserTest(page);
+      } finally {
+        await page.close();
+      }
     }
+  } finally {
+    await restoreRealm();
+    await closeBrowser();
   }
-} finally {
-  await updateRealm({
-    browserFlow: originalRealm.browserFlow,
-    internationalizationEnabled: originalRealm.internationalizationEnabled,
-    loginTheme: originalRealm.loginTheme,
-    registrationAllowed: originalRealm.registrationAllowed,
-    rememberMe: originalRealm.rememberMe,
-    resetPasswordAllowed: originalRealm.resetPasswordAllowed,
-    supportedLocales: originalRealm.supportedLocales ?? [],
-    verifyEmail: originalRealm.verifyEmail,
-    webAuthnPolicyPasswordlessPasskeysEnabled:
-      originalRealm.webAuthnPolicyPasswordlessPasskeysEnabled,
-  });
-  await closeBrowser();
 }
