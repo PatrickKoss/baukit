@@ -58,9 +58,9 @@ function ProfileContent({
 }): ReactNode {
   return (
     <>
-      <Avatar profile={profile} avatar={avatar} active={active} />
+      <Avatar profile={profile} avatar={avatar} active={active} />{' '}
       <span className="bk-navigation-profile-copy">
-        <span className="bk-navigation-label">{profile.label}</span>
+        <span className="bk-navigation-label">{profile.label}</span>{' '}
         {profile.subtitle === undefined ? null : (
           <span className="bk-navigation-subtitle">{profile.subtitle}</span>
         )}

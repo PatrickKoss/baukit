@@ -153,17 +153,28 @@ function activeMarker(selected: boolean, ancestor: boolean): 'ancestor' | 'page'
   return ancestor ? 'ancestor' : 'page';
 }
 
-function webTargetProps(
-  label: string,
-  {
-    collapsed = false,
-    controls,
-    menu = false,
-  }: Pick<TargetProps, 'collapsed' | 'controls' | 'menu'>,
-): Record<string, string | undefined> {
+function targetName({
+  name,
+  label,
+  subtitle,
+}: Pick<TargetProps, 'name' | 'label' | 'subtitle'>): string {
+  if (name !== undefined) return name;
+  return subtitle === undefined ? label : `${label}, ${subtitle}`;
+}
+
+function webTargetProps({
+  name,
+  label,
+  collapsed = false,
+  controls,
+  menu = false,
+}: Pick<TargetProps, 'name' | 'label' | 'collapsed' | 'controls' | 'menu'>): Record<
+  string,
+  string | undefined
+> {
   if (Platform.OS !== 'web') return {};
   return {
-    title: collapsed ? label : undefined,
+    title: collapsed ? (name ?? label) : undefined,
     'aria-controls': controls,
     'aria-haspopup': menu ? 'menu' : undefined,
   };
@@ -228,8 +239,8 @@ export function Target(props: TargetProps): ReactNode {
       {...{ dataSet: { active: activeMarker(selected, ancestor) } }}
       {...roving}
       {...(href === undefined ? webCurrent(selected) : webLink(href, selected))}
-      {...webTargetProps(props.name ?? label, props)}
-      accessibilityLabel={props.name ?? (subtitle === undefined ? label : `${label}, ${subtitle}`)}
+      {...webTargetProps(props)}
+      accessibilityLabel={targetName(props)}
       accessibilityRole={href === undefined ? 'button' : 'link'}
       accessibilityState={{ selected }}
       aria-expanded={props.expanded}

@@ -504,7 +504,7 @@ it('names the initials only while the avatar shows them', () => {
   const image = link.querySelector('img');
   if (image === null) throw new Error('The avatar has no image.');
   fireEvent.error(image);
-  expect(screen.getByRole('link', { name: 'AB, Account' }).textContent).toBe('ABAccount');
+  expect(screen.getByRole('link', { name: 'AB, Account' }).textContent).toBe('AB Account ');
 });
 
 it('renders the profile subtitle in the rail and in its menu', () => {

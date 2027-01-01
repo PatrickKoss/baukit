@@ -358,11 +358,37 @@ it.each([1, 2])(
       expect(getComputedStyle(label).textOverflow).toBe('ellipsis');
       expect(getComputedStyle(label).overflow).toBe('hidden');
       expect(getComputedStyle(label).whiteSpace).toBe('nowrap');
-      expect(target.getAttribute('aria-label')).toBe(label.textContent);
+      expect(target.getAttribute('aria-label')).toBe(
+        target === targets[6] ? `AB, ${label.textContent}` : label.textContent,
+      );
     }
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(320);
   },
 );
+
+it('names the open rail entry of the profile after its visible text', async () => {
+  await page.viewport(1024, 720);
+  await act(() => {
+    root?.render(
+      <AppNavigation
+        {...labels}
+        items={items}
+        pathname="/"
+        profile={{
+          label: 'Account',
+          subtitle: 'Ada, synced',
+          initials: 'AD',
+          href: '/profile',
+        }}
+      />,
+    );
+    return Promise.resolve();
+  });
+  await expect
+    .element(page.getByRole('link', { name: 'AD, Account, Ada, synced', exact: true }))
+    .toHaveTextContent('AD Account Ada, synced');
+  expect((await axe.run(host)).violations).toEqual([]);
+});
 
 it('keeps custom profile avatars decorative and preserves subtitles and menu focus', async () => {
   const errors: unknown[][] = [];

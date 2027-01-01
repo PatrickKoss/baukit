@@ -340,7 +340,12 @@ const NO_STATE = { current: null, disabled: null, expanded: null, selected: null
 
 async function expectValidAria() {
   const { violations } = await axe.run(document, {
-    runOnly: ['aria-allowed-attr', 'aria-required-attr', 'aria-valid-attr-value'],
+    runOnly: [
+      'aria-allowed-attr',
+      'aria-required-attr',
+      'aria-valid-attr-value',
+      'label-content-name-mismatch',
+    ],
   });
   expect(violations).toEqual([]);
 }
