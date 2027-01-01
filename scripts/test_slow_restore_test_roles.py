@@ -1,7 +1,7 @@
 """The restore check reads databases only after CNPG gave its login the roles for them.
 
-Runs the script of `read-sentinel` from restore-test.yaml on the PostgreSQL of its own image, and plays
-restore-test and CNPG, which hand out the roles after the sentinel was read.
+Runs the script of `read-sentinel` from restore-test.yaml on the PostgreSQL of its own image, and
+plays restore-test and CNPG, which hand out the roles after the sentinel was read.
 """
 
 from __future__ import annotations
@@ -16,29 +16,29 @@ from pathlib import Path
 
 import yaml
 from playwright_stack import DOCKER_RETRY
+from process_runner import run_process, start_process
 
 ROOT = Path(__file__).resolve().parents[1]
 RESTORE_TEST = ROOT / "deploy/platform/postgres-cluster/restore-test.yaml"
-LOGIN = "product_owner"
 DEADLINE_SECONDS = 60
-# Three denied dumps of an empty database take about 0.3 s.
-LATE_SECONDS = 2
+LONGER_THAN_THREE_DENIED_DUMPS_SECONDS = 2
 START = """
 export PATH="$(pg_config --bindir):$PATH"
 initdb -D /tmp/data -A trust -U postgres > /tmp/initdb.log
-exec timeout 300 postgres -D /tmp/data -c listen_addresses=localhost -c unix_socket_directories=/tmp -c fsync=off
+exec timeout 300 postgres -D /tmp/data -c listen_addresses=localhost -c fsync=off \\
+  -c unix_socket_directories=/tmp
 """
-DATABASES = f"""
-CREATE ROLE {LOGIN} LOGIN;
+DATABASES = """
+CREATE ROLE product_owner LOGIN;
 CREATE ROLE tenant;
-CREATE DATABASE product OWNER {LOGIN};
+CREATE DATABASE product OWNER product_owner;
 CREATE DATABASE open_to_public OWNER tenant;
 CREATE DATABASE closed_to_public OWNER tenant;
 REVOKE CONNECT ON DATABASE closed_to_public FROM PUBLIC;
 \\connect product
 CREATE TABLE baukit_restore_sentinel (id integer, token text);
 INSERT INTO baukit_restore_sentinel VALUES (1, 'token');
-ALTER TABLE baukit_restore_sentinel OWNER TO {LOGIN};
+ALTER TABLE baukit_restore_sentinel OWNER TO product_owner;
 \\connect open_to_public
 CREATE TABLE notes (owner_id integer);
 ALTER TABLE notes ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
@@ -67,10 +67,10 @@ class RestoredCluster:
         self.environment = {
             item["name"]: item["value"] for item in container["env"] if "value" in item
         }
-        subprocess.run([*DOCKER_RETRY, "docker", "pull", "--quiet", container["image"]], check=True)
-        test.addCleanup(subprocess.run, ["docker", "rm", "-fv", self.name], capture_output=True)
+        run_process([*DOCKER_RETRY, "docker", "pull", "--quiet", container["image"]], check=True)
+        test.addCleanup(run_process, ["docker", "rm", "-fv", self.name], capture_output=True)
         folders = [f"--tmpfs={path}:uid=26" for path in ("/work", "/db-credentials", "/pgpass")]
-        subprocess.run(
+        run_process(
             ["docker", "run", "-d", "--rm", "--network=none", f"--name={self.name}", *folders]
             + [container["image"], "sh", "-ec", START],
             check=True,
@@ -78,12 +78,14 @@ class RestoredCluster:
         )
         self.until("pg_isready -q -h localhost")
         self.psql(DATABASES)
-        self.shell(f"printf {LOGIN} > /db-credentials/username; printf x > /db-credentials/password")
+        self.shell(
+            "printf product_owner > /db-credentials/username; printf x > /db-credentials/password"
+        )
         self.shell("printf localhost > /work/restored-host")
         self.shell(f"printf '%s\\n' {' '.join(NAMES)} > /work/databases")
 
     def shell(self, command: str, stdin: str = "") -> str:
-        done = subprocess.run(
+        done = run_process(
             ["docker", "exec", "-i", self.name, "sh", "-ec", command],
             input=stdin,
             capture_output=True,
@@ -95,7 +97,7 @@ class RestoredCluster:
 
     def holds(self, condition: str) -> bool:
         command = ["docker", "exec", self.name, "sh", "-c", condition]
-        return subprocess.run(command, capture_output=True).returncode == 0
+        return run_process(command, capture_output=True).returncode == 0
 
     def until(self, condition: str) -> None:
         deadline = time.monotonic() + DEADLINE_SECONDS
@@ -110,7 +112,7 @@ class RestoredCluster:
     def start_reader(self, test: unittest.TestCase, **changed: str) -> subprocess.Popen[str]:
         environment = self.environment | {"PGSSLMODE": "disable", "POLL_SECONDS": "1"} | changed
         variables = [f"--env={name}={value}" for name, value in environment.items()]
-        process = subprocess.Popen(
+        process = start_process(
             ["docker", "exec", *variables, self.name, *("sh", "-ec", self.script)],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -127,9 +129,9 @@ class RestoreTestRolesTest(unittest.TestCase):
         reading = cluster.start_reader(self, ALIVE_SECONDS=str(DEADLINE_SECONDS))
         cluster.until("[ -e /work/restored-sentinel ]")
         role = json.loads(cluster.shell("cat /work/reader-role.json"))
-        time.sleep(LATE_SECONDS)
+        time.sleep(LONGER_THAN_THREE_DENIED_DUMPS_SECONDS)
         cluster.psql(f"GRANT {', '.join(role['inRoles'])} TO {role['name']};")
-        time.sleep(LATE_SECONDS)
+        time.sleep(LONGER_THAN_THREE_DENIED_DUMPS_SECONDS)
         cluster.psql(f"ALTER ROLE {role['name']} BYPASSRLS;")
         output, _ = reading.communicate(timeout=DEADLINE_SECONDS)
         self.assertEqual(reading.returncode, 0, output)
