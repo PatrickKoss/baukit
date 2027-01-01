@@ -62,7 +62,7 @@ calls `.merge(rate_limited(router, ..))`. The caller then passes the MCP router 
 `.chain(..)`. A router that is never merged, or merged without one of these limiters, fails the
 check.
 
-The server runs on rmcp 3.9.0 in stateless HTTP mode. It speaks protocol revision 2026-07-28 and
+The server runs on rmcp 3.17.1 in stateless HTTP mode. It speaks protocol revision 2026-07-28 and
 also accepts 2025-11-25 and 2025-06-18. There is no authenticated session cookie, so every request
 carries a token and the server verifies it every time.
 

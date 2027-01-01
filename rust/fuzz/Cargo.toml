@@ -11,9 +11,9 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-aws-lc-rs = "1.18.1"
+aws-lc-rs = "1.20.0"
 base64 = "0.23.1"
-pem = "4.0.0"
+pem = "4.0.1"
 axum = "0.8.9"
 baukit-auth = { path = "../crates/baukit-auth", features = ["browser-session", "fuzzing"] }
 baukit-core = { path = "../crates/baukit-core", features = ["media-grants", "webhook-signature"] }
@@ -29,12 +29,12 @@ baukit-ratelimit = { path = "../crates/baukit-ratelimit" }
 baukit-suite = { path = "../crates/baukit-suite", features = ["platform"] }
 baukit-sync = { path = "../crates/baukit-sync", default-features = false }
 baukit-test = { path = "../crates/baukit-test", default-features = false }
-jiff = { version = "1.0.0", features = ["serde"] }
-http = "1.5.0"
+jiff = { version = "1.2.0", features = ["serde"] }
+http = "1.6.0"
 percent-encoding = "2.3.2"
-url = "2.5.8"
-serde_json = "1.0.157"
-tokio = { version = "1.53.2", features = ["full"] }
+url = "2.5.9"
+serde_json = "1.0.158"
+tokio = { version = "1.55.1", features = ["full"] }
 uuid = "1"
 tower = { version = "0.5.3", features = ["util"] }
 
