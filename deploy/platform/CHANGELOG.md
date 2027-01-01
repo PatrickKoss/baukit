@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The restore test reads a database only after CNPG granted its login the roles on the restored cluster. Before, every database that leaves `CONNECT` to `PUBLIC` failed with `permission denied`, although its restore was fine.
+
 ## [0.55.0] - 2026-12-31
 
 ### Added
