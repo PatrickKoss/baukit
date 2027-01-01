@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- While the profile avatar shows the initials, the accessible name of its button or link starts with them, for example `AB, Account`. With a picture or `renderAvatar` the name stays `Account`, and the name of the menu does not change. Tests that look up the button by its exact name need the new one.
+
 ## 0.55.0
 
 ### Fixed

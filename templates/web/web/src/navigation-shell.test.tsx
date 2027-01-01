@@ -53,7 +53,7 @@ it('wires direct section selection and product-provided profile actions', () => 
   fireEvent.click(screen.getByRole('button', { name: 'Workspace, Items' }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Privacy' }));
   expect(window.location.hash).toBe('#privacy-title');
-  fireEvent.click(screen.getByRole('button', { name: 'Account' }));
+  fireEvent.click(screen.getByRole('button', { name: 'A, Account' }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
   expect(signOut).toHaveBeenCalledOnce();
 });
@@ -87,7 +87,7 @@ it('reports pushed and popped locations to the product', () => {
       }}
     />,
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Account' }));
+  fireEvent.click(screen.getByRole('button', { name: 'A, Account' }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Delete profile' }));
   expect(window.location.search).toBe('?page=delete');
   expect(onLocationChange).toHaveBeenCalledOnce();

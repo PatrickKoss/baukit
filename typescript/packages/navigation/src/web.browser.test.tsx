@@ -135,7 +135,10 @@ it.each(
     expect(focusedStyle.outlineColor).not.toBe(focusedStyle.backgroundColor);
     expect(Number.parseFloat(focusedStyle.outlineWidth)).toBeGreaterThanOrEqual(3);
     expect(Number.parseFloat(focusedStyle.outlineOffset)).toBe(2);
-    const profile = page.getByRole('link', { name: 'Account' }).element().getBoundingClientRect();
+    const profile = page
+      .getByRole('link', { name: 'AB, Account' })
+      .element()
+      .getBoundingClientRect();
     const navBox = navigation.getBoundingClientRect();
     if (width >= 1024) {
       expect(navBox.width).toBe(280);
@@ -651,7 +654,7 @@ it.each(
       await expect.element(page.getByText('B', { exact: true })).toBeVisible();
       expect(page.getByRole('status', { name: 'Workout status' }).element().textContent).toBe('●');
     }
-    const account = page.getByRole('button', { name: 'Account' });
+    const account = page.getByRole('button', { name: 'AB, Account' });
     await act(async () => {
       await account.click();
     });
@@ -726,7 +729,7 @@ it.each([320, 1024])('wraps long slot and menu text at $0 px and font scale 2', 
     ).toBeGreaterThanOrEqual(slots.getBoundingClientRect().bottom);
   }
   await act(async () => {
-    await page.getByRole('button', { name: 'Account' }).click();
+    await page.getByRole('button', { name: 'AB, Account' }).click();
   });
   const danger = page.getByRole('menuitem', { name: dangerLabel }).element();
   const close = page.getByRole('button', { name: closeLabel }).element();

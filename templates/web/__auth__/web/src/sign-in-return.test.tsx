@@ -142,7 +142,7 @@ it.each(['signed_out', 'profile_erased'] as const)(
 it('starts the next account on the start page after a sign-out', async () => {
   browser.signedIn = true;
   await openPage('/?item=item-1');
-  fireEvent.click(screen.getByRole('button', { name: 'Profile' }));
+  fireEvent.click(screen.getByRole('button', { name: 'A, Profile' }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
   await settled();
   await pressSignIn();

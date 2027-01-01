@@ -25,6 +25,7 @@ import {
   type Navigate,
   type NavigationTheme,
 } from './native-theme.js';
+import type { ProfileAvatar } from './profile-avatar.js';
 
 export type RovingItemProps = ReturnType<ReturnType<typeof useRovingMenu>['itemProps']>;
 
@@ -125,6 +126,8 @@ export function follow<Route extends string>(
 
 interface TargetProps {
   readonly label: string;
+  /** For assistive technology, instead of the label and the subtitle. */
+  readonly name?: string;
   readonly subtitle?: string | undefined;
   readonly selected?: boolean;
   readonly ancestor?: boolean;
@@ -225,8 +228,8 @@ export function Target(props: TargetProps): ReactNode {
       {...{ dataSet: { active: activeMarker(selected, ancestor) } }}
       {...roving}
       {...(href === undefined ? webCurrent(selected) : webLink(href, selected))}
-      {...webTargetProps(label, props)}
-      accessibilityLabel={subtitle === undefined ? label : `${label}, ${subtitle}`}
+      {...webTargetProps(props.name ?? label, props)}
+      accessibilityLabel={props.name ?? (subtitle === undefined ? label : `${label}, ${subtitle}`)}
       accessibilityRole={href === undefined ? 'button' : 'link'}
       accessibilityState={{ selected }}
       aria-expanded={props.expanded}
@@ -288,16 +291,17 @@ export function compactVisualStyle(fontScale: number): ViewStyle {
 
 export function Avatar({
   profile,
+  avatar,
   active,
   theme,
   style,
 }: {
   readonly profile: NavigationProfile<string>;
+  readonly avatar: ProfileAvatar;
   readonly active: boolean;
   readonly theme: NavigationTheme;
   readonly style?: StyleProp<ViewStyle>;
 }): ReactNode {
-  const [failedUrl, setFailedUrl] = useState<string>();
   if (profile.renderAvatar !== undefined) {
     return (
       <Decorative style={style}>
@@ -307,12 +311,10 @@ export function Avatar({
   }
   return (
     <Decorative style={style}>
-      {profile.imageUrl !== undefined && failedUrl !== profile.imageUrl ? (
+      {avatar.imageUrl !== undefined ? (
         <Image
-          source={{ uri: profile.imageUrl }}
-          onError={() => {
-            setFailedUrl(profile.imageUrl);
-          }}
+          source={{ uri: avatar.imageUrl }}
+          onError={avatar.onImageError}
           style={styles.avatar}
         />
       ) : (

@@ -92,7 +92,7 @@ it('reaches account deletion through the profile menu', async () => {
   const platform = jest.replaceProperty(Platform, 'OS', 'android');
   await openApp('/');
   expect(await screen.findByText('Today screen')).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole('button', { name: 'Profile' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'A, Profile' }));
   await fireEvent.press(await screen.findByRole('menuitem', { name: 'Profile' }), pressEvent);
   await fireEvent.press(await screen.findByRole('link', { name: 'Delete profile' }), pressEvent);
   expect(await screen.findByRole('button', { name: 'Continue to confirmation' })).toBeOnTheScreen();

@@ -97,7 +97,7 @@ columns. See the [PostgreSQL 18 release notes](https://www.postgresql.org/docs/1
 | Hidden picture in Android's list of recent apps | Expo local module `recent-apps-picture` | in the product | Only products with a backend and sign-in, while the secret of a new API token is shown. `setRecentsScreenshotEnabled` from Android 13, `FLAG_SECURE` before |
 | Shared and picked file copies on phones | `expo-file-system` / `expo-sharing` | 57.0.7 / 57.0.27 | Optional peers of `@baukit/data-contracts/shared-files-expo` |
 | Native accessibility lint | `eslint-plugin-react-native-a11y` + `@eslint/compat` | 3.5.1 + 2.1.1 | Generated mobile template lint baseline on ESLint 10; the plugin declares an ESLint 8 peer, so the template allows ESLint 10 through `:peer` overrides in `pnpm-workspace.yaml` |
-| Web accessibility checks | axe-core | 4.13.0 | Serious/critical jsdom scan seam; contrast remains a real-browser check |
+| Web accessibility checks | axe-core | 4.14.1 | Serious/critical jsdom scan seam; contrast remains a real-browser check |
 | Web e2e | Playwright | 1.66.1 | Chromium 161.0.8219.4 (revision 1260) and WebKit 27.2 (revision 2413) |
 | Android native compile | Expo prebuild + Gradle | API 36, build-tools 36.0.0, Temurin 25.0.4.1+1 | Blocking for relevant generated-product and Baukit fixture changes |
 | Native e2e | Maestro | 2.14.0 | Pinned in the generated `mobile/scripts/qa/install-maestro.sh`. Configurable for product-owned critical paths; scheduled/manual in products, not part of the universal pull-request promise |

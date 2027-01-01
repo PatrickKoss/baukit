@@ -127,7 +127,10 @@ it.each(
         previousRight = box.right;
       }
       expect(navigation.getBoundingClientRect().width).toBe(width);
-      const profile = page.getByRole('link', { name: 'Account' }).element().getBoundingClientRect();
+      const profile = page
+        .getByRole('link', { name: 'AB, Account' })
+        .element()
+        .getBoundingClientRect();
       const barBox = bar.getBoundingClientRect();
       expect(profile.left).toBeGreaterThanOrEqual(barBox.left);
       expect(profile.right).toBeLessThanOrEqual(barBox.right + 0.1);
@@ -165,13 +168,13 @@ it('presents an unclipped compact profile menu at 320 px', async () => {
       />
     </View>,
   );
-  await click(page.getByRole('button', { name: 'Account' }));
+  await click(page.getByRole('button', { name: 'AB, Account' }));
   await expect.element(page.getByRole('menu')).toBeInTheDocument();
   expectVisibleMenu();
   await expect.element(page.getByRole('menuitem', { name: 'Profile and data' })).toHaveFocus();
   await click(page.getByRole('menuitem', { name: 'App settings' }));
   expect(navigate).toHaveBeenCalledWith('/settings');
-  await expect.element(page.getByRole('button', { name: 'Account' })).toHaveFocus();
+  await expect.element(page.getByRole('button', { name: 'AB, Account' })).toHaveFocus();
 });
 it.each([false, true])('focuses a picker child at 320 px with replace=%s', async (replace) => {
   const navigate = vi.fn();
@@ -408,7 +411,7 @@ it('tells a web screen reader the state of the profile menu and its entries', as
       />
     </View>,
   );
-  const trigger = page.getByRole('button', { name: 'Account' }).element();
+  const trigger = page.getByRole('button', { name: 'AB, Account' }).element();
   expect(ariaStates(trigger)).toEqual({ ...NO_STATE, current: 'true', expanded: 'false' });
   await click(trigger);
   await expect.element(page.getByRole('menu')).toBeInTheDocument();

@@ -15,7 +15,7 @@ test('a page starts signed in when the test does not ask for the user', async ({
 });
 
 test('a test can sign its user out', async ({ page, user }) => {
-  await page.getByRole('button', { name: 'Profile' }).click();
+  await page.getByRole('button', { name: 'A, Profile' }).click();
   await page.getByRole('menuitem', { name: 'Sign out' }).click();
   await expect(signInButton(page)).toBeVisible();
   await expect(signedIn(page, user)).toHaveCount(0);

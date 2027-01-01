@@ -63,7 +63,7 @@ it('rotates the current compact section and keeps the profile last', async () =>
   });
   expect(mockNavigate).toHaveBeenCalledWith('/workspace/privacy');
   const links = screen.getAllByRole('link');
-  expect(links.at(-1)).toBe(screen.getByRole('link', { name: 'Profile' }));
+  expect(links.at(-1)).toBe(screen.getByRole('link', { name: 'A, Profile' }));
 });
 it('opens another compact section as the user left it', async () => {
   await render(<NavigationBar tabs={tabs} />);
@@ -142,7 +142,7 @@ it('uses the semantic danger token for destructive profile actions', async () =>
       }}
     />,
   );
-  await fireEvent.press(screen.getByRole('button', { name: 'Account' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'A, Account' }));
   expect(screen.getByText('Sign out')).toHaveStyle({ color: lightTheme.color.error });
 });
 {% endraw -%}
