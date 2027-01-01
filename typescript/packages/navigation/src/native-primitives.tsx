@@ -37,7 +37,7 @@ type FocusablePressableProps = Omit<ComponentPropsWithRef<typeof Pressable>, 'st
 };
 function showsFocusRing(event: NativeSyntheticEvent<unknown>): boolean {
   if (Platform.OS !== 'web') return true;
-  const target: unknown = (event.nativeEvent as { target?: unknown } | undefined)?.target;
+  const target = (event.nativeEvent as { target?: unknown } | undefined)?.target;
   return !(target instanceof Element) || target.matches(':focus-visible');
 }
 function focusBorderColor(

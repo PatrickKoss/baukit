@@ -68,7 +68,7 @@ export function SectionPicker<Route extends string>({
         ]}
       >
         <View>
-          <Text style={{ ...textStyle(theme), color: theme.muted }}>{item.label}</Text>
+          <Text style={{ ...textStyle(theme), color: theme.muted }}>{item.label} </Text>
           <Text style={{ ...textStyle(theme), color: theme.text }}>{active?.label}</Text>
         </View>
         <Decorative>

@@ -14,7 +14,7 @@ interface ReviverContext {
 
 /** Integers outside the safe range keep their digits as a bigint. */
 function parseWithBigInts(text: string): unknown {
-  return JSON.parse(text, (_key: string, value: unknown, context?: ReviverContext) =>
+  return JSON.parse(text, (_key, value: unknown, context?: ReviverContext) =>
     typeof value === 'number' &&
     !Number.isSafeInteger(value) &&
     context?.source !== undefined &&

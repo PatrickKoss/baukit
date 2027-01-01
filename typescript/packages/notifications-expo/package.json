@@ -45,9 +45,9 @@
   "devDependencies": {
     "@baukit/localization-core": "workspace:*",
     "@baukit/notifications-core": "workspace:*",
-    "expo-notifications": "57.0.25",
+    "expo-notifications": "57.0.26",
     "typescript": "6.0.3",
-    "vitest": "5.0.5"
+    "vitest": "5.1.2"
   },
   "peerDependencies": {
     "@baukit/notifications-core": "^0.55.0",

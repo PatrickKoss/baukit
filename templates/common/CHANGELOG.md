@@ -9,6 +9,7 @@
 {% endif %}{% if context.worker and context.auth_enabled %}- The worker runs its handler in `baukit_erasure::SystemWrites`. Without it, a job that writes through the repositories fails at run time with `NoWriteFence`. `baukit check job-write-fence` reports a worker that lacks it.
 {% endif %}{% if context.platform and context.auth_enabled %}- `organization_membership` in `organizations.rs` of the API crate returns a `Response`. With `http` 1.5.0 in `Cargo.lock`, clippy refused its `Result` with a `Response` as the error.
 {% endif %}{% if context.web %}- `web/scripts/playwright-image.sh` reads its image from `scripts/playwright-pins.txt`. Change the image and the checksum there together.
+{% endif %}{% if context.web or context.mobile %}- `@baukit/eslint-config` brings typescript-eslint 8.79.0, whose strict rules now include `no-unnecessary-type-annotations` and `no-unsafe-never`. Run `corepack pnpm lint --fix` in {% if context.web and context.mobile %}`web/` and `mobile/`{% elif context.web %}`web/`{% else %}`mobile/`{% endif %}, then remove the type imports that it leaves unused.
 {% endif %}
 ## [0.55.0] - 2026-12-31
 

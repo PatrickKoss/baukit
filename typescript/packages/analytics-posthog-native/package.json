@@ -52,7 +52,7 @@
   },
   "devDependencies": {
     "@baukit/analytics-core": "workspace:*",
-    "posthog-react-native": "4.78.4",
+    "posthog-react-native": "4.90.1",
     "typescript": "6.0.3"
   },
   "peerDependencies": {

@@ -1,22 +1,22 @@
 {
-  "expo": "57.0.33",
-  "tarball": "https://registry.npmjs.org/expo/-/expo-57.0.33.tgz",
-  "integrity": "sha512-IbGSGrglkN55O1VhJT7CeCRchaFgPxUotC73jQ8/PB7LEob8r65dbDCV3aZeZUqIbVzslNHKcRjrrXdsNEp3WA==",
+  "expo": "57.0.34",
+  "tarball": "https://registry.npmjs.org/expo/-/expo-57.0.34.tgz",
+  "integrity": "sha512-xBSP4O+pbc5FT0yOIgMUaW1iwFZwzvrqZwfNbLk03q8HCWov8xYoccw+KmovehK23J5Jqxze+ySTMu2Ty0loDw==",
   "resolvedWebModules": {
-    "react-native-web": "0.21.2"
+    "react-native-web": "0.21.4"
   },
   "bundledNativeModules": {
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-native-web": "~0.21.0",
-    "@expo/metro-runtime": "~57.0.18",
+    "@expo/metro-runtime": "~57.0.19",
     "react-native": "0.86.3",
-    "expo-build-properties": "~57.0.23",
-    "expo-constants": "~57.0.24",
+    "expo-build-properties": "~57.0.24",
+    "expo-constants": "~57.0.25",
     "expo-crypto": "~57.0.4",
     "expo-linking": "~57.0.14",
-    "expo-router": "~57.0.31",
-    "expo-sqlite": "~57.0.5",
+    "expo-router": "~57.0.32",
+    "expo-sqlite": "~57.0.6",
     "jest-expo": "~57.0.6",
     "expo-system-ui": "~57.0.4",
     "expo-navigation-bar": "~57.0.3",

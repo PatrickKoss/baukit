@@ -75,7 +75,7 @@ describe('client telemetry', () => {
     const previous: GlobalErrorHandler = (error) => {
       previousCalls.push(error);
     };
-    let handler: GlobalErrorHandler = previous;
+    let handler = previous;
     const errorUtils = {
       getGlobalHandler: () => handler,
       setGlobalHandler: (next: GlobalErrorHandler) => {

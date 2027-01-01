@@ -1,12 +1,6 @@
 import { useEffect } from 'react';
 
-import {
-  asTreeElement,
-  type AttributeHost,
-  type HostRef,
-  type QueryRoot,
-  type TreeElement,
-} from './dom-boundary.js';
+import { asTreeElement, type HostRef, type QueryRoot, type TreeElement } from './dom-boundary.js';
 import { hasDocument } from './platform.js';
 
 const MANAGED_ARIA_HIDDEN_INERT = 'data-baukit-aria-hidden-inert';
@@ -61,9 +55,7 @@ export function useAriaHiddenInert(): void {
 
     return () => {
       observer.disconnect();
-      const managed: Iterable<AttributeHost> = root.querySelectorAll(
-        `[${MANAGED_ARIA_HIDDEN_INERT}]`,
-      );
+      const managed = root.querySelectorAll(`[${MANAGED_ARIA_HIDDEN_INERT}]`);
       for (const element of managed) {
         element.removeAttribute(MANAGED_ARIA_HIDDEN_INERT);
         element.removeAttribute('inert');
@@ -115,7 +107,7 @@ function claim(element: TreeElement, inert: boolean): () => void {
 export function makeOutsideSiblingsInert(container: TreeElement): () => void {
   const releases: (() => void)[] = [];
   const body: unknown = typeof document === 'undefined' ? undefined : document.body;
-  let branch: TreeElement = container;
+  let branch = container;
 
   while (branch.parentElement !== null) {
     const parent: TreeElement = branch.parentElement;

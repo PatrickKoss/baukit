@@ -5,6 +5,6 @@ import {
 } from '@baukit/sync-client/expo';
 
 const options: ExpoSyncEnvironmentOptions = {};
-const environment: SyncSchedulerEnvironment = createExpoSyncEnvironment(options);
+const environment = createExpoSyncEnvironment(options) satisfies SyncSchedulerEnvironment;
 
 export { environment, options };

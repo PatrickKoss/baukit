@@ -41,7 +41,7 @@ const queue = createRequestQueue<Bodies>({
   kinds: { note, vote },
   repeatForMs: 1000,
 });
-const id: Promise<string> = queue.add({ kind: 'vote', body: { score: 1 } });
+const id = queue.add({ kind: 'vote', body: { score: 1 } }) satisfies Promise<string>;
 type Fits<Value, Target> = Value extends Target ? true : false;
 interface VoteWithText {
   readonly kind: 'vote';
@@ -74,6 +74,6 @@ const texts =
         request.state !== 'unreadable' && request.kind === 'note' ? request.body.text : '',
       )
     : [];
-const unsent: Promise<number> = countUnsentRequests(storage);
+const unsent = countUnsentRequests(storage) satisfies Promise<number>;
 
 export { id, isBothAccepted, isWrongBodyAccepted, isWrongSendAccepted, outcome, texts, unsent };

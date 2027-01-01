@@ -22,8 +22,8 @@ function parsedRequest(_path: string, init?: SyncRequestInit): Promise<unknown> 
 const apiClient = new ProductApiClient();
 const transport = new SyncTransport({ request: apiClient.request.bind(apiClient) });
 const parsedTransport = new SyncTransport({ request: parsedRequest });
-const response: Promise<unknown> = transport.request('/sync/push');
-const retryAt: string = parseRetryAfter('5');
+const response = transport.request('/sync/push') satisfies Promise<unknown>;
+const retryAt = parseRetryAfter('5') satisfies string;
 const page = validatePullPage(1, { nextCursor: 2, hasMore: false }, (left, right) => left - right);
 const outcomes = validatePushOutcomeCoverage(
   [{ key: 'one' }],

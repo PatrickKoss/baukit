@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
+import type { TextInputSubmitEditingEvent } from 'react-native';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const platform = { OS: 'web' as string };
@@ -21,8 +22,10 @@ function input(id: string): HTMLInputElement {
 }
 
 /** The handler ignores the event payload, so one shared stand-in serves every submit. */
-const SUBMIT_EVENT_PAYLOAD = {};
-const SUBMIT_EVENT = SUBMIT_EVENT_PAYLOAD as never;
+const SUBMIT_EVENT_PAYLOAD: Pick<TextInputSubmitEditingEvent, 'nativeEvent'> = {
+  nativeEvent: { text: '' },
+};
+const SUBMIT_EVENT = SUBMIT_EVENT_PAYLOAD as TextInputSubmitEditingEvent;
 
 afterEach(() => {
   cleanup();

@@ -118,11 +118,7 @@ export function applyFocusTrapKey(
 }
 
 function containsFocus(container: object | null): boolean {
-  for (
-    let element: Element | null = document.activeElement;
-    element !== null;
-    element = element.parentElement
-  ) {
+  for (let element = document.activeElement; element !== null; element = element.parentElement) {
     if (element === container) return true;
   }
   return false;

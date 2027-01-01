@@ -71,6 +71,18 @@ interface Added {
   readonly lane: string;
 }
 
+/**
+ * The app runs until its clock changes. A clock that is set back while the app is closed for longer than the
+ * setback looks normal to the queue, so the guide on offline requests promises nothing for that case.
+ */
+async function changeClock(world: ConformanceWorld, app: ConformanceApp, days: number) {
+  world.isOffline = true;
+  await app.run();
+  world.clockError = days * DAY_MS;
+  await app.run();
+  world.isOffline = false;
+}
+
 async function perform(
   world: ConformanceWorld,
   app: ConformanceApp,
@@ -88,10 +100,7 @@ async function perform(
       world.server.answer = next.isUnsure ? 'unknown' : undefined;
       return;
     case 'clock':
-      world.clockError = next.days * DAY_MS;
-      world.isOffline = true;
-      await app.run();
-      world.isOffline = false;
+      await changeClock(world, app, next.days);
       return;
     case 'run':
       world.server.replaceNext(next.faults.map((fault) => fault(app)));

@@ -7,7 +7,7 @@ export interface SentReport {
 }
 
 function entries(value: unknown, key: string): readonly unknown[] {
-  const list: unknown = isRecord(value) ? value[key] : undefined;
+  const list = isRecord(value) ? value[key] : undefined;
   return Array.isArray(list) ? (list as readonly unknown[]) : [];
 }
 

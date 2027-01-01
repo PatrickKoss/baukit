@@ -53,8 +53,8 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
-    "@clerk/clerk-js": "6.38.0",
-    "@workos-inc/authkit-js": "0.20.4",
+    "@clerk/clerk-js": "6.50.6",
+    "@workos-inc/authkit-js": "0.20.5",
     "fast-check": "catalog:",
     "typescript": "6.0.3"
   },

@@ -5132,7 +5132,7 @@ fn assert_browser_storage(
     auth: bool,
 ) {
     let root = root.join("mobile/src");
-    let dexie = mobile_hosts_pwa.then_some("4.4.6");
+    let dexie = mobile_hosts_pwa.then_some("4.4.7");
     assert_eq!(package["dependencies"]["dexie"].as_str(), dexie, "{root:?}");
     assert_eq!(
         package["dependencies"]["@baukit/data-contracts-dexie"].is_string(),
@@ -5165,9 +5165,9 @@ fn mobile_pwa_host_generates_expo_web_export_configuration() -> anyhow::Result<(
             serde_json::from_slice(&fs::read(root.join("mobile/package.json"))?)?;
         let mobile_hosts_pwa = pwa && !web;
         for (dependency, version) in [
-            ("@expo/metro-runtime", "57.0.18"),
+            ("@expo/metro-runtime", "57.0.19"),
             ("react-dom", "19.2.3"),
-            ("react-native-web", "0.21.2"),
+            ("react-native-web", "0.21.4"),
         ] {
             if mobile_hosts_pwa {
                 assert_eq!(package["dependencies"][dependency], version, "{name}");

@@ -146,7 +146,7 @@ function findColor(value: unknown, path: string): ThemeColor | undefined {
   if (segments.shift() !== 'color') {
     return undefined;
   }
-  let current: unknown = value;
+  let current = value;
   for (const segment of segments) {
     if (!isRecord(current)) {
       return undefined;
@@ -163,7 +163,7 @@ function validateContrastPairs(value: unknown, colors: unknown, issues: Validati
     issue(issues, '$.contrastPairs', 'must be an array');
     return;
   }
-  value.forEach((pair: unknown, index: number) => {
+  value.forEach((pair: unknown, index) => {
     const path = `$.contrastPairs[${String(index)}]`;
     if (!isRecord(pair)) {
       issue(issues, path, 'must be an object');

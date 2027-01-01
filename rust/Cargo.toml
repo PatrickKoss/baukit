@@ -43,7 +43,7 @@ keywords = ["baukit", "foundation", "axum", "telemetry"]
 categories = ["web-programming", "development-tools"]
 
 [workspace.dependencies]
-aws-lc-rs = "1.18.1"
+aws-lc-rs = "1.20.0"
 axum = "0.8.9"
 base64 = "0.23.1"
 baukit-audit = { version = "=0.55.0", path = "crates/baukit-audit", default-features = false }
@@ -71,51 +71,51 @@ baukit-trace = { version = "=0.55.0", path = "crates/baukit-trace" }
 bytes = "1.12.2"
 config = "0.15.27"
 dotenvy = "0.15.7"
-http = "1.5.0"
+http = "1.6.0"
 http-body-util = "0.1.5"
-hyper = "1.11.1"
-hyper-util = "0.1.21"
-jiff = { version = "1.0.0", features = ["serde"] }
-jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
-jsonschema = { version = "0.58.5", default-features = false }
+hyper = "1.13.1"
+hyper-util = "0.1.23"
+jiff = { version = "1.2.0", features = ["serde"] }
+jiff-sqlx = { version = "1.0.1", features = ["postgres"] }
+jsonschema = { version = "0.58.6", default-features = false }
 metrics = "0.24.6"
 metrics-exporter-prometheus = "0.18.3"
 metrics-util = "0.20.4"
 object_store = { version = "0.14.3", default-features = false, features = ["aws-base", "aws-lc-rs"] }
-opentelemetry = "0.33.0"
-opentelemetry-otlp = { version = "0.33.0", default-features = false, features = ["grpc-tonic", "trace"] }
-opentelemetry_sdk = "0.33.0"
-pem = "4.0.0"
+opentelemetry = "0.33.1"
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["grpc-tonic", "trace"] }
+opentelemetry_sdk = "0.33.1"
+pem = "4.0.1"
 proptest-state-machine = "0.9.0"
-regex = "1.13.1"
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
-redis = { version = "1.7.1", default-features = false, features = ["connection-manager", "sentinel", "tls-rustls-webpki-roots", "tokio-comp", "tokio-rustls-comp"] }
-rmcp = { version = "3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+regex = "1.13.2"
+reqwest = { version = "0.13.6", default-features = false, features = ["json", "rustls"] }
+redis = { version = "1.8.6", default-features = false, features = ["connection-manager", "sentinel", "tls-rustls-webpki-roots", "tokio-comp", "tokio-rustls-comp"] }
+rmcp = { version = "3.17.1", default-features = false, features = ["server", "transport-streamable-http-server"] }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_html_form = "0.4.1"
+serde_html_form = "0.4.2"
 serde_ignored = "0.1.14"
-serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+serde_json = { version = "1.0.158", features = ["float_roundtrip"] }
 insta = { version = "1.49.0", features = ["json", "redactions", "yaml"] }
-sha2 = "0.11.0"
+sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "json", "uuid"] }
 subtle = "2.6.1"
 tempfile = "3.27.0"
 testcontainers = { version = "0.28.0", default-features = false, features = ["aws-lc-rs", "http_wait_plain", "watchdog"] }
-thiserror = "2.0.21"
-tokio = { version = "1.53.2", features = ["full"] }
-tokio-util = { version = "0.7.19", features = ["rt"] }
-toml = "1.1.6"
+thiserror = "2.0.30"
+tokio = { version = "1.55.1", features = ["full"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+toml = "1.2.3"
 tower = "0.5.3"
 tower-http = "0.7.1"
-tracing = "0.1.44"
+tracing = "0.1.45"
 tracing-log = "0.2.0"
 tracing-opentelemetry = "0.34.0"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
 time = { version = "0.3.55", features = ["formatting", "parsing", "serde"] }
-url = "2.5.8"
+url = "2.5.9"
 utoipa = { version = "6.0.0", features = ["axum_extras", "jiff_0_2", "time"] }
-uuid = { version = "1.27.0", features = ["v4", "v7", "serde"] }
-zeroize = "1.9.0"
+uuid = { version = "1.30.1", features = ["v4", "v7", "serde"] }
+zeroize = "1.9.2"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

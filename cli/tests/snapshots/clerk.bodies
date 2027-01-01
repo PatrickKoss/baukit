@@ -2122,8 +2122,8 @@ publish = false
 
 [workspace.dependencies]
 axum = "0.8.9"
-jiff = { version = "1.0.0", features = ["serde"] }
-jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
+jiff = { version = "1.2.0", features = ["serde"] }
+jiff-sqlx = { version = "1.0.1", features = ["postgres"] }
 baukit-core = "0.55.0"
 baukit-config = "0.55.0"
 baukit-egress = "0.55.0"
@@ -2145,16 +2145,16 @@ baukit-data-subject = "0.55.0"
 baukit-erasure = "0.55.0"
 baukit-jobs = "0.55.0"
 baukit-mcp = "0.55.0"
-url = "2.5.8"
+url = "2.5.9"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = "1.0.158"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "uuid", "migrate"] }
-thiserror = "2.0.21"
-tokio = { version = "1.53.2", features = ["full"] }
+thiserror = "2.0.30"
+tokio = { version = "1.55.1", features = ["full"] }
 tower = { version = "0.5.3", features = ["util"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 utoipa = { version = "6.0.0", features = ["axum_extras", "jiff_0_2", "time", "uuid"] }
-uuid = { version = "1.27.0", features = ["v4", "v5", "v7", "serde"] }
+uuid = { version = "1.30.1", features = ["v4", "v5", "v7", "serde"] }
 
 snapshot-app-domain = { path = "crates/snapshot-app-domain" }
 snapshot-app-ports = { path = "crates/snapshot-app-ports" }
@@ -2501,7 +2501,7 @@ base64 = "0.22.1"
 jiff-sqlx.workspace = true
 baukit-audit = { workspace = true, features = ["activity", "test-support"] }
 baukit-erasure = { workspace = true, features = ["test-support"] }
-jsonschema = { version = "0.58.5", default-features = false }
+jsonschema = { version = "0.58.6", default-features = false }
 baukit-config = { workspace = true, features = ["test-support"] }
 baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"] }
@@ -3674,9 +3674,9 @@ cargo-fuzz = true
 [workspace]
 
 [dependencies]
-libfuzzer-sys = "0.4.12"
-serde_json = "1.0.157"
-uuid = "1.27.0"
+libfuzzer-sys = "0.4.13"
+serde_json = "1.0.158"
+uuid = "1.30.1"
 snapshot-app-api = { path = "../crates/snapshot-app-api" }
 snapshot-app-domain = { path = "../crates/snapshot-app-domain" }
 
@@ -9243,7 +9243,7 @@ private fun Activity.setPictureHidden(hidden: Boolean) {
   }
 }
 
-=== 3916 mobile/package.json
+=== 3919 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -9289,10 +9289,10 @@ private fun Activity.setPictureHidden(hidden: Boolean) {
     "@baukit/integrations-client": "0.55.0",
     "@baukit/suite-client": "0.55.0",
     "@react-native-async-storage/async-storage": "2.2.0",
-    "@clerk/expo": "4.8.1",
-    "expo": "57.0.33",
+    "@clerk/expo": "4.18.11",
+    "expo": "57.0.34",
     "expo-auth-session": "57.0.17",
-    "expo-build-properties": "57.0.23",
+    "expo-build-properties": "57.0.24",
     "expo-clipboard": "57.0.2",
     "expo-constants": "catalog:",
     "expo-crypto": "57.0.4",
@@ -9300,17 +9300,17 @@ private fun Activity.setPictureHidden(hidden: Boolean) {
     "expo-localization": "57.0.2",
     "expo-navigation-bar": "57.0.3",
     "expo-network": "57.0.3",
-    "expo-router": "57.0.31",
-    "expo-sqlite": "57.0.5",
+    "expo-router": "57.0.32",
+    "expo-sqlite": "57.0.6",
     "expo-system-ui": "57.0.4",
     "expo-secure-store": "57.0.4",
     "expo-web-browser": "57.0.3",
-    "i18next": "26.4.2",
+    "i18next": "26.7.2",
     "react": "19.2.3",
-    "react-i18next": "17.0.15",
+    "react-i18next": "17.1.13",
     "react-native": "0.86.3",
     "react-native-gesture-handler": "2.32.0",
-    "react-native-purchases": "10.14.0",
+    "react-native-purchases": "10.16.2",
     "react-native-reanimated": "4.5.1",
     "react-native-safe-area-context": "5.7.0",
     "react-native-screens": "4.31.0",
@@ -9320,15 +9320,15 @@ private fun Activity.setPictureHidden(hidden: Boolean) {
     "@baukit/csp": "0.55.0",
     "@baukit/eslint-config": "0.55.0",
     "@jest/globals": "29.7.0",
-    "@testing-library/react-native": "14.0.1",
-    "@types/node": "26.6.4",
+    "@testing-library/react-native": "14.2.0",
+    "@types/node": "26.6.12",
     "@types/jest": "29.5.14",
     "@types/react": "19.2.18",
-    "eslint": "10.12.0",
+    "eslint": "10.17.0",
     "typescript": "6.0.3",
     "jest": "29.7.0",
     "jest-expo": "57.0.6",
-    "knip": "6.51.0",
+    "knip": "6.59.0",
     "test-renderer": "1.2.0"
   },
   "prettier": "@baukit/eslint-config/prettier",
@@ -9349,7 +9349,7 @@ private fun Activity.setPictureHidden(hidden: Boolean) {
       ]
     }
   },
-  "packageManager": "pnpm@12.30.1"
+  "packageManager": "pnpm@12.31.0"
 }
 
 === 1842 mobile/plugins/with-fresh-start-link.cjs
@@ -9494,7 +9494,7 @@ allowBuilds:
   unrs-resolver: true
 
 catalog:
-  expo-constants: 57.0.24
+  expo-constants: 57.0.25
 
 overrides:
   '@react-native/metro-config': 0.86.3
@@ -9508,7 +9508,7 @@ overrides:
   js-yaml@4: 4.3.3
   minimatch@10: 11.0.31
   minimatch@11: 11.0.31
-  node-forge@1: 1.5.0
+  node-forge@1: 1.7.0
   parse5@7: 8.1.1
   parse5@8: 8.1.1
   plist@3: 5.2.2
@@ -12874,7 +12874,7 @@ it('has no API in a native production build without a configured one', () => {
   expect(loadApiBaseUrl({ os: 'android', development: false })).toBe('');
 });
 
-=== 461 mobile/src/api-base-url.ts
+=== 453 mobile/src/api-base-url.ts
 import Constants from 'expo-constants';
 
 const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
@@ -12884,7 +12884,7 @@ const defaultBaseUrl = __DEV__ ? 'http://localhost:8080' : '';
  * The API of this build. Development falls back to the local API. A production build without
  * `EXPO_PUBLIC_API_URL` has no API and fails when it starts.
  */
-export const apiBaseUrl: string =
+export const apiBaseUrl =
   typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl;
 
 === 2190 mobile/src/api-session.test.ts
@@ -18918,7 +18918,7 @@ export interface SignInAdapter {
   readonly Provider?: (props: PropsWithChildren) => ReactNode;
 }
 
-=== 675 mobile/src/sign-in/production.ts
+=== 660 mobile/src/sign-in/production.ts
 import Constants from 'expo-constants';
 import { createClerkExpoClient } from '@baukit/auth-native/clerk-expo';
 
@@ -18934,7 +18934,7 @@ function nativeAdapter(): SignInAdapter {
 }
 
 /** Clerk's Expo SDK with hosted sign-in. */
-export const signInAdapter: SignInAdapter = nativeAdapter();
+export const signInAdapter = nativeAdapter();
 
 === 351 mobile/src/sign-in/redirect-hook.ts
 type PathRedirector = (path: string) => string | undefined;
@@ -19373,7 +19373,7 @@ it('says on every tab that a sign-in did not finish', async () => {
   mockSignOut.signInStopped = false;
 });
 
-=== 3921 mobile/src/telemetry.test.tsx
+=== 3901 mobile/src/telemetry.test.tsx
 import { render, waitFor } from '@testing-library/react-native';
 import { createApiRuntime, REQUEST_ID_HEADER } from '@baukit/api-runtime';
 import { installNativeErrorHandlers, type GlobalErrorHandler } from '@baukit/telemetry-native';
@@ -19451,7 +19451,7 @@ describe('client telemetry', () => {
     const previous: GlobalErrorHandler = (error) => {
       previousCalls.push(error);
     };
-    let handler: GlobalErrorHandler = previous;
+    let handler = previous;
     const errorUtils = {
       getGlobalHandler: () => handler,
       setGlobalHandler: (next: GlobalErrorHandler) => {
@@ -19695,7 +19695,7 @@ export function textsWithoutFont(
   );
 }
 
-=== 1683 mobile/src/test/untranslated.ts
+=== 1645 mobile/src/test/untranslated.ts
 import { screen } from '@testing-library/react-native';
 
 import { initializeI18n } from '../localization/i18n';
@@ -19717,7 +19717,7 @@ function textsOf({ props, children }: Element): string[] {
 function shownTexts(): string[] {
   const tree = screen.toJSON();
   const roots = tree === null ? [] : [tree].flat();
-  return roots.flatMap((root) => (typeof root === 'string' ? [root] : textsOf(root)));
+  return roots.flatMap((root) => textsOf(root));
 }
 
 /**
@@ -24870,7 +24870,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 3003 web/package.json
+=== 3004 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -24910,10 +24910,10 @@ add_header Referrer-Policy "no-referrer" always;
     "@baukit/integrations-client": "0.55.0",
     "@baukit/localization-core": "0.55.0",
     "@baukit/suite-client": "0.55.0",
-    "@clerk/clerk-js": "6.38.0",
-    "@tanstack/react-query": "5.104.1",
-    "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "@clerk/clerk-js": "6.50.6",
+    "@tanstack/react-query": "5.109.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@baukit/csp": "0.55.0",
@@ -24924,24 +24924,24 @@ add_header Referrer-Policy "no-referrer" always;
     "@playwright/test": "1.66.1",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
-    "@types/node": "26.6.4",
-    "@types/react": "19.3.0",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.1.1",
-    "@vitest/coverage-v8": "5.0.3",
+    "@vitejs/plugin-react": "6.4.0",
+    "@vitest/coverage-v8": "5.1.2",
     "axe-core": "4.13.0",
-    "eslint": "10.12.0",
-    "jsdom": "30.1.1",
-    "knip": "6.51.0",
+    "eslint": "10.17.0",
+    "jsdom": "30.1.3",
+    "knip": "6.59.0",
     "typescript": "6.0.3",
-    "vite": "8.4.4",
-    "vitest": "5.0.3"
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
   },
   "prettier": "@baukit/eslint-config/prettier",
   "engines": {
     "node": ">=24.0.0"
   },
-  "packageManager": "pnpm@12.30.1"
+  "packageManager": "pnpm@12.31.0"
 }
 
 === 458 web/pnpm-workspace.yaml
@@ -24962,7 +24962,7 @@ overrides:
   js-yaml@4: 4.3.3
   minimatch@10: 11.0.31
   minimatch@11: 11.0.31
-  node-forge@1: 1.5.0
+  node-forge@1: 1.7.0
   parse5@8: 8.1.1
   semver@6: 6.3.2
   semver@7: 7.8.6
@@ -26204,11 +26204,11 @@ export function trackApiAvailability(
 
 export const apiAvailability = createApiAvailabilityStore();
 
-=== 178 web/src/api-base-url.ts
+=== 170 web/src/api-base-url.ts
 import { runtimeConfig } from './runtime-config';
 
 /** The backend origin that serves the API and `/auth/session/*`. */
-export const apiBaseUrl: string = runtimeConfig().apiUrl;
+export const apiBaseUrl = runtimeConfig().apiUrl;
 
 === 1257 web/src/api-session.test.ts
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -26963,13 +26963,12 @@ export function RuntimeConfigFailure(): ReactElement {
   );
 }
 
-=== 353 web/src/auth.ts
+=== 291 web/src/auth.ts
 import { runtimeConfig } from './runtime-config';
-import type { SignInPort } from './sign-in/port';
 import { createLocalSignIn } from './sign-in/local';
 import { createProductionSignIn } from './sign-in/production';
 
-export const authClient: SignInPort =
+export const authClient =
   runtimeConfig().localOidcIssuer === undefined ? createProductionSignIn() : createLocalSignIn();
 
 === 2439 web/src/authenticated-api.ts
@@ -32202,11 +32201,11 @@ export function validationAccessibilityProps({
   };
 }
 
-=== 183 web/src/version.ts
+=== 175 web/src/version.ts
 import { version } from '../package.json';
 
 /** The version in `package.json`. The settings, telemetry and analytics all show this one. */
-export const APP_VERSION: string = version;
+export const APP_VERSION = version;
 
 === 580 web/stryker.config.json
 {
