@@ -1876,7 +1876,7 @@ publish = false
 
 [workspace.dependencies]
 axum = "0.8.9"
-jiff = { version = "1.0.0", features = ["serde"] }
+jiff = { version = "1.2.0", features = ["serde"] }
 baukit-core = "0.55.0"
 baukit-config = "0.55.0"
 baukit-egress = "0.55.0"
@@ -1891,16 +1891,16 @@ baukit-sync = "0.55.0"
 baukit-telemetry = "0.55.0"
 baukit-test = "0.55.0"
 baukit-trace = "0.55.0"
-url = "2.5.8"
+url = "2.5.9"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = "1.0.158"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "uuid", "migrate"] }
-thiserror = "2.0.21"
-tokio = { version = "1.53.2", features = ["full"] }
+thiserror = "2.0.30"
+tokio = { version = "1.55.1", features = ["full"] }
 tower = { version = "0.5.3", features = ["util"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 utoipa = { version = "6.0.0", features = ["axum_extras", "jiff_0_2", "time", "uuid"] }
-uuid = { version = "1.27.0", features = ["v4", "v5", "v7", "serde"] }
+uuid = { version = "1.30.1", features = ["v4", "v5", "v7", "serde"] }
 
 snapshot-app-domain = { path = "crates/snapshot-app-domain" }
 snapshot-app-ports = { path = "crates/snapshot-app-ports" }
@@ -3151,9 +3151,9 @@ cargo-fuzz = true
 [workspace]
 
 [dependencies]
-libfuzzer-sys = "0.4.12"
-serde_json = "1.0.157"
-uuid = "1.27.0"
+libfuzzer-sys = "0.4.13"
+serde_json = "1.0.158"
+uuid = "1.30.1"
 snapshot-app-api = { path = "../crates/snapshot-app-api" }
 snapshot-app-domain = { path = "../crates/snapshot-app-domain" }
 
@@ -6361,7 +6361,7 @@ if [ -z "$consumers" ]; then
   exit 1
 fi
 
-pnpm_package=pnpm@12.30.1
+pnpm_package=pnpm@12.31.0
 for output in $consumers; do
   mkdir -p "$(dirname "$output")"
   if command -v corepack >/dev/null 2>&1; then

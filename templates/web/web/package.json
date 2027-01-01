@@ -23,35 +23,35 @@
   },
   "dependencies": {
 {{ context.baukit_web_typescript_dependencies }},
-{% if context.auth_clerk %}    "@clerk/clerk-js": "6.38.0",
-{% elif context.auth_workos %}    "@workos-inc/authkit-js": "0.20.4",
-{% endif %}    "@tanstack/react-query": "5.104.1",
-    "react": "19.3.0",
-    "react-dom": "19.3.0"
+{% if context.auth_clerk %}    "@clerk/clerk-js": "6.50.6",
+{% elif context.auth_workos %}    "@workos-inc/authkit-js": "0.20.5",
+{% endif %}    "@tanstack/react-query": "5.109.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
 {{ context.baukit_web_typescript_dev_dependencies }}    "@antithesishq/bombadil": "0.8.1",
-    "@axe-core/playwright": "4.13.0",
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.66.1",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
-    "@types/node": "26.6.4",
-    "@types/react": "19.3.0",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.1.1",
-    "@vitest/coverage-v8": "5.0.3",
-    "axe-core": "4.13.0",
-    "eslint": "10.12.0",
-{% if context.quality_strict %}    "jscpd": "5.4.3",
-{% endif %}    "jsdom": "30.1.1",
-    "knip": "6.51.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "axe-core": "4.14.1",
+    "eslint": "10.17.0",
+{% if context.quality_strict %}    "jscpd": "5.5.0",
+{% endif %}    "jsdom": "30.1.3",
+    "knip": "6.59.0",
     "typescript": "6.0.3",
-    "vite": "8.4.4",
-    "vitest": "5.0.3"
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
   },
   "prettier": "@baukit/eslint-config/prettier",
   "engines": {
     "node": ">=24.0.0"
   },
-  "packageManager": "pnpm@12.30.1"
+  "packageManager": "pnpm@12.31.0"
 }

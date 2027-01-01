@@ -19,7 +19,7 @@ function textsOf({ props, children }: Element): string[] {
 function shownTexts(): string[] {
   const tree = screen.toJSON();
   const roots = tree === null ? [] : [tree].flat();
-  return roots.flatMap((root) => (typeof root === 'string' ? [root] : textsOf(root)));
+  return roots.flatMap((root) => textsOf(root));
 }
 
 /**
