@@ -12,6 +12,8 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 const ENTRIES: i64 = 3;
+const VALIDATE_ACTIVITY: &str = "ALTER TABLE baukit_activity_entries VALIDATE CONSTRAINT \
+     baukit_activity_entries_decision_check;";
 const DELETE_FROM_MAIN: RetentionCursor = RetentionCursor {
     chain: AuditChain::Main,
     work: RetentionWork::Delete,
@@ -186,11 +188,17 @@ async fn the_migration_adds_the_chains_that_exist_already() -> Result<(), Box<dy
 
 #[tokio::test]
 #[ignore = "requires Docker; mandatory in the full local gate"]
-async fn the_migration_applies_without_an_activity_feed() -> Result<(), Box<dyn Error>> {
+async fn without_the_activity_feed_the_migration_needs_one_statement_less()
+-> Result<(), Box<dyn Error>> {
     let container = baukit_test::start_postgres().await?;
     let pool = PgPool::connect(container.connection_url()).await?;
-    for migration in [POSTGRES_MIGRATION_SQL, POSTGRES_ARCHIVE_MIGRATION_SQL] {
-        sqlx::raw_sql(migration).execute(&pool).await?;
+    sqlx::raw_sql(POSTGRES_MIGRATION_SQL).execute(&pool).await?;
+    let (before, after) = POSTGRES_ARCHIVE_MIGRATION_SQL
+        .split_once(VALIDATE_ACTIVITY)
+        .ok_or("the statement of the README is gone")?;
+    let mut connection = pool.acquire().await?;
+    for part in [before, after] {
+        sqlx::raw_sql(part).execute(&mut *connection).await?;
     }
     let archive: bool =
         sqlx::query_scalar("SELECT to_regclass('baukit_audit_archive_chains') IS NOT NULL")

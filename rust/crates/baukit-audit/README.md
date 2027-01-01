@@ -247,6 +247,8 @@ neither `DELETE` nor `UPDATE (payload)`. See [Retention](#retention) for a purge
 `baukit_audit_heads` keep one row for each chain, also in a product without an archive. They run with the rights of
 the login that applied the migration, so appends and the purge need no new rights. No login of the API or the
 worker should write these tables. Revoke `INSERT`, `UPDATE` and `DELETE` when your default privileges give them.
+Without the activity feed, delete the statement `ALTER TABLE baukit_activity_entries VALIDATE CONSTRAINT ...` from your
+copy before you apply it. It fails without that table, and the rest of the file does not need the feed.
 
 Two kinds of logins need `SELECT` on `baukit_audit_archived_consents` once an archive is configured: one that records the
 erasure of an account, and one that runs the purge. A login that only appends other events never reads it.

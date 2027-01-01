@@ -4,10 +4,6 @@ All notable changes to `baukit-audit` are documented here.
 
 ## [Unreleased]
 
-### Fixed
-
-- `0004_baukit_audit_archive.sql` applies without the activity feed. It failed in a product that has no table `baukit_activity_entries`. A copy that already ran stays as it is.
-
 ## [0.55.0] - 2026-12-31
 
 ### Added

@@ -199,8 +199,9 @@ Without the CLI of your old version, compare the new render with your own files 
      platform products use `0045_platform.sql`.
    - If your product already uses a template number, give the file your next free number and keep the order of this
      list. Then correct the file names in `docs/threat-model.md` and in your own docs.
-   - Without an activity feed: skip `0003_baukit_activity_decisions.sql`, and take `0004_baukit_audit_archive.sql` or
-     its template file from 0.56.0 or later. The older file fails, because it alters `baukit_activity_entries`.
+   - Without an activity feed: skip `0003_baukit_activity_decisions.sql`, and delete the statement
+     `ALTER TABLE baukit_activity_entries VALIDATE CONSTRAINT ...` from your copy of `0004_baukit_audit_archive.sql`
+     before you apply it. It fails without that table, and nothing else in the file needs the feed.
    - The files create tables and grant nothing. The template's app login gets its rights from the default privileges
      in `0031_app_role_grants.sql`, which hold only for tables of the role that ran that file. If another role owns
      your tables, or you grant each table by hand, add the grants for the new tables to your copies.

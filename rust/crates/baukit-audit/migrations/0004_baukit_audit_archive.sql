@@ -6,15 +6,7 @@
 SET lock_timeout = '5s';
 SET statement_timeout = '15min';
 
--- A product without an activity feed has no such table.
-DO $$
-BEGIN
-    IF to_regclass('baukit_activity_entries') IS NOT NULL THEN
-        ALTER TABLE baukit_activity_entries
-            VALIDATE CONSTRAINT baukit_activity_entries_decision_check;
-    END IF;
-END
-$$;
+ALTER TABLE baukit_activity_entries VALIDATE CONSTRAINT baukit_activity_entries_decision_check;
 
 SET statement_timeout = '1min';
 
