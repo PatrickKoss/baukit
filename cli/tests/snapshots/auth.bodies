@@ -20411,7 +20411,7 @@ cp "$repository_root/.github/corepack/package.json" "$repository_root/.github/co
 npm ci --prefix "$install_root"
 echo "$install_root/node_modules/.bin" >>"${GITHUB_PATH:?}"
 
-=== 697 scripts/keycloak-theme-engines.mjs
+=== 1274 scripts/keycloak-theme-engines.mjs
 import { chromium, webkit } from 'playwright-core';
 
 const CHROMIUM_LAUNCH_ARGS = [
@@ -20433,6 +20433,22 @@ export const ENGINES = [
   { name: 'Chromium', launch: () => chromium.launch({ args: CHROMIUM_LAUNCH_ARGS }) },
   { name: 'WebKit', launch: () => webkit.launch() },
 ];
+
+/**
+ * Whether a person sees the page while a module script of its head is still on the way. Keycloak's
+ * inline script with `blocking="render"` waits for that script in WebKit, and WebKit paints nothing
+ * until the inline script ran.
+ */
+export function paintsBeforeModuleScripts(page) {
+  return page.context().browser().browserType().name() !== 'webkit';
+}
+
+/** Nobody types into a page before its first paint. */
+export function waitForFirstPaint(page) {
+  return page.waitForFunction(
+    () => performance.getEntriesByName('first-contentful-paint').length > 0,
+  );
+}
 
 === 2138 scripts/keycloak-theme-registration.mjs
 import { requiredRegistrationFields } from './keycloak-theme-product.mjs';
