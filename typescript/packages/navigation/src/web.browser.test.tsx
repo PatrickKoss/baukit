@@ -368,6 +368,12 @@ it.each([1, 2])(
 
 it('names the open rail entry of the profile after its visible text', async () => {
   await page.viewport(1024, 720);
+  styles = document.createElement('style');
+  styles.textContent = `${toCssVariables(exampleTokens)} ${stylesheet} body{margin:0;background:var(--bk-color-background-primary)}`;
+  document.head.append(styles);
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
   await act(() => {
     root?.render(
       <AppNavigation
