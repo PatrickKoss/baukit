@@ -43,6 +43,10 @@ kubectl -n postgres get pods -l app.kubernetes.io/name=restore-test-pushgateway
   `kubectl -n postgres create job --from=cronjob/postgres-restore-test restore-test-manual`.
 - `is missing on postgres-cluster-restore-test-rw`: the backup holds no such database. Check the
   backups and the WAL archive with [cnpg-backup-stale](cnpg-backup-stale.md).
+- `did not get its roles`: CNPG did not grant the login of the check its roles on the restored
+  cluster. The log of the CNPG operator names the reason. The backup is not at fault.
+- `could not be read` after `permission denied`, on a platform before 0.56.0: the check read the
+  database before CNPG had granted the roles. Update the platform and run the check again.
 - `could not be read`: the error of `pg_dump` above that line names the table. Run the same
   `pg_dump` against `postgres-cluster`. If it fails there too, the live data is damaged, otherwise
   the backup is.
