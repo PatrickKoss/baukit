@@ -293,7 +293,7 @@ it.each([320, 1024])('keeps profile last at %i', async (width) => {
     />,
   );
   const links = screen.getAllByRole('link');
-  expect(links.at(-1)).toBe(screen.getByRole('link', { name: 'Account' }));
+  expect(links.at(-1)).toBe(screen.getByRole('link', { name: 'AB, Account' }));
   expect(links.at(-1)).toHaveProp('accessibilityState', { selected: true });
   expect(links.at(-1)).toHaveStyle({ backgroundColor: theme.activeBackground });
 });
@@ -337,8 +337,8 @@ it('uses roving tab stops for Arrow, Home and End', async () => {
   await fireEvent(screen.getByRole('link', { name: 'Home' }), 'keyDown', key('ArrowDown'));
   expect(screen.getByRole('button', { name: 'Progress' })).toHaveProp('tabIndex', 0);
   await fireEvent(screen.getByRole('button', { name: 'Progress' }), 'keyDown', key('End'));
-  expect(screen.getByRole('link', { name: 'Account' })).toHaveProp('tabIndex', 0);
-  await fireEvent(screen.getByRole('link', { name: 'Account' }), 'keyDown', key('Home'));
+  expect(screen.getByRole('link', { name: 'AB, Account' })).toHaveProp('tabIndex', 0);
+  await fireEvent(screen.getByRole('link', { name: 'AB, Account' }), 'keyDown', key('Home'));
   expect(screen.getByRole('link', { name: 'Home' })).toHaveProp('tabIndex', 0);
 });
 it.each([320, 1024])(
@@ -364,7 +364,7 @@ it.each([320, 1024])(
       for (const entry of [
         screen.getByRole('link', { name: 'Home' }),
         screen.getByRole(width === 320 ? 'link' : 'button', { name: 'Progress' }),
-        screen.getByRole('link', { name: 'Account' }),
+        screen.getByRole('link', { name: 'AB, Account' }),
       ]) {
         expect(entry).toHaveProp('tabIndex', 0);
       }
@@ -392,7 +392,7 @@ it('opens a profile menu, runs an entry and closes', async () => {
       }}
     />,
   );
-  await fireEvent.press(screen.getByRole('button', { name: 'Account' }), event());
+  await fireEvent.press(screen.getByRole('button', { name: 'AB, Account' }), event());
   expect(screen.getByRole('menuitem', { name: 'Sign out' })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole('menuitem', { name: 'Sign out' }), event());
   await act(async () => {
@@ -464,14 +464,14 @@ it('skips disabled menu entries with the keyboard and dismisses with Escape', as
     preventDefault: jest.fn(),
     stopPropagation: jest.fn(),
   });
-  await fireEvent.press(screen.getByRole('button', { name: 'Account' }), event());
+  await fireEvent.press(screen.getByRole('button', { name: 'AB, Account' }), event());
   expect(screen.getByRole('menuitem', { name: 'Unavailable' })).toBeDisabled();
   await fireEvent(screen.getByRole('menuitem', { name: 'Settings' }), 'keyDown', key('ArrowDown'));
   expect(screen.getByRole('menuitem', { name: 'Sign out' })).toHaveProp('tabIndex', 0);
   await fireEvent(screen.getByTestId('navigation-menu'), 'keyDown', key('Escape'));
   expect(screen.queryByTestId('navigation-menu')).toBeNull();
   expect(action).not.toHaveBeenCalled();
-  expect(screen.getByRole('button', { name: 'Account' })).toHaveProp('accessibilityState', {
+  expect(screen.getByRole('button', { name: 'AB, Account' })).toHaveProp('accessibilityState', {
     selected: false,
     expanded: false,
   });
@@ -526,7 +526,7 @@ it('marks only the most-specific profile entry selected and honors custom matche
     },
   };
   const { rerender } = await render(<AppNavigation {...props} pathname="/settings/profile" />);
-  await fireEvent.press(screen.getByRole('button', { name: 'Account' }), event());
+  await fireEvent.press(screen.getByRole('button', { name: 'AB, Account' }), event());
   const current = screen.getByRole('menuitem', { name: 'Profile and data', selected: true });
   expect(current).toHaveStyle({ backgroundColor: theme.activeBackground });
   expect(within(current).getByText('Profile and data')).toHaveStyle({
@@ -582,7 +582,7 @@ it.each(['android', 'ios'] as const)(
         }
       }
       expectTargets();
-      await fireEvent.press(screen.getByRole('button', { name: 'Account' }), event());
+      await fireEvent.press(screen.getByRole('button', { name: 'AB, Account' }), event());
       expect(screen.getAllByRole('menuitem')).toHaveLength(2);
       expectTargets();
       await fireEvent.press(screen.getByRole('button', { name: labels.closeLabel }), event());
@@ -652,7 +652,7 @@ it('hides navigation behind the profile menu from screen readers and restores it
       }}
     />,
   );
-  await fireEvent.press(screen.getByRole('button', { name: 'Account' }), event());
+  await fireEvent.press(screen.getByRole('button', { name: 'AB, Account' }), event());
   const background = screen.getByTestId('primary-navigation', { includeHiddenElements: true });
   expect(background).toHaveProp('accessibilityElementsHidden', true);
   expect(background).toHaveProp('importantForAccessibility', 'no-hide-descendants');
@@ -700,7 +700,7 @@ it.each([false, true])(
         profile={{ label: 'Account', subtitle: 'Ada, syncing', initials: 'AD', href: '/profile' }}
       />,
     );
-    expect(screen.getByRole('link', { name: 'Account, Ada, syncing' })).toBeOnTheScreen();
+    expect(screen.getByRole('link', { name: 'AD, Account, Ada, syncing' })).toBeOnTheScreen();
     if (collapsed) expect(screen.queryByText('Ada, syncing')).toBeNull();
     else expect(screen.getByText('Ada, syncing')).toBeOnTheScreen();
   },
@@ -744,7 +744,7 @@ it('renders the profile subtitle in its menu and applies product typography', as
   });
   expect(screen.getByText('Account')).toHaveStyle({ fontFamily: 'ProductSans', fontWeight: '800' });
   expect(screen.getByText('Ada, synced')).toHaveStyle({ fontFamily: 'ProductSans', fontSize: 13 });
-  await fireEvent.press(screen.getByRole('button', { name: 'Account, Ada, synced' }), event());
+  await fireEvent.press(screen.getByRole('button', { name: 'AD, Account, Ada, synced' }), event());
   expect(screen.getByTestId('navigation-menu')).toHaveProp(
     'accessibilityLabel',
     'Account, Ada, synced',
@@ -782,7 +782,7 @@ it('pads the profile menu modal by the safe-area insets', async () => {
       }}
     />,
   );
-  await fireEvent.press(screen.getByRole('button', { name: 'Account' }), event());
+  await fireEvent.press(screen.getByRole('button', { name: 'AB, Account' }), event());
   expect(menuModalStyle()).toMatchObject({
     paddingTop: 32,
     paddingBottom: 56,
@@ -848,7 +848,7 @@ it('uses activeFontFamily for the selected menu entry only', async () => {
       }}
     />,
   );
-  await fireEvent.press(screen.getByRole('button', { name: 'Account' }), event());
+  await fireEvent.press(screen.getByRole('button', { name: 'AD, Account' }), event());
   expect(screen.getByText('Settings')).toHaveStyle({ fontFamily: 'Plex_600SemiBold' });
   expect(screen.getByText('Help')).toHaveStyle({ fontFamily: 'Plex_400Regular' });
   expect(screen.getByText('Close')).toHaveStyle({ fontFamily: 'Plex_400Regular' });
@@ -905,6 +905,24 @@ it('uses product typography for compact labels and section pickers', async () =>
     />,
   );
   expect(screen.getByText('Overview')).toHaveStyle({ fontFamily: 'ProductSans', fontSize: 17 });
+});
+
+it('names the initials only while the avatar shows them', async () => {
+  const { container } = await render(
+    <AppNavigation
+      {...labels}
+      items={items}
+      pathname="/"
+      theme={theme}
+      onNavigate={jest.fn()}
+      profile={{ ...profile, imageUrl: '/avatar.png' }}
+    />,
+  );
+  expect(screen.getByRole('link', { name: 'Account' })).toBeOnTheScreen();
+  const [image] = container.queryAll((node) => node.type === 'Image');
+  if (image === undefined) throw new Error('The avatar has no image.');
+  await fireEvent(image, 'error');
+  expect(screen.getByRole('link', { name: 'AB, Account' })).toBeOnTheScreen();
 });
 
 it.each([
@@ -997,12 +1015,12 @@ it.each([
     );
     const circle = () => screen.getByText('AB', { includeHiddenElements: true }).parent;
     const { rerender } = await render(navigation('/profile'));
-    expect(screen.getByRole('link', { name: 'Account' })).toHaveStyle({
+    expect(screen.getByRole('link', { name: 'AB, Account' })).toHaveStyle({
       backgroundColor: theme.activeBackground,
     });
     expect(circle()).toHaveStyle({ backgroundColor: theme.background });
     await rerender(navigation('/'));
-    expect(screen.getByRole('link', { name: 'Account' })).toHaveStyle({
+    expect(screen.getByRole('link', { name: 'AB, Account' })).toHaveStyle({
       backgroundColor: theme.background,
     });
     expect(circle()).toHaveStyle({ backgroundColor: theme.activeBackground });
@@ -1136,7 +1154,7 @@ it('uses the same custom typography and spacing in the bar and height hook', asy
     borderTopWidth: 1,
   });
   expect(screen.getByTestId('reserved-height').props['children']).toBe(129.2);
-  expect(screen.getByRole('link', { name: 'Account' })).toHaveStyle({
+  expect(screen.getByRole('link', { name: 'AB, Account' })).toHaveStyle({
     padding: 8,
     borderWidth: 3,
     gap: 12,
@@ -1188,7 +1206,7 @@ it.each(['android', 'ios'] as const)(
       />,
     );
     for (const name of ['Settings', 'Sign out']) {
-      await fireEvent.press(screen.getByRole('button', { name: 'Account' }), event());
+      await fireEvent.press(screen.getByRole('button', { name: 'AB, Account' }), event());
       await fireEvent.press(screen.getByRole('menuitem', { name }), event());
       expect(navigate).toHaveBeenCalledTimes(name === 'Settings' ? 0 : 1);
       expect(action).not.toHaveBeenCalled();
@@ -1265,7 +1283,7 @@ it.each([false, true])(
         }}
       />,
     );
-    await fireEvent.press(screen.getByRole('button', { name: 'Account' }), event());
+    await fireEvent.press(screen.getByRole('button', { name: 'AB, Account' }), event());
     const entry = screen.getByRole('menuitem', { name: 'Delete account' });
     expect(entry).toHaveStyle({ backgroundColor: theme.background });
     expect(within(entry).getByText('Delete account')).toHaveStyle({ color: theme.danger });
@@ -1349,9 +1367,9 @@ it('drops a queued action if the menu reopens before the dismissal frame', async
       }}
     />,
   );
-  await fireEvent.press(screen.getByRole('button', { name: 'Account' }), event());
+  await fireEvent.press(screen.getByRole('button', { name: 'AB, Account' }), event());
   await fireEvent.press(screen.getByRole('menuitem', { name: 'Sign out' }), event());
-  await fireEvent.press(screen.getByRole('button', { name: 'Account' }), event());
+  await fireEvent.press(screen.getByRole('button', { name: 'AB, Account' }), event());
   expect(cancel).toHaveBeenCalledWith(1);
   await act(() => {
     frames[0]?.(0);

@@ -31,6 +31,10 @@ to copy a file, `baukit check template-files --update` does it, unless you chang
 5. Backends with jobs and account erasure: run `baukit check job-write-fence`. If it reports a handler, give the
    `WorkerRunner` `baukit_erasure::SystemWrites::new(handler)` in `bin/worker.rs`. A handler that you already run in
    `with_system_writes` needs no change.
+6. Products with `@baukit/navigation`: while the profile avatar shows the initials, the accessible name of its button
+   starts with them, for example `A, Profile` instead of `Profile`. With a picture or `renderAvatar` it stays
+   `Profile`. Change the exact name in your tests and Maestro flows, and in `mobile/.maestro/navigation-back.json` and
+   `web/e2e/navigation-back.json`. Then run `pnpm run back-flow` in `mobile/`.
 
 ## Upgrading 0.54.0 to 0.55.0
 

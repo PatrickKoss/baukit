@@ -154,7 +154,7 @@ tags:
           visible:
             id: screen</workspace/items>
           timeout: 30000
-{% if context.auth_enabled %}      - tapOn: "Profile"
+{% if context.auth_enabled %}      - tapOn: "A, Profile"
 {% endif %}      - tapOn: "App settings"
       - extendedWaitUntil:
           visible:

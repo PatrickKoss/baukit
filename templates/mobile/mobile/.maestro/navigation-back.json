@@ -39,7 +39,7 @@
     "start": "/",
     "steps": [
       { "press": "Workspace", "screen": "/workspace/items" },
-      { "press": {% if context.auth_enabled %}["Profile", "App settings"]{% else %}"App settings"{% endif %}, "screen": "/settings" }
+      { "press": {% if context.auth_enabled %}["A, Profile", "App settings"]{% else %}"App settings"{% endif %}, "screen": "/settings" }
     ],
     "back": ["/workspace/items", "/"]
   }{% if context.auth_enabled %},

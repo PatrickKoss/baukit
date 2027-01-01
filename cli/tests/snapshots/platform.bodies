@@ -11085,13 +11085,13 @@ test('a refresh the API times out after the IdP rotated keeps the account signed
   await expect(signedIn(page, user)).toBeVisible();
 });
 
-=== 1537 web/e2e/navigation-back.json
+=== 1540 web/e2e/navigation-back.json
 [
   {
     "name": "between two sections",
     "start": "/",
     "steps": [
-      { "press": ["Profile", "App settings"], "screen": "/?page=settings" },
+      { "press": ["A, Profile", "App settings"], "screen": "/?page=settings" },
       { "press": "Home", "screen": "/" }
     ],
     "back": ["/?page=settings", "/"],
@@ -11906,7 +11906,7 @@ test('a new Keycloak user signs in and sees their subject', async ({ context, pa
   await expectNoStoredToken(page, await issuedTokens());
 });
 
-=== 1228 web/e2e/stack/signed-in.spec.ts
+=== 1231 web/e2e/stack/signed-in.spec.ts
 import { expect } from '@playwright/test';
 
 import { accountHintKey, signedIn, signInButton } from './session';
@@ -11924,7 +11924,7 @@ test('a page starts signed in when the test does not ask for the user', async ({
 });
 
 test('a test can sign its user out', async ({ page, user }) => {
-  await page.getByRole('button', { name: 'Profile' }).click();
+  await page.getByRole('button', { name: 'A, Profile' }).click();
   await page.getByRole('menuitem', { name: 'Sign out' }).click();
   await expect(signInButton(page)).toBeVisible();
   await expect(signedIn(page, user)).toHaveCount(0);
@@ -13381,7 +13381,7 @@ add_header Referrer-Policy "no-referrer" always;
     "@baukit/eslint-config": "0.55.0",
     "@baukit/auth-node": "0.55.0",
     "@antithesishq/bombadil": "0.8.1",
-    "@axe-core/playwright": "4.13.0",
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.66.1",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
@@ -13390,7 +13390,7 @@ add_header Referrer-Policy "no-referrer" always;
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.4.0",
     "@vitest/coverage-v8": "5.1.2",
-    "axe-core": "4.13.0",
+    "axe-core": "4.14.1",
     "eslint": "10.17.0",
     "jsdom": "30.1.3",
     "knip": "6.59.0",

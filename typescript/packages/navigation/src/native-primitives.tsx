@@ -25,6 +25,7 @@ import {
   type Navigate,
   type NavigationTheme,
 } from './native-theme.js';
+import type { ProfileAvatar } from './profile-avatar.js';
 
 export type RovingItemProps = ReturnType<ReturnType<typeof useRovingMenu>['itemProps']>;
 
@@ -125,6 +126,8 @@ export function follow<Route extends string>(
 
 interface TargetProps {
   readonly label: string;
+  /** For assistive technology, instead of the label and the subtitle. */
+  readonly name?: string;
   readonly subtitle?: string | undefined;
   readonly selected?: boolean;
   readonly ancestor?: boolean;
@@ -150,17 +153,28 @@ function activeMarker(selected: boolean, ancestor: boolean): 'ancestor' | 'page'
   return ancestor ? 'ancestor' : 'page';
 }
 
-function webTargetProps(
-  label: string,
-  {
-    collapsed = false,
-    controls,
-    menu = false,
-  }: Pick<TargetProps, 'collapsed' | 'controls' | 'menu'>,
-): Record<string, string | undefined> {
+function targetName({
+  name,
+  label,
+  subtitle,
+}: Pick<TargetProps, 'name' | 'label' | 'subtitle'>): string {
+  if (name !== undefined) return name;
+  return subtitle === undefined ? label : `${label}, ${subtitle}`;
+}
+
+function webTargetProps({
+  name,
+  label,
+  collapsed = false,
+  controls,
+  menu = false,
+}: Pick<TargetProps, 'name' | 'label' | 'collapsed' | 'controls' | 'menu'>): Record<
+  string,
+  string | undefined
+> {
   if (Platform.OS !== 'web') return {};
   return {
-    title: collapsed ? label : undefined,
+    title: collapsed ? (name ?? label) : undefined,
     'aria-controls': controls,
     'aria-haspopup': menu ? 'menu' : undefined,
   };
@@ -225,8 +239,8 @@ export function Target(props: TargetProps): ReactNode {
       {...{ dataSet: { active: activeMarker(selected, ancestor) } }}
       {...roving}
       {...(href === undefined ? webCurrent(selected) : webLink(href, selected))}
-      {...webTargetProps(label, props)}
-      accessibilityLabel={subtitle === undefined ? label : `${label}, ${subtitle}`}
+      {...webTargetProps(props)}
+      accessibilityLabel={targetName(props)}
       accessibilityRole={href === undefined ? 'button' : 'link'}
       accessibilityState={{ selected }}
       aria-expanded={props.expanded}
@@ -288,16 +302,17 @@ export function compactVisualStyle(fontScale: number): ViewStyle {
 
 export function Avatar({
   profile,
+  avatar,
   active,
   theme,
   style,
 }: {
   readonly profile: NavigationProfile<string>;
+  readonly avatar: ProfileAvatar;
   readonly active: boolean;
   readonly theme: NavigationTheme;
   readonly style?: StyleProp<ViewStyle>;
 }): ReactNode {
-  const [failedUrl, setFailedUrl] = useState<string>();
   if (profile.renderAvatar !== undefined) {
     return (
       <Decorative style={style}>
@@ -307,12 +322,10 @@ export function Avatar({
   }
   return (
     <Decorative style={style}>
-      {profile.imageUrl !== undefined && failedUrl !== profile.imageUrl ? (
+      {avatar.imageUrl !== undefined ? (
         <Image
-          source={{ uri: profile.imageUrl }}
-          onError={() => {
-            setFailedUrl(profile.imageUrl);
-          }}
+          source={{ uri: avatar.imageUrl }}
+          onError={avatar.onImageError}
           style={styles.avatar}
         />
       ) : (

@@ -151,7 +151,7 @@ describe('rail', () => {
     fireEvent.keyDown(document.activeElement ?? home, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Overview' }));
     fireEvent.keyDown(document.activeElement ?? home, { key: 'End' });
-    expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Account' }));
+    expect(document.activeElement).toBe(screen.getByRole('link', { name: 'AB, Account' }));
     fireEvent.keyDown(document.activeElement ?? home, { key: 'Home' });
     expect(document.activeElement).toBe(home);
   });
@@ -232,17 +232,17 @@ it('says which closed section and which profile menu hold the open page', () => 
     'false',
   );
   expect(current('Progress')).toBe('true');
-  expect(current('Account')).toBeNull();
+  expect(current('AB, Account')).toBeNull();
   rerender(navigation('/settings'));
   expect(current('Progress')).toBeNull();
-  expect(current('Account')).toBe('true');
+  expect(current('AB, Account')).toBe('true');
 });
 it.each([320, 1024])('keeps profile last at width %i', (width) => {
   render(
     <AppNavigation {...labels} items={items} profile={profile} width={width} pathname="/profile" />,
   );
   const links = within(screen.getByRole('navigation')).getAllByRole('link');
-  expect(links.at(-1)).toBe(screen.getByRole('link', { name: 'Account' }));
+  expect(links.at(-1)).toBe(screen.getByRole('link', { name: 'AB, Account' }));
   expect(links.at(-1)?.getAttribute('data-active')).toBe('page');
   expect(links.at(-1)?.getAttribute('aria-current')).toBe('page');
 });
@@ -264,12 +264,14 @@ it.each([
       pathname={pathname}
     />,
   );
-  expect(screen.getByRole('link', { name: 'Settings' }).getAttribute('aria-current')).toBe(current);
+  expect(screen.getByRole('link', { name: 'S, Settings' }).getAttribute('aria-current')).toBe(
+    current,
+  );
 });
 it('handles profile menu focus, disabled items, actions, Escape and outside clicks', () => {
   const action = vi.fn(() => {
     expect(screen.queryByRole('menu')).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Account' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'AB, Account' }));
   });
   render(
     <AppNavigation
@@ -288,7 +290,7 @@ it('handles profile menu focus, disabled items, actions, Escape and outside clic
       }}
     />,
   );
-  const trigger = screen.getByRole('button', { name: 'Account' });
+  const trigger = screen.getByRole('button', { name: 'AB, Account' });
   fireEvent.keyDown(trigger, { key: 'ArrowDown' });
   expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Settings' }));
   fireEvent.keyDown(document.activeElement ?? trigger, { key: 'End' });
@@ -384,7 +386,7 @@ it('keeps an all-disabled profile menu dismissible with the keyboard', () => {
       }}
     />,
   );
-  const trigger = screen.getByRole('button', { name: 'Account' });
+  const trigger = screen.getByRole('button', { name: 'AB, Account' });
   fireEvent.keyDown(trigger, { key: 'ArrowDown' });
   const menu = screen.getByRole('menu');
   expect(document.activeElement).toBe(menu);
@@ -410,7 +412,7 @@ it('marks only the most-specific profile route current with query and hash hrefs
   const { rerender } = render(
     <AppNavigation {...props} pathname="/settings/profile?tab=data#top" />,
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Account' }));
+  fireEvent.click(screen.getByRole('button', { name: 'AB, Account' }));
   const menu = screen.getByRole('menu');
   expect(menu.querySelectorAll('[data-active="page"]')).toHaveLength(1);
   expect(menu.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
@@ -447,7 +449,7 @@ it('uses a profile entry matcher instead of its href', () => {
       }}
     />,
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Account' }));
+  fireEvent.click(screen.getByRole('button', { name: 'AB, Account' }));
   expect(
     screen.getByRole('menuitem', { name: 'Profile and data' }).getAttribute('aria-current'),
   ).toBe('page');
@@ -482,11 +484,28 @@ it.each([false, true])(
         profile={{ label: 'Account', subtitle: 'Ada, syncing', initials: 'AD', href: '/profile' }}
       />,
     );
-    expect(screen.getByRole('link', { name: 'Account, Ada, syncing' }).getAttribute('href')).toBe(
-      '/profile',
-    );
+    expect(
+      screen.getByRole('link', { name: 'AD, Account, Ada, syncing' }).getAttribute('href'),
+    ).toBe('/profile');
   },
 );
+
+it('names the initials only while the avatar shows them', () => {
+  render(
+    <AppNavigation
+      {...labels}
+      items={items}
+      width={1024}
+      pathname="/"
+      profile={{ ...profile, imageUrl: '/avatar.png' }}
+    />,
+  );
+  const link = screen.getByRole('link', { name: 'Account' });
+  const image = link.querySelector('img');
+  if (image === null) throw new Error('The avatar has no image.');
+  fireEvent.error(image);
+  expect(screen.getByRole('link', { name: 'AB, Account' }).textContent).toBe('AB Account ');
+});
 
 it('renders the profile subtitle in the rail and in its menu', () => {
   render(
@@ -503,7 +522,7 @@ it('renders the profile subtitle in the rail and in its menu', () => {
       }}
     />,
   );
-  const button = screen.getByRole('button', { name: 'Account, Ada, synced' });
+  const button = screen.getByRole('button', { name: 'AD, Account, Ada, synced' });
   expect(within(button).getByText('Ada, synced')).not.toBeNull();
   fireEvent.click(button);
   const menu = screen.getByRole('menu', { name: 'Account, Ada, synced' });
@@ -607,7 +626,7 @@ it('closes both menus with a visible localized control and restores focus', () =
     </>,
   );
   for (const [triggerName, closeName] of [
-    ['Account', 'Menü schließen'],
+    ['AB, Account', 'Menü schließen'],
     ['Progress, Overview', 'Auswahl schließen'],
   ] as const) {
     const trigger = screen.getByRole('button', { name: triggerName });
@@ -638,7 +657,7 @@ it('marks danger actions and links without changing menu keyboard order', () => 
       }}
     />,
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Account' }));
+  fireEvent.click(screen.getByRole('button', { name: 'AB, Account' }));
   const settings = screen.getByRole('menuitem', { name: 'Settings' });
   expect(settings.hasAttribute('data-tone')).toBe(false);
   fireEvent.keyDown(settings, { key: 'End' });
