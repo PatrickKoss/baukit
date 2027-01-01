@@ -93,7 +93,7 @@ export function SectionPicker<Route extends string>({
         }}
       >
         <span>
-          <span className="bk-navigation-picker-section">{item.label}</span>
+          <span className="bk-navigation-picker-section">{item.label}</span>{' '}
           <span>{active?.label}</span>
         </span>
         <span aria-hidden="true">⌄</span>

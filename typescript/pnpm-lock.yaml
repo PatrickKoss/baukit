@@ -432,8 +432,8 @@ importers:
         specifier: ^0.55.0
         version: link:../trace-validation
       '@clerk/expo':
-        specifier: 4.8.1
-        version: 4.8.1(f4c96113e87f6d7aa1eea2f6b0ad10e2)
+        specifier: 4.18.11
+        version: 4.18.11(a612d5e2cfe527c779a6a9d234fdf2f3)
       '@testing-library/dom':
         specifier: 10.4.2
         version: 10.4.2
@@ -1809,38 +1809,48 @@ packages:
     resolution: {integrity: sha512-SikQ66K/Nah8BGJYMnA3Qn3MmezNdnpqRxXCSd5+mesno4HdcJJx19sMBivwDssYHz83uv9h9XviUCcJ3Qs1lQ==}
     engines: {node: '>=20.9.0'}
 
-  '@clerk/expo@4.8.1':
-    resolution: {integrity: sha512-Kjd15E0SKoWQx4XEnDjZl4nBtWnyM/+pTLVGRgfmE4I3zFE8A2aT1eNAs8de1tpNyx783wD01qoaJhmsclcilA==}
+  '@clerk/expo@4.18.11':
+    resolution: {integrity: sha512-d0dC1xU7vTEnQ76IHjHmNMr1qvB/Koa3SYrY7HCMwzzUcXWWp8s/WWKUMqnYFXVLOzAUg0NUSrxnoLh+axp2IQ==}
     engines: {node: '>=20.9.0'}
     peerDependencies:
       '@clerk/expo-biometrics': '>=0.1.0'
       '@clerk/expo-google-signin': '>=0.1.0'
+      '@clerk/expo-native-components': '>=1.0.0'
       '@clerk/expo-passkeys': '>=0.0.6'
-      expo: '>=54 <58'
+      expo: '>=54 <59'
       expo-apple-authentication: '>=7.0.0'
+      expo-application: '>=5.0.0'
       expo-auth-session: '>=5'
       expo-constants: '>=12'
       expo-crypto: '>=12'
+      expo-intent-launcher: '>=12'
       expo-local-authentication: '>=13.5.0'
       expo-secure-store: '>=12.4.0'
       expo-web-browser: '>=12.5.0'
       react: ^18.0.0 || ^19.0.0
       react-dom: ^18.0.0 || ^19.0.0
       react-native: '>=0.75'
+      react-native-webview: '>=13.0.0'
     peerDependenciesMeta:
       '@clerk/expo-biometrics':
         optional: true
       '@clerk/expo-google-signin':
         optional: true
+      '@clerk/expo-native-components':
+        optional: true
       '@clerk/expo-passkeys':
         optional: true
       expo-apple-authentication:
+        optional: true
+      expo-application:
         optional: true
       expo-auth-session:
         optional: true
       expo-constants:
         optional: true
       expo-crypto:
+        optional: true
+      expo-intent-launcher:
         optional: true
       expo-local-authentication:
         optional: true
@@ -1849,6 +1859,8 @@ packages:
       expo-web-browser:
         optional: true
       react-dom:
+        optional: true
+      react-native-webview:
         optional: true
 
   '@clerk/mosaic@0.24.0':
@@ -8350,7 +8362,7 @@ snapshots:
       - utf-8-validate
       - zod
 
-  '@clerk/expo@4.8.1(f4c96113e87f6d7aa1eea2f6b0ad10e2)':
+  '@clerk/expo@4.18.11(a612d5e2cfe527c779a6a9d234fdf2f3)':
     dependencies:
       '@clerk/clerk-js': 6.50.6(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@6.0.3)(zod@4.6.7)
       '@clerk/react': 6.22.4(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -8360,8 +8372,8 @@ snapshots:
       react: 19.3.1
       react-native: 0.86.3(@babel/core@7.29.21(supports-color@8.1.1))(@react-native/jest-preset@0.86.3(@babel/core@7.29.21(supports-color@8.1.1))(react@19.3.1)(supports-color@8.1.1))(@react-native/metro-config@0.89.1(@babel/core@7.29.21(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.4)(react@19.3.1)(supports-color@8.1.1)
       react-native-url-polyfill: 4.0.0(react-native@0.86.3(@babel/core@7.29.21(supports-color@8.1.1))(@react-native/jest-preset@0.86.3(@babel/core@7.29.21(supports-color@8.1.1))(react@19.3.1)(supports-color@8.1.1))(@react-native/metro-config@0.89.1(@babel/core@7.29.21(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.4)(react@19.3.1)(supports-color@8.1.1))
-      tslib: 2.8.1
     optionalDependencies:
+      expo-application: 57.0.3(@expo/dom-webview@57.0.1)(@expo/log-box@57.0.5)(@expo/metro-runtime@57.0.19)(expo-constants@57.0.25)(expo-font@57.0.4)(expo-linking@57.0.14)(expo-router@57.0.32)(expo@57.0.34)
       expo-auth-session: 57.0.17(@expo/dom-webview@57.0.1)(@expo/log-box@57.0.5)(@expo/metro-runtime@57.0.19)(expo-constants@57.0.25)(expo-font@57.0.4)(expo-linking@57.0.14)(expo-router@57.0.32)(expo@57.0.34)(react-native@0.86.3(@babel/core@7.29.21(supports-color@8.1.1))(@react-native/jest-preset@0.86.3(@babel/core@7.29.21(supports-color@8.1.1))(react@19.3.1)(supports-color@8.1.1))(@react-native/metro-config@0.89.1(@babel/core@7.29.21(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.4)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)(supports-color@8.1.1)
       expo-constants: 57.0.25(@expo/dom-webview@57.0.1)(@expo/log-box@57.0.5)(@expo/metro-runtime@57.0.19)(expo-font@57.0.4)(expo-linking@57.0.14)(expo-router@57.0.32)(expo@57.0.34)(react-native@0.86.3(@babel/core@7.29.21(supports-color@8.1.1))(@react-native/jest-preset@0.86.3(@babel/core@7.29.21(supports-color@8.1.1))(react@19.3.1)(supports-color@8.1.1))(@react-native/metro-config@0.89.1(@babel/core@7.29.21(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.4)(react@19.3.1)(supports-color@8.1.1))(supports-color@8.1.1)
       expo-crypto: 57.0.4(@expo/dom-webview@57.0.1)(@expo/log-box@57.0.5)(@expo/metro-runtime@57.0.19)(expo-constants@57.0.25)(expo-font@57.0.4)(expo-linking@57.0.14)(expo-router@57.0.32)(expo@57.0.34)

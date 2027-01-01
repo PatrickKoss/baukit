@@ -9243,7 +9243,7 @@ private fun Activity.setPictureHidden(hidden: Boolean) {
   }
 }
 
-=== 3917 mobile/package.json
+=== 3919 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -9289,7 +9289,7 @@ private fun Activity.setPictureHidden(hidden: Boolean) {
     "@baukit/integrations-client": "0.55.0",
     "@baukit/suite-client": "0.55.0",
     "@react-native-async-storage/async-storage": "2.2.0",
-    "@clerk/expo": "4.8.1",
+    "@clerk/expo": "4.18.11",
     "expo": "57.0.34",
     "expo-auth-session": "57.0.17",
     "expo-build-properties": "57.0.24",
