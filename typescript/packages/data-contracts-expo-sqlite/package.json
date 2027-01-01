@@ -49,8 +49,8 @@
   },
   "devDependencies": {
     "@baukit/data-contracts": "workspace:*",
-    "@types/node": "26.6.4",
-    "expo-sqlite": "57.0.3",
+    "@types/node": "26.6.12",
+    "expo-sqlite": "57.0.6",
     "typescript": "6.0.3"
   },
   "peerDependencies": {

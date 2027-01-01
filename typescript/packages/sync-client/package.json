@@ -89,17 +89,17 @@
     "@baukit/data-contracts-expo-sqlite": "workspace:*",
     "@baukit/localization-core": "workspace:*",
     "@baukit/trace-validation": "^0.55.0",
-    "@types/node": "26.6.4",
-    "@vitest/browser-playwright": "5.0.5",
+    "@types/node": "26.6.12",
+    "@vitest/browser-playwright": "5.1.2",
     "abort-controller": "catalog:",
-    "dexie": "4.4.6",
-    "expo-network": "57.0.2",
-    "fake-indexeddb": "6.2.5",
+    "dexie": "4.4.7",
+    "expo-network": "57.0.3",
+    "fake-indexeddb": "6.2.9",
     "fast-check": "catalog:",
     "playwright": "1.66.1",
     "react-native": "0.86.3",
     "typescript": "6.0.3",
-    "vitest": "5.0.5"
+    "vitest": "5.1.2"
   },
   "peerDependencies": {
     "@baukit/api-runtime": "^0.55.0",

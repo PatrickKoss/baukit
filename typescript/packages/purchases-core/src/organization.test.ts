@@ -166,7 +166,7 @@ describe('useFeature with an organization plan', () => {
   });
 
   it('locks a lost grant on the next read and hides a non-member', async () => {
-    let current: VerifiedEntitlement = studio;
+    let current = studio;
     const backend = {
       organizationEntitlement: (id: string) =>
         id === STUDIO

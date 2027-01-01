@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- typescript-eslint 8.79.0. Its strict rules now include `no-unnecessary-type-annotations`, which `eslint --fix` corrects, and `no-unsafe-never`.
+
 ## 0.55.0
 
 ### Minor Changes

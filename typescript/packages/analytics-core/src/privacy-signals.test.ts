@@ -8,7 +8,6 @@ import {
   navigatorGlobalPrivacyControl,
   parseConsentPolicy,
   secGpcOptOut,
-  type ConsentPolicy,
 } from './privacy-signals.js';
 import { InMemoryTransport } from './transports.js';
 import type { AnalyticsClientOptions, EventAllowlist } from './types.js';
@@ -108,7 +107,7 @@ describe('consent policy', () => {
   });
 
   it('lets GPC win over a grant, and exemptions skip the grant', () => {
-    const covered: ConsentPolicy = DEFAULT_CONSENT_POLICY;
+    const covered = DEFAULT_CONSENT_POLICY;
     expect(captureAllowed(true, covered, false)).toBe(true);
     expect(captureAllowed(true, covered, true)).toBe(false);
     expect(captureAllowed(false, covered, false)).toBe(false);

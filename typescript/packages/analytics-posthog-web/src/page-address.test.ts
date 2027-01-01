@@ -80,11 +80,10 @@ it('sends no address of the open page', async () => {
 
 it('runs the before_send of the product first', async () => {
   const events = await eventsOf({
-    before_send: (event) =>
-      event && {
-        ...event,
-        properties: { ...event.properties, plan: 'team', $current_url: 'https://a.test/invite/x' },
-      },
+    before_send: (event) => ({
+      ...event,
+      properties: { ...event.properties, plan: 'team', $current_url: 'https://a.test/invite/x' },
+    }),
   });
   expect(events[1]?.properties).toMatchObject({ plan: 'team' });
   expect(events[1]?.properties).not.toHaveProperty('$current_url');

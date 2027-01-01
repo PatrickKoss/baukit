@@ -124,7 +124,7 @@
   },
   "devDependencies": {
     "@baukit/trace-validation": "^0.55.0",
-    "@types/node": "26.6.4",
+    "@types/node": "26.6.12",
     "abort-controller": "catalog:",
     "fast-check": "catalog:",
     "typescript": "6.0.3",
