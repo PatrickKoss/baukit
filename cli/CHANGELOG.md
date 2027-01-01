@@ -5,6 +5,7 @@
 ### Added
 
 - `baukit check web-image-inputs` fails when a TypeScript or JavaScript file that the web build reads imports a file outside `web/` that the web image does not copy. Before, only the image build found it. Add the path to `[web.image] extra_inputs` and run `baukit generate dockerfile`.
+- `baukit check job-write-fence` reports a worker whose jobs write outside every write fence. Such a worker compiled, and each write of a job failed at run time with `NoWriteFence`. Give the `WorkerRunner` `baukit_erasure::SystemWrites::new(handler)`.
 
 ### Removed
 

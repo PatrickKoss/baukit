@@ -34,6 +34,7 @@ rules as baukit itself, or the templates would ship code that baukit's own gate 
 - `template-files`: template-owned files match their hashes.
 - `fuzz-lockfile`: a strict product does not commit `backend/fuzz/Cargo.lock`.
 - `web-image-inputs`: files under `web/` that `pnpm build` reads do not import relative paths outside `web/` unless the web image copies them.
+- `job-write-fence`: a backend with fenced writes and job handlers opens the scope for writes of jobs.
 - `test-programs`: every Rust file under `tests/` and `src/` is compiled. A crate with more than ten integration test
   programs gets a note, not a failure.
 - `login-theme`: every text of a Keycloak login theme has a contrast of 4.5:1 or more in light and in dark.

@@ -283,6 +283,8 @@ A job, a seed, a call from a peer server or a repository test has no account ses
 with_system_writes(items.create(item)).await?;
 ```
 
+For a worker, wrap its handler once: `WorkerRunner::new(store, Arc::new(SystemWrites::new(handler)), config)`.
+
 Never wrap a session route in it. Inside `with_write_fence` it changes nothing, so a service that a request
 calls keeps the fence. A job that writes for a person who may be erased uses `begin_guarded_write` with the
 subject instead.

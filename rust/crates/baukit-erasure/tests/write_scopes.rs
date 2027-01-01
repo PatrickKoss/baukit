@@ -1,12 +1,14 @@
 //! Several fenced writes of one request, and writes that no request asked for.
 
-use crate::postgres_database;
+use crate::{operator_requeue::WORKER, postgres_database, worker_log::claimed};
 
 use baukit_erasure::{
-    ErasureError, ErasureHashKeys, PostgresErasureStore, WriteFence, begin_fenced_write,
+    ErasureError, ErasureHashKeys, PostgresErasureStore, SystemWrites, WriteFence,
+    begin_fenced_write,
     test_support::{started_hash_keys, test_root_key},
     try_begin_fenced_write, try_begin_fenced_write_or, with_system_writes, with_write_fence,
 };
+use baukit_jobs::{ClaimedJob, JobCancellation, JobError, JobHandler, JobLease};
 use baukit_telemetry::testing::TraceCapture;
 use jiff::{SignedDuration, Timestamp};
 use sqlx::{PgPool, postgres::PgPoolOptions};
@@ -258,5 +260,45 @@ async fn an_erased_subject_stays_known_after_a_later_login() -> TestResult {
     let mut write = pool.begin().await?;
     assert!(store.lock_and_check_erased(&mut write, "alice").await?);
     assert!(!store.lock_and_check_erased(&mut write, "bob").await?);
+    Ok(())
+}
+
+struct WritingJobs {
+    pool: PgPool,
+}
+
+impl JobHandler for WritingJobs {
+    fn job_types(&self) -> &'static [&'static str] {
+        &["items.write"]
+    }
+
+    fn finishes_despite_cancellation(&self, job_type: &str) -> bool {
+        job_type == "items.write"
+    }
+
+    async fn handle(&self, _: &ClaimedJob, _: JobCancellation) -> Result<(), JobError> {
+        let write = begin_fenced_write(&self.pool)
+            .await
+            .map_err(|error| JobError::permanent("no_write").log_cause(&error))?;
+        write
+            .commit()
+            .await
+            .map_err(|error| JobError::retryable("no_commit").log_cause(&error))
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn a_job_writes_only_with_the_scope_of_its_handler() -> TestResult {
+    let (_container, pool, _erasure, job) = claimed().await?;
+    let cancellation = || JobCancellation::detached(JobLease::of(&job, WORKER));
+    let jobs = WritingJobs { pool };
+    assert!(jobs.handle(&job, cancellation()).await.is_err());
+
+    let jobs = SystemWrites::new(jobs);
+    jobs.handle(&job, cancellation()).await?;
+    assert_eq!(jobs.job_types(), ["items.write"]);
+    assert!(jobs.finishes_despite_cancellation("items.write"));
+    assert!(!jobs.finishes_despite_cancellation("other"));
     Ok(())
 }

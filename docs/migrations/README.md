@@ -28,6 +28,9 @@ to copy a file, `baukit check template-files --update` does it, unless you chang
      `["keycloak-browser"]`.
    - To run the step on another host, add `[gate.remote.keycloak-browser]` with `memory-gib = 6`.
 4. Products with `web/`: copy `web/scripts/playwright-image.sh`, its test and `scripts/playwright-pins.txt` together.
+5. Backends with jobs and account erasure: run `baukit check job-write-fence`. If it reports a handler, give the
+   `WorkerRunner` `baukit_erasure::SystemWrites::new(handler)` in `bin/worker.rs`. A handler that you already run in
+   `with_system_writes` needs no change.
 
 ## Upgrading 0.54.0 to 0.55.0
 
@@ -114,7 +117,8 @@ file. To merge a changed file of your own, compare two renders as the
     `make contract-breaking` can list the new limits as breaking changes. A live product waives them with
     [`breaking_waivers`](../guide/manifest.md).
 20. Web apps with a backend and sign-in: commit `generated/openapi.d.ts`, run `baukit generate dockerfile` and commit
-    `web/Dockerfile` and `web/Dockerfile.dockerignore`. The web image now copies the API types. To get typed answers
+    `web/Dockerfile` and `web/Dockerfile.dockerignore`. The web image now copies the API types. `baukit doctor` and the
+    gate step `baukit-doctor` report an old `web/Dockerfile`, and `baukit check` does not. To get typed answers
     in your tests, copy `web/src/permissions/test-api.ts`, `web/src/activity/test-feed.ts`, `web/e2e/qa-permissions.ts`
     and the tests that use them. In a phone app, copy `permissions-api.ts` and `activity-api.ts` from
     `mobile/src/test/` with their tests.
@@ -195,15 +199,26 @@ Without the CLI of your old version, compare the new render with your own files 
      platform products use `0045_platform.sql`.
    - If your product already uses a template number, give the file your next free number and keep the order of this
      list. Then correct the file names in `docs/threat-model.md` and in your own docs.
+   - Without an activity feed: skip `0003_baukit_activity_decisions.sql`, and take `0004_baukit_audit_archive.sql` or
+     its template file from 0.56.0 or later. The older file fails, because it alters `baukit_activity_entries`.
+   - The files create tables and grant nothing. The template's app login gets its rights from the default privileges
+     in `0031_app_role_grants.sql`, which hold only for tables of the role that ran that file. If another role owns
+     your tables, or you grant each table by hand, add the grants for the new tables to your copies.
 2. Backends using `baukit-erasure`, `baukit-suite` or `baukit-data-subject`: wrap every write outside a request in a
    write fence. `begin_fenced_write`, `try_begin_fenced_write` and `PostgresConsentStore::record` now fail with
    `ErasureError::NoWriteFence` outside `with_write_fence` and `with_system_writes`.
    - Search for `begin_write`, `begin_fenced_write`, repository writes and consent writes in jobs, seeds and tests.
      Wrap them in `with_system_writes` (or `sessions::system_writes` in generated backend tests). Each spawned task
      needs its own scope. Never wrap a session route; mount it inside `account_layers`.
+   - In the worker, wrap the handler that your `WorkerRunner` gets, so its `handle` runs in `with_system_writes`. The
+     backend compiles without it, and then every job that writes fails at run time. Do the same in seeds and command
+     line tools. From 0.56.0 on, `SystemWrites::new(handler)` is that wrapper and `baukit check job-write-fence`
+     reports a worker without it.
    - Replace `PostgresEntitlementCache::new(pool).with_erasure_fence(erasures)` with
      `PostgresEntitlementCache::new(pool, erasures)`. In a product without sign-in, replace
-     `PostgresEntitlementCache::new(pool)` with `PostgresEntitlementCache::without_accounts(pool)`.
+     `PostgresEntitlementCache::new(pool)` with `PostgresEntitlementCache::without_accounts(pool)`. Use that one too in
+     a process without the erasure hash key, such as a worker, if it stores entitlements only for subjects that no
+     erasure fences, such as organizations.
    - If you mount `PostgresSuite::router`, open `with_write_fence` in the middleware that inserts `SuiteUser`.
    - In your own `SuiteLinkStore` implementation, add `begin_system_transaction`.
    - Run your test suite: a missing write fence now returns HTTP 500 on the first write.
@@ -214,6 +229,8 @@ Without the CLI of your old version, compare the new render with your own files 
    - In your own `JobStore` implementation, increment `claims` on every claim, keep it on release and requeue, and
      compare it in every write under a lease.
    - Add `claims` to the `job_outbox` entry in `data-inventory.toml` as operational data.
+   - A test that stops at an older migration and then runs job code fails with `column "claims" does not exist`. Apply
+     `0011_baukit_jobs_claims.sql` in it before the first job call.
    - The runner now cancels the attempt's `JobCancellation` when a handler returns an error or defers. Do not tie
      spawned work that must outlive a failed or deferred attempt to that token.
 4. Backends with API tokens or OAuth client grants: add daily write and spend limits, pending actions and chosen
@@ -244,6 +261,8 @@ Without the CLI of your old version, compare the new render with your own files 
      which has the new variants `NoWriteFence`, `GrantLimitReached`, `MustAskFirst`, `SelectionUnsupported` and
      `OutsideSelection`. Map them in `map_service_error` and in the MCP crate.
    - A method that spends credits must call `Caller::reserve_spend` instead of a plain recheck.
+   - If you keep API tokens in a table of your own, `Caller::recheck` and the recheck of a started job do not read it.
+     Keep calling `Caller::recheck_own_token` in each write transaction, and `recheck_own_token` in a job.
    - In `ProductErasure`, call `erase_owner_pending_actions` before anything else, also before your own rows. Then
      erase the product rows, grants and tokens, `erase_owner_spend_holds`, `erase_owner_credential_usage` and last the
      owner row. Another order can deadlock with a running write or approval. Extend the seed in
@@ -346,8 +365,13 @@ Without the CLI of your old version, compare the new render with your own files 
     `sessionSubject` set, any API response (or body read) arriving after another account signed in now rejects with
     `account_changed`.
     - Treat `account_changed` after a write as "may have been saved", not "nothing was saved".
-    - Give the erasure client a runtime without `sessionSubject`, as the templates do.
+    - Give the erasure client a runtime without `sessionSubject`, as the templates do. Read its access token once, when
+      the deletion starts, and let `tokenProvider` return that value. If it asks the session again, a deletion that a
+      retry sends after another sign-in carries the token of the next person. `createDeleteProfileClient` in
+      `src/delete-profile.ts` shows it.
     - Remove manual late-answer checks around API calls, but keep them for streams read from `response.body`.
+    - In web, merge `loadingText` into `web/e2e/tests/qa.ts` and into `QaConfig` in `web/e2e/qa.config.ts`. The
+      template's `qa-smoke.spec.ts` and `explore/properties.ts` import them, so without them `tsc -p e2e` fails.
 13. Web and mobile apps with `@baukit/purchases-core` or `@baukit/suite-client`: pass `{ passNetworkHold: true }` on
     user-triggered retries and update bound callbacks.
     - Change `onClick={load}` to `onClick={() => void load({ passNetworkHold: true })}` and `useAsyncData(store.load)`

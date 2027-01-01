@@ -3,8 +3,8 @@ use std::{error::Error, num::NonZeroU32};
 
 use baukit_audit::{
     AuditChain, AuditEvent, AuditLog as _, ChainHead, LoginMethod, Outcome,
-    POSTGRES_ARCHIVE_MIGRATION_SQL, PostgresAuditLog, RetentionCursor, RetentionPolicy,
-    RetentionWork, SubjectRef, TenantId,
+    POSTGRES_ARCHIVE_MIGRATION_SQL, POSTGRES_MIGRATION_SQL, PostgresAuditLog, RetentionCursor,
+    RetentionPolicy, RetentionWork, SubjectRef, TenantId,
 };
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::Timestamp as SqlxTimestamp;
@@ -181,6 +181,22 @@ async fn the_migration_adds_the_chains_that_exist_already() -> Result<(), Box<dy
         .execute(&fixture.pool)
         .await?;
     assert_eq!(fixture.oldest_at().await?, Some(fixture.start));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Docker; mandatory in the full local gate"]
+async fn the_migration_applies_without_an_activity_feed() -> Result<(), Box<dyn Error>> {
+    let container = baukit_test::start_postgres().await?;
+    let pool = PgPool::connect(container.connection_url()).await?;
+    for migration in [POSTGRES_MIGRATION_SQL, POSTGRES_ARCHIVE_MIGRATION_SQL] {
+        sqlx::raw_sql(migration).execute(&pool).await?;
+    }
+    let archive: bool =
+        sqlx::query_scalar("SELECT to_regclass('baukit_audit_archive_chains') IS NOT NULL")
+            .fetch_one(&pool)
+            .await?;
+    assert!(archive);
     Ok(())
 }
 

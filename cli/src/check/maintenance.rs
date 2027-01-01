@@ -257,7 +257,7 @@ impl StoreMethods {
 
 /// The text before an inline test module. Test-only items above it stay, so the code after them
 /// still counts.
-fn production_code(text: &str) -> Result<String, regex::Error> {
+pub(super) fn production_code(text: &str) -> Result<String, regex::Error> {
     let module = INLINE_TEST_MODULE.as_ref().map_err(Clone::clone)?;
     let end = module.find(text).map_or(text.len(), |found| found.start());
     Ok(text.get(..end).unwrap_or(text).replace(TEST_MODULE, ""))
