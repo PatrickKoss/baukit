@@ -28,13 +28,6 @@ SCRIPTS = (
     "process_runner.py",
     "stop_signals.py",
 )
-BROKEN_TEXT = (
-    "Tap on id: sqlite...app: GET /result?sqlite failed: Error: "
-    "record prefix is exact and keeps the order of all IDs: "
-    "The local database contains an invalid record.; "
-    "record prefix that ends with the last character: "
-    "The local database contains an invalid record."
-)
 DEADLINE_SECONDS = 20
 TERMINATED = 128 + signal.SIGTERM
 
@@ -147,24 +140,23 @@ class EngineEntryTest(unittest.TestCase):
         name = started[started.index("--name") + 1]
         self.assertIn(["rm", "--force", "--volumes", name, f"{name}-wifi"], self.docker_calls("rm"))
 
-    def test_apksim_passes_and_names_its_known_failure(self) -> None:
-        result = self.run_script("apksim", str(self.apk), FAILS="sqlite", FAILS_WITH=BROKEN_TEXT)
+    def test_apksim_runs_every_check_and_writes_reports(self) -> None:
+        result = self.run_script("apksim", str(self.apk))
 
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
         self.assertRegex(lines[0], r"^qa: Android engine apksim \d+\.\d+\.\d+$")
         self.assertEqual(lines[-1], lines[0])
         self.assertEqual(set(self.lines("flows")), self.checks)
-        for check in self.checks - {"sqlite"}:
+        for check in self.checks:
             self.assertIn(f"PASS {check}", lines)
-        self.assertIn("KNOWN sqlite (apksim breaks characters above U+FFFF", result.stdout)
-        self.assertIn("11 of 12 checks passed, failed: none, known failures: sqlite", result.stdout)
+        self.assertIn("12 of 12 checks passed, failed: none, known failures: none", result.stdout)
         self.assertEqual((self.reports / "android-engine.txt").read_text().strip(), lines[0])
-        self.assertIn("KNOWN sqlite", (self.reports / "engine-entry.txt").read_text())
+        self.assertIn("PASS sqlite", (self.reports / "engine-entry.txt").read_text())
         self.assert_container_is_gone()
 
     def test_the_container_has_no_way_out_and_stays_in_its_limits_and_slice(self) -> None:
-        result = self.run_script("apksim", str(self.apk), FAILS="sqlite", FAILS_WITH=BROKEN_TEXT)
+        result = self.run_script("apksim", str(self.apk))
 
         self.assertEqual(result.returncode, 0, result.stderr)
         started, wifi = self.docker_calls("run")
@@ -185,12 +177,7 @@ class EngineEntryTest(unittest.TestCase):
         self.assertEqual(wifi[wifi.index("--cgroup-parent") + 1], "tests.slice")
 
     def test_a_failing_check_fails_the_run_and_the_others_still_run(self) -> None:
-        result = self.run_script(
-            "apksim",
-            str(self.apk),
-            FAILS="timers endless-spinner sqlite",
-            FAILS_WITH=BROKEN_TEXT,
-        )
+        result = self.run_script("apksim", str(self.apk), FAILS="timers endless-spinner")
 
         self.assertEqual(result.returncode, 1)
         self.assertEqual(set(self.lines("flows")), self.checks)
@@ -198,32 +185,8 @@ class EngineEntryTest(unittest.TestCase):
         self.assertIn(
             "The deciding checks are timers animation-frames, failed: timers", result.stdout
         )
-        self.assertIn("failed: timers endless-spinner, known failures: sqlite", result.stdout)
+        self.assertIn("failed: timers endless-spinner, known failures: none", result.stdout)
         self.assert_container_is_gone()
-
-    def test_sqlite_on_apksim_fails_for_any_other_result(self) -> None:
-        for other in (
-            "Assertion is false",
-            "app: GET /result?sqlite failed: Error: record order: wrong",
-            f"{BROKEN_TEXT}; record order: wrong",
-            BROKEN_TEXT.replace("Error: ", "Error: record order: wrong; "),
-        ):
-            with self.subTest(other):
-                result = self.run_script("apksim", str(self.apk), FAILS="sqlite", FAILS_WITH=other)
-                self.assertEqual(result.returncode, 1)
-                self.assertIn("failed: sqlite, known failures: none", result.stdout)
-
-    def test_sqlite_that_passes_on_apksim_fails_until_its_known_failure_is_gone(self) -> None:
-        result = self.run_script("apksim", str(self.apk))
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("FAIL sqlite (passes now, so remove its known failure", result.stdout)
-
-    def test_the_known_failure_of_apksim_is_a_failure_on_google(self) -> None:
-        result = self.run_script("google", str(self.apk), FAILS="sqlite", FAILS_WITH=BROKEN_TEXT)
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("failed: sqlite, known failures: none", result.stdout)
 
     def test_only_the_spinner_check_gets_a_silent_server(self) -> None:
         self.run_script("apksim", str(self.apk))
