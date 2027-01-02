@@ -1,6 +1,6 @@
 {
   "name": "@baukit/integrations-client",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "description": "Provider-neutral connection state, OAuth session coordination, and provider registration for web and native clients.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -47,6 +47,6 @@
     "vitest": "5.1.2"
   },
   "dependencies": {
-    "@baukit/async": "^0.55.0"
+    "@baukit/async": "^0.56.0"
   }
 }

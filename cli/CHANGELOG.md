@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.56.0] - 2027-01-02
+
 ### Added
 
 - `baukit check web-image-inputs` fails when a TypeScript or JavaScript file that the web build reads imports a file outside `web/` that the web image does not copy. Before, only the image build found it. Add the path to `[web.image] extra_inputs` and run `baukit generate dockerfile`.

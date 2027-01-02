@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.56.0] - 2027-01-02
+
 ### Changed
 
 - Local overlay RustFS moves from `1.0.7` to `1.1.0`, pinned by multi-platform image digest. It clears all five Trivy findings on RustFS, so its `lint/image-findings.toml` entry is removed. Six expired `lint/image-findings.toml` entries (`hcloud-csi-driver`, `nginx-unprivileged`, and the four Flux v2.10.2 controllers) are renewed to `2027-02-01` after verifying no fixed upstream image exists.

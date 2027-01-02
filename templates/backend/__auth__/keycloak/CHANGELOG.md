@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.56.0] - 2027-01-02
+
 - `scripts/test-keycloak-theme-patches.sh` starts Chromium in a container inside the network of its Keycloak. It needs no Playwright in the product, no web app and no credentials in the environment. `KEYCLOAK_BROWSER_RUNNER` and `scripts/keycloak-theme-chromium.mjs` are gone. Put your own checks into `scripts/keycloak-theme.local.browser.mjs`.
 - The sign-in page tests also run in WebKit, the engine of Safari. `scripts/keycloak-theme-engines.mjs` lists the browsers.
 - The sign-in page tests check the color of an error before the form is sent in the theme of the product too.

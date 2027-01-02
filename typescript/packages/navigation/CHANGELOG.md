@@ -2,9 +2,21 @@
 
 ## [Unreleased]
 
+## 0.56.0
+
 ### Changed
 
 - While the profile avatar shows the initials, the accessible name of its button or link starts with them, for example `AB, Account`. With a picture or `renderAvatar` the name stays `Account`, and the name of the menu does not change. Tests that look up the button by its exact name need the new one.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.56.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/a11y-core@0.56.0
+  - @baukit/ui-tokens@0.56.0
 
 ## 0.55.0
 

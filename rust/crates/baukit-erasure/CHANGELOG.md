@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.56.0] - 2027-01-02
+
 ### Added
 
 - `SystemWrites` wraps a `JobHandler`, so each of its jobs runs in `with_system_writes`.
