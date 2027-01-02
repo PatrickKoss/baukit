@@ -190,23 +190,16 @@ class OverlayTests(unittest.TestCase):
         prom = next(
             item
             for item in obs
-            if item["kind"] == "HelmRelease"
-            and item["metadata"]["name"] == "kube-prometheus-stack"
+            if item["kind"] == "HelmRelease" and item["metadata"]["name"] == "kube-prometheus-stack"
         )["spec"]["values"]["prometheus"]["prometheusSpec"]["resources"]
         self.assertEqual(prom["requests"]["memory"], "1024Mi")
         self.assertEqual(prom["limits"]["memory"], "1024Mi")
 
         foundation_patches = self.three["e2e-foundation"]["patches"]
-        rustfs_patch = next(
-            p for p in foundation_patches if p["target"].get("name") == "rustfs"
-        )
+        rustfs_patch = next(p for p in foundation_patches if p["target"].get("name") == "rustfs")
         ops = {op["path"]: op["value"] for op in yaml.safe_load(rustfs_patch["patch"])}
-        self.assertEqual(
-            ops["/spec/template/spec/containers/0/resources/requests/memory"], "256Mi"
-        )
-        self.assertEqual(
-            ops["/spec/template/spec/containers/0/resources/limits/memory"], "256Mi"
-        )
+        self.assertEqual(ops["/spec/template/spec/containers/0/resources/requests/memory"], "256Mi")
+        self.assertEqual(ops["/spec/template/spec/containers/0/resources/limits/memory"], "256Mi")
 
 
 class DatabaseTests(unittest.TestCase):
