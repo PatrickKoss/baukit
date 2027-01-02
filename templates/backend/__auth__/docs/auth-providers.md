@@ -83,7 +83,7 @@ To let another type limit a permission, mark the permission with `Permission::wi
 `SelectableItems`, mark each route that filters by `Caller::selection` with `Access::selects`, and end each write with
 `Caller::recheck_objects`.
 
-The web `BAUKIT_WEB_OIDC_AUDIENCE`, `BAUKIT_WEB_OIDC_RESOURCE` and space-separated
+{% if context.auth_oidc %}The web `BAUKIT_WEB_OIDC_AUDIENCE`, `BAUKIT_WEB_OIDC_RESOURCE` and space-separated
 `BAUKIT_WEB_OIDC_SCOPES` configure authorization requests. Mobile uses the matching
 `EXPO_PUBLIC_OIDC_*` variables. Set `OIDC_OFFLINE_ACCESS=false` under each prefix
 if the provider issues refresh tokens without the `offline_access` scope.
@@ -111,7 +111,7 @@ signing key and include the `offline_access` scope mapping for refresh tokens.
 Set backend `auth.audience` to the audience issued for the application.
 See [Authentik OAuth configuration](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/).
 
-Remove the `keycloak` service, its volume and `keycloak/` tree when using an
+{% endif %}Remove the `keycloak` service, its volume and `keycloak/` tree when using an
 external issuer. Remove `backend/tests/local_realm.rs` too, with its `mod`
 line in `backend/tests/main.rs` and its override in `backend/.config/nextest.toml`.
 If you use the optional Compose backend profile, also remove
@@ -208,7 +208,7 @@ them, and zero per-minute values fail startup. Only `config/local.toml` raises
 them, so end-to-end suites that sign in many times from one address pass. Keep
 the defaults everywhere else.
 
-{% endif %}## Clerk
+{% endif %}{% if context.auth_clerk %}## Clerk
 
 Set `auth.issuer` to the Clerk Frontend API URL and `auth.authorized_parties`
 to the allowed web origins and mobile authorized-party values. The verifier
@@ -261,7 +261,7 @@ secret key. The deletion endpoint defaults to `https://api.clerk.com/v1/users`.
 A deleted or missing user counts as complete. Provider 5xx and 429 responses
 remain pending and retry through the durable erasure worker.
 
-## WorkOS
+{% endif %}{% if context.auth_workos %}## WorkOS
 
 Set `auth.issuer` to `https://api.workos.com/` (or your configured issuer) and
 `auth.client_id` to the AuthKit application client ID. The verifier requires the
@@ -298,7 +298,7 @@ API key. Deletion uses `https://api.workos.com/user_management/users`.
 A 404 counts as complete; provider 5xx and 429 responses use durable retries.
 MCP uses WorkOS Connect's issuer and JWKS, distinct from AuthKit session tokens.
 
-{% if context.auth_clerk or context.auth_workos %}## Local development
+{% endif %}{% if context.auth_clerk or context.auth_workos %}## Local development
 
 Production and local development run the same verifier. The bundled Keycloak
 realm issues access tokens shaped like {{ "Clerk" if context.auth_clerk else "WorkOS" }} tokens through client

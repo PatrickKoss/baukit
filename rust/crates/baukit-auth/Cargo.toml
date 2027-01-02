@@ -53,7 +53,7 @@ baukit-openapi.workspace = true
 jiff.workspace = true
 metrics.workspace = true
 jiff-sqlx = { workspace = true, optional = true }
-psl = { version = "2.1.244", optional = true }
+psl = { version = "2.1.284", optional = true }
 reqwest.workspace = true
 aws-lc-rs.workspace = true
 serde.workspace = true

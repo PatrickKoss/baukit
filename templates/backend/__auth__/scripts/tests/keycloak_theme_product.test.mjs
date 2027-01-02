@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 
 import { focusRingProblems } from '../keycloak-theme-focus.browser.mjs';
 import {
   formalGermanTexts,
-  playwrightEntry,
   redirectAddress,
   requiredFieldProblems,
   requiredRegistrationFields,
@@ -39,39 +37,6 @@ const FORM = ['email', 'password', 'password-confirm', 'username'].map((name) =>
   accessibleName: name,
 }));
 const FIELDS = FORM.map((control) => control.name);
-
-for (const app of ['web', 'mobile', 'e2e', '.']) {
-  test(`Playwright loads from ${app}`, async (context) => {
-    const path = join(app, 'node_modules/@playwright/test');
-    const root = await productWith(context, {
-      [`${path}/package.json`]: '{"main": "index.js"}',
-      [`${path}/index.js`]: '',
-    });
-    assert.ok(playwrightEntry(root).endsWith(join(path, 'index.js')));
-  });
-}
-
-test('Chromium comes from the Playwright of the product, whichever app installs it', async (context) => {
-  const playwright = 'mobile/node_modules/@playwright/test';
-  const root = await productWith(context, {
-    [`${playwright}/package.json`]: '{"main": "index.js"}',
-    [`${playwright}/index.js`]: '',
-    [`${playwright}/cli.js`]: 'console.log(process.argv.slice(2).join(" ")); process.exitCode = 3;',
-  });
-  for (const script of ['keycloak-theme-chromium.mjs', 'keycloak-theme-product.mjs']) {
-    await mkdir(new URL('scripts/', root), { recursive: true });
-    await copyFile(new URL(`../${script}`, import.meta.url), new URL(`scripts/${script}`, root));
-  }
-  const program = fileURLToPath(new URL('scripts/keycloak-theme-chromium.mjs', root));
-  const run = spawnSync(process.execPath, [program], { encoding: 'utf8' });
-  assert.equal(run.stdout, 'install chromium\n');
-  assert.equal(run.status, 3);
-});
-
-test('a product without Playwright learns where to install it', async (context) => {
-  const root = await productWith(context, {});
-  assert.throws(() => playwrightEntry(root), /@playwright\/test is not installed in web, mobile/u);
-});
 
 test('a product without the child theme learns where to copy it from', async (context) => {
   const properties = 'keycloak/themes/baukit-accessible-test/login/theme.properties';

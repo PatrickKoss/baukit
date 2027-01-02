@@ -114,7 +114,7 @@ export function normalizeStorageError(cause: unknown): unknown {
   if (cause instanceof StorageError) {
     return cause;
   }
-  let candidate: unknown = cause;
+  let candidate = cause;
   const visited = new Set<unknown>();
   while (candidate !== null && candidate !== undefined && !visited.has(candidate)) {
     visited.add(candidate);

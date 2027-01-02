@@ -51,7 +51,7 @@ uuid.workspace = true
 {% endif %}{% if context.auth_enabled or context.platform %}jiff-sqlx.workspace = true
 {% endif %}{% if context.auth_enabled %}baukit-audit = { workspace = true, features = ["activity", "test-support"] }
 baukit-erasure = { workspace = true, features = ["test-support"] }
-jsonschema = { version = "0.58.5", default-features = false }
+jsonschema = { version = "0.58.6", default-features = false }
 {% endif %}baukit-config = { workspace = true, features = ["test-support"] }
 {% if context.worker %}baukit-jobs = { workspace = true, features = ["test-support"] }
 {% endif %}baukit-sim.workspace = true

@@ -1,6 +1,6 @@
 {
   "name": "@baukit/events",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "description": "TypeScript half of the Baukit version 1 event envelope: types, Zod schemas, and stable helpers.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -43,12 +43,12 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "dependencies": {
-    "zod": "4.6.6"
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@baukit/type-guards": "^0.55.0",
-    "@types/node": "26.6.4",
+    "@baukit/type-guards": "^0.56.0",
+    "@types/node": "26.6.12",
     "typescript": "6.0.3",
-    "vitest": "5.0.5"
+    "vitest": "5.1.2"
   }
 }

@@ -16,7 +16,7 @@ const options: BrowserSyncEnvironmentOptions = {
   window: injectedWindow,
   timers,
 };
-const environment: SyncSchedulerEnvironment = createBrowserSyncEnvironment(options);
+const environment = createBrowserSyncEnvironment(options) satisfies SyncSchedulerEnvironment;
 const globalEnvironment = createBrowserSyncEnvironment({ document, window });
 const recoverySignal: SyncSchedulerRecoverySignal = 'online';
 

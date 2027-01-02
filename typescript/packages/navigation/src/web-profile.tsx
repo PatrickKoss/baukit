@@ -9,12 +9,12 @@ import {
 } from 'react';
 import type { useRovingMenu } from '@baukit/a11y-core/web';
 import {
-  getNavigationProfileLabel,
   NAVIGATION_DIMENSIONS,
   navigationMatches,
   resolveActiveMenuEntry,
   type NavigationProfile,
 } from './index.js';
+import { useProfileAvatar, type ProfileAvatar } from './profile-avatar.js';
 import { follow, Link, type Navigate, type NavigationLinkRenderer } from './web-link.js';
 import { Menu } from './web-menu.js';
 
@@ -22,12 +22,13 @@ export type RovingItemProps = ReturnType<ReturnType<typeof useRovingMenu>['itemP
 
 function Avatar({
   profile,
+  avatar,
   active,
 }: {
   readonly profile: NavigationProfile<string>;
+  readonly avatar: ProfileAvatar;
   readonly active: boolean;
 }): ReactNode {
-  const [failedUrl, setFailedUrl] = useState<string>();
   if (profile.renderAvatar !== undefined) {
     return (
       <span className="bk-navigation-avatar bk-navigation-avatar-custom" aria-hidden="true">
@@ -37,16 +38,10 @@ function Avatar({
   }
   return (
     <span className="bk-navigation-avatar" aria-hidden="true">
-      {profile.imageUrl !== undefined && failedUrl !== profile.imageUrl ? (
-        <img
-          src={profile.imageUrl}
-          alt=""
-          onError={() => {
-            setFailedUrl(profile.imageUrl);
-          }}
-        />
-      ) : (
+      {avatar.imageUrl === undefined ? (
         profile.initials
+      ) : (
+        <img src={avatar.imageUrl} alt="" onError={avatar.onImageError} />
       )}
     </span>
   );
@@ -54,16 +49,18 @@ function Avatar({
 
 function ProfileContent({
   profile,
+  avatar,
   active,
 }: {
   readonly profile: NavigationProfile<string>;
+  readonly avatar: ProfileAvatar;
   readonly active: boolean;
 }): ReactNode {
   return (
     <>
-      <Avatar profile={profile} active={active} />
+      <Avatar profile={profile} avatar={avatar} active={active} />{' '}
       <span className="bk-navigation-profile-copy">
-        <span className="bk-navigation-label">{profile.label}</span>
+        <span className="bk-navigation-label">{profile.label}</span>{' '}
         {profile.subtitle === undefined ? null : (
           <span className="bk-navigation-subtitle">{profile.subtitle}</span>
         )}
@@ -148,15 +145,15 @@ export function Profile<Route extends string>({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const id = useId();
   const active = profileIsActive(profile, pathname);
-  const profileLabel = getNavigationProfileLabel(profile);
+  const avatar = useProfileAvatar(profile);
   const common = {
     ...itemProps,
     className: 'bk-navigation-item',
-    'aria-label': profileLabel,
+    'aria-label': avatar.name,
     'data-active': active ? 'page' : undefined,
-    title: collapsed ? profileLabel : undefined,
+    title: collapsed ? avatar.name : undefined,
   };
-  const content = <ProfileContent profile={profile} active={active} />;
+  const content = <ProfileContent profile={profile} avatar={avatar} active={active} />;
   return (
     <div className="bk-navigation-profile">
       {profile.menu === undefined ? (

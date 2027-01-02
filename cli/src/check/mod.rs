@@ -17,6 +17,7 @@ mod file_size;
 mod flags;
 mod fuzz_lockfile;
 mod hash_comments;
+mod job_write_fence;
 mod lints;
 mod localization;
 mod login_theme;
@@ -45,6 +46,7 @@ mod test_programs;
 mod trace_build;
 mod unused_noqa;
 mod walk;
+mod web_image_inputs;
 
 use std::{
     fmt,
@@ -185,6 +187,8 @@ fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(mutants::Mutants),
         Box::new(snapshots::Snapshots),
         Box::new(test_programs::TestPrograms),
+        Box::new(web_image_inputs::WebImageInputs),
+        Box::new(job_write_fence::JobWriteFence),
     ]
 }
 

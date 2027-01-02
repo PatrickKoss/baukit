@@ -3380,6 +3380,36 @@ class SettingsTests(unittest.TestCase):
             path.write_text('[quality.affected]\n"web/**" = ["web"]\n')
             self.assertEqual(gate.load_settings(path)["quality"]["affected"], {"web/**": ["web"]})
 
+    def test_report_partial_lists_partial_steps_and_skips_untested(self):
+        gate_counts = importlib.import_module("gate_counts")
+        runner = type("Runner", (), {})()
+        runner.records = {
+            "mutants": gate.StepRecord(
+                "mutants",
+                "mutants",
+                counts=gate_counts.StepCounts(
+                    9, 405, "", partial="tested 9, 405 left for the next run"
+                ),
+            ),
+            "other": gate.StepRecord(
+                "other",
+                "fast",
+                counts=gate_counts.StepCounts(0, 0, "", untested="no time left", partial="ignored"),
+            ),
+            "unit": gate.StepRecord("unit", "fast", counts=gate_counts.StepCounts(5, 0, "")),
+        }
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            gate.report_untested(runner)
+            gate.report_partial(runner)
+        self.assertEqual(
+            buffer.getvalue().splitlines(),
+            [
+                "gate: NOT TESTED: other (no time left)",
+                "gate: partly tested: mutants (tested 9, 405 left for the next run)",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 {
   "name": "@baukit/csp",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "description": "Content Security Policy builder and security headers for Baukit web builds.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -44,9 +44,9 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
-    "@types/node": "26.6.4",
+    "@types/node": "26.6.12",
     "playwright": "1.66.1",
     "typescript": "6.0.3",
-    "vitest": "5.0.5"
+    "vitest": "5.1.2"
   }
 }

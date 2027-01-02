@@ -147,11 +147,13 @@ pub fn normalize(path: &Path) -> PathBuf {
     for component in path.components() {
         match component {
             Component::CurDir => {}
-            Component::ParentDir => {
-                if !normalized.pop() {
-                    normalized.push(component);
+            Component::ParentDir => match normalized.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    normalized.pop();
                 }
-            }
+                Some(Component::RootDir) => {}
+                _ => normalized.push(component),
+            },
             other => normalized.push(other),
         }
     }
@@ -174,6 +176,17 @@ mod tests {
             normalize(Path::new("./backend/crates/app/../../tests/a.rs")),
             PathBuf::from("backend/tests/a.rs")
         );
+    }
+
+    #[test]
+    fn normalize_keeps_each_parent_dir_that_leaves_the_base() {
+        for (path, expected) in [
+            ("web/../../../a.ts", "../../a.ts"),
+            ("../../a.ts", "../../a.ts"),
+            ("/../a.ts", "/a.ts"),
+        ] {
+            assert_eq!(normalize(Path::new(path)), PathBuf::from(expected));
+        }
     }
 
     #[test]

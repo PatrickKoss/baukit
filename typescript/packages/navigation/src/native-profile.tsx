@@ -15,6 +15,7 @@ import {
 } from './native-primitives.js';
 import { styles } from './native-styles.js';
 import { barMetrics, type Navigate, type NavigationTheme } from './native-theme.js';
+import { useProfileAvatar } from './profile-avatar.js';
 
 interface ProfileProps<Route extends string> {
   readonly open: boolean;
@@ -55,10 +56,12 @@ export function Profile<Route extends string>({
 }: ProfileProps<Route>): ReactNode {
   const { fontScale } = useWindowDimensions();
   const active = profileIsActive(profile, pathname);
+  const avatar = useProfileAvatar(profile);
   return (
     <View style={bar ? entryStyle : styles.profile} testID="navigation-profile">
       <Target
         label={profile.label}
+        name={avatar.name}
         subtitle={profile.subtitle}
         selected={active}
         theme={theme}
@@ -78,6 +81,7 @@ export function Profile<Route extends string>({
       >
         <Avatar
           profile={profile}
+          avatar={avatar}
           active={active}
           theme={theme}
           style={bar ? compactVisualStyle(fontScale) : undefined}

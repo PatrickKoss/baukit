@@ -525,17 +525,29 @@ spec:
                       sleep 2
                     done
                   }
+                  needed_roles="FROM pg_roles WHERE (rolname = 'pg_read_all_data'
+                    OR (rolname !~ '^pg_' AND NOT pg_has_role(oid, current_user, 'MEMBER')))"
                   query "${PGHOST}" "the roles" "SELECT json_build_object(
                     'name', current_user, 'ensure', 'present', 'login', true, 'bypassrls', true,
-                    'inRoles', (SELECT json_agg(rolname ORDER BY rolname) FROM pg_roles
-                      WHERE rolname = 'pg_read_all_data'
-                        OR (rolname !~ '^pg_' AND NOT pg_has_role(oid, current_user, 'MEMBER'))))"
+                    'inRoles', (SELECT json_agg(rolname ORDER BY rolname) ${needed_roles}))"
                   printf '%s\n' "${answer}" > "${WORK_DIR}/reader-role.json"
                   query "${PGHOST}" baukit_restore_sentinel 'SELECT token FROM baukit_restore_sentinel WHERE id = 1'
                   printf '%s\n' "${answer}" > "${WORK_DIR}/restored-sentinel.tmp"
                   mv "${WORK_DIR}/restored-sentinel.tmp" "${WORK_DIR}/restored-sentinel"
 
-                  # The login becomes a member of the other roles shortly after the cluster is Ready.
+                  # restore-test patches the roles in after it saw the sentinel. A database that leaves CONNECT to
+                  # PUBLIC lets the login in before that, and pg_dump is denied.
+                  roles_deadline=$(( $(date +%s) + WAIT_SECONDS ))
+                  while :; do
+                    query "${PGHOST}" "the roles of ${PGUSER}" "SELECT rolbypassrls AND NOT EXISTS (
+                      SELECT ${needed_roles} AND NOT pg_has_role(current_user, oid, 'MEMBER'))
+                      FROM pg_roles WHERE rolname = current_user"
+                    [ "${answer}" != t ] || break
+                    [ "$(date +%s)" -lt "${roles_deadline}" ] || fail "${PGUSER} did not get its roles on ${PGHOST} within ${WAIT_SECONDS}s, so no database was read"
+                    stop_without_restorer
+                    sleep 2
+                  done
+
                   connects_to() {
                     deadline=$(( $(date +%s) + WAIT_SECONDS ))
                     until psql -XtAq -d "$1" -c 'select 1' >/dev/null; do

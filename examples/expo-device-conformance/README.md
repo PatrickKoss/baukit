@@ -2,7 +2,7 @@
 
 This Expo SDK 57 app combines the SQLite contract suite, Hermes vector suite, and
 `expo-notifications` permission/scheduling conformance into one native build and one
-emulator or Simulator session. On Android the same build also shows the keyboard probe screens.
+emulator or Simulator session. The same build also shows the keyboard probe screens, and on iOS the dialogs.
 
 - **Real Expo SQLite conformance (`@baukit/data-contracts-expo-sqlite`).** Mirrors every case
   registered by `@baukit/data-contracts/vitest` (key/value, record CRUD, record batches and prefixes, transactions, per-file
@@ -37,6 +37,12 @@ emulator or Simulator session. On Android the same build also shows the keyboard
   current step as text for Maestro. `scripts/expo_ios_keyboard_probe.py` judges these numbers and
   prints them in every run. With `off` every check must fail. The recorded samples and a screenshot
   are in `artifacts/keyboard-group-*`.
+- **Dialogs on iOS (`@baukit/a11y-core/native`).** `maestro/dialogs.yaml` opens a form and then a question
+  about it, four times in one launch. With `Dialog` the question follows the form or sits inside it,
+  and afterwards the page takes taps again. With the plain `Modal` of React Native 0.86 the flow expects
+  its two faults: a question beside the form never appears, and after a nested question closes together
+  with the form, the page takes no taps. When an upgrade of React Native mends a fault, the flow fails
+  at that step.
 
 On Linux with Temurin 25.0.4.1+1 and KVM available:
 
@@ -86,11 +92,6 @@ check fails. Timers and animation frames decide: without them the mobile tests c
 apksim runs in a container without a way out, with 4 cores and 6 GiB, in the slice you name. It uses
 the image that `bash templates/mobile/mobile/scripts/qa/android-apksim-image.sh build` builds once per host,
 with Maestro and `adb` inside.
-
-apksim 0.110.0 breaks characters above U+FFFF, such as emoji, in text between the app and Expo modules. Two
-cases of the `sqlite` check need them. The run prints that check as `KNOWN` and passes when exactly these two
-fail. It fails when another case fails, and also when the check passes again, so the entry goes away with the
-fault. Use google for a check that needs such text.
 
 A check prints its steps as `app: GET /step?...` in its log, so the last line of a failed run names the step
 that did not end.

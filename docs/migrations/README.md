@@ -3,6 +3,43 @@
 Each guide covers one breaking or behaviour change and says what a product has to do. Read the ones for the
 crates and packages your product uses.
 
+## Upgrading 0.55.0 to 0.56.0
+
+Follow [Upgrading](../guide/upgrading.md) for the pins, the CLI and the files that the template owns. Where a step says
+to copy a file, `baukit check template-files --update` does it, unless you changed that file.
+
+1. Products with a web app: run `baukit check web-image-inputs`. It lists the files outside `web/` that the web build
+   reads and the web image does not copy. Add each path to `[web.image] extra_inputs` in `baukit.toml` and run
+   `baukit generate dockerfile`.
+2. Phone apps: replace each plain `Modal` dialog of your own with `Dialog` from `@baukit/a11y-core/native`. On iOS a
+   `Modal` that opens beside another one never appears, and an outer `Modal` can stay on the screen when a nested one
+   closes with it. Copy `mobile/src/permissions/page-dialog.tsx`. The README of the package has the rules for two
+   dialogs.
+3. Products with a bundled Keycloak: copy `scripts/test-keycloak-theme-patches.sh`, `scripts/keycloak-theme*.mjs`,
+   `scripts/tests/keycloak_theme_product.test.mjs` and `scripts/playwright-pins.txt`, and delete
+   `scripts/keycloak-theme-chromium.mjs`. If you changed an older copy of the runner, take the template's runner and
+   move your own checks to `scripts/keycloak-theme.local.browser.mjs`, which it runs last. Print a line that starts
+   with `PASS` for each check. Take the target `keycloak-theme-browser-test` from the template's `Makefile`, and
+   remove `KEYCLOAK_BROWSER_RUNNER` from your scripts.
+   - Strict products with a backend and OIDC sign-in: take over the step `keycloak-browser` in
+     `scripts/quality-gate.sh` and its entries in `scripts/test-inventory.toml`. In `baukit.toml` add
+     `release_only = ["keycloak-browser"]` under `[quality.tiers]`, and under `[quality.affected]` map
+     `"keycloak/themes/**"`, `"scripts/keycloak-theme*"` and `"scripts/test-keycloak-theme-patches.sh"` to
+     `["keycloak-browser"]`.
+   - To run the step on another host, add `[gate.remote.keycloak-browser]` with `memory-gib = 6`.
+4. Products with `web/`: copy `web/scripts/playwright-image.sh`, its test and `scripts/playwright-pins.txt` together.
+5. Backends with jobs and account erasure: run `baukit check job-write-fence`. If it reports a handler, give the
+   `WorkerRunner` `baukit_erasure::SystemWrites::new(handler)` in `bin/worker.rs`. A handler that you already run in
+   `with_system_writes` needs no change.
+6. Products with `@baukit/navigation`: while the profile avatar shows the initials, the accessible name of its button
+   starts with them, for example `A, Profile` instead of `Profile`. With a picture or `renderAvatar` it stays
+   `Profile`. Change the exact name in your tests and Maestro flows, and in `mobile/.maestro/navigation-back.json` and
+   `web/e2e/navigation-back.json`. Then run `pnpm run back-flow` in `mobile/`.
+7. Optional: phone apps using `android_engine = "apksim"`: copy `mobile/scripts/qa/apksim.Dockerfile` (pinned to
+   `0.112.0`, which fixes characters above U+FFFF between the app and Expo modules) and rebuild the image with
+   `bash mobile/scripts/qa/android-apksim-image.sh build`. Flows tagged `google-only` solely because of emoji or other
+   characters above U+FFFF can drop that tag.
+
 ## Upgrading 0.54.0 to 0.55.0
 
 Follow [Upgrading](../guide/upgrading.md) for the pins, the CLI and the files that the template owns. The steps below
@@ -88,7 +125,8 @@ file. To merge a changed file of your own, compare two renders as the
     `make contract-breaking` can list the new limits as breaking changes. A live product waives them with
     [`breaking_waivers`](../guide/manifest.md).
 20. Web apps with a backend and sign-in: commit `generated/openapi.d.ts`, run `baukit generate dockerfile` and commit
-    `web/Dockerfile` and `web/Dockerfile.dockerignore`. The web image now copies the API types. To get typed answers
+    `web/Dockerfile` and `web/Dockerfile.dockerignore`. The web image now copies the API types. `baukit doctor` and the
+    gate step `baukit-doctor` report an old `web/Dockerfile`, and `baukit check` does not. To get typed answers
     in your tests, copy `web/src/permissions/test-api.ts`, `web/src/activity/test-feed.ts`, `web/e2e/qa-permissions.ts`
     and the tests that use them. In a phone app, copy `permissions-api.ts` and `activity-api.ts` from
     `mobile/src/test/` with their tests.
@@ -169,15 +207,27 @@ Without the CLI of your old version, compare the new render with your own files 
      platform products use `0045_platform.sql`.
    - If your product already uses a template number, give the file your next free number and keep the order of this
      list. Then correct the file names in `docs/threat-model.md` and in your own docs.
+   - Without an activity feed: skip `0003_baukit_activity_decisions.sql`, and delete the statement
+     `ALTER TABLE baukit_activity_entries VALIDATE CONSTRAINT ...` from your copy of `0004_baukit_audit_archive.sql`
+     before you apply it. It fails without that table, and nothing else in the file needs the feed.
+   - The files create tables and grant nothing. The template's app login gets its rights from the default privileges
+     in `0031_app_role_grants.sql`, which hold only for tables of the role that ran that file. If another role owns
+     your tables, or you grant each table by hand, add the grants for the new tables to your copies.
 2. Backends using `baukit-erasure`, `baukit-suite` or `baukit-data-subject`: wrap every write outside a request in a
    write fence. `begin_fenced_write`, `try_begin_fenced_write` and `PostgresConsentStore::record` now fail with
    `ErasureError::NoWriteFence` outside `with_write_fence` and `with_system_writes`.
    - Search for `begin_write`, `begin_fenced_write`, repository writes and consent writes in jobs, seeds and tests.
      Wrap them in `with_system_writes` (or `sessions::system_writes` in generated backend tests). Each spawned task
      needs its own scope. Never wrap a session route; mount it inside `account_layers`.
+   - In the worker, wrap the handler that your `WorkerRunner` gets, so its `handle` runs in `with_system_writes`. The
+     backend compiles without it, and then every job that writes fails at run time. Do the same in seeds and command
+     line tools. From 0.56.0 on, `SystemWrites::new(handler)` is that wrapper and `baukit check job-write-fence`
+     reports a worker without it.
    - Replace `PostgresEntitlementCache::new(pool).with_erasure_fence(erasures)` with
      `PostgresEntitlementCache::new(pool, erasures)`. In a product without sign-in, replace
-     `PostgresEntitlementCache::new(pool)` with `PostgresEntitlementCache::without_accounts(pool)`.
+     `PostgresEntitlementCache::new(pool)` with `PostgresEntitlementCache::without_accounts(pool)`. Use that one too in
+     a process without the erasure hash key, such as a worker, if it stores entitlements only for subjects that no
+     erasure fences, such as organizations.
    - If you mount `PostgresSuite::router`, open `with_write_fence` in the middleware that inserts `SuiteUser`.
    - In your own `SuiteLinkStore` implementation, add `begin_system_transaction`.
    - Run your test suite: a missing write fence now returns HTTP 500 on the first write.
@@ -188,6 +238,8 @@ Without the CLI of your old version, compare the new render with your own files 
    - In your own `JobStore` implementation, increment `claims` on every claim, keep it on release and requeue, and
      compare it in every write under a lease.
    - Add `claims` to the `job_outbox` entry in `data-inventory.toml` as operational data.
+   - A test that stops at an older migration and then runs job code fails with `column "claims" does not exist`. Apply
+     `0011_baukit_jobs_claims.sql` in it before the first job call.
    - The runner now cancels the attempt's `JobCancellation` when a handler returns an error or defers. Do not tie
      spawned work that must outlive a failed or deferred attempt to that token.
 4. Backends with API tokens or OAuth client grants: add daily write and spend limits, pending actions and chosen
@@ -218,6 +270,8 @@ Without the CLI of your old version, compare the new render with your own files 
      which has the new variants `NoWriteFence`, `GrantLimitReached`, `MustAskFirst`, `SelectionUnsupported` and
      `OutsideSelection`. Map them in `map_service_error` and in the MCP crate.
    - A method that spends credits must call `Caller::reserve_spend` instead of a plain recheck.
+   - If you keep API tokens in a table of your own, `Caller::recheck` and the recheck of a started job do not read it.
+     Keep calling `Caller::recheck_own_token` in each write transaction, and `recheck_own_token` in a job.
    - In `ProductErasure`, call `erase_owner_pending_actions` before anything else, also before your own rows. Then
      erase the product rows, grants and tokens, `erase_owner_spend_holds`, `erase_owner_credential_usage` and last the
      owner row. Another order can deadlock with a running write or approval. Extend the seed in
@@ -320,8 +374,13 @@ Without the CLI of your old version, compare the new render with your own files 
     `sessionSubject` set, any API response (or body read) arriving after another account signed in now rejects with
     `account_changed`.
     - Treat `account_changed` after a write as "may have been saved", not "nothing was saved".
-    - Give the erasure client a runtime without `sessionSubject`, as the templates do.
+    - Give the erasure client a runtime without `sessionSubject`, as the templates do. Read its access token once, when
+      the deletion starts, and let `tokenProvider` return that value. If it asks the session again, a deletion that a
+      retry sends after another sign-in carries the token of the next person. `createDeleteProfileClient` in
+      `src/delete-profile.ts` shows it.
     - Remove manual late-answer checks around API calls, but keep them for streams read from `response.body`.
+    - In web, merge `loadingText` into `web/e2e/tests/qa.ts` and into `QaConfig` in `web/e2e/qa.config.ts`. The
+      template's `qa-smoke.spec.ts` and `explore/properties.ts` import them, so without them `tsc -p e2e` fails.
 13. Web and mobile apps with `@baukit/purchases-core` or `@baukit/suite-client`: pass `{ passNetworkHold: true }` on
     user-triggered retries and update bound callbacks.
     - Change `onClick={load}` to `onClick={() => void load({ passNetworkHold: true })}` and `useAsyncData(store.load)`
@@ -434,8 +493,7 @@ Without the CLI of your old version, compare the new render with your own files 
 31. Optional: Mobile products on Linux x86_64 with Docker: run non-browser Maestro flows on `apksim` by building the
     image with `bash mobile/scripts/qa/android-apksim-image.sh build` and setting `android_engine = "apksim"` under
     `[quality]` in `baukit.toml` (or `BAUKIT_QA_ANDROID_ENGINE`). Flows tagged `google-only` still run on Google's
-    emulator. `apksim` breaks characters above U+FFFF, such as emoji, between the app and Expo modules, so tag flows
-    that need them `google-only`.
+    emulator.
 32. Backends and TypeScript apps using `baukit-suite` or `@baukit/suite-client`: handle `SuiteStoreError::Refused` in
     Rust and `unavailable` in TypeScript `SuiteErrorCode` maps (`SUITE_ERROR_CODES` and the OpenAPI `SuiteErrorCode`
     schema also include `"unavailable"`). Exhaustive matches fail to compile until updated.

@@ -323,7 +323,8 @@ deploy-config backend - selected -
 model-traces backend {% if context.web and context.mobile %}web-install,mobile-install${model_traces_after:+,$model_traces_after}{% elif context.web %}web-install${model_traces_after:+,$model_traces_after}{% elif context.mobile %}mobile-install${model_traces_after:+,$model_traces_after}{% else %}${model_traces_after:--}{% endif %} selected models
 fuzz fuzz - selected -
 images images - always -
-{% endif %}{% if context.web %}web-install web - always -
+{% if context.auth_oidc %}keycloak-browser keycloak-browser - selected -
+{% endif %}{% endif %}{% if context.web %}web-install web - always -
 web-build web web-install{% if context.backend %},openapi{% endif %} selected web-e2e,playwright
 web-lint web web-install always -
 web-unit web web-install selected web-e2e
@@ -1057,7 +1058,9 @@ step_images() {
   sh scripts/backend-image-smoke.sh "$test_postgres_container"
   count checked 1 Dockerfiles
 }
-{% endif %}{% if context.web %}
+{% if context.auth_oidc %}
+step_keycloak_browser() { run_until_signal counted sh scripts/test-keycloak-theme-patches.sh; }
+{% endif %}{% endif %}{% if context.web %}
 step_spec_purposes() {
   python3 scripts/gate.py check-specs web/e2e/tests
   count files "Playwright specs" 'web/e2e/tests/*.spec.ts'

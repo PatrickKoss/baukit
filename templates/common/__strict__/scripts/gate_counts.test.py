@@ -146,6 +146,23 @@ class VerdictTests(StepTest):
             ["lint (no time left)"],
         )
 
+    def test_a_partial_step_reports_its_reason_and_never_joins_untested(self):
+        self.run_command("checked", "9", "mutants")
+        self.run_command("skipped", "405", "mutants", "left", "for", "the", "next", "run")
+        self.run_command("partial", "tested", "9,", "405", "left", "for", "the", "next", "run")
+        status, output, _ = self.finish()
+        self.assertEqual(status, 0)
+        self.assertIn("checked 9, skipped 405", output)
+        found = counts.StepCounts(**json.loads((self.work / "lint.json").read_text()))
+        self.assertEqual(found.partial, "tested 9, 405 left for the next run")
+        both = counts.StepCounts(0, 0, "", untested="no time left", partial="should not show")
+        self.assertEqual(
+            counts.partial_steps(
+                {"mutants": found, "other": both, "unit": counts.StepCounts(1, 0, ""), "b": None}
+            ),
+            ["mutants (tested 9, 405 left for the next run)"],
+        )
+
     def test_malformed_records_are_rejected(self):
         for record in (["checked", "many", "files"], ["checked", "3"], ["empty", " "]):
             with self.subTest(record=record):

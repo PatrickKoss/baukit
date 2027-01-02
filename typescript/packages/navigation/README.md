@@ -274,6 +274,8 @@ the product. `imageUrl` renders an avatar, with initials after an image failure.
 glyph or frame on web and native. It receives the route selection state and the
 28-unit avatar size. Return decorative content. The wrapper hides it from
 assistive technology; the profile label and subtitle still name the button.
+While the avatar shows the initials, the name starts with them, as in
+`AB, Account`, so voice control finds the button by the text on the screen.
 Web custom avatars have no default background or circular frame.
 The profile stays last in the bar and at the bottom of the rail.
 

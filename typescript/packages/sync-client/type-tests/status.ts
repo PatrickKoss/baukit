@@ -23,6 +23,6 @@ store.setAttention(
   1,
 );
 const snapshot = store.getSnapshot();
-const successAt: string | null = snapshot.lastSuccessAt;
+const successAt = snapshot.lastSuccessAt satisfies string | null;
 
 export { snapshot, store, successAt };

@@ -96,7 +96,8 @@ working example.
   `with_write_fence` in that task.
 
 Jobs, seeds and repository tests write without an account session. Wrap them in
-`baukit_erasure::with_system_writes(future)`. Never wrap a session route in it, because the route
+`baukit_erasure::with_system_writes(future)`, and give a `WorkerRunner`
+`baukit_erasure::SystemWrites::new(handler)`. Never wrap a session route in it, because the route
 then writes for an erased account. Inside `with_write_fence` it changes nothing.
 
 ### Which baukit writes check the fence

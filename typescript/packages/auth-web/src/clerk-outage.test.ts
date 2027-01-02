@@ -2,8 +2,6 @@
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import type { ClerkWebClient } from './clerk.js';
-
 /** These tests run Clerk's own SDK, because they depend on what it reports without an answer. */
 
 const PUBLISHABLE_KEY = `pk_live_${btoa('clerk.app.test$')}`;
@@ -161,7 +159,7 @@ async function openApp() {
   const sdk = `${import.meta.resolve('@clerk/clerk-js')}?page=${String(pages.count)}`;
   vi.doMock('@clerk/clerk-js', () => import(/* @vite-ignore */ sdk));
   const { ClerkWebClient: Client } = await import('./clerk.js');
-  const client: ClerkWebClient = new Client({
+  const client = new Client({
     publishableKey: PUBLISHABLE_KEY,
     redirectUri: 'https://app.test',
   });

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import re
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import playwright_stack
@@ -35,6 +37,19 @@ class ContainerUserTest(unittest.TestCase):
 
 
 class StackImageTest(unittest.TestCase):
+    def test_the_image_is_the_pin_of_generated_products_and_names_it_in_its_tag(self) -> None:
+        digest = "ab12" * 16
+        with tempfile.TemporaryDirectory() as directory:
+            pins = Path(directory) / "playwright-pins.txt"
+            pins.write_text(
+                f"{{% if context.web %}}image example.com/playwright:v9.8.7-noble@sha256:{digest}\n"
+                "playwright-core-sha256 00{% endif %}\n"
+            )
+            with patch.object(playwright_stack, "PLAYWRIGHT_PINS", pins):
+                yaml = playwright_stack.stack_image_yaml()
+        self.assertIn(f"FROM example.com/playwright:v9.8.7-noble@sha256:{digest}\n", yaml)
+        self.assertIn("image: localhost/baukit-playwright-python:v9.8.7-ab12ab12ab12-3.", yaml)
+
     def test_the_build_asks_no_package_archive(self) -> None:
         service = playwright_stack.stack_image_yaml()
         self.assertNotIn("apt", service)

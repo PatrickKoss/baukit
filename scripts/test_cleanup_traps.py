@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from playwright_package import BROWSER_IMAGE, PLAYWRIGHT_ARCHIVE, write_playwright
 from process_runner import run_process, start_process
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,6 +51,11 @@ case "$1" in
     case "$*" in
       *" config "*) echo SERVICES ;;
       *" up "*) start_mail "$@" ;;
+      *" run "*)
+        shift $(($# - 1))
+        echo "$KEYCLOAK_BASE_URL $1" >> "${BROWSER_CALLS:-/dev/null}"
+        echo "PASS $1"
+        ;;
       *" port "*) printf '127.0.0.1:32001\\n' ;;
     esac
     ;;
@@ -75,6 +81,7 @@ class CleanupTrapTest(unittest.TestCase):
             shutil.copy(ROOT / "scripts" / helper, self.root / "scripts")
         self.program(self.programs / "docker", FAKE_DOCKER)
         self.program(self.programs / "cargo", FAKE_CARGO)
+        write_playwright(self.root)
 
     def program(self, path: Path, text: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -106,7 +113,6 @@ class CleanupTrapTest(unittest.TestCase):
     def test_the_keycloak_theme_test_runs_in_a_background_process_group_with_a_tty(self) -> None:
         copy = shutil.copy(THEME_TEST, self.root / "scripts")
         self.program(self.programs / "docker", THEME_DOCKER_ALONE)
-        self.program(self.programs / "node", "#!/bin/sh\nexit 0\n")
         master_fd, slave_fd = pty.openpty()
         self.addCleanup(os.close, master_fd)
         self.addCleanup(os.close, slave_fd)
@@ -155,32 +161,51 @@ raise SystemExit(proc.returncode)
         self.assertIn("PASS Keycloak 26.8.4 browser suite", run.stdout)
         self.assertEqual(list(self.temporary.iterdir()), [], run.stderr)
 
-    def test_the_keycloak_theme_test_starts_its_browser_through_the_named_runner(self) -> None:
+    def test_the_keycloak_theme_test_runs_its_browser_in_the_network_of_keycloak(self) -> None:
         self.program(self.programs / "docker", THEME_DOCKER_ALONE)
-        self.program(self.programs / "node", "#!/bin/sh\nexit 0\n")
-        runner = self.programs / "runner"
         calls = self.root / "calls"
-        self.program(runner, f'#!/bin/sh\necho "$KEYCLOAK_BASE_URL $*" >> "{calls}"\n')
-        with mock.patch.dict(os.environ, KEYCLOAK_BROWSER_RUNNER=""):
-            self.assertEqual(self.run_script("sh", THEME_TEST).returncode, 0)
-        self.assertFalse(calls.exists())
-        with mock.patch.dict(os.environ, KEYCLOAK_BROWSER_RUNNER=str(runner)):
+        counts = self.root / "counts"
+        kept = self.root / "kept"
+        (self.root / "scripts/keycloak-theme.local.browser.mjs").write_text("")
+        environment = {
+            "BROWSER_CALLS": str(calls),
+            "BAUKIT_GATE_COUNTS": str(counts),
+            "KEYCLOAK_KEEP_26_8_4_INFO": str(kept),
+        }
+        with mock.patch.dict(os.environ, environment):
             run = self.run_script("sh", THEME_TEST)
         self.assertEqual(run.returncode, 0, run.stderr)
-        browser = "--port 32001 -- node scripts/keycloak-theme.browser.mjs"
         self.assertEqual(
-            calls.read_text().splitlines(),
-            [f"http://127.0.0.1:32001 {browser}"] * KEYCLOAK_VERSION_COUNT,
+            sorted(calls.read_text().splitlines()),
+            ["http://127.0.0.1:8080 scripts/keycloak-theme.browser.mjs"] * KEYCLOAK_VERSION_COUNT
+            + ["http://127.0.0.1:8080 scripts/keycloak-theme.local.browser.mjs"]
+            * KEYCLOAK_VERSION_COUNT,
         )
+        self.assertTrue(counts.read_text().startswith(f"checked {2 * KEYCLOAK_VERSION_COUNT} "))
+        browser = Path(f"{kept}.compose.yaml").read_text().split("  keycloak-theme-browser:\n")[1]
+        self.assertIn(f'    image: "{BROWSER_IMAGE}"\n', browser)
+        self.assertIn('    network_mode: "service:keycloak"\n', browser)
+
+    def test_the_keycloak_theme_test_refuses_a_playwright_with_another_checksum(self) -> None:
+        self.program(self.programs / "docker", THEME_DOCKER_ALONE)
+        self.program(
+            self.programs / "curl",
+            """#!/bin/sh
+while [ "$1" != --output ]; do shift; done
+echo changed > "$2"
+""",
+        )
+        (self.root / PLAYWRIGHT_ARCHIVE).unlink()
+        run = self.run_script("sh", THEME_TEST)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("does not have the SHA-256", run.stderr)
 
     def test_both_keycloaks_start_beside_a_service_with_a_fixed_host_port(self) -> None:
         self.program(self.programs / "docker", THEME_DOCKER_WITH_MAIL)
-        self.program(self.programs / "node", "#!/bin/sh\nexit 0\n")
         kept = self.root / "kept"
         environment = {
             "MAIL_PORT": str(self.root / "port-8025"),
             "KEYCLOAK_KEEP_26_8_4_INFO": str(kept),
-            "KEYCLOAK_BROWSER_RUNNER": "",
         }
         with mock.patch.dict(os.environ, environment):
             run = self.run_script("sh", THEME_TEST)
@@ -189,12 +214,10 @@ raise SystemExit(proc.returncode)
 
     def test_both_keycloaks_start_with_the_administrator_of_the_caller(self) -> None:
         self.program(self.programs / "docker", THEME_DOCKER_WITH_MAIL)
-        self.program(self.programs / "node", "#!/bin/sh\nexit 0\n")
         kept = self.root / "kept"
         environment = {
             "MAIL_PORT": str(self.root / "port-8025"),
             "KEYCLOAK_KEEP_26_8_4_INFO": str(kept),
-            "KEYCLOAK_BROWSER_RUNNER": "",
         }
         with mock.patch.dict(os.environ, environment):
             run = self.run_script("sh", THEME_TEST)

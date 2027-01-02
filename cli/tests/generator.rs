@@ -680,6 +680,18 @@ done
 }
 
 #[cfg(unix)]
+fn find_in_path(tool: &str) -> anyhow::Result<Option<String>> {
+    let output = Command::new("sh")
+        .args(["-c", &format!("command -v {tool}")])
+        .output()?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    let resolved = String::from_utf8(output.stdout)?.trim().to_owned();
+    Ok((!resolved.is_empty()).then_some(resolved))
+}
+
+#[cfg(unix)]
 fn install_fake_docker(tools: &Path) -> anyhow::Result<()> {
     fs::create_dir(tools)?;
     let docker = tools.join("docker");
@@ -688,12 +700,30 @@ fn install_fake_docker(tools: &Path) -> anyhow::Result<()> {
         "#!/bin/sh\nset -eu\nprintf '%s\\n' \"${CARGO_TARGET_CACHE_PREFIX:-unset}\" \"$@\"\n",
     )?;
     fs::set_permissions(&docker, fs::Permissions::from_mode(0o755))?;
-    for tool in ["dirname", "shasum"] {
-        let output = Command::new("sh")
-            .args(["-c", &format!("command -v {tool}")])
-            .output()?;
-        assert!(output.status.success(), "missing {tool}");
-        std::os::unix::fs::symlink(String::from_utf8(output.stdout)?.trim(), tools.join(tool))?;
+    let dirname = find_in_path("dirname")?.expect("missing dirname");
+    std::os::unix::fs::symlink(dirname, tools.join("dirname"))?;
+
+    let shasum = match find_in_path("shasum")? {
+        Some(path) => Some(path),
+        None => {
+            let arch_core_perl = Path::new("/usr/bin/core_perl/shasum");
+            arch_core_perl
+                .is_file()
+                .then(|| arch_core_perl.display().to_string())
+        }
+    };
+    if let Some(shasum_path) = shasum {
+        std::os::unix::fs::symlink(shasum_path, tools.join("shasum"))?;
+    } else {
+        let sha256sum = find_in_path("sha256sum")?.expect("missing shasum and sha256sum");
+        let shim = tools.join("shasum");
+        fs::write(
+            &shim,
+            format!(
+                "#!/bin/sh\nset -eu\n[ \"$#\" -ge 2 ] && [ \"$1\" = \"-a\" ] && [ \"$2\" = \"256\" ] || {{ printf 'unexpected shasum args: %s\\n' \"$*\" >&2; exit 2; }}\nshift 2\nexec '{sha256sum}' \"$@\"\n"
+            ),
+        )?;
+        fs::set_permissions(&shim, fs::Permissions::from_mode(0o755))?;
     }
     Ok(())
 }
@@ -5132,7 +5162,7 @@ fn assert_browser_storage(
     auth: bool,
 ) {
     let root = root.join("mobile/src");
-    let dexie = mobile_hosts_pwa.then_some("4.4.6");
+    let dexie = mobile_hosts_pwa.then_some("4.4.7");
     assert_eq!(package["dependencies"]["dexie"].as_str(), dexie, "{root:?}");
     assert_eq!(
         package["dependencies"]["@baukit/data-contracts-dexie"].is_string(),
@@ -5165,9 +5195,9 @@ fn mobile_pwa_host_generates_expo_web_export_configuration() -> anyhow::Result<(
             serde_json::from_slice(&fs::read(root.join("mobile/package.json"))?)?;
         let mobile_hosts_pwa = pwa && !web;
         for (dependency, version) in [
-            ("@expo/metro-runtime", "57.0.18"),
+            ("@expo/metro-runtime", "57.0.19"),
             ("react-dom", "19.2.3"),
-            ("react-native-web", "0.21.2"),
+            ("react-native-web", "0.21.4"),
         ] {
             if mobile_hosts_pwa {
                 assert_eq!(package["dependencies"][dependency], version, "{name}");

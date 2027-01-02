@@ -24,29 +24,27 @@ interface LegacyHlcStorage {
 declare const legacyStorage: LegacyHlcStorage;
 const physicalClock: HlcPhysicalClock = () => 1_000;
 const rootClockConstructor: typeof HybridLogicalClock = RootHybridLogicalClock;
-const opened: Promise<HybridLogicalClock> = HybridLogicalClock.open(
+const opened = HybridLogicalClock.open(
   'device-a',
   storage,
   physicalClock,
-);
-const ephemeral: Promise<HybridLogicalClock> = HybridLogicalClock.open(
+) satisfies Promise<HybridLogicalClock>;
+const ephemeral = HybridLogicalClock.open(
   'device-a',
   undefined,
   physicalClock,
-);
-const legacyOpened: Promise<HybridLogicalClock> = HybridLogicalClock.open(
+) satisfies Promise<HybridLogicalClock>;
+const legacyOpened = HybridLogicalClock.open(
   'device-a',
   legacyStorage,
   physicalClock,
-);
-const encoded: number = encodeHybridLogicalTimestamp(1_000, 2);
+) satisfies Promise<HybridLogicalClock>;
+const encoded = encodeHybridLogicalTimestamp(1_000, 2) satisfies number;
 const decoded: Readonly<{ wallTimeMs: number; counter: number }> =
   decodeHybridLogicalTimestamp(encoded);
-const ordering: -1 | 0 | 1 | null = compareHybridLogicalTimestamps(encoded, encoded);
-const errorCode: HybridLogicalClockErrorCode = new HybridLogicalClockError(
-  'invalid_timestamp',
-  'invalid',
-).code;
+const ordering = compareHybridLogicalTimestamps(encoded, encoded) satisfies -1 | 0 | 1 | null;
+const errorCode = new HybridLogicalClockError('invalid_timestamp', 'invalid')
+  .code satisfies HybridLogicalClockErrorCode;
 
 declare const state: HybridLogicalClockState;
 

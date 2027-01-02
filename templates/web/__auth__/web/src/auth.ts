@@ -4,12 +4,11 @@ import { apiBaseUrl } from './api-base-url';
 import { catalogLanguage } from './localization/language';
 import { PRODUCT_NAME } from './product';
 import { runtimeConfig } from './runtime-config';
-import type { SignInPort } from './sign-in/port';
 import { createSignInPort } from './sign-in/provider-client';
 
 const config = runtimeConfig();
 
-export const authClient: SignInPort = createSignInPort(
+export const authClient = createSignInPort(
   'local Keycloak',
   () =>
     new BrowserSessionClient({
@@ -26,10 +25,9 @@ export const authClient: SignInPort = createSignInPort(
     }),
 );
 {% else %}import { runtimeConfig } from './runtime-config';
-import type { SignInPort } from './sign-in/port';
 import { createLocalSignIn } from './sign-in/local';
 import { createProductionSignIn } from './sign-in/production';
 
-export const authClient: SignInPort =
+export const authClient =
   runtimeConfig().localOidcIssuer === undefined ? createProductionSignIn() : createLocalSignIn();
 {% endif %}

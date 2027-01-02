@@ -18,7 +18,7 @@ const REJECT: &str = "CREATE FUNCTION reject() RETURNS trigger LANGUAGE plpgsql 
     $$ BEGIN PERFORM 'a private note'::text::uuid; RETURN NULL; END $$;";
 
 /// An erasure whose provider now deletes the account, with its claimed job.
-async fn claimed() -> Result<
+pub(crate) async fn claimed() -> Result<
     (
         impl Sized,
         PgPool,

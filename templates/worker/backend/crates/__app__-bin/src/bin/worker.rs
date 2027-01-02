@@ -1,7 +1,8 @@
 use std::{env, error::Error, io, net::SocketAddr, sync::Arc, time::Duration};
 
 use baukit_config::{BaukitConfig, CHECK_CONFIG_FLAG, DatabaseConfig, Environment, SecretReloader};
-use baukit_jobs::{JobHandler, JobTrace, PostgresJobStore, WorkerRunner};
+{% if context.auth_enabled %}use baukit_erasure::SystemWrites;
+{% endif %}use baukit_jobs::{JobHandler, JobTrace, PostgresJobStore, WorkerRunner};
 use baukit_ops::{TrafficGate, spawn_pool_metrics_sampler};
 use baukit_runtime::{
     ListenerKind, ProcessKind, RestartPolicy, ServiceInfo, ShutdownToken, TaskSupervisor,
@@ -25,7 +26,7 @@ use {{ context.app_crate }}_bin::worker_drain_budget;
 use {{ context.app_crate }}_bin::worker_operations_router;
 use {{ context.app_crate }}_worker::WorkerJobHandler;
 
-type AppWorkerRunner = WorkerRunner<WorkerJobHandler>;
+type AppWorkerRunner = WorkerRunner<{% if context.auth_enabled %}SystemWrites<WorkerJobHandler>{% else %}WorkerJobHandler{% endif %}>;
 
 const PRODUCT: &str = "{{ context.app_name }}";
 const POOL_METRICS_INTERVAL: Duration = Duration::from_secs(15);
@@ -158,10 +159,7 @@ async fn build_runner(
     pool: &PgPool,
     trace: &JobTrace,
 ) -> Result<(AppWorkerRunner, &'static [&'static str]), Box<dyn Error>> {
-    let handler = Arc::new(WorkerJobHandler::new(
-        maintenance(pool),
-        job_store(pool, trace),
-    )?);
+    let handler = WorkerJobHandler::new(maintenance(pool), job_store(pool, trace))?;
     handler
         .maintenance()
         .enqueue_initial(jiff::Timestamp::now())
@@ -170,7 +168,7 @@ async fn build_runner(
     let job_types = handler.job_types();
     let runner = WorkerRunner::new(
         Arc::new(job_store(pool, trace)),
-        handler,
+        Arc::new({% if context.auth_enabled %}SystemWrites::new(handler){% else %}handler{% endif %}),
         config.product.worker.worker_config(),
     )?
     .with_recurring(recurring)?;

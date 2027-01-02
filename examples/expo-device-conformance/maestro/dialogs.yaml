@@ -1,0 +1,105 @@
+appId: dev.baukit.deviceconformance
+---
+- launchApp:
+    stopApp: false
+    permissions:
+      notifications: unset
+- extendedWaitUntil:
+    visible: '0 taps'
+    timeout: 300000
+- tapOn:
+    point: 50%,90%
+- extendedWaitUntil:
+    visible: '1 taps'
+    timeout: 60000
+- tapOn:
+    id: after
+- extendedWaitUntil:
+    visible: 'form is open'
+    timeout: 60000
+- tapOn:
+    id: ask
+- extendedWaitUntil:
+    visible: 'question is open'
+    timeout: 60000
+- extendedWaitUntil:
+    notVisible: 'form is open'
+    timeout: 60000
+- tapOn:
+    id: close-all
+- extendedWaitUntil:
+    notVisible: 'question is open'
+    timeout: 60000
+- tapOn:
+    point: 50%,90%
+- extendedWaitUntil:
+    visible: '2 taps'
+    timeout: 60000
+- tapOn:
+    id: nested
+- extendedWaitUntil:
+    visible: 'form is open'
+    timeout: 60000
+- tapOn:
+    id: ask
+- extendedWaitUntil:
+    visible: 'question is open'
+    timeout: 60000
+- tapOn:
+    id: close-all
+- extendedWaitUntil:
+    notVisible: 'question is open'
+    timeout: 60000
+- extendedWaitUntil:
+    notVisible: 'form is open'
+    timeout: 60000
+- tapOn:
+    point: 50%,90%
+- extendedWaitUntil:
+    visible: '3 taps'
+    timeout: 60000
+- tapOn:
+    id: plain-beside
+- extendedWaitUntil:
+    visible: 'form is open'
+    timeout: 60000
+- tapOn:
+    id: ask
+- extendedWaitUntil:
+    visible: 'question is open'
+    timeout: 5000
+    optional: true
+- assertNotVisible: 'question is open'
+- assertVisible: 'form is open'
+- tapOn:
+    id: close-form
+- extendedWaitUntil:
+    notVisible: 'form is open'
+    timeout: 60000
+- tapOn:
+    point: 50%,90%
+- extendedWaitUntil:
+    visible: '4 taps'
+    timeout: 60000
+- tapOn:
+    id: plain-nested
+- extendedWaitUntil:
+    visible: 'form is open'
+    timeout: 60000
+- tapOn:
+    id: ask
+- extendedWaitUntil:
+    visible: 'question is open'
+    timeout: 60000
+- tapOn:
+    id: close-all
+- extendedWaitUntil:
+    notVisible: 'question is open'
+    timeout: 60000
+- tapOn:
+    point: 50%,90%
+- extendedWaitUntil:
+    visible: '5 taps'
+    timeout: 5000
+    optional: true
+- assertNotVisible: '5 taps'

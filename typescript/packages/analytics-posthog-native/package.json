@@ -1,6 +1,6 @@
 {
   "name": "@baukit/analytics-posthog-native",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "description": "PostHog React Native transport for @baukit/analytics-core.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -48,15 +48,15 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "dependencies": {
-    "@baukit/async": "^0.55.0"
+    "@baukit/async": "^0.56.0"
   },
   "devDependencies": {
     "@baukit/analytics-core": "workspace:*",
-    "posthog-react-native": "4.78.4",
+    "posthog-react-native": "4.90.1",
     "typescript": "6.0.3"
   },
   "peerDependencies": {
-    "@baukit/analytics-core": "^0.55.0",
+    "@baukit/analytics-core": "^0.56.0",
     "posthog-react-native": "^4.78.3"
   },
   "peerDependenciesMeta": {

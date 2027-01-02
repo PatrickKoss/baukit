@@ -1,6 +1,6 @@
 {
   "name": "@baukit/eslint-config",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "description": "Shared ESLint flat configs for Baukit packages and the products built on them.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -60,32 +60,32 @@
     "format:check": "prettier --check *.js rules *.d.ts tsconfig *.json README.md"
   },
   "dependencies": {
-    "@baukit/ui-tokens": "^0.55.0",
+    "@baukit/ui-tokens": "^0.56.0",
     "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
-    "@eslint-react/eslint-plugin": "5.30.8",
+    "@eslint-react/eslint-plugin": "5.30.10",
     "@eslint/compat": "2.1.1",
     "@eslint/js": "10.0.1",
-    "@react-native/eslint-plugin": "0.88.1",
-    "@tanstack/eslint-plugin-query": "5.108.4",
+    "@react-native/eslint-plugin": "0.88.2",
+    "@tanstack/eslint-plugin-query": "5.109.0",
     "eslint-plugin-expo": "1.2.1",
     "eslint-plugin-jsx-a11y": "6.10.2",
-    "eslint-plugin-playwright": "2.12.2",
+    "eslint-plugin-playwright": "2.12.3",
     "eslint-plugin-react-hooks": "7.1.1",
     "eslint-plugin-react-native-a11y": "3.5.1",
-    "eslint-plugin-react-refresh": "0.5.7",
+    "eslint-plugin-react-refresh": "0.5.8",
     "eslint-plugin-unicorn": "80.0.0",
-    "globals": "17.13.0",
-    "prettier": "3.9.9",
-    "typescript-eslint": "8.76.0"
+    "globals": "17.15.1",
+    "prettier": "3.10.3",
+    "typescript-eslint": "8.79.0"
   },
   "peerDependencies": {
     "eslint": "^10.11.0",
     "typescript": "^6.0.3"
   },
   "devDependencies": {
-    "@typescript-eslint/parser": "8.76.0",
-    "@typescript-eslint/rule-tester": "8.76.0",
-    "eslint": "10.12.0",
+    "@typescript-eslint/parser": "8.79.0",
+    "@typescript-eslint/rule-tester": "8.79.0",
+    "eslint": "10.17.0",
     "typescript": "6.0.3"
   }
 }

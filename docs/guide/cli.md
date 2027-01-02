@@ -157,9 +157,6 @@ A line that starts with `note: warning:` never fails doctor. One of them names e
 `mobile/app` and `mobile/src` that still shows the template label `BAUKIT MOBILE`. Put the name of
 your product there.
 
-A product with a web app or PWA and a bundled Keycloak also gets a `note:` when no `package.json` in `web`,
-`mobile`, `e2e` or the root lists `@playwright/test`. `make keycloak-theme-browser-test` needs it.
-
 ## `baukit generate`
 
 All four run from the product root.
@@ -331,6 +328,8 @@ With no rule it runs all of them, in the order below. It prints one line per fin
 | `overflow` | A release build does not stop on an integer overflow: a Cargo workspace lacks `overflow-checks = true` under `[profile.release]`, or something turns the setting off. See [Overflow](#overflow). |
 | `login-theme` | A text of a Keycloak login theme has less contrast than 4.5:1 in light or in dark, or the check cannot work out its color. See [Login theme](#login-theme). |
 | `fuzz-lockfile` | A strict product with `backend/fuzz/Cargo.toml` tracks `backend/fuzz/Cargo.lock` in git. |
+| `web-image-inputs` | In a product with `capabilities.web = true` and `web/Dockerfile`, a TypeScript or JavaScript file under `web/` that `pnpm build` reads imports a relative path outside `web/` that is not copied into the web image. Reads TypeScript and JavaScript only; does not see CSS or files read at run time through `node:fs`. |
+| `job-write-fence` | A backend under `backend/crates/` opens writes with `begin_fenced_write`, has its own `JobHandler`, and never calls `SystemWrites::new` or `with_system_writes`. Each such write of a job then fails at run time with `NoWriteFence`. One call anywhere in the backend is enough, so the check does not see a second worker without it. |
 | `test-programs` | Prints a note for a crate with more than ten integration test programs: `[[test]]` targets, plus `tests/*.rs` and `tests/*/main.rs` when Cargo discovers them. Each one links the crate and its dependencies again. Declare the files as modules of one `tests/main.rs`. A note does not fail the check. Fails on a `.rs` file under a crate's `tests/`, or under the `tests/` directory a `[[test]]` path points into, that Cargo never compiles: it is no target, and no `mod`, `#[path]` or `include!` in compiled code of the repository names it. A `mod` behind any `#[cfg]` counts. A file directly under `tests/` needs the `mod` line only when Cargo does not discover it, as with `autotests = false`; a file further down always needs it. The check skips a crate inside `tests/`, and a folder without compiled files that the code names as a path, such as `compile_fail("tests/ui/*.rs")`, `include_str!("samples/a.rs")` or `.join("fixtures")`. Fails in the same way on a `.rs` file under a crate's `src/` that no target reaches. There it accepts a file that `include_str!` or `include_bytes!` names, and one that a string in the build script names, such as `"src/schema.rs"`, or `"src/queries"` for a folder without compiled files. A generated file needs a `mod` or an `include!` like any other. Fails on a test program that implements the generated `ApiPorts` trait more than once, because the compiler checks every route again for each port set. `[test-programs.port-sets]` accepts one with a reason. |
 | `security` | Production wiring skips a control. See below. |
 | `security-txt` | A `security.txt` lacks `Contact` or `Expires`, `Expires` has passed, is within 30 days or is more than a year ahead, a product with a backend, web app or PWA has none, or the API copy misses a `Canonical` for an API host. `--update` renews `Expires`. See [secure a product](security.md#vulnerability-disclosure). |

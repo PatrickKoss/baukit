@@ -76,17 +76,11 @@ The appearance hint in detail: the nonce in `ap1.<d|l|s>[.<PRIMARY>.<SECONDARY>]
 
 Restart Keycloak after editing a mounted theme so cached resources and theme properties cannot hide a change. Keycloak runs only on developer machines and in E2E, so the theme has no production packaging.
 
-The compatibility contract covers Keycloak `26.7.5` and `26.8.4`. The browser matrix needs Docker Compose 2.24.4 or later and uses disposable containers on Docker-assigned loopback ports. It depends on `#kc-form-login`, `#kc-register-form`, standard control IDs, `input-error-{name}`, and the PatternFly 5 or 6 required-marker and form-group classes inherited from `keycloak.v2`. Before changing the Keycloak patch or minor version, inspect those contracts and rerun the browser matrix. The browser test reads the required registration fields from the realm's user profile and the redirect address from the client `{{ context.app_name }}-web`. Run the fake-DOM gate with `make keycloak-theme-test`.{% if context.web or context.pwa %} Run the pinned real-browser matrix. The disposable Keycloaks start with the administrator you name here, and `KEYCLOAK_TEST_USERNAME` is a user of the generated realm.{% if not context.web %} It loads `@playwright/test` from `mobile/`, `e2e/` or the repository root, so add that package to one of them and install it there first. The command then downloads the Chromium of that version. `baukit doctor` prints a note while the package is missing.{% endif %}
+The compatibility contract covers Keycloak `26.7.5` and `26.8.4`. The browser matrix needs Docker Compose 2.24.4 or later and uses disposable containers on Docker-assigned loopback ports. It depends on `#kc-form-login`, `#kc-register-form`, standard control IDs, `input-error-{name}`, and the PatternFly 5 or 6 required-marker and form-group classes inherited from `keycloak.v2`. Before changing the Keycloak patch or minor version, inspect those contracts and rerun the browser matrix. The browser test reads the required registration fields from the realm's user profile and the redirect address from the client `{{ context.app_name }}-web`. Run the fake-DOM gate with `make keycloak-theme-test`. Run the browser matrix with `make keycloak-theme-browser-test`.{% if context.quality_strict and context.auth_oidc %} The gate runs it as the step `keycloak-browser`.{% endif %}
 
-```sh
-KEYCLOAK_ADMIN_USERNAME=admin \
-KEYCLOAK_ADMIN_PASSWORD=admin \
-KEYCLOAK_TEST_USERNAME=test \
-KEYCLOAK_TEST_PASSWORD=development-password \
-make keycloak-theme-browser-test
-```
+Chromium and WebKit, the engine of Safari, run one after the other in the Playwright image that `scripts/playwright-pins.txt` pins, inside the network of its Keycloak, so the machine needs no browser. The first run downloads the matching `playwright-core` package into `.tools/` and checks its SHA-256. The suite signs in as the first user with a lasting password in `keycloak/realm.json`. Set `KEYCLOAK_TEST_USERNAME` and `KEYCLOAK_TEST_PASSWORD` to use another one.
 
-{% endif %}
+Put checks of your own into `scripts/keycloak-theme.local.browser.mjs`. The runner starts it after the checks of the template with the same `KEYCLOAK_*` variables. To open both browsers, import `ENGINES` from `scripts/keycloak-theme-engines.mjs`. Print a line that starts with `PASS` for each check, and exit with a status other than 0 when one fails. The template never writes that file, so an update leaves it alone.
 
 For an existing generated product, regenerate or copy the `keycloak/themes` tree, add the read-only Compose mount, add `loginTheme` and `emailTheme` to `keycloak/realm.json` and `keycloak/reconcile.json`, then run `make dev`. A product with an existing copied theme can instead change its parent to `baukit-accessible`, keep only product CSS and messages, and delete copied upstream templates after this browser matrix passes.
 

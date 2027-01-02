@@ -4,7 +4,8 @@
 # Crates already on the registry at the current version are skipped, so an
 # interrupted run can simply be restarted. crates.io rate-limits new crate
 # names to roughly one per ten minutes; a 429 makes this script wait until the
-# time the registry names and then retry the same crate.
+# time the registry names and then retry the same crate. A 5xx answer is retried
+# up to PUBLISH_ATTEMPTS times.
 #
 # With BAUKIT_VERIFIED_CRATES set to a directory of `cargo package` output, each crate must
 # have its package there and publishes with --no-verify, so the OIDC job compiles nothing.
@@ -19,6 +20,9 @@ ORDER=(
   baukit-resilience baukit-http baukit-egress baukit-flags baukit-jobs baukit-audit baukit-archive-s3 baukit-ops baukit-auth baukit-erasure
   baukit-data-subject baukit-integrations baukit-ratelimit baukit-push baukit-suite baukit-mcp baukit-test baukit-sim
 )
+
+PUBLISH_ATTEMPTS=3
+RETRY_BACKOFF_SECONDS=20
 
 version=$(python3 -c "
 import tomllib
@@ -88,6 +92,7 @@ for crate in "${ORDER[@]}"; do
   fi
 
   require_verified_package "$crate"
+  attempt=1
   while true; do
     echo "== publishing $crate $version"
     if cargo publish "${publish_args[@]}" --manifest-path "rust/crates/$crate/Cargo.toml" 2>&1 | tee "$log"; then
@@ -95,6 +100,14 @@ for crate in "${ORDER[@]}"; do
     fi
     if grep -q '429 Too Many Requests' "$log"; then
       sleep_until_retry_time "$log"
+      continue
+    fi
+    if (( attempt < PUBLISH_ATTEMPTS )) && grep -Eq '\(status 5[0-9]{2} ' "$log"; then
+      echo "crates.io answered with a server error; retrying $crate in $(( RETRY_BACKOFF_SECONDS * attempt ))s" >&2
+      sleep $(( RETRY_BACKOFF_SECONDS * attempt ))
+      attempt=$(( attempt + 1 ))
+      # The registry can answer with an error after it stored the upload.
+      if already_published "$crate"; then break; fi
       continue
     fi
     echo "publishing $crate failed; see the output above" >&2

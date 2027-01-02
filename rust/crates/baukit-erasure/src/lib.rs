@@ -20,6 +20,7 @@ mod model;
 mod port;
 mod postgres;
 mod store;
+mod system_writes;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 mod trace;
@@ -48,6 +49,7 @@ pub use postgres::{
     ErasedSubject, ErasureHashRows, PgUnitOfWork, PostgresErasureStore, reject_fenced_subject,
 };
 pub use store::{ErasureService, IdentityRetention, PostgresErasureService};
+pub use system_writes::SystemWrites;
 pub use trace::{ErasureTrace, observe_deletion_status};
 pub use worker::IdentityDeletionHandler;
 pub use write_fence::{

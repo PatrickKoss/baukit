@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.56.0
+
+- typescript-eslint 8.79.0. Its strict rules now include `no-unnecessary-type-annotations`, which `eslint --fix` corrects, and `no-unsafe-never`.
+
+### Minor Changes
+
+- Release the coordinated baukit 0.56.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/ui-tokens@0.56.0
+
 ## 0.55.0
 
 ### Minor Changes

@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.56.0] - 2027-01-02
+
+### Changed
+
+- Local overlay RustFS moves from `1.0.7` to `1.1.0`, pinned by multi-platform image digest. It clears all five Trivy findings on RustFS, so its `lint/image-findings.toml` entry is removed. Six expired `lint/image-findings.toml` entries (`hcloud-csi-driver`, `nginx-unprivileged`, and the four Flux v2.10.2 controllers) are renewed to `2027-02-01` after verifying no fixed upstream image exists.
+
+### Fixed
+
+- The restore test reads a database only after CNPG granted its login the roles on the restored cluster. Before, every database that leaves `CONNECT` to `PUBLIC` failed with `permission denied`, although its restore was fine.
+- The three-node platform e2e overlay trims Prometheus (`1024Mi`) and RustFS (`256Mi`) memory requests and rebalances node memory limits (`2800m` server, `6400m` per agent) so standby pods keep scheduling headroom on both agents.
+
 ## [0.55.0] - 2026-12-31
 
 ### Added

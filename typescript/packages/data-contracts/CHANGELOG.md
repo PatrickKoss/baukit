@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.56.0
+
+### Minor Changes
+
+- Release the coordinated baukit 0.56.0 train.
+
+### Patch Changes
+
+- Updated dependencies
+  - @baukit/api-runtime@0.56.0
+  - @baukit/async@0.56.0
+
 ## 0.55.0
 
 ### Breaking

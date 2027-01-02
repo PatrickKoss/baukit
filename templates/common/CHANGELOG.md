@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.56.0] - 2027-01-02
+
+{% if context.mobile and context.backend and context.auth_enabled %}- The dialogs of the phone app use `Dialog` from `@baukit/a11y-core/native` in `src/permissions/page-dialog.tsx`. On iOS a plain `Modal` that opens beside another one never appears, and an outer `Modal` can stay on the screen when a nested one closes with it. Replace your own plain `Modal` dialogs with `Dialog`. The package README has the rules for two dialogs.
+{% endif %}{% if context.quality_strict and context.backend %}- When a budgeted `mutants` run tests some mutants and leaves others for the next run, the gate repeats that in its last lines as `partly tested`. The gate stays green.
+{% endif %}{% if context.quality_strict and context.backend and context.auth_oidc %}- The gate has the step `keycloak-browser`, which tests the sign-in page in Chromium and WebKit against each supported Keycloak. A change to the theme or the runner selects it, and `--tier release` always runs it.
+{% endif %}{% if context.backend and context.auth_enabled %}- `docs/auth-providers.md` describes only the sign-in provider of the product. With Clerk or WorkOS it was longer than `baukit check docs` allows, so a new strict product failed its own gate.
+{% endif %}{% if context.worker and context.auth_enabled %}- The worker runs its handler in `baukit_erasure::SystemWrites`. Without it, a job that writes through the repositories fails at run time with `NoWriteFence`. `baukit check job-write-fence` reports a worker that lacks it.
+{% endif %}{% if context.platform and context.auth_enabled %}- `organization_membership` in `organizations.rs` of the API crate returns a `Response`. With `http` 1.5.0 in `Cargo.lock`, clippy refused its `Result` with a `Response` as the error.
+{% endif %}{% if context.web %}- `web/scripts/playwright-image.sh` reads its image from `scripts/playwright-pins.txt`. Change the image and the checksum there together.
+{% endif %}{% if context.web or context.mobile %}- `@baukit/eslint-config` brings typescript-eslint 8.79.0, whose strict rules now include `no-unnecessary-type-annotations` and `no-unsafe-never`. Run `corepack pnpm lint --fix` in {% if context.web and context.mobile %}`web/` and `mobile/`{% elif context.web %}`web/`{% else %}`mobile/`{% endif %}, then remove the type imports that it leaves unused.
+{% endif %}{% if context.mobile %}- `mobile/scripts/qa/apksim.Dockerfile` pins `apksim` 0.112.0, which fixes characters above U+FFFF (such as emoji) between the app and Expo modules. Rebuild the local image with `bash mobile/scripts/qa/android-apksim-image.sh build` when using `android_engine = "apksim"`.
+{% endif %}
 ## [0.55.0] - 2026-12-31
 
 {% if context.mobile %}- The GitHub workflows install Java with `scripts/ci-java.sh`, a pinned archive with its SHA-256 in the repository. `actions/setup-java` asked Adoptium's API, so every job failed while that API was down.

@@ -608,4 +608,82 @@ mod tests {
             assert_eq!(allowed(&caller), grants);
         }
     }
+
+    #[test]
+    fn must_ask_first_names_only_needed_permissions_that_require_asking() {
+        let read = Permission::new("notes:read");
+        let write = Permission::new("notes:write");
+        let delete = Permission::new("notes:delete");
+        let url = ManageUrl::new("https://app.example/settings/connections").expect("manage url");
+
+        let session = Caller::from_principal(&Principal::new("alice").with_session());
+        assert!(!session.asks_first(delete));
+        assert_eq!(session.must_ask_first(&[read, delete]), None);
+
+        let token = ApiToken {
+            ask_first: BTreeSet::from(["notes:delete".to_owned()]),
+            ..api_token(BTreeSet::from([
+                "notes:read".to_owned(),
+                "notes:delete".to_owned(),
+            ]))
+        };
+        let token_caller = Caller::from_principal(&Principal::from_api_token("alice", token));
+        assert!(!token_caller.asks_first(read));
+        assert!(token_caller.asks_first(delete));
+        assert_eq!(token_caller.must_ask_first(&[]), None);
+        assert_eq!(token_caller.must_ask_first(&[read]), None);
+        let denial = token_caller
+            .must_ask_first(&[read, delete])
+            .expect("delete requires asking");
+        assert_eq!(denial.permissions(), ["notes:delete"]);
+        assert_eq!(denial.manage_url(), None);
+
+        let grant = ClientGrant {
+            ask_first: BTreeSet::from(["notes:write".to_owned(), "notes:delete".to_owned()]),
+            ..client_grant(BTreeSet::from([
+                "notes:read".to_owned(),
+                "notes:write".to_owned(),
+                "notes:delete".to_owned(),
+            ]))
+        };
+        let client_caller = Caller::from_client_grant(
+            &Principal::new("alice").with_scopes(["notes:read", "notes:write", "notes:delete"]),
+            &grant,
+        )
+        .with_manage_url(url.clone());
+        assert_eq!(client_caller.must_ask_first(&[read]), None);
+        let denial = client_caller
+            .must_ask_first(&[read, write, delete])
+            .expect("write and delete require asking");
+        assert_eq!(denial.permissions(), ["notes:write", "notes:delete"]);
+        assert_eq!(denial.manage_url(), Some(&url));
+    }
+
+    #[test]
+    fn manage_url_and_needed_reflect_what_was_attached() {
+        let url = ManageUrl::new("https://app.example/settings/connections").expect("manage url");
+        let read = Permission::new("notes:read");
+        let caller = Caller::from_principal(&Principal::new("alice").with_session());
+        assert_eq!(caller.manage_url(), None);
+        assert_eq!(caller.needed(), None);
+        assert!(!caller.has_stored_credential());
+
+        let with_url = caller.with_manage_url(url.clone());
+        assert_eq!(with_url.manage_url(), Some(&url));
+
+        let with_needed = with_url.with_needed(&[read]);
+        assert_eq!(
+            with_needed
+                .needed()
+                .map(|needed| needed.iter().collect::<Vec<_>>()),
+            Some(vec!["notes:read"])
+        );
+        assert_eq!(with_needed.with_needed(&[]).needed(), None);
+
+        let client = Caller::from_client_grant(
+            &Principal::new("alice").with_scopes(["notes:read"]),
+            &client_grant(BTreeSet::from(["notes:read".to_owned()])),
+        );
+        assert!(client.has_stored_credential());
+    }
 }

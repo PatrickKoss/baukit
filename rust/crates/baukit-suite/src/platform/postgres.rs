@@ -240,6 +240,9 @@ impl PostgresEntitlementCache {
         }
     }
     /// A cache for a product without sign-in, which erases no account. It stores every entitlement.
+    ///
+    /// A process of a product with accounts may use it too, if it stores entitlements only for
+    /// subjects that no erasure fences, such as organizations.
     #[must_use]
     pub const fn without_accounts(pool: PgPool) -> Self {
         Self {

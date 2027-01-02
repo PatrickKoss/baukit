@@ -339,7 +339,8 @@ the merge base with `origin/main` selects it through `[quality.affected]`, when 
 full gate, or when there is no merge base. `--tier release` runs it always. A step that
 `release_run_only` also lists runs in no other tier and not with `--affected`, whatever changed.
 Doctor rejects a name the gate does not list and a `release_run_only` name that `release_only` does
-not list, and the gate rejects a step whose mode is not `selected`.
+not list, and the gate rejects a step whose mode is not `selected`. A new product with a backend and
+`--auth oidc` starts with `release_only = ["keycloak-browser"]`.
 
 ### `[quality.affected]`
 
@@ -813,6 +814,12 @@ Each extra input is copied to the same path in the build stage and re-included i
 dockerignore, which still drops `node_modules`, `target` and `.git` below it. Entries use the
 backend path rules, with no `..`, no leading `/`, no empty or `.` segments and no repeats. The table
 needs `capabilities.web = true`.
+
+`baukit check web-image-inputs` scans the TypeScript and JavaScript files under `web/` that
+`pnpm build` reads and fails on any relative import, `export ... from`, dynamic `import()` or
+`new URL(..., import.meta.url)` whose target lies outside `web/` and outside the image inputs. It
+reads TypeScript and JavaScript only and does not see CSS or files read at run time through
+`node:fs`.
 
 ## Reference
 

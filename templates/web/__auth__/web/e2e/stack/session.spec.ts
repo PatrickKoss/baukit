@@ -1,5 +1,5 @@
 import { expectNoStoredToken, recordIssuedTokens } from '@baukit/auth-node/session-testing';
-import { expect, test, type APIResponse, type Response, type Route } from '@playwright/test';
+import { expect, test, type APIResponse, type Response } from '@playwright/test';
 
 import {
   apiUrl,
@@ -85,7 +85,7 @@ test('two tabs that reload together refresh once', async ({ context, page }) => 
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await context.route(refreshUrl, async (route: Route) => {
+  await context.route(refreshUrl, async (route) => {
     refreshes += 1;
     if (refreshes === 1) await held;
     await route.continue();
@@ -124,7 +124,7 @@ test('signing out in one tab signs out the other', async ({ context, page }) => 
   await second.goto('/');
   await expect(signedIn(second, user)).toBeVisible();
 
-  await page.getByRole('button', { name: 'Profile' }).click();
+  await page.getByRole('button', { name: 'A, Profile' }).click();
   await page.getByRole('menuitem', { name: 'Sign out' }).click();
 
   await expect(signInButton(second)).toBeVisible();

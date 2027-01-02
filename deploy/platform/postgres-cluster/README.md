@@ -397,8 +397,10 @@ that a restored cluster turns `Ready`:
    one completely with `pg_dump` into `/dev/null`, with up to three attempts.
    `restore-test` gives the product owner's login on the restored cluster
    membership in every role that is not a superuser, because a tenant database
-   admits only its own logins. The source cluster keeps its grants, and `pg_hba`
-   of the restored one admits only the IP of the job's pod.
+   admits only its own logins. `read-sentinel` waits up to `WAIT_SECONDS` until
+   CNPG has granted all of them, and fails without reading a database otherwise.
+   The source cluster keeps its grants, and `pg_hba` of the restored one admits
+   only the IP of the job's pod.
 6. For each database it read, it pushes
    `baukit_restore_test_database_last_success_timestamp_seconds{cluster,database}`.
    A database it could not read keeps its older value and fails the job. Only when

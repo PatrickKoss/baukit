@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.56.0] - 2027-01-02
+
+### Added
+
+- `baukit check web-image-inputs` fails when a TypeScript or JavaScript file that the web build reads imports a file outside `web/` that the web image does not copy. Before, only the image build found it. Add the path to `[web.image] extra_inputs` and run `baukit generate dockerfile`.
+- `baukit check job-write-fence` reports a worker whose jobs write outside every write fence. Such a worker compiled, and each write of a job failed at run time with `NoWriteFence`. Give the `WorkerRunner` `baukit_erasure::SystemWrites::new(handler)`.
+
+### Removed
+
+- `baukit doctor` no longer prints a note when `@playwright/test` is missing. The sign-in page tests bring their own browser.
+
 ## [0.55.0] - 2026-12-31
 
 ### Added

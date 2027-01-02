@@ -1,6 +1,6 @@
 {
   "name": "@baukit/pwa-web",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "description": "Cache strategy, cleanup, and a classic worker artifact for web PWAs.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -41,7 +41,7 @@
   "scripts": {
     "build": "rm -f tsconfig.tsbuildinfo tsconfig.cjs.tsbuildinfo && node ../../scripts/build-dist.mjs tsconfig.json tsconfig.cjs.json --keep=worker.js --keep=cjs/package.json && node scripts/build-worker.mjs && node --input-type=module -e \"import { writeFileSync } from 'node:fs'; writeFileSync('dist/cjs/package.json', '{\\\"type\\\":\\\"commonjs\\\"}\\\\n')\"",
     "prepare": "pnpm run build",
-    "test": "pnpm run build && tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts && pnpm run test:artifact && pnpm run test:package",
+    "test": "tsc -p tsconfig.test.json && vitest run --config ../../vitest.config.ts && pnpm run test:artifact && pnpm run test:package",
     "test:artifact": "node scripts/test-artifact.mjs",
     "test:package": "node scripts/test-package.mjs",
     "test:browser": "node scripts/build-worker.mjs && vitest run --config vitest.browser.config.ts",
@@ -50,13 +50,13 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "dependencies": {
-    "@baukit/type-guards": "^0.55.0"
+    "@baukit/type-guards": "^0.56.0"
   },
   "devDependencies": {
-    "@types/node": "26.6.4",
+    "@types/node": "26.6.12",
     "playwright": "1.66.1",
-    "rolldown": "1.2.12",
+    "rolldown": "1.6.0",
     "typescript": "6.0.3",
-    "vitest": "5.0.5"
+    "vitest": "5.1.2"
   }
 }

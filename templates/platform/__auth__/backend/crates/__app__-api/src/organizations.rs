@@ -164,18 +164,18 @@ async fn organization_membership<P: AccountPlan>(
     State(api): State<Arc<OrganizationApi<P>>>,
     ApiPath(organization_id): ApiPath<Uuid>,
     principal: Option<Extension<Principal>>,
-) -> Result<Json<OrganizationMembershipDto>, Response> {
+) -> Response {
     let Some(Extension(principal)) = principal else {
-        return Err(AuthRejection::Unauthenticated.into_response());
+        return AuthRejection::Unauthenticated.into_response();
     };
-    let role = api
-        .role(organization_id, &principal)
-        .await
-        .map_err(|error| ApiError::from(error).into_response())?;
-    Ok(Json(OrganizationMembershipDto {
-        organization_id,
-        role,
-    }))
+    match api.role(organization_id, &principal).await {
+        Ok(role) => Json(OrganizationMembershipDto {
+            organization_id,
+            role,
+        })
+        .into_response(),
+        Err(error) => ApiError::from(error).into_response(),
+    }
 }
 
 #[derive(utoipa::OpenApi)]

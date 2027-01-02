@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 const script = new URL('./playwright-image.sh', import.meta.url);
-const retryScript = new URL('../../scripts/docker-retry.sh', import.meta.url);
+const productScripts = new URL('../../scripts/', import.meta.url);
 
 async function checkout(
   t,
@@ -21,7 +21,9 @@ async function checkout(
   await mkdir(playwright, { recursive: true });
   await copyFile(script, join(web, 'scripts', 'playwright-image.sh'));
   await mkdir(join(root, 'scripts'));
-  await copyFile(retryScript, join(root, 'scripts', 'docker-retry.sh'));
+  for (const file of ['docker-retry.sh', 'playwright-pins.txt']) {
+    await copyFile(new URL(file, productScripts), join(root, 'scripts', file));
+  }
   await writeFile(
     join(playwright, 'package.json'),
     `{\n  "version": "${version}",\n  "main": "cli.js"\n}\n`,

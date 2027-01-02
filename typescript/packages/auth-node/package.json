@@ -1,6 +1,6 @@
 {
   "name": "@baukit/auth-node",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "description": "Node OIDC device authorization with S256 PKCE, refresh rotation, and a locked token cache.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -61,13 +61,13 @@
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",
-    "@types/node": "26.6.4",
-    "fake-indexeddb": "6.2.5",
+    "@types/node": "26.6.12",
+    "fake-indexeddb": "6.2.9",
     "fast-check": "catalog:",
     "typescript": "6.0.3"
   },
   "dependencies": {
-    "@baukit/async": "^0.55.0",
-    "@baukit/type-guards": "^0.55.0"
+    "@baukit/async": "^0.56.0",
+    "@baukit/type-guards": "^0.56.0"
   }
 }

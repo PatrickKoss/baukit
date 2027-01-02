@@ -135,7 +135,10 @@ it.each(
     expect(focusedStyle.outlineColor).not.toBe(focusedStyle.backgroundColor);
     expect(Number.parseFloat(focusedStyle.outlineWidth)).toBeGreaterThanOrEqual(3);
     expect(Number.parseFloat(focusedStyle.outlineOffset)).toBe(2);
-    const profile = page.getByRole('link', { name: 'Account' }).element().getBoundingClientRect();
+    const profile = page
+      .getByRole('link', { name: 'AB, Account' })
+      .element()
+      .getBoundingClientRect();
     const navBox = navigation.getBoundingClientRect();
     if (width >= 1024) {
       expect(navBox.width).toBe(280);
@@ -355,11 +358,43 @@ it.each([1, 2])(
       expect(getComputedStyle(label).textOverflow).toBe('ellipsis');
       expect(getComputedStyle(label).overflow).toBe('hidden');
       expect(getComputedStyle(label).whiteSpace).toBe('nowrap');
-      expect(target.getAttribute('aria-label')).toBe(label.textContent);
+      expect(target.getAttribute('aria-label')).toBe(
+        target === targets[6] ? `AB, ${label.textContent}` : label.textContent,
+      );
     }
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(320);
   },
 );
+
+it('names the open rail entry of the profile after its visible text', async () => {
+  await page.viewport(1024, 720);
+  styles = document.createElement('style');
+  styles.textContent = `${toCssVariables(exampleTokens)} ${stylesheet} body{margin:0;background:var(--bk-color-background-primary)}`;
+  document.head.append(styles);
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(() => {
+    root?.render(
+      <AppNavigation
+        {...labels}
+        items={items}
+        pathname="/"
+        profile={{
+          label: 'Account',
+          subtitle: 'Ada, synced',
+          initials: 'AD',
+          href: '/profile',
+        }}
+      />,
+    );
+    return Promise.resolve();
+  });
+  await expect
+    .element(page.getByRole('link', { name: 'AD, Account, Ada, synced', exact: true }))
+    .toHaveTextContent('AD Account Ada, synced');
+  expect((await axe.run(host)).violations).toEqual([]);
+});
 
 it('keeps custom profile avatars decorative and preserves subtitles and menu focus', async () => {
   const errors: unknown[][] = [];
@@ -651,7 +686,7 @@ it.each(
       await expect.element(page.getByText('B', { exact: true })).toBeVisible();
       expect(page.getByRole('status', { name: 'Workout status' }).element().textContent).toBe('●');
     }
-    const account = page.getByRole('button', { name: 'Account' });
+    const account = page.getByRole('button', { name: 'AB, Account' });
     await act(async () => {
       await account.click();
     });
@@ -726,7 +761,7 @@ it.each([320, 1024])('wraps long slot and menu text at $0 px and font scale 2', 
     ).toBeGreaterThanOrEqual(slots.getBoundingClientRect().bottom);
   }
   await act(async () => {
-    await page.getByRole('button', { name: 'Account' }).click();
+    await page.getByRole('button', { name: 'AB, Account' }).click();
   });
   const danger = page.getByRole('menuitem', { name: dangerLabel }).element();
   const close = page.getByRole('button', { name: closeLabel }).element();

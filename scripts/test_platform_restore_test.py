@@ -209,6 +209,7 @@ case "$*" in
     printf "%s\\n" "$host $PGUSER $PGDATABASE $PGSSLMODE $*" >> "{self.read_log}"
     {sentinel} ;;
   *json_build_object*) printf %s '{json.dumps(self.READER_ROLE)}' ;;
+  *"SELECT rolbypassrls"*) if [ -s "{self.patch}" ]; then echo t; else echo f; fi ;;
   *"count(*)"*)
     name="$(printf %s "$*" | sed "s/.*datname = '//; s/'.*//")"
     grep -cFx -- "$name" "{self.work}/$host" || true ;;

@@ -2122,39 +2122,39 @@ publish = false
 
 [workspace.dependencies]
 axum = "0.8.9"
-jiff = { version = "1.0.0", features = ["serde"] }
-jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
-baukit-core = "0.55.0"
-baukit-config = "0.55.0"
-baukit-egress = "0.55.0"
-baukit-flags = "0.55.0"
-baukit-http = "0.55.0"
-baukit-openapi = "0.55.0"
-baukit-ops = "0.55.0"
-baukit-ratelimit = "0.55.0"
-baukit-runtime = "0.55.0"
-baukit-sim = "0.55.0"
-baukit-sync = "0.55.0"
-baukit-telemetry = "0.55.0"
-baukit-test = "0.55.0"
-baukit-trace = "0.55.0"
-baukit-audit = "0.55.0"
-baukit-auth = "0.55.0"
-baukit-credential-vault = "0.55.0"
-baukit-data-subject = "0.55.0"
-baukit-erasure = "0.55.0"
-baukit-jobs = "0.55.0"
-baukit-mcp = "0.55.0"
-url = "2.5.8"
+jiff = { version = "1.2.0", features = ["serde"] }
+jiff-sqlx = { version = "1.0.1", features = ["postgres"] }
+baukit-core = "0.56.0"
+baukit-config = "0.56.0"
+baukit-egress = "0.56.0"
+baukit-flags = "0.56.0"
+baukit-http = "0.56.0"
+baukit-openapi = "0.56.0"
+baukit-ops = "0.56.0"
+baukit-ratelimit = "0.56.0"
+baukit-runtime = "0.56.0"
+baukit-sim = "0.56.0"
+baukit-sync = "0.56.0"
+baukit-telemetry = "0.56.0"
+baukit-test = "0.56.0"
+baukit-trace = "0.56.0"
+baukit-audit = "0.56.0"
+baukit-auth = "0.56.0"
+baukit-credential-vault = "0.56.0"
+baukit-data-subject = "0.56.0"
+baukit-erasure = "0.56.0"
+baukit-jobs = "0.56.0"
+baukit-mcp = "0.56.0"
+url = "2.5.9"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = "1.0.158"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "uuid", "migrate"] }
-thiserror = "2.0.21"
-tokio = { version = "1.53.2", features = ["full"] }
+thiserror = "2.0.30"
+tokio = { version = "1.55.1", features = ["full"] }
 tower = { version = "0.5.3", features = ["util"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 utoipa = { version = "6.0.0", features = ["axum_extras", "jiff_0_2", "time", "uuid"] }
-uuid = { version = "1.27.0", features = ["v4", "v5", "v7", "serde"] }
+uuid = { version = "1.30.1", features = ["v4", "v5", "v7", "serde"] }
 
 snapshot-app-domain = { path = "crates/snapshot-app-domain" }
 snapshot-app-ports = { path = "crates/snapshot-app-ports" }
@@ -2276,13 +2276,13 @@ FROM ${RUNTIME_IMAGE} AS api
 WORKDIR /app
 COPY --from=builder /out/api /app/api
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.55.0"
+LABEL dev.baukit.version="0.56.0"
 ENTRYPOINT ["/app/api"]
 
 FROM ${RUNTIME_IMAGE} AS purge
 WORKDIR /app
 COPY --from=builder /out/purge /app/purge
-LABEL dev.baukit.version="0.55.0"
+LABEL dev.baukit.version="0.56.0"
 ENTRYPOINT ["/app/purge"]
 
 FROM ${RUNTIME_IMAGE} AS migrate
@@ -2291,7 +2291,7 @@ COPY --from=builder /out/migrate /app/migrate
 # Preserve the migrator's compile-time crate and migrations paths.
 COPY --from=builder /workspace/migrations /workspace/migrations
 COPY --from=builder /workspace/crates/snapshot-app-bin/Cargo.toml /workspace/crates/snapshot-app-bin/Cargo.toml
-LABEL dev.baukit.version="0.55.0"
+LABEL dev.baukit.version="0.56.0"
 ENTRYPOINT ["/app/migrate"]
 
 === 413 backend/activity-actions.json
@@ -2501,7 +2501,7 @@ base64 = "0.22.1"
 jiff-sqlx.workspace = true
 baukit-audit = { workspace = true, features = ["activity", "test-support"] }
 baukit-erasure = { workspace = true, features = ["test-support"] }
-jsonschema = { version = "0.58.5", default-features = false }
+jsonschema = { version = "0.58.6", default-features = false }
 baukit-config = { workspace = true, features = ["test-support"] }
 baukit-sim.workspace = true
 baukit-test = { workspace = true, features = ["observability", "sqlx-postgres", "test-support"] }
@@ -3674,9 +3674,9 @@ cargo-fuzz = true
 [workspace]
 
 [dependencies]
-libfuzzer-sys = "0.4.12"
-serde_json = "1.0.157"
-uuid = "1.27.0"
+libfuzzer-sys = "0.4.13"
+serde_json = "1.0.158"
+uuid = "1.30.1"
 snapshot-app-api = { path = "../crates/snapshot-app-api" }
 snapshot-app-domain = { path = "../crates/snapshot-app-domain" }
 
@@ -6583,7 +6583,7 @@ runbooks = "docs/runbooks"
 
 === 965 baukit.toml
 schema_version = 1
-template_version = "0.55.0"
+template_version = "0.56.0"
 
 [app]
 name = "snapshot-app"
@@ -6615,7 +6615,7 @@ runtime_binaries = [{ stage = "api", binary = "purge" }]
 
 [dependencies.baukit]
 source = "registry"
-version = "0.55.0"
+version = "0.56.0"
 
 [openapi]
 schema = "backend/openapi.json"
@@ -6699,7 +6699,7 @@ spec:
   timeout: 2m
   url: https://github.com/PatrickKoss/baukit.git
   ref:
-    tag: v0.55.0
+    tag: v0.56.0
   ignore: |
     /*
     !/deploy/chart/baukit-app/
@@ -7372,12 +7372,12 @@ needs it any more. Plans live in `docs/plans/<slug>.md` while they are open, wit
 These recipes live in baukit's guide at the version this product is pinned to, so they never drift
 from the template.
 
-- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
-- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
-- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
-- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
-- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
-- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.55.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
+- [Resource budgets](https://github.com/PatrickKoss/baukit/blob/v0.56.0/docs/guide/resource-budgets.md): the `limits.json` policy and the checks that read it.
+- [Navigation](https://github.com/PatrickKoss/baukit/blob/v0.56.0/docs/guide/navigation.md): `@baukit/navigation`, routes, back buttons and focus.
+- [Syncable tables](https://github.com/PatrickKoss/baukit/blob/v0.56.0/docs/guide/data-and-sync.md#2-shape-each-syncable-table): columns, keys and tombstones for tables that offline clients pull.
+- [Outbound providers](https://github.com/PatrickKoss/baukit/blob/v0.56.0/docs/guide/outbound-and-limits.md): `GuardedClient`, destination names and open circuits in jobs.
+- [Fake providers](https://github.com/PatrickKoss/baukit/blob/v0.56.0/docs/guide/integrations.md#run-fake-providers-in-compose): a WireMock stack and `FAKE_SCENARIO` for manual integration testing.
+- [Product documentation policy](https://github.com/PatrickKoss/baukit/blob/v0.56.0/docs/guide/quality-gates.md#product-docs): what stays in `docs/` and what `baukit check docs` enforces.
 
 === 1079 docs/adr/0001-backend-boundaries.md
 # ADR 0001: Enforce hexagonal backend boundaries with Cargo crates
@@ -7653,7 +7653,7 @@ has one.
 Run it locally the same way CI does:
 
 ```sh
-git clone --branch v0.55.0 --depth 1 \
+git clone --branch v0.56.0 --depth 1 \
   https://github.com/PatrickKoss/baukit.git /tmp/baukit
 python3 /tmp/baukit/deploy/observability/lint/check-metric-names.py \
   --observability-root deploy/observability \
@@ -8190,7 +8190,7 @@ appId: ${APP_ID}
 - tapOn: Allow
 - assertVisible: Usage analytics is on.
 
-=== 1950 mobile/.maestro/navigation-back.json
+=== 1953 mobile/.maestro/navigation-back.json
 [
   {
     "name": "between two sections",
@@ -8232,7 +8232,7 @@ appId: ${APP_ID}
     "start": "/",
     "steps": [
       { "press": "Workspace", "screen": "/workspace/items" },
-      { "press": ["Profile", "App settings"], "screen": "/settings" }
+      { "press": ["A, Profile", "App settings"], "screen": "/settings" }
     ],
     "back": ["/workspace/items", "/"]
   },
@@ -9243,7 +9243,7 @@ private fun Activity.setPictureHidden(hidden: Boolean) {
   }
 }
 
-=== 3916 mobile/package.json
+=== 3919 mobile/package.json
 {
   "name": "snapshot-app-mobile",
   "version": "0.1.0",
@@ -9269,30 +9269,30 @@ private fun Activity.setPictureHidden(hidden: Boolean) {
     "test:coverage": "jest --ci --coverage"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.55.0",
-    "@baukit/analytics-core": "0.55.0",
-    "@baukit/api-runtime": "0.55.0",
-    "@baukit/data-contracts": "0.55.0",
-    "@baukit/navigation": "0.55.0",
-    "@baukit/ui-tokens": "0.55.0",
-    "@baukit/data-contracts-expo-sqlite": "0.55.0",
-    "@baukit/localization-core": "0.55.0",
-    "@baukit/preferences-core": "0.55.0",
-    "@baukit/analytics-posthog-native": "0.55.0",
-    "@baukit/purchases-core": "0.55.0",
-    "@baukit/purchases-revenuecat": "0.55.0",
-    "@baukit/auth-native": "0.55.0",
-    "@baukit/telemetry-native": "0.55.0",
-    "@baukit/async": "0.55.0",
-    "@baukit/type-guards": "0.55.0",
-    "@baukit/flags-core": "0.55.0",
-    "@baukit/integrations-client": "0.55.0",
-    "@baukit/suite-client": "0.55.0",
+    "@baukit/a11y-core": "0.56.0",
+    "@baukit/analytics-core": "0.56.0",
+    "@baukit/api-runtime": "0.56.0",
+    "@baukit/data-contracts": "0.56.0",
+    "@baukit/navigation": "0.56.0",
+    "@baukit/ui-tokens": "0.56.0",
+    "@baukit/data-contracts-expo-sqlite": "0.56.0",
+    "@baukit/localization-core": "0.56.0",
+    "@baukit/preferences-core": "0.56.0",
+    "@baukit/analytics-posthog-native": "0.56.0",
+    "@baukit/purchases-core": "0.56.0",
+    "@baukit/purchases-revenuecat": "0.56.0",
+    "@baukit/auth-native": "0.56.0",
+    "@baukit/telemetry-native": "0.56.0",
+    "@baukit/async": "0.56.0",
+    "@baukit/type-guards": "0.56.0",
+    "@baukit/flags-core": "0.56.0",
+    "@baukit/integrations-client": "0.56.0",
+    "@baukit/suite-client": "0.56.0",
     "@react-native-async-storage/async-storage": "2.2.0",
-    "@clerk/expo": "4.8.1",
-    "expo": "57.0.33",
+    "@clerk/expo": "4.18.11",
+    "expo": "57.0.34",
     "expo-auth-session": "57.0.17",
-    "expo-build-properties": "57.0.23",
+    "expo-build-properties": "57.0.24",
     "expo-clipboard": "57.0.2",
     "expo-constants": "catalog:",
     "expo-crypto": "57.0.4",
@@ -9300,35 +9300,35 @@ private fun Activity.setPictureHidden(hidden: Boolean) {
     "expo-localization": "57.0.2",
     "expo-navigation-bar": "57.0.3",
     "expo-network": "57.0.3",
-    "expo-router": "57.0.31",
-    "expo-sqlite": "57.0.5",
+    "expo-router": "57.0.32",
+    "expo-sqlite": "57.0.6",
     "expo-system-ui": "57.0.4",
     "expo-secure-store": "57.0.4",
     "expo-web-browser": "57.0.3",
-    "i18next": "26.4.2",
+    "i18next": "26.7.2",
     "react": "19.2.3",
-    "react-i18next": "17.0.15",
+    "react-i18next": "17.1.13",
     "react-native": "0.86.3",
     "react-native-gesture-handler": "2.32.0",
-    "react-native-purchases": "10.14.0",
+    "react-native-purchases": "10.16.2",
     "react-native-reanimated": "4.5.1",
     "react-native-safe-area-context": "5.7.0",
     "react-native-screens": "4.31.0",
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.55.0",
-    "@baukit/eslint-config": "0.55.0",
+    "@baukit/csp": "0.56.0",
+    "@baukit/eslint-config": "0.56.0",
     "@jest/globals": "29.7.0",
-    "@testing-library/react-native": "14.0.1",
-    "@types/node": "26.6.4",
+    "@testing-library/react-native": "14.2.0",
+    "@types/node": "26.6.12",
     "@types/jest": "29.5.14",
     "@types/react": "19.2.18",
-    "eslint": "10.12.0",
+    "eslint": "10.17.0",
     "typescript": "6.0.3",
     "jest": "29.7.0",
     "jest-expo": "57.0.6",
-    "knip": "6.51.0",
+    "knip": "6.59.0",
     "test-renderer": "1.2.0"
   },
   "prettier": "@baukit/eslint-config/prettier",
@@ -9349,7 +9349,7 @@ private fun Activity.setPictureHidden(hidden: Boolean) {
       ]
     }
   },
-  "packageManager": "pnpm@12.30.1"
+  "packageManager": "pnpm@12.31.0"
 }
 
 === 1842 mobile/plugins/with-fresh-start-link.cjs
@@ -9494,7 +9494,7 @@ allowBuilds:
   unrs-resolver: true
 
 catalog:
-  expo-constants: 57.0.24
+  expo-constants: 57.0.25
 
 overrides:
   '@react-native/metro-config': 0.86.3
@@ -9508,7 +9508,7 @@ overrides:
   js-yaml@4: 4.3.3
   minimatch@10: 11.0.31
   minimatch@11: 11.0.31
-  node-forge@1: 1.5.0
+  node-forge@1: 1.7.0
   parse5@7: 8.1.1
   parse5@8: 8.1.1
   plist@3: 5.2.2
@@ -10859,7 +10859,7 @@ case "$action:$#" in
 esac
 
 === 2200 mobile/scripts/qa/apksim.Dockerfile
-FROM ghcr.io/aglose/apksim:0.110.0@sha256:3b92eacab2dbd4b9d294a0a6756246b9cb4fc6ac6c8d68b1452de031f29d7799
+FROM ghcr.io/aglose/apksim:0.112.0@sha256:ea954acb05647648e8313190542f0e57f2f61b7f4ef0f182a8a5dde2cf61b107
 ARG MAESTRO_VERSION
 ARG MAESTRO_SHA256
 RUN set -eu; \
@@ -12874,7 +12874,7 @@ it('has no API in a native production build without a configured one', () => {
   expect(loadApiBaseUrl({ os: 'android', development: false })).toBe('');
 });
 
-=== 461 mobile/src/api-base-url.ts
+=== 453 mobile/src/api-base-url.ts
 import Constants from 'expo-constants';
 
 const configuredBaseUrl: unknown = Constants.expoConfig?.extra?.['apiBaseUrl'];
@@ -12884,7 +12884,7 @@ const defaultBaseUrl = __DEV__ ? 'http://localhost:8080' : '';
  * The API of this build. Development falls back to the local API. A production build without
  * `EXPO_PUBLIC_API_URL` has no API and fails when it starts.
  */
-export const apiBaseUrl: string =
+export const apiBaseUrl =
   typeof configuredBaseUrl === 'string' ? configuredBaseUrl : defaultBaseUrl;
 
 === 2190 mobile/src/api-session.test.ts
@@ -16155,6 +16155,107 @@ it('scrolls between the system bars and colors the whole screen', () => {
   expect(content).toMatchObject({ padding: createTheme('light').space.medium });
 });
 
+=== 2969 mobile/src/permissions/page-dialog.tsx
+import { useRef, type PropsWithChildren, type ReactElement } from 'react';
+import { Text, View } from 'react-native';
+import { Dialog, KeyboardAwareScrollView, KeyboardAwareView } from '@baukit/a11y-core/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { ActionButton } from '../action-button';
+import { Notice } from './notice';
+import { usePermissionStyles } from './styles';
+import { useTexts, type SectionFailure } from './texts';
+import type { ButtonRef } from './use-section';
+
+/** What a dialog needs to know about the change it asks for. */
+export interface DialogState {
+  readonly saving: boolean;
+  readonly failure: SectionFailure | undefined;
+  readonly opener: ButtonRef;
+  readonly onClose: () => void;
+}
+
+/** A dialog with the outcome of its change and the buttons to cancel and to submit. */
+export function PageDialog({
+  title,
+  submit,
+  onSubmit,
+  saving,
+  failure,
+  opener,
+  onClose,
+  children,
+}: PropsWithChildren<
+  DialogState & {
+    readonly title: string;
+    readonly submit: string;
+    readonly onSubmit: () => void;
+  }
+>): ReactElement {
+  const { t, failure: failureText } = useTexts();
+  const styles = usePermissionStyles();
+  const insets = useSafeAreaInsets();
+  const heading = useRef<Text>(null);
+  const edges = {
+    paddingTop: insets.top,
+    paddingBottom: insets.bottom,
+    paddingLeft: insets.left,
+    paddingRight: insets.right,
+  };
+  return (
+    <Dialog
+      label={title}
+      onClose={onClose}
+      testID="dialog"
+      titleRef={heading}
+      triggerRef={opener}
+      visible
+    >
+      <KeyboardAwareView style={[styles.backdrop, edges]} testID="dialog-backdrop">
+        <KeyboardAwareScrollView contentContainerStyle={styles.dialogScroll} testID="dialog-scroll">
+          <View style={styles.dialog}>
+            <Text
+              accessibilityRole="header"
+              aria-level={2}
+              ref={heading}
+              style={styles.sectionTitle}
+            >
+              {title}
+            </Text>
+            {children}
+            <Notice text={failure === undefined ? undefined : failureText(failure)} tone="error" />
+            <Notice text={saving ? t('saving') : undefined} tone="muted" />
+            <View style={styles.actions}>
+              <ActionButton label={t('cancel')} onPress={onClose} secondary />
+              <ActionButton label={submit} onPress={onSubmit} />
+            </View>
+          </View>
+        </KeyboardAwareScrollView>
+      </KeyboardAwareView>
+    </Dialog>
+  );
+}
+
+export function ConfirmDialog({
+  title,
+  text,
+  confirm,
+  onConfirm,
+  ...state
+}: DialogState & {
+  readonly title: string;
+  readonly text: string;
+  readonly confirm: string;
+  readonly onConfirm: () => void;
+}): ReactElement {
+  const styles = usePermissionStyles();
+  return (
+    <PageDialog {...state} onSubmit={onConfirm} submit={confirm} title={title}>
+      <Text style={styles.text}>{text}</Text>
+    </PageDialog>
+  );
+}
+
 === 1239 mobile/src/permissions/permission-labels.test.ts
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18817,7 +18918,7 @@ export interface SignInAdapter {
   readonly Provider?: (props: PropsWithChildren) => ReactNode;
 }
 
-=== 675 mobile/src/sign-in/production.ts
+=== 660 mobile/src/sign-in/production.ts
 import Constants from 'expo-constants';
 import { createClerkExpoClient } from '@baukit/auth-native/clerk-expo';
 
@@ -18833,7 +18934,7 @@ function nativeAdapter(): SignInAdapter {
 }
 
 /** Clerk's Expo SDK with hosted sign-in. */
-export const signInAdapter: SignInAdapter = nativeAdapter();
+export const signInAdapter = nativeAdapter();
 
 === 351 mobile/src/sign-in/redirect-hook.ts
 type PathRedirector = (path: string) => string | undefined;
@@ -19272,7 +19373,7 @@ it('says on every tab that a sign-in did not finish', async () => {
   mockSignOut.signInStopped = false;
 });
 
-=== 3921 mobile/src/telemetry.test.tsx
+=== 3901 mobile/src/telemetry.test.tsx
 import { render, waitFor } from '@testing-library/react-native';
 import { createApiRuntime, REQUEST_ID_HEADER } from '@baukit/api-runtime';
 import { installNativeErrorHandlers, type GlobalErrorHandler } from '@baukit/telemetry-native';
@@ -19350,7 +19451,7 @@ describe('client telemetry', () => {
     const previous: GlobalErrorHandler = (error) => {
       previousCalls.push(error);
     };
-    let handler: GlobalErrorHandler = previous;
+    let handler = previous;
     const errorUtils = {
       getGlobalHandler: () => handler,
       setGlobalHandler: (next: GlobalErrorHandler) => {
@@ -19594,7 +19695,7 @@ export function textsWithoutFont(
   );
 }
 
-=== 1683 mobile/src/test/untranslated.ts
+=== 1645 mobile/src/test/untranslated.ts
 import { screen } from '@testing-library/react-native';
 
 import { initializeI18n } from '../localization/i18n';
@@ -19616,7 +19717,7 @@ function textsOf({ props, children }: Element): string[] {
 function shownTexts(): string[] {
   const tree = screen.toJSON();
   const roots = tree === null ? [] : [tree].flat();
-  return roots.flatMap((root) => (typeof root === 'string' ? [root] : textsOf(root)));
+  return roots.flatMap((root) => textsOf(root));
 }
 
 /**
@@ -20225,7 +20326,7 @@ if __name__ == "__main__":
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-version=v0.55.0
+version=v0.56.0
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/baukit
 
 require_commit() {
@@ -20465,17 +20566,44 @@ cp "$repository_root/.github/corepack/package.json" "$repository_root/.github/co
 npm ci --prefix "$install_root"
 echo "$install_root/node_modules/.bin" >>"${GITHUB_PATH:?}"
 
-=== 354 scripts/keycloak-theme-chromium.mjs
-import { spawnSync } from 'node:child_process';
+=== 1274 scripts/keycloak-theme-engines.mjs
+import { chromium, webkit } from 'playwright-core';
 
-import { playwrightProgram } from './keycloak-theme-product.mjs';
+const CHROMIUM_LAUNCH_ARGS = [
+  '--disable-dev-shm-usage',
+  '--disable-gpu',
+  '--disable-background-networking',
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+  '--disable-component-update',
+  '--disable-extensions',
+  '--disable-sync',
+  '--metrics-recording-only',
+  '--no-first-run',
+  '--js-flags=--max-old-space-size=512',
+];
 
-const program = playwrightProgram(new URL('../', import.meta.url));
-const { error, status } = spawnSync(process.execPath, [program, 'install', 'chromium'], {
-  stdio: 'inherit',
-});
-if (error) throw error;
-process.exitCode = status ?? 1;
+/** The browsers that open the sign-in page, one after the other, because the checks change the realm. */
+export const ENGINES = [
+  { name: 'Chromium', launch: () => chromium.launch({ args: CHROMIUM_LAUNCH_ARGS }) },
+  { name: 'WebKit', launch: () => webkit.launch() },
+];
+
+/**
+ * Whether a person sees the page while a module script of its head is still on the way. Keycloak's
+ * inline script with `blocking="render"` waits for that script in WebKit, and WebKit paints nothing
+ * until the inline script ran.
+ */
+export function paintsBeforeModuleScripts(page) {
+  return page.context().browser().browserType().name() !== 'webkit';
+}
+
+/** Nobody types into a page before its first paint. */
+export function waitForFirstPaint(page) {
+  return page.waitForFunction(
+    () => performance.getEntriesByName('first-contentful-paint').length > 0,
+  );
+}
 
 === 2138 scripts/keycloak-theme-registration.mjs
 import { requiredRegistrationFields } from './keycloak-theme-product.mjs';
@@ -21043,6 +21171,10 @@ def sign_in(request: SignIn) -> str:
         **extra,
     )
     return module.login(opener, module.discover(opener, request.issuer), login_request)
+
+=== 209 scripts/playwright-pins.txt
+image mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
+playwright-core-sha256 278b23535e0c0047aba3e773dc6733320afcc029d045664ee56b6e0d272ec743
 
 === 2911 scripts/promote.sh
 #!/usr/bin/env bash
@@ -21773,7 +21905,7 @@ COPY --from=build ${BAUKIT_WORKSPACE}/web/dist/ /usr/share/nginx/html/
 RUN mv /usr/share/nginx/html/csp-template.txt /etc/nginx/baukit-web/csp-template.txt
 USER 101
 EXPOSE 8080
-LABEL dev.baukit.version="0.55.0"
+LABEL dev.baukit.version="0.56.0"
 
 === 296 web/Dockerfile.dockerignore
 # Generated by Baukit with web/Dockerfile. The image build reads only these paths.
@@ -22464,13 +22596,13 @@ test('a refresh the API times out after the IdP rotated keeps the account signed
   await expect(signedIn(page, user)).toBeVisible();
 });
 
-=== 1537 web/e2e/navigation-back.json
+=== 1540 web/e2e/navigation-back.json
 [
   {
     "name": "between two sections",
     "start": "/",
     "steps": [
-      { "press": ["Profile", "App settings"], "screen": "/?page=settings" },
+      { "press": ["A, Profile", "App settings"], "screen": "/?page=settings" },
       { "press": "Home", "screen": "/" }
     ],
     "back": ["/?page=settings", "/"],
@@ -23315,7 +23447,7 @@ test('a new Keycloak user signs in and sees their subject', async ({ context, pa
   await expectNoStoredToken(page, await issuedTokens());
 });
 
-=== 1228 web/e2e/stack/signed-in.spec.ts
+=== 1231 web/e2e/stack/signed-in.spec.ts
 import { expect } from '@playwright/test';
 
 import { accountHintKey, signedIn, signInButton } from './session';
@@ -23333,7 +23465,7 @@ test('a page starts signed in when the test does not ask for the user', async ({
 });
 
 test('a test can sign its user out', async ({ page, user }) => {
-  await page.getByRole('button', { name: 'Profile' }).click();
+  await page.getByRole('button', { name: 'A, Profile' }).click();
   await page.getByRole('menuitem', { name: 'Sign out' }).click();
   await expect(signInButton(page)).toBeVisible();
   await expect(signedIn(page, user)).toHaveCount(0);
@@ -24738,7 +24870,7 @@ add_header Cross-Origin-Resource-Policy "same-origin" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "no-referrer" always;
 
-=== 3003 web/package.json
+=== 3004 web/package.json
 {
   "name": "snapshot-app-web",
   "version": "0.1.0",
@@ -24763,53 +24895,53 @@ add_header Referrer-Policy "no-referrer" always;
     "test:screenshots:update": "pnpm run build:e2e && sh scripts/screenshots.sh --update"
   },
   "dependencies": {
-    "@baukit/a11y-core": "0.55.0",
-    "@baukit/analytics-core": "0.55.0",
-    "@baukit/api-runtime": "0.55.0",
-    "@baukit/data-contracts": "0.55.0",
-    "@baukit/navigation": "0.55.0",
-    "@baukit/ui-tokens": "0.55.0",
-    "@baukit/preferences-core": "0.55.0",
-    "@baukit/auth-web": "0.55.0",
-    "@baukit/telemetry-web": "0.55.0",
-    "@baukit/type-guards": "0.55.0",
-    "@baukit/flags-core": "0.55.0",
-    "@baukit/async": "0.55.0",
-    "@baukit/integrations-client": "0.55.0",
-    "@baukit/localization-core": "0.55.0",
-    "@baukit/suite-client": "0.55.0",
-    "@clerk/clerk-js": "6.38.0",
-    "@tanstack/react-query": "5.104.1",
-    "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "@baukit/a11y-core": "0.56.0",
+    "@baukit/analytics-core": "0.56.0",
+    "@baukit/api-runtime": "0.56.0",
+    "@baukit/data-contracts": "0.56.0",
+    "@baukit/navigation": "0.56.0",
+    "@baukit/ui-tokens": "0.56.0",
+    "@baukit/preferences-core": "0.56.0",
+    "@baukit/auth-web": "0.56.0",
+    "@baukit/telemetry-web": "0.56.0",
+    "@baukit/type-guards": "0.56.0",
+    "@baukit/flags-core": "0.56.0",
+    "@baukit/async": "0.56.0",
+    "@baukit/integrations-client": "0.56.0",
+    "@baukit/localization-core": "0.56.0",
+    "@baukit/suite-client": "0.56.0",
+    "@clerk/clerk-js": "6.50.6",
+    "@tanstack/react-query": "5.109.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@baukit/csp": "0.55.0",
-    "@baukit/eslint-config": "0.55.0",
-    "@baukit/auth-node": "0.55.0",
+    "@baukit/csp": "0.56.0",
+    "@baukit/eslint-config": "0.56.0",
+    "@baukit/auth-node": "0.56.0",
     "@antithesishq/bombadil": "0.8.1",
-    "@axe-core/playwright": "4.13.0",
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.66.1",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
-    "@types/node": "26.6.4",
-    "@types/react": "19.3.0",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.1.1",
-    "@vitest/coverage-v8": "5.0.3",
-    "axe-core": "4.13.0",
-    "eslint": "10.12.0",
-    "jsdom": "30.1.1",
-    "knip": "6.51.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "axe-core": "4.14.1",
+    "eslint": "10.17.0",
+    "jsdom": "30.1.3",
+    "knip": "6.59.0",
     "typescript": "6.0.3",
-    "vite": "8.4.4",
-    "vitest": "5.0.3"
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
   },
   "prettier": "@baukit/eslint-config/prettier",
   "engines": {
     "node": ">=24.0.0"
   },
-  "packageManager": "pnpm@12.30.1"
+  "packageManager": "pnpm@12.31.0"
 }
 
 === 458 web/pnpm-workspace.yaml
@@ -24830,7 +24962,7 @@ overrides:
   js-yaml@4: 4.3.3
   minimatch@10: 11.0.31
   minimatch@11: 11.0.31
-  node-forge@1: 1.5.0
+  node-forge@1: 1.7.0
   parse5@8: 8.1.1
   semver@6: 6.3.2
   semver@7: 7.8.6
@@ -26072,11 +26204,11 @@ export function trackApiAvailability(
 
 export const apiAvailability = createApiAvailabilityStore();
 
-=== 178 web/src/api-base-url.ts
+=== 170 web/src/api-base-url.ts
 import { runtimeConfig } from './runtime-config';
 
 /** The backend origin that serves the API and `/auth/session/*`. */
-export const apiBaseUrl: string = runtimeConfig().apiUrl;
+export const apiBaseUrl = runtimeConfig().apiUrl;
 
 === 1257 web/src/api-session.test.ts
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -26831,13 +26963,12 @@ export function RuntimeConfigFailure(): ReactElement {
   );
 }
 
-=== 353 web/src/auth.ts
+=== 291 web/src/auth.ts
 import { runtimeConfig } from './runtime-config';
-import type { SignInPort } from './sign-in/port';
 import { createLocalSignIn } from './sign-in/local';
 import { createProductionSignIn } from './sign-in/production';
 
-export const authClient: SignInPort =
+export const authClient =
   runtimeConfig().localOidcIssuer === undefined ? createProductionSignIn() : createLocalSignIn();
 
 === 2439 web/src/authenticated-api.ts
@@ -32070,11 +32201,11 @@ export function validationAccessibilityProps({
   };
 }
 
-=== 183 web/src/version.ts
+=== 175 web/src/version.ts
 import { version } from '../package.json';
 
 /** The version in `package.json`. The settings, telemetry and analytics all show this one. */
-export const APP_VERSION: string = version;
+export const APP_VERSION = version;
 
 === 580 web/stryker.config.json
 {

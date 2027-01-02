@@ -81,6 +81,17 @@ spec:
   sourceRef:
     kind: GitRepository
     name: baukit
+  patches:
+    - target:
+        kind: Deployment
+        name: rustfs
+      patch: |-
+        - op: replace
+          path: /spec/template/spec/containers/0/resources/requests/memory
+          value: 256Mi
+        - op: replace
+          path: /spec/template/spec/containers/0/resources/limits/memory
+          value: 256Mi
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

@@ -124,7 +124,7 @@ export type SuiteErrorDetails = Readonly<Record<string, SuiteJsonValue>>;
 
 export function suiteErrorDetails(error: unknown): SuiteErrorDetails | undefined {
   if (!(error instanceof Error) || !('details' in error)) return undefined;
-  const details: unknown = error.details;
+  const details = error.details;
   return isJsonObject(details) ? details : undefined;
 }
 function isJsonObject(value: unknown): value is SuiteErrorDetails {

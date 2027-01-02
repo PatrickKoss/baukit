@@ -1,6 +1,6 @@
 {
   "name": "@baukit/type-guards",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "description": "Zero-dependency runtime type guards for validating unknown JSON in Baukit packages.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -43,8 +43,8 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "devDependencies": {
-    "@types/node": "26.6.4",
+    "@types/node": "26.6.12",
     "typescript": "6.0.3",
-    "vitest": "5.0.5"
+    "vitest": "5.1.2"
   }
 }

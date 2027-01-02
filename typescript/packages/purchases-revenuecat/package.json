@@ -1,6 +1,6 @@
 {
   "name": "@baukit/purchases-revenuecat",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "description": "Optional react-native-purchases adapter for @baukit/purchases-core that identifies RevenueCat customers by suite subject.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -44,12 +44,12 @@
   },
   "devDependencies": {
     "@baukit/purchases-core": "workspace:*",
-    "react-native-purchases": "10.14.0",
+    "react-native-purchases": "10.16.2",
     "typescript": "6.0.3",
-    "vitest": "5.0.5"
+    "vitest": "5.1.2"
   },
   "peerDependencies": {
-    "@baukit/purchases-core": "^0.55.0",
+    "@baukit/purchases-core": "^0.56.0",
     "react-native-purchases": "^10.14.0"
   }
 }

@@ -163,6 +163,10 @@ impl Match {
         self.range.start.line + 1
     }
 
+    pub(super) fn text(&self) -> &str {
+        &self.text
+    }
+
     /// The source text that the rule's `$NAME` matched.
     pub(super) fn capture(&self, name: &str) -> Option<&str> {
         self.meta_variables

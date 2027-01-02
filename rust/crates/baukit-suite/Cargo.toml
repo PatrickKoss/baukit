@@ -59,7 +59,7 @@ reqwest = { workspace = true, optional = true }
 rand = { version = "0.9.5", optional = true }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.11.0"
+sha2 = "0.11.3"
 sqlx = { workspace = true, features = ["derive"], optional = true }
 thiserror.workspace = true
 tokio = { workspace = true, optional = true }

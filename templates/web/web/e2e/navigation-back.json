@@ -3,7 +3,7 @@
     "name": "between two sections",
     "start": "/",
     "steps": [
-      { "press": {% if context.auth_enabled %}["Profile", "App settings"]{% else %}"App settings"{% endif %}, "screen": "/?page=settings" },
+      { "press": {% if context.auth_enabled %}["A, Profile", "App settings"]{% else %}"App settings"{% endif %}, "screen": "/?page=settings" },
       { "press": "Home", "screen": "/" }
     ],
     "back": ["/?page=settings", "/"],

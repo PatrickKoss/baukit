@@ -1,6 +1,6 @@
 {
   "name": "@baukit/telemetry-native",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "description": "Client error reports for React Native apps: ErrorUtils, a root error boundary and traceparent for @baukit/api-runtime, sent as OTLP to the API relay.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -48,15 +48,15 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "dependencies": {
-    "@baukit/telemetry-web": "^0.55.0"
+    "@baukit/telemetry-web": "^0.56.0"
   },
   "devDependencies": {
     "@baukit/api-runtime": "workspace:*",
     "@testing-library/react": "16.3.3",
-    "@types/react": "19.3.0",
-    "jsdom": "30.1.1",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
+    "@types/react": "19.3.4",
+    "jsdom": "30.1.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "react-native": "0.86.3",
     "typescript": "6.0.3"
   },

@@ -1,6 +1,6 @@
 {
   "name": "@baukit/flags-core",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "description": "Typed feature flags for web and native: an OFREP fetch provider, an in-memory store bootstrapped by the server, and a useFlag hook.",
   "license": "MIT",
   "author": "Patrick Koss",
@@ -48,18 +48,18 @@
     "mutate": "../../tools/mutation/node_modules/.bin/stryker run ../../stryker.config.json"
   },
   "dependencies": {
-    "@baukit/type-guards": "^0.55.0"
+    "@baukit/type-guards": "^0.56.0"
   },
   "devDependencies": {
     "@testing-library/react": "16.3.3",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "abort-controller": "catalog:",
-    "jsdom": "30.1.1",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
+    "jsdom": "30.1.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "6.0.3",
-    "vitest": "5.0.5"
+    "vitest": "5.1.2"
   },
   "peerDependencies": {
     "react": "^19.2.0"
