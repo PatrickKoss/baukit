@@ -40,7 +40,7 @@ The CHANGELOGs record what each release changed. This page records only the curr
 | Configuration | config + dotenvy | chosen loader | Figment is not supported by the shared kit |
 | Outbound HTTP | reqwest | 0.13, rustls with the platform verifier | |
 | Auth | aws-lc-rs + JWKS | latest | Keycloak OIDC default; Clerk session-token adapter with `azp` validation; WorkOS AuthKit adapter bound to `client_id`. `ApiTokenStore` returns `ApiTokenStoreError` since 0.3.0. |
-| Local object storage | RustFS | 1.0.7 | [Release 1.0.7](https://github.com/rustfs/rustfs/releases/tag/1.0.7), pinned by multi-platform image digest. Local Loki, PostHog and CNPG use path-style S3 with region `us-east-1`. |
+| Local object storage | RustFS | 1.1.0 | [Release 1.1.0](https://github.com/rustfs/rustfs/releases/tag/1.1.0), pinned by multi-platform image digest. Local Loki, PostHog and CNPG use path-style S3 with region `us-east-1`. |
 | Development identity provider | Keycloak | 26.8.4 | Generated `compose.yaml` image; `make dev` reconciles the development realm from `realm-policy.json`. |
 | Integration tests | testcontainers | 0.28.0 | `baukit-test` uses `GenericImage` and no longer depends on testcontainers-modules, whose 0.15.0 release requires 0.27. `baukit-test` pins `postgres:18.7-alpine`; templates and smoke deploys use the same image. |
 | Sync revisions | `baukit-sync` | 0.32.0 | Per-owner revision allocation, locking revision reads, tombstone purge horizons with a pull-cursor guard, the syncable-table column convention, and a `user_id` to `owner_id` migration. SQLx 0.9 and PostgreSQL behind the `sqlx-postgres` feature; the hybrid logical clock needs neither. |
