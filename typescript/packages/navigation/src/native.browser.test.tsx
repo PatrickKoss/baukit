@@ -418,6 +418,7 @@ it('tells a web screen reader the state of the profile menu and its entries', as
   );
   const trigger = page.getByRole('button', { name: 'AB, Account' }).element();
   expect(ariaStates(trigger)).toEqual({ ...NO_STATE, current: 'true', expanded: 'false' });
+  await expectValidAria();
   await click(trigger);
   await expect.element(page.getByRole('menu')).toBeInTheDocument();
   expect(ariaStates(trigger)).toEqual({ ...NO_STATE, current: 'true', expanded: 'true' });
@@ -425,6 +426,35 @@ it('tells a web screen reader the state of the profile menu and its entries', as
   expect(states('Settings')).toEqual({ ...NO_STATE, current: 'page' });
   expect(states('Export')).toEqual({ ...NO_STATE, disabled: 'true' });
   expect(states('Sign out')).toEqual(NO_STATE);
+  await expectValidAria();
+});
+
+it('names the open rail entry of the profile after its visible text', async () => {
+  await mount(
+    <View style={{ height: 568 }}>
+      <AppNavigation
+        items={[{ id: 'home', label: 'Home', href: '/', icon }]}
+        label="Primary"
+        collapseLabel="Collapse"
+        expandLabel="Expand"
+        closeLabel="Close"
+        width={1024}
+        pathname="/"
+        theme={theme}
+        onNavigate={vi.fn()}
+        profile={{
+          label: 'Account',
+          subtitle: 'Ada, synced',
+          initials: 'AD',
+          href: '/profile',
+        }}
+      />
+    </View>,
+    1024,
+  );
+  await expect
+    .element(page.getByRole('link', { name: 'AD, Account, Ada, synced', exact: true }))
+    .toHaveTextContent('AD Account Ada, synced');
   await expectValidAria();
 });
 

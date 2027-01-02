@@ -214,7 +214,7 @@ function TargetLabel({
           color: labelColor(theme, selected, ancestor),
         }}
       >
-        {label}
+        {Platform.OS === 'web' && !bar && subtitle !== undefined ? `${label} ` : label}
       </Text>
       {!bar && subtitle !== undefined ? (
         <Text numberOfLines={1} style={subtitleTextStyle(theme)}>
@@ -336,7 +336,7 @@ export function Avatar({
           ]}
         >
           <Text allowFontScaling={false} style={{ ...textStyle(theme), color: theme.activeText }}>
-            {profile.initials}
+            {Platform.OS === 'web' ? `${profile.initials} ` : profile.initials}
           </Text>
         </View>
       )}
