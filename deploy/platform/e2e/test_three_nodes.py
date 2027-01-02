@@ -185,6 +185,22 @@ class OverlayTests(unittest.TestCase):
                 with self.subTest(kustomization=name):
                     self.assertEqual(self.three[name]["patches"], one["patches"])
 
+    def test_e2e_overlay_trims_prometheus_and_rustfs_for_agent_headroom(self):
+        obs = kustomize(REPO / self.three["e2e-observability"]["path"])
+        prom = next(
+            item
+            for item in obs
+            if item["kind"] == "HelmRelease" and item["metadata"]["name"] == "kube-prometheus-stack"
+        )["spec"]["values"]["prometheus"]["prometheusSpec"]["resources"]
+        self.assertEqual(prom["requests"]["memory"], "1024Mi")
+        self.assertEqual(prom["limits"]["memory"], "1024Mi")
+
+        foundation_patches = self.three["e2e-foundation"]["patches"]
+        rustfs_patch = next(p for p in foundation_patches if p["target"].get("name") == "rustfs")
+        ops = {op["path"]: op["value"] for op in yaml.safe_load(rustfs_patch["patch"])}
+        self.assertEqual(ops["/spec/template/spec/containers/0/resources/requests/memory"], "256Mi")
+        self.assertEqual(ops["/spec/template/spec/containers/0/resources/limits/memory"], "256Mi")
+
 
 class DatabaseTests(unittest.TestCase):
     def applied(self, *instances):

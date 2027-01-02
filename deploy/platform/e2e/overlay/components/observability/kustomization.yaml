@@ -70,6 +70,12 @@ patches:
       - op: replace
         path: /spec/values/grafana/resources/limits/memory
         value: 512Mi
+      - op: replace
+        path: /spec/values/prometheus/prometheusSpec/resources/requests/memory
+        value: 1024Mi
+      - op: replace
+        path: /spec/values/prometheus/prometheusSpec/resources/limits/memory
+        value: 1024Mi
   - target:
       kind: Deployment
       name: otel-collector
