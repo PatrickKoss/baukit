@@ -35,6 +35,10 @@ to copy a file, `baukit check template-files --update` does it, unless you chang
    starts with them, for example `A, Profile` instead of `Profile`. With a picture or `renderAvatar` it stays
    `Profile`. Change the exact name in your tests and Maestro flows, and in `mobile/.maestro/navigation-back.json` and
    `web/e2e/navigation-back.json`. Then run `pnpm run back-flow` in `mobile/`.
+7. Optional: phone apps using `android_engine = "apksim"`: copy `mobile/scripts/qa/apksim.Dockerfile` (pinned to
+   `0.112.0`, which fixes characters above U+FFFF between the app and Expo modules) and rebuild the image with
+   `bash mobile/scripts/qa/android-apksim-image.sh build`. Flows tagged `google-only` solely because of emoji or other
+   characters above U+FFFF can drop that tag.
 
 ## Upgrading 0.54.0 to 0.55.0
 
