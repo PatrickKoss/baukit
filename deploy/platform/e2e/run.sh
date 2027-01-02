@@ -54,8 +54,8 @@ node_registration_attempts=60
 # the limit to kubelet about 2% high.
 server_memory=15600m
 # With three nodes the platform runs on the two agents. The three limits add up to the one above.
-three_node_server_memory=3200m
-three_node_agent_memory=6200m
+three_node_server_memory=2800m
+three_node_agent_memory=6400m
 three_node_agents=2
 # No suite of the three-node run needs these, and their requests would not fit on two agents.
 three_node_without=(falco keycloak kured redis redis-ca)

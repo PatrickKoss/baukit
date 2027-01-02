@@ -92,7 +92,7 @@ the cleanup deletes only its own cluster.
   agent and the API server calls it from another node. Flannel sends such a call from the first address
   of the server's pod CIDR, which lies outside `nodeCIDR`. `overlay-three-nodes/` adds these addresses to
   the NetworkPolicies, as the bare metal and Hetzner overlays do.
-- The server may use 3200m of memory and each agent 6200m. Together that is the 15600m of the one-node
+- The server may use 2800m of memory and each agent 6400m. Together that is the 15600m of the one-node
   cluster. To fit, the run leaves out `falco`, `keycloak`, `redis`, `redis-ca` and `kured`, which no suite
   here needs. The netpol suite prints a SKIP line for each row of a namespace that is absent.
 - `tests/netpol` runs with `--across-nodes`. A probe pod starts on a node without an endpoint of its
