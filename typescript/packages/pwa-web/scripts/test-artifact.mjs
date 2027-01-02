@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { link, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 const esm = await import('@baukit/pwa-web');
@@ -128,6 +132,53 @@ assert.deepEqual(deleted, ['notes-app-v1', 'notes-private-account-17']);
 
 for (const forbidden of ['node:', 'react', 'react-native', 'window.', 'document.']) {
   assert.equal(source.includes(forbidden), false, `worker artifact contains ${forbidden}`);
+}
+
+const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+const buildWorkerScript = join(packageRoot, 'scripts', 'build-worker.mjs');
+const tempDirectory = await mkdtemp(join(tmpdir(), 'baukit-pwa-worker-build-'));
+try {
+  const fromRoot = join(tempDirectory, 'from-root.js');
+  const fromTemp = join(tempDirectory, 'from-temp.js');
+  execFileSync(process.execPath, [buildWorkerScript, fromRoot], {
+    cwd: packageRoot,
+    stdio: 'pipe',
+  });
+  execFileSync(process.execPath, [buildWorkerScript, fromTemp], {
+    cwd: tempDirectory,
+    stdio: 'pipe',
+  });
+  const builtFromRoot = await readFile(fromRoot, 'utf8');
+  const builtFromTemp = await readFile(fromTemp, 'utf8');
+  assert.equal(builtFromRoot, source, 'build-worker.mjs must match dist/worker.js');
+  assert.equal(builtFromTemp, builtFromRoot, 'build-worker.mjs output must not depend on cwd');
+
+  const atomicTarget = join(tempDirectory, 'atomic.js');
+  const hardlinkCopy = join(tempDirectory, 'hardlink.js');
+  await writeFile(atomicTarget, '/* stale */\n', 'utf8');
+  await link(atomicTarget, hardlinkCopy);
+  const originalIno = (await stat(hardlinkCopy)).ino;
+
+  execFileSync(process.execPath, [buildWorkerScript, atomicTarget], {
+    cwd: tempDirectory,
+    stdio: 'pipe',
+  });
+  assert.equal(await readFile(hardlinkCopy, 'utf8'), '/* stale */\n');
+  assert.equal(await readFile(atomicTarget, 'utf8'), source);
+  const replacedIno = (await stat(atomicTarget)).ino;
+  assert.notEqual(replacedIno, originalIno, 'atomic replace must not mutate a hardlinked inode');
+
+  execFileSync(process.execPath, [buildWorkerScript, atomicTarget], {
+    cwd: tempDirectory,
+    stdio: 'pipe',
+  });
+  assert.equal(
+    (await stat(atomicTarget)).ino,
+    replacedIno,
+    'build-worker.mjs must not rewrite when output bytes are unchanged',
+  );
+} finally {
+  await rm(tempDirectory, { recursive: true, force: true });
 }
 
 console.log('Worker artifact passed worker-like import, routing, offline, and cleanup checks.');
