@@ -2,15 +2,17 @@
 
 use super::*;
 
-const OWNER_ROUTES: [(&str, &str, &str); 7] = [
-    ("GET", "", ""),
-    ("PATCH", "", r#"{"shareXp":true}"#),
-    ("DELETE", "", ""),
-    ("POST", "/reenable", ""),
-    ("POST", "/test", ""),
-    ("POST", "/replay", r#"{"since":"2026-01-01"}"#),
-    ("GET", "/deliveries", ""),
-];
+fn owner_routes(today: jiff::civil::Date) -> [(&'static str, &'static str, String); 7] {
+    [
+        ("GET", "", String::new()),
+        ("PATCH", "", r#"{"shareXp":true}"#.to_owned()),
+        ("DELETE", "", String::new()),
+        ("POST", "/reenable", String::new()),
+        ("POST", "/test", String::new()),
+        ("POST", "/replay", format!(r#"{{"since":"{today}"}}"#)),
+        ("GET", "/deliveries", String::new()),
+    ]
+}
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
 
@@ -41,7 +43,7 @@ async fn answer(app: &Router, request: Request<Body>) -> Result<Answer, Box<dyn 
 
 fn owner_request(
     user: Uuid,
-    (method, action, body): (&str, &str, &'static str),
+    (method, action, body): (&str, &str, &str),
     link: Uuid,
 ) -> Result<Request<Body>, Box<dyn Error>> {
     Ok(Request::builder()
@@ -49,7 +51,7 @@ fn owner_request(
         .uri(format!("/api/v1/suite/links/{link}{action}"))
         .header("authorization", format!("Bearer {user}"))
         .header("content-type", "application/json")
-        .body(Body::from(body))?)
+        .body(Body::from(body.to_owned()))?)
 }
 
 #[tokio::test]
@@ -63,8 +65,12 @@ async fn a_link_of_another_user_answers_like_an_unknown_one() -> TestResult {
         &db.pool,
         module(&db.pool, context, Arc::new(Applier::default())),
     );
+    let today = Timestamp::now()
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .date();
 
-    for route in OWNER_ROUTES {
+    for (method, action, body) in owner_routes(today) {
+        let route = (method, action, body.as_str());
         let foreign = answer(&app, owner_request(stranger, route, link.id)?).await?;
         let unknown = answer(&app, owner_request(stranger, route, Uuid::now_v7())?).await?;
         assert_eq!(foreign.status, StatusCode::NOT_FOUND, "{route:?}");
