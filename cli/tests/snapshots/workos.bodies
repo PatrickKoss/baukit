@@ -10840,7 +10840,7 @@ case "$action:$#" in
 esac
 
 === 2200 mobile/scripts/qa/apksim.Dockerfile
-FROM ghcr.io/aglose/apksim:0.110.0@sha256:3b92eacab2dbd4b9d294a0a6756246b9cb4fc6ac6c8d68b1452de031f29d7799
+FROM ghcr.io/aglose/apksim:0.112.0@sha256:ea954acb05647648e8313190542f0e57f2f61b7f4ef0f182a8a5dde2cf61b107
 ARG MAESTRO_VERSION
 ARG MAESTRO_SHA256
 RUN set -eu; \

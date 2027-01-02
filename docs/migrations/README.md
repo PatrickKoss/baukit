@@ -489,8 +489,7 @@ Without the CLI of your old version, compare the new render with your own files 
 31. Optional: Mobile products on Linux x86_64 with Docker: run non-browser Maestro flows on `apksim` by building the
     image with `bash mobile/scripts/qa/android-apksim-image.sh build` and setting `android_engine = "apksim"` under
     `[quality]` in `baukit.toml` (or `BAUKIT_QA_ANDROID_ENGINE`). Flows tagged `google-only` still run on Google's
-    emulator. `apksim` breaks characters above U+FFFF, such as emoji, between the app and Expo modules, so tag flows
-    that need them `google-only`.
+    emulator.
 32. Backends and TypeScript apps using `baukit-suite` or `@baukit/suite-client`: handle `SuiteStoreError::Refused` in
     Rust and `unavailable` in TypeScript `SuiteErrorCode` maps (`SUITE_ERROR_CODES` and the OpenAPI `SuiteErrorCode`
     schema also include `"unavailable"`). Exhaustive matches fail to compile until updated.
